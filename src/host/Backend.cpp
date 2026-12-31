@@ -1,7 +1,18 @@
 #include "Backend.h"
 #include <algorithm>
+#if defined(__SANITIZE_ADDRESS__) && defined(__linux__)
+#include <sanitizer/lsan_interface.h>
+#endif
 
 namespace gl::host {
+
+void keepForever(const void* object) {
+#if defined(__SANITIZE_ADDRESS__) && defined(__linux__)
+  if (object) __lsan_ignore_object(object);
+#else
+  (void)object;
+#endif
+}
 
 // Vyukov bounded queue: each cell's sequence number says whether it is free
 // for the producer at position p (seq == p) or holds data for the consumer

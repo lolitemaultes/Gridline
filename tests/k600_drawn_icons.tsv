@@ -1,0 +1,298 @@
+# K-600: shapes drawn in code in the user interface (tests/k600_drawn_icon_lint.py).
+# file<TAB>kind<TAB>the line<TAB>icon (to be replaced by an SVG file; this part only shrinks) | stays<TAB>why it stays
+# A picture on a button, tab, menu, list, badge or header is never added here: put an SVG file in assets/icons/ui.
+src/app/AutomationEditor.cpp	T	dl->AddTriangleFilled(ImVec2(x - 4, gMin.y - 10), ImVec2(x + 4, gMin.y - 10), ImVec2(x, gMin.y - 3), P.textDim);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/AutomationEditor.cpp	T	dl->AddTriangleFilled(ImVec2(x - 5, gMin.y - 9), ImVec2(x + 5, gMin.y - 9), ImVec2(x, gMin.y - 1), P.playhead);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/BraidUi.cpp	S	std::string t = std::string("\xE2\x86\x91 ") + i18n::tr("Sidechain:");	icon
+src/app/Browser.cpp	T	else dl->AddTriangleFilled(ImVec2(cx - r * 0.6f, cy - r - 1), ImVec2(cx - r * 0.6f, cy + r + 1), ImVec2(cx + r * 0.9f, cy), P.textDim);	icon
+src/app/Browser.cpp	T	if (open) dl->AddTriangleFilled(ImVec2(cx - r - 1, cy - r * 0.6f), ImVec2(cx + r + 1, cy - r * 0.6f), ImVec2(cx, cy + r * 0.9f), P.hot);	icon
+src/app/ChannelRack.cpp	T	dl->AddTriangleFilled(ImVec2(q1.x - 6, q.y + 1), ImVec2(q1.x - 1, q.y + 1), ImVec2(q1.x - 1, q.y + 6),	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/ChannelRoute.cpp	S	return "\xE2\x86\x92 " + (mi == 0 ? std::string(i18n::tr("Master")) : std::to_string(mi) + " " + mixerTrackName(s, static_cast<size_t>(mi)));	stays	the arrow inside a routing's text (from, to), read with the names
+src/app/ChannelSettings.cpp	T	else dl->AddTriangleFilled(ImVec2(x, p.y), ImVec2(x - tw, p.y), ImVec2(x, p.y + th), col);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/ChannelSettings.cpp	T	if (k == 0) dl->AddTriangleFilled(ImVec2(x, p.y), ImVec2(x + tw, p.y), ImVec2(x, p.y + th), col);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/ClipEditor.cpp	T	dl->AddTriangleFilled(ImVec2(xe, w0.y), ImVec2(xe - 7, w0.y), ImVec2(xe, w0.y + 7), edge);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/ClipEditor.cpp	T	dl->AddTriangleFilled(ImVec2(xs, w0.y), ImVec2(xs + 7, w0.y), ImVec2(xs, w0.y + 7), edge);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/ClipEditor.cpp	T	else dl->AddTriangleFilled(ImVec2(x, o0.y + 1), ImVec2(x - tw, o0.y + 1), ImVec2(x, o0.y + 1 + th), blue);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/ClipEditor.cpp	T	if (k == 0) dl->AddTriangleFilled(ImVec2(x, o0.y + 1), ImVec2(x + tw, o0.y + 1), ImVec2(x, o0.y + 1 + th), blue);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/CollabUi.cpp	T	dl->AddConcavePolyFilled(fill.Data, fill.Size, withAlphaMul(col | IM_COL32_A_MASK, alpha));	stays	a mouse pointer: a remote person's, or the one in a recorded video
+src/app/CollabUi.cpp	T	dl->AddConcavePolyFilled(hair.Data, hair.Size, withAlphaMul(IM_COL32(0, 0, 0, 255), 0.22f * alpha * shadowK));	stays	a mouse pointer: a remote person's, or the one in a recorded video
+src/app/CollabUi.cpp	T	dl->AddConcavePolyFilled(rim.Data, rim.Size, withAlphaMul(rimCol, 0.97f * alpha));	stays	a mouse pointer: a remote person's, or the one in a recorded video
+src/app/CollabUi.cpp	T	dl->AddConcavePolyFilled(sh.Data, sh.Size, withAlphaMul(IM_COL32(0, 0, 0, 255), L[1] * alpha * shadowK));	stays	a mouse pointer: a remote person's, or the one in a recorded video
+src/app/CollabUi.cpp	T	if (dim & IM_COL32_A_MASK) dl->AddConcavePolyFilled(hair.Data, hair.Size, withAlphaMul(dim, alpha));	stays	a mouse pointer: a remote person's, or the one in a recorded video
+src/app/DeviceViews.cpp	T	dl->AddConvexPolyFilled(q, 4, theme::withAlpha(c, 0.16f));	stays	the filled area of a graph or a value's shape
+src/app/DisplayConfirmUi.cpp	S	ImGui::TextColored(theme::vec(P.textFaint), "\xE2\x86\x92");	icon
+src/app/DuskGridUi.h	G	inline void chevronDown(ImDrawList* dl, ImVec2 c, float s, ImU32 col) {	icon
+src/app/DuskGridUi.h	G	inline void powerIcon(ImDrawList* dl, ImVec2 c, float r, bool on, ImU32 onCol, ImU32 offCol, bool dark) {	icon
+src/app/EnvEditor.h	T	dl->AddConvexPolyFilled(quad, 4, sty.fill);	stays	the filled area of a graph or a value's shape
+src/app/EnvEditor.h	T	dl->AddTriangleFilled(ImVec2(px - 4, p0.y), ImVec2(px + 4, p0.y), ImVec2(px, p0.y + 5), sty.text);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/ExportUi.cpp	G	void cardGlyph(ImDrawList* dl, int kind, ImVec2 c, ImU32 col) {	icon
+src/app/ExportUi.cpp	T	dl->AddTriangleFilled(ImVec2(x, c.y - 8), ImVec2(x + 4.5f, c.y - 6), ImVec2(x, c.y - 4), col);	icon
+src/app/GuidedTourUi.cpp	T	dl->AddTriangleFilled(a, b, tip, fillCol);	stays	the pointer of a pop-over, or the edge marks of a range
+src/app/HarmonyUi.cpp	X	dl->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r + 1, c.y), col, 1.0f);	icon
+src/app/HistoryTimelineUi.cpp	T	dl->AddConvexPolyFilled(pts, 4, fill);	stays	the filled area of a graph or a value's shape
+src/app/LaneUi.cpp	T	dl->AddTriangleFilled(ImVec2(cc.x + 1.6f, cc.y - 4.6f), ImVec2(cc.x + 4.4f, cc.y - 1.6f), ImVec2(cc.x + 0.6f, cc.y - 0.8f), lc);	icon
+src/app/LayoutChooser.cpp	G	void drawGlyph(ImDrawList* dl, ImVec2 c, float size, Preset preset, ImU32 col) {	stays	part of a small drawn view of a real layout or screen, made from its own geometry
+src/app/LayoutChooser.cpp	T	if (i == 0) dl->AddTriangleFilled(v(c.x - s * 0.8f, c.y - s), v(c.x - s * 0.8f, c.y + s), v(c.x + s, c.y), theme::lit(P.hot));	stays	part of a small drawn view of a real layout or screen, made from its own geometry
+src/app/LayoutShellUi.cpp	S	const char* const block = fonts[f]->IsGlyphInFont(0x2588) ? "\xE2\x96\x88" : "M";	stays	a developer test pattern for the font (k614_minus_sign_app), never on a screen
+src/app/LfoUi.cpp	G	void handleGlyph(const SongLfo& l, ImVec2 p, float sz, ImVec2* devAt) {	icon
+src/app/LfoUi.cpp	G	void shapeGlyph(ImDrawList* dl, ImVec2 mn, ImVec2 mx, LfoShape s, ImU32 c) {	icon
+src/app/LfoUi.cpp	T	ImGui::GetWindowDrawList()->AddTriangleFilled(ImVec2(cc.x - 4, cc.y - 2), ImVec2(cc.x + 4, cc.y - 2), ImVec2(cc.x, cc.y + 2.5f), P.textDim);	icon
+src/app/Live.cpp	T	dl->AddTriangleFilled(ImVec2(cx + 2.5f, cy + 1.5f), ImVec2(cx - 2.5f, cy + 1.5f), ImVec2(cx, cy + 4.5f), P.textDim);	icon
+src/app/Live.cpp	T	dl->AddTriangleFilled(ImVec2(cx - 2.5f, cy - 1.5f), ImVec2(cx + 2.5f, cy - 1.5f), ImVec2(cx, cy - 4.5f), P.textDim);	icon
+src/app/Look.cpp	T	dl->AddTriangleFilled(ImVec2(cx - hw, y0), ImVec2(cx + hw, y0), ImVec2(cx, y1), col);	stays	the clip mark of a level meter: it shows a live state and is as wide as its meter
+src/app/Look.cpp	T	dl->AddTriangleFilled(ImVec2(x1, cy - hh), ImVec2(x1, cy + hh), ImVec2(x0, cy), col);	stays	the clip mark of a level meter: it shows a live state and is as wide as its meter
+src/app/MixerView.cpp	T	dl->AddTriangleFilled(ImVec2(gx + gw * 0.35f, gy + gh * 0.33f), ImVec2(gx + gw, gy + gh), ImVec2(gx + gw * 0.35f, gy + gh * 0.67f), ink);	icon
+src/app/MixerView.cpp	T	dl->AddTriangleFilled(ImVec2(gx + gw * 0.35f, gy + gh * 0.33f), ImVec2(gx + gw, gy), ImVec2(gx + gw, gy + gh), ink);	icon
+src/app/MixerView.cpp	T	dl->AddTriangleFilled(ImVec2(p3.x, p3.y), ImVec2(p3.x - 6, p3.y - 4), ImVec2(p3.x - 6, p3.y + 4), col);	stays	a cable's or a signal path's end: it follows the routing
+src/app/MixerView.cpp	T	dl->AddTriangleFilled(ImVec2(x - 5, best->a.y), ImVec2(x + 5, best->a.y), ImVec2(x, best->a.y + 6), P.hot);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/MixerView.cpp	T	dl->AddTriangleFilled(ImVec2(x - 5, best->b.y), ImVec2(x + 5, best->b.y), ImVec2(x, best->b.y - 6), P.hot);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/NoteEdit.cpp	G	void checkboxGlyph(ImDrawList* dl, ImVec2 q0, float k, bool checked, bool lit) {	icon
+src/app/NoteEdit.cpp	T	dl->AddTriangleFilled(ImVec2(dc.x - t * 0.6f, dc.y - t), ImVec2(dc.x - t * 0.6f, dc.y + t), ImVec2(dc.x + t, dc.y), col);	icon
+src/app/PianoRoll.cpp	G	void drawCurveGlyph(ImDrawList* dl, ImVec2 p0, ImVec2 p1, uint8_t curve, float tension, ImU32 col, ImU32 faint) {	stays	the curve itself: it follows the tension
+src/app/PianoRoll.cpp	S	const char* dblLbl = "\xC3\x97" "2";	stays	the multiplication sign of a value or its unit, not a picture
+src/app/PianoRoll.cpp	T	dl->AddTriangleFilled(ImVec2(cx + half, ty), ImVec2(cx + half - ah, ty + ah), ImVec2(cx + half - ah, ty - ah), ink);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PianoRoll.cpp	T	dl->AddTriangleFilled(ImVec2(cx - half, ty), ImVec2(cx - half + ah, ty - ah), ImVec2(cx - half + ah, ty + ah), ink);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PianoRoll.cpp	T	dl->AddTriangleFilled(ImVec2(px - 5, r1.y - 9), ImVec2(px + 5, r1.y - 9), ImVec2(px, r1.y - 1), P.playhead);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PianoRoll.cpp	T	dl->AddTriangleFilled(ImVec2(tx - h, cy - h * 0.8f), ImVec2(tx, cy), ImVec2(tx - h, cy + h * 0.8f), theme::contrastText(fill));	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PianoRoll.cpp	T	dl->AddTriangleFilled(ImVec2(x - h * 0.7f, sy - dir * h), ImVec2(x + h * 0.7f, sy - dir * h), ImVec2(x, sy), arrowCol);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PianoRoll.cpp	T	dl->AddTriangleFilled(ImVec2(x, gridMin.y + 8), ImVec2(x + 9, gridMin.y + 8), ImVec2(x, gridMin.y + 13), P.danger);	stays	the axes of a graph
+src/app/PianoRoll.cpp	T	dl->AddTriangleFilled(ImVec2(xe - 5, r1.y - 9), ImVec2(xe + 5, r1.y - 9), ImVec2(xe, r1.y - 2), P.textFaint);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PianoVibrato.cpp	G	void shapeGlyph(ImDrawList* dl, vib::Shape s, ImVec2 c, float w, float h, ImU32 col) {	icon
+src/app/PianoVibrato.cpp	T	dl->AddConvexPolyFilled(q, 4, alpha(kViolet, selected ? 0.16f : 0.11f));	stays	the filled area of a graph or a value's shape
+src/app/Playlist.cpp	T	dl->AddTriangleFilled(ImVec2(x + 0.5f - hw, a0.y - 1), ImVec2(x + 0.5f + hw, a0.y - 1), ImVec2(x + 0.5f, a0.y + ng.depth), bg);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/Playlist.cpp	T	dl->AddTriangleFilled(ImVec2(x + 0.5f - hw, a1.y + 1), ImVec2(x + 0.5f, a1.y - ng.depth), ImVec2(x + 0.5f + hw, a1.y + 1), bg);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/Playlist.cpp	T	dl->AddTriangleFilled(ImVec2(x - 4, y0), ImVec2(x + 4, y0), ImVec2(x, y0 + 5), sc);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/Playlist.cpp	T	dl->AddTriangleFilled(ImVec2(x - 5, rulerBot - 9), ImVec2(x + 5, rulerBot - 9), ImVec2(x, rulerBot - 1), P.playhead);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/Playlist.cpp	T	dl->AddTriangleFilled(ImVec2(x2 - 4, y0), ImVec2(x2 + 4, y0), ImVec2(x2, y0 + 5), ts2.snapped ? theme::rgb(theme::role::kSnap) : sc);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/Playlist.cpp	T	dl->AddTriangleFilled(ImVec2(xe - 5, rulerBot - 9), ImVec2(xe + 5, rulerBot - 9), ImVec2(xe, rulerBot - 2), P.textFaint);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/Playlist.cpp	T	fg->AddTriangleFilled(ImVec2(headX0 + 2, ly - 5), ImVec2(headX0 + 8, ly), ImVec2(headX0 + 2, ly + 5), P.hot);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PluginEditorsDynFl.cpp	T	dl->AddTriangleFilled(ImVec2(c.x - s * 0.6f, c.y - s), ImVec2(c.x - s * 0.6f, c.y + s), ImVec2(c.x + s * 0.6f, c.y), reducing ? cGain : cv.c.textFaint);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PluginEditorsDynFl.cpp	X	for (int i = -1; i <= 1; ++i) dl->AddLine(ImVec2(c.x - cv.d(6.0f), c.y + cv.d(4.0f) * i), ImVec2(c.x + cv.d(6.0f), c.y + cv.d(4.0f) * i), cv.c.textDim, cv.d(1.4f));	icon
+src/app/PluginEditorsEq.cpp	G	void waveIcon(ImDrawList* dl, int shape, ImVec2 c, float w, float h, ImU32 col, float thick) {	icon
+src/app/PluginEditorsEqRef.cpp	G	void typeGlyph(ImDrawList* dl, int type, ImVec2 c, float w, float h, ImU32 col, float th = 1.3f) {	icon
+src/app/PluginEditorsFl.cpp	T	cv.dl->AddConvexPolyFilled(poly, 4, theme::withAlpha(C.mod, C.dark ? 0.16f : 0.18f));	stays	the filled area of a graph or a value's shape
+src/app/PluginEditorsFl.cpp	T	cv.dl->AddConvexPolyFilled(quad, 4, haloCol);	stays	the filled area of a graph or a value's shape
+src/app/PluginEditorsFl.cpp	T	cv.dl->AddTriangleFilled(ImVec2(curX, yRail - cv.d(22.0f)), ImVec2(curX - cv.d(4.5f), yRail - cv.d(29.0f)),	stays	a ramp, fade or arrow whose shape or place follows its value
+src/app/PluginEditorsFl.cpp	T	cv.dl->AddTriangleFilled(ImVec2(rc.x, rc.y - rMain - cv.d(4.0f)), ImVec2(rc.x - cv.d(4.5f), rc.y - rMain - cv.d(11.0f)),	stays	a ramp, fade or arrow whose shape or place follows its value
+src/app/PluginEditorsFl.cpp	T	cv.dl->AddTriangleFilled(ImVec2(xD, by + cv.d(6.0f)), ImVec2(xD - dirD * cv.d(4.0f), by + cv.d(3.6f)),	stays	a ramp, fade or arrow whose shape or place follows its value
+src/app/PluginEditorsFl.cpp	T	cv.dl->AddTriangleFilled(ImVec2(xU, by), ImVec2(xU - dirU * cv.d(4.0f), by - cv.d(2.4f)),	stays	a ramp, fade or arrow whose shape or place follows its value
+src/app/PluginEditorsFl.cpp	T	cv.dl->AddTriangleFilled(tri[0], tri[1], tri[2], theme::withAlpha(C.mod, 0.22f));	stays	a ramp, fade or arrow whose shape or place follows its value
+src/app/PluginEditorsFl.cpp	T	if (std::fabs(q[0].x - q[1].x) > 0.01f) dl->AddConvexPolyFilled(q, 4, theme::withAlpha(P.accent, 0.18f));	stays	the filled area of a graph or a value's shape
+src/app/PluginEditorsFl.cpp	X	cv.dl->AddLine(ImVec2(gc.x + d, gc.y - d), ImVec2(gc.x - d, gc.y + d), theme::withAlpha(C.mod, 0.25f), 1.0f);	stays	the axes of a graph
+src/app/PluginEditorsFl.cpp	X	cv.dl->AddLine(ImVec2(gc.x - d, gc.y - d), ImVec2(gc.x + d, gc.y + d), theme::withAlpha(C.hot, 0.25f), 1.0f);	stays	the axes of a graph
+src/app/PluginEditorsFl.cpp	X	cv.dl->AddLine(ImVec2(gc.x - r, gc.y), ImVec2(gc.x + r, gc.y), C.gridSub, 1.0f);	stays	the axes of a graph
+src/app/PluginEditorsFl.cpp	X	cv.dl->AddLine(ImVec2(gc.x, gc.y - r), ImVec2(gc.x, gc.y + r), C.gridSub, 1.0f);	stays	the axes of a graph
+src/app/PluginEditorsFlSynth.cpp	T	cv.dl->AddConvexPolyFilled(dia, 4, C.wellBg);	stays	the filled area of a graph or a value's shape
+src/app/PluginEditorsFlSynth.cpp	X	if (!inLen) cv.dl->AddLine(ImVec2(lc.x - cv.d(4.0f), lc.y), ImVec2(lc.x + cv.d(4.0f), lc.y), C.textFaint, 1.0f);	stays	the axes of a graph
+src/app/PluginEditorsFlSynth2.cpp	T	cv.dl->AddTriangleFilled(ImVec2(scanX - cv.d(4.0f), gy0), ImVec2(scanX + cv.d(4.0f), gy0), ImVec2(scanX, gy0 + cv.d(6.0f)), scanCol);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PluginEditorsInstr.cpp	S	dusk::comboField(a, t, cv, SynOsc2Mod, 84, 344, 152, 22, "Osc 2 " "\xE2\x86\x92" " 1", C.hot);	stays	the arrow inside a routing's text (from, to), read with the names
+src/app/PluginEditorsInstrPads.cpp	T	cv.dl->AddTriangleFilled(ImVec2(c.x, c.y + r), ImVec2(c.x - r, c.y - r * 0.7f), ImVec2(c.x + r, c.y - r * 0.7f), C.textDim);	icon
+src/app/PluginEditorsInstrPads.cpp	T	cv.dl->AddTriangleFilled(ImVec2(c.x, c.y - r), ImVec2(c.x - r, c.y + r * 0.7f), ImVec2(c.x + r, c.y + r * 0.7f), C.textDim);	icon
+src/app/PluginEditorsInstrPads.cpp	T	cv.dl->AddTriangleFilled(ImVec2(ex, ip0.y), ImVec2(ex - cv.d(6.0f), ip0.y), ImVec2(ex, ip0.y + cv.d(6.0f)), rose);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PluginEditorsInstrPads.cpp	T	cv.dl->AddTriangleFilled(ImVec2(sx, ip0.y), ImVec2(sx + cv.d(6.0f), ip0.y), ImVec2(sx, ip0.y + cv.d(6.0f)), C.led);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PluginEditorsInstrPads.cpp	T	cv.dl->AddTriangleFilled(ImVec2(vx - cv.d(2.5f), sp0.y + 1.0f), ImVec2(vx + cv.d(2.5f), sp0.y + 1.0f),	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PluginEditorsInstrSlicerKit.cpp	G	void bandGlyph(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int mode, ImU32 on, ImU32 off) {	icon
+src/app/PluginEditorsInstrSlicerKit.cpp	T	dl->AddTriangleFilled(ImVec2(cx - cw, by - cw * 0.6f), ImVec2(cx + cw, by - cw * 0.6f), ImVec2(cx, by + cw * 0.5f), theme::withAlpha(ic, 0.8f));	icon
+src/app/PluginEditorsK3.cpp	T	cv.dl->AddConvexPolyFilled(diam, 4, theme::withAlpha(C.mod, C.dark ? 0.04f : 0.06f));	stays	the filled area of a graph or a value's shape
+src/app/PluginEditorsK3.cpp	T	cv.dl->AddConvexPolyFilled(fan, kSegs + 2, theme::withAlpha(C.hot, C.dark ? 0.13f : 0.15f));	stays	the filled area of a graph or a value's shape
+src/app/PluginEditorsK3.cpp	T	cv.dl->AddConvexPolyFilled(pts, kON, theme::withAlpha(vc, vActive ? 0.06f : 0.02f));	stays	the filled area of a graph or a value's shape
+src/app/PluginEditorsK3Gb.cpp	T	cv.dl->AddTriangleFilled(ImVec2(phX - cv.d(4.0f), py0), ImVec2(phX + cv.d(4.0f), py0), ImVec2(phX, py0 + cv.d(5.5f)), cyan);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/PluginEditorsTimeRef.cpp	T	dl->AddConvexPolyFilled(cap, g.capCount, theme::withAlpha(c.glow, (0.03f + 0.08f * wet) * (0.4f + 0.6f * bright)));	stays	the filled area of a graph or a value's shape
+src/app/PluginEditorsTimeRef.cpp	T	dl->AddConvexPolyFilled(pts, kRipplePts, skin::lightFaces() ? theme::withAlpha(c.glow, 0.14f) : theme::withAlpha(skin::darken(c.bgBot, 0.5f), 0.55f));	stays	the filled area of a graph or a value's shape
+src/app/PluginEditorsTimeRef.cpp	T	dl->AddConvexPolyFilled(pts, n, theme::withAlpha(c.glow, 0.13f + 0.12f * wet));	stays	the filled area of a graph or a value's shape
+src/app/PluginFavsUi.cpp	G	void drawRowStar(ImDrawList* dl, ImVec2 c, bool favourite, bool rowHovered, bool starHovered) {	icon
+src/app/PluginSkin.cpp	G	void glyphWave(ImDrawList* dl, int shape, ImVec2 a, ImVec2 b, ImU32 c, float th) {	icon
+src/app/PluginSkin.cpp	T	dl->AddConvexPolyFilled(q, 4, fc);	stays	the filled area of a graph or a value's shape
+src/app/PluginUI.cpp	T	dl->AddConvexPolyFilled(q, 4, onCard ? theme::withAlpha(P.hot, 0.16f) : theme::withAlpha(P.text, 0.08f));	stays	the filled area of a graph or a value's shape
+src/app/PluginUI.cpp	T	dl->AddConvexPolyFilled(q, 4, theme::withAlpha(cols[lane], lane == 0 ? 0.10f : 0.06f));	stays	the filled area of a graph or a value's shape
+src/app/PluginUI.cpp	X	dl->AddLine(ImVec2(p.x - n.x * half, p.y - n.y * half), ImVec2(p.x + n.x * half, p.y + n.y * half), on ? col : theme::withAlpha(col, 0.55f),	stays	a tick of a value control
+src/app/PluginWindowBar.cpp	X	dl->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r, c.y), ink, 1.2f);	icon
+src/app/PluginWindowBar.cpp	X	if (blocked) dl->AddLine(ImVec2(c.x - r - 1, c.y - r - 1), ImVec2(c.x + r + 1, c.y + r + 1), ink, 1.6f);	icon
+src/app/PreviewPanel.cpp	S	constexpr const char* kSpeed[3] = {"\xC3\x97" "1/2", "\xC3\x97" "1", "\xC3\x97" "2"};	stays	the multiplication sign of a value or its unit, not a picture
+src/app/SampleToMidiUi.cpp	T	dl->AddTriangleFilled(ImVec2(playheadX - 4.5f, topRulerY1 - 6.0f), ImVec2(playheadX + 4.5f, topRulerY1 - 6.0f),	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/SamplerDuskUi.h	T	cv.dl->AddTriangleFilled(ImVec2(xLoop0, yBot - wH), ImVec2(xLoop0 + xXf, yBot), ImVec2(xLoop0, yBot), theme::withAlpha(colHot, 0.24f));	stays	a ramp, fade or arrow whose shape or place follows its value
+src/app/SamplerDuskUi.h	T	cv.dl->AddTriangleFilled(ImVec2(xLoop1 - xXf, yBot), ImVec2(xLoop1, yBot - wH), ImVec2(xLoop1, yBot), theme::withAlpha(colHot, 0.30f));	stays	a ramp, fade or arrow whose shape or place follows its value
+src/app/SamplerDuskUi.h	T	else cv.dl->AddTriangleFilled(ImVec2(mkX[k], yTop), ImVec2(mkX[k] - tw, yTop), ImVec2(mkX[k], yTop + th), mkCol[k]);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/SamplerDuskUi.h	T	if (k % 2 == 0) cv.dl->AddTriangleFilled(ImVec2(mkX[k], yTop), ImVec2(mkX[k] + tw, yTop), ImVec2(mkX[k], yTop + th), mkCol[k]);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/ScoreGlyphs.cpp	T	case Sign::HeadTriangle: dl->AddTriangleFilled(g.p(-0.60f, 0.5f), g.p(0.0f, -0.55f), g.p(0.60f, 0.5f), col); break;	stays	a note head, drawn only while the music font is not there; with it the font has the sign
+src/app/ScoreGlyphs.cpp	T	case Sign::HeadTriangleHalf: dl->AddTriangle(g.p(-0.52f, 0.44f), g.p(0.0f, -0.46f), g.p(0.52f, 0.44f), col, std::max(1.0f, sp * 0.13f)); break;	stays	a note head, drawn only while the music font is not there; with it the font has the sign
+src/app/ScorePanel.cpp	T	dl->AddConvexPolyFilled(m.up ? q : r, 4, none ? ink.gone : all ? ink.chosen : ink.sign);	stays	a beam between two stems: its ends follow the notes
+src/app/ScorePanel.cpp	T	if (endHere && endX >= viewX && endX <= p1.x) dl->AddTriangleFilled(ImVec2(endX - 5.0f, stripY + rulerH - 8.0f), ImVec2(endX + 5.0f, stripY + rulerH - 8.0f), ImVec2(endX, stripY + rulerH - 1.0f), P.textFaint);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/ScorePanel.cpp	T	dl->AddTriangleFilled(ImVec2(px - 5.0f, stripY + rulerH - 7.0f), ImVec2(px + 5.0f, stripY + rulerH - 7.0f), ImVec2(px, stripY + rulerH + 1.0f), P.playhead);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/ScorePanel.cpp	T	dl->AddConvexPolyFilled(flag, 4, P.danger);	stays	a live mark of the write position on the page, not a picture on a control
+src/app/SignFont.cpp	G	bool loadGlyph(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, void*, ImWchar cp, ImFontGlyph* out, float* outAdvance) {	stays	the name of a font loader's function, nothing is drawn here
+src/app/SetupWizardUi.cpp	T	dl->AddTriangleFilled(ImVec2(tx, cy - 4), ImVec2(tx, cy + 4), ImVec2(tx + 6, cy), theme::lit(mp.hot));	stays	part of a small drawn view of a real layout or screen, made from its own geometry
+src/app/StageView.cpp	T	dl->AddTriangleFilled(ImVec2(sx + 7 * s, b0.y + 1), ImVec2(sx - 7 * s, b0.y + 1), ImVec2(sx, b0.y - 8 * s), v.tray);	stays	the pointer of a pop-over, or the edge marks of a range
+src/app/StageView.cpp	T	dl->AddTriangleFilled(ImVec2(sx - 7 * s, b1.y - 1), ImVec2(sx + 7 * s, b1.y - 1), ImVec2(sx, b1.y + 8 * s), v.tray);	stays	the pointer of a pop-over, or the edge marks of a range
+src/app/ToolbarUi.cpp	S	const std::string to = across && !tg->label.empty() ? std::string("\xE2\x86\x92 ") + tg->label : std::string();	stays	the arrow inside a routing's text (from, to), read with the names
+src/app/TrackReceiptUiCompare.cpp	S	ImGui::TextColored(theme::vec(P.textFaint), "\xE2\x86\x92");	icon
+src/app/TrackerEditors.cpp	G	bool sideArrow(App& a, const char* id, ImVec2 p0, ImVec2 p1, bool left, const char* hint) {	icon
+src/app/TrackerEditors.cpp	G	void shapeGlyph(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int shape, ImU32 col) {	icon
+src/app/TrackerEditors.cpp	T	dl->AddTriangleFilled(ImVec2(cx + r * 0.6f, cy - r - 1), ImVec2(cx + r * 0.6f, cy + r + 1), ImVec2(cx - r * 0.8f, cy), ink);	icon
+src/app/TrackerEditors.cpp	T	dl->AddTriangleFilled(ImVec2(cx - r * 0.6f, cy - r - 1), ImVec2(cx - r * 0.6f, cy + r + 1), ImVec2(cx + r * 0.8f, cy), ink);	icon
+src/app/TrackerEditors.cpp	T	dl->AddTriangleFilled(ImVec2(cx - r - 1, cy + r * 0.6f), ImVec2(cx + r + 1, cy + r * 0.6f), ImVec2(cx, cy - r * 0.8f), P.text);	icon
+src/app/TrackerEditors.cpp	T	dl->AddTriangleFilled(ImVec2(cx - r - 1, cy - r * 0.6f), ImVec2(cx + r + 1, cy - r * 0.6f), ImVec2(cx, cy + r * 0.8f), P.text);	icon
+src/app/TrackerEditors.cpp	T	else dl->AddTriangleFilled(ImVec2(x - pin, y1), ImVec2(x + pin, y1), ImVec2(x, y1 - pin * 1.4f), on ? P.text : P.hot);	stays	the pointer of a pop-over, or the edge marks of a range
+src/app/TrackerEditors.cpp	T	if (mk == 2) dl->AddTriangleFilled(ImVec2(x - pin, y0), ImVec2(x + pin, y0), ImVec2(x, y0 + pin * 1.4f), on ? P.text : P.hot);	stays	the pointer of a pop-over, or the edge marks of a range
+src/app/TrackerFrame.cpp	G	bool arrowButton(App& a, const char* id, ImVec2 p0, ImVec2 p1, bool up, const char* hint) {	icon
+src/app/TrackerFrame.cpp	G	bool sideArrow(App& a, const char* id, ImVec2 p0, ImVec2 p1, bool left, const char* hint) {	icon
+src/app/TrackerFrame.cpp	T	dl->AddTriangleFilled(ImVec2(cx - r - 1, cy + r * 0.6f), ImVec2(cx + r + 1, cy + r * 0.6f), ImVec2(cx, cy - r * 0.8f), P.text);	icon
+src/app/TrackerFrame.cpp	T	dl->AddTriangleFilled(ImVec2(cx - r - 1, cy + r * 0.6f), ImVec2(cx + r + 1, cy + r * 0.6f), ImVec2(cx, cy - r * 0.8f), P.text);	icon
+src/app/TrackerFrame.cpp	T	dl->AddTriangleFilled(ImVec2(cx - r - 1, cy + r * 0.6f), ImVec2(cx + r + 1, cy + r * 0.6f), ImVec2(cx, cy - r * 0.8f), ink);	icon
+src/app/TrackerFrame.cpp	T	dl->AddTriangleFilled(ImVec2(cx - r - 1, cy - r * 0.6f), ImVec2(cx + r + 1, cy - r * 0.6f), ImVec2(cx, cy + r * 0.8f), P.text);	icon
+src/app/TrackerFrame.cpp	T	dl->AddTriangleFilled(ImVec2(cx - r - 1, cy - r * 0.6f), ImVec2(cx + r + 1, cy - r * 0.6f), ImVec2(cx, cy + r * 0.8f), P.text);	icon
+src/app/TrackerFrame.cpp	T	dl->AddTriangleFilled(ImVec2(cx - r - 1, cy - r * 0.6f), ImVec2(cx + r + 1, cy - r * 0.6f), ImVec2(cx, cy + r * 0.8f), ink);	icon
+src/app/TrackerFrame.cpp	T	else dl->AddTriangleFilled(ImVec2(cx + r * 0.6f, cy - r - 1), ImVec2(cx + r * 0.6f, cy + r + 1), ImVec2(cx - r * 0.8f, cy), P.text);	icon
+src/app/TrackerFrame.cpp	T	else dl->AddTriangleFilled(ImVec2(cx - r * 0.6f, cy - r - 1), ImVec2(cx - r * 0.6f, cy + r + 1), ImVec2(cx + r * 0.8f, cy), pal().text);	icon
+src/app/TrackerFrame.cpp	T	if (left) dl->AddTriangleFilled(ImVec2(cx + r * 0.6f, cy - r - 1), ImVec2(cx + r * 0.6f, cy + r + 1), ImVec2(cx - r * 0.8f, cy), pal().text);	icon
+src/app/TrackerFrame.cpp	T	if (side) dl->AddTriangleFilled(ImVec2(cx - r * 0.6f, cy - r - 1), ImVec2(cx - r * 0.6f, cy + r + 1), ImVec2(cx + r * 0.8f, cy), P.text);	icon
+src/app/TrackerPages.cpp	T	dl->AddTriangleFilled(ImVec2(x + colW - 2 - colW * 0.25f * (1 - f0), y + rh * f0), ImVec2(x + colW - 2, y + rh * f0), ImVec2(x + colW - 2, y + rh * f1), ramp);	stays	a ramp, fade or arrow whose shape or place follows its value
+src/app/TrackerPages.cpp	T	dl->AddTriangleFilled(ImVec2(x + colW - 2, y + rh * f0), ImVec2(x + colW - 2, y + rh * f1), ImVec2(x + colW - 2 - (colW * 0.25f) * f1, y + rh * f1), ramp);	stays	a ramp, fade or arrow whose shape or place follows its value
+src/app/WarpWave.cpp	G	void glyph(ImDrawList* dl, ImVec2 c, float size, ImU32 col) {	icon
+src/app/WarpWave.cpp	T	dl->AddTriangleFilled(ImVec2(x - 2.5f, b0.y), ImVec2(x + 2.5f, b0.y), ImVec2(x, b0.y + 3.0f), theme::withAlpha(ink, 0.55f));	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/WarpWave.cpp	T	dl->AddTriangleFilled(ImVec2(x - w, b0.y), ImVec2(x + w, b0.y), ImVec2(x, b0.y + w * 1.3f), col);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/WarpWave.cpp	T	dl->AddTriangleFilled(ImVec2(x - w, top), ImVec2(x + w, top), ImVec2(x, top + w * 1.5f), col);	icon
+src/app/Widgets.cpp	G	void IconFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool hov, bool held, bool on, ImU32 activeCol) {	stays	draws the face or the panel; its pictures are listed where they are drawn
+src/app/Widgets.cpp	T	dl->AddTriangleFilled(ImVec2(g.left + 2, yc - 5), ImVec2(g.right - 1, yc), ImVec2(g.left + 2, yc + 5), col);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/app/Widgets.cpp	X	dl->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), P.hot, 1.5f);	icon
+src/app/WorkspacesUi.cpp	X	dl->AddLine(ImVec2(m.x - 5, m.y), ImVec2(m.x + 5, m.y), c, 1.4f);	icon
+src/app/WorkspacesUi.cpp	X	dl->AddLine(ImVec2(m.x, m.y - 5), ImVec2(m.x, m.y + 5), c, 1.4f);	icon
+src/app/main.cpp	T	d->AddConvexPolyFilled(stem, 4, col);	stays	a mouse pointer: a remote person's, or the one in a recorded video
+src/app/main.cpp	T	d->AddTriangleFilled(p[0], p[1], p[2], col);	stays	a mouse pointer: a remote person's, or the one in a recorded video
+src/app/main.cpp	T	d->AddTriangleFilled(p[0], p[2], p[5], col);	stays	a mouse pointer: a remote person's, or the one in a recorded video
+src/app/main.cpp	T	d->AddTriangleFilled(p[0], p[5], p[6], col);	stays	a mouse pointer: a remote person's, or the one in a recorded video
+src/packs/autox/autox_ui.cpp	T	c.dl->AddTriangleFilled(ImVec2(a0.x - dd, a0.y), ImVec2(a0.x + dd, a0.y), ImVec2(a0.x, a0.y + dd), L.dim);	icon
+src/packs/autox/autox_ui.cpp	T	c.dl->AddTriangleFilled(ImVec2(a0.x - dd, a0.y), ImVec2(a0.x + dd, a0.y), ImVec2(a0.x, a0.y + dd), L.dim);	icon
+src/packs/chater/chater_pages_ui.cpp	G	void closeCross(Ctx& c, const char* id, float x, float y, const char* hint, F onClose) {	icon
+src/packs/chater/chater_pages_ui.cpp	G	void sparkle(Ctx& c, ImVec2 p, float r, ImU32 col) {	icon
+src/packs/chater/chater_pages_ui.cpp	S	text(c, fReg(), 11, ImVec2(gx + 100, ry + 7), L.text3, "\xE2\x86\x92");	icon
+src/packs/chater/chater_pages_ui.cpp	S	textC(c, fBold(), 12, gx + gw - 17, ry + 5, hov ? L.text : L.text3, "\xC3\x97");	icon
+src/packs/chater/chater_pages_ui.cpp	T	c.dl->AddConvexPolyFilled(pts, 8, col);	icon
+src/packs/chater/chater_pages_ui.cpp	T	c.dl->AddConvexPolyFilled(q, 4, theme::withAlpha(col, 0.35f + 0.15f * (1 - r / 4.0f)));	stays	the filled area of a graph or a value's shape
+src/packs/chater/chater_pages_ui.cpp	T	c.dl->AddTriangleFilled(c.p(cx - 8, kTop + 1), c.p(cx + 8, kTop + 1), c.p(cx, kTop - 7), col);	stays	the pointer of a pop-over, or the edge marks of a range
+src/packs/chater/chater_pages_ui.cpp	X	c.dl->AddLine(ImVec2(m.x - k, m.y + k), ImVec2(m.x + k, m.y - k), col, c.s(1.6f));	icon
+src/packs/chater/chater_pages_ui.cpp	X	c.dl->AddLine(ImVec2(m.x - k, m.y - k), ImVec2(m.x + k, m.y + k), col, c.s(1.6f));	icon
+src/packs/chater/chater_ui.cpp	G	void diceGlyph(Ctx& c, float x, float y, float sz, ImU32 col) {	icon
+src/packs/chater/chater_ui.cpp	G	void drawDice(Ctx& c) {	stays	draws the face or the panel; its pictures are listed where they are drawn
+src/packs/chater/chater_ui.cpp	G	void padlock(Ctx& c, ImVec2 C, float sz, ImU32 col, bool closed) {	icon
+src/packs/chater/chater_ui.cpp	S	textC(c, fBold(), 13, x + 100, y + 129, c.u.historyAt > 0 ? L.text2 : L.text3, "\xE2\x80\xB9");	icon
+src/packs/chater/chater_ui.cpp	S	textC(c, fBold(), 13, x + 124 + tw, y + 129, c.u.historyAt + 1 < n ? L.text2 : L.text3, "\xE2\x80\xBA");	icon
+src/packs/creative/creative_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2(c.x + cv.d(2.5f), c.y), ImVec2(c.x - cv.d(2.0f), c.y - cv.d(3.5f)), ImVec2(c.x - cv.d(2.0f), c.y + cv.d(3.5f)), C.text);	stays	a cable's or a signal path's end: it follows the routing
+src/packs/dynamics/masterfl_ui.cpp	G	void glyphHeat(ImDrawList* dl, ImVec2 c, float s, ImU32 col) {	icon
+src/packs/dynamics/masterfl_ui.cpp	T	dl->AddConvexPolyFilled(q, 4, theme::withAlpha(band, 0.12f));	stays	the filled area of a graph or a value's shape
+src/packs/dynamics/masterfl_ui.cpp	T	dl->AddConvexPolyFilled(q, 4, theme::withAlpha(spectrumCol, 0.07f));	stays	the filled area of a graph or a value's shape
+src/packs/dynamics/masterfl_ui.cpp	T	dl->AddConvexPolyFilled(q, 4, theme::withAlpha(spectrumCol, 0.10f));	stays	the filled area of a graph or a value's shape
+src/packs/dynamics/masterfl_ui.cpp	T	if (gain[i].y > q0.y + 0.5f || gain[i + 1].y > q0.y + 0.5f) dl->AddConvexPolyFilled(q, 4, theme::withAlpha(gainCol, 0.22f));	stays	the filled area of a graph or a value's shape
+src/packs/dynamics/pedalrack_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2(m.x - r, m.y - r), ImVec2(m.x - r, m.y + r), ImVec2(m.x + r, m.y), cv.c.textDim);	icon
+src/packs/edison/edison_repair_ui.cpp	T	dl->AddTriangleFilled(ImVec2(x - 4, p0.y), ImVec2(x + 4, p0.y), ImVec2(x, p0.y + 6), C(col::Marker));	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/edison/edison_wave_ui.cpp	T	dl->AddTriangleFilled(ImVec2(x, r0.y + 1), ImVec2(x + fh * 0.9f, r0.y + 1 + fh * 0.5f), ImVec2(x, r0.y + 1 + fh), C(col::Marker));	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/mini/mini_ui.cpp	T	w.dl->AddConvexPolyFilled(q, 4, theme::withAlpha(col, 0.25f));	stays	the filled area of a graph or a value's shape
+src/packs/modulation/g2_ui.h	T	cv.dl->AddTriangleFilled(tip, cv.p(x1 - 7.0f, y1 - 4.0f), cv.p(x1 - 7.0f, y1 + 4.0f), col);	stays	a cable's or a signal path's end: it follows the routing
+src/packs/modulation/modulation_g2ctl_ui.cpp	S	const bool nextHit = lg::button(cv, "##next", x + 272, ry, 26, kCtl, "\xE2\x80\xBA", false, "Select the next control"); gsf::live::item("nextControl"); if (nextHit) sel = (sel + 1) % count;	icon
+src/packs/modulation/modulation_g2ctl_ui.cpp	S	const bool prevHit = lg::button(cv, "##prev", x + 238, ry, 26, kCtl, "\xE2\x80\xB9", false, "Select the previous control"); gsf::live::item("previousControl"); if (prevHit) sel = (sel + count - 1) % count;	icon
+src/packs/modulation/modulation_g2ctl_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2(mx + d, p1.y), ImVec2(mx + d - ah, p1.y - ah - 1), ImVec2(mx + d + ah, p1.y - ah - 1), col);	icon
+src/packs/modulation/modulation_g2ctl_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2(mx - d, p0.y), ImVec2(mx - d - ah, p0.y + ah + 1), ImVec2(mx - d + ah, p0.y + ah + 1), col);	icon
+src/packs/modulation/modulation_g2ctl_ui.cpp	T	cv.dl->AddTriangleFilled(cv.p(mxp - 4, y + 64), cv.p(mxp + 4, y + 64), cv.p(mxp, y + 57), cv.c.textHi);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/plasma/plasma_browser_ui.cpp	G	void chevron(const Ctx& c, float x, float y, bool open, ImU32 col) {	icon
+src/packs/plasma/plasma_browser_ui.cpp	T	c.dl->AddTriangleFilled(ImVec2(m.x - s * 0.6f, m.y - s), ImVec2(m.x - s * 0.6f, m.y + s), ImVec2(m.x + s * 0.7f, m.y), col);	icon
+src/packs/plasma/plasma_browser_ui.cpp	T	c.dl->AddTriangleFilled(ImVec2(m.x - s, m.y - s * 0.6f), ImVec2(m.x + s, m.y - s * 0.6f), ImVec2(m.x, m.y + s * 0.7f), col);	icon
+src/packs/plasma/plasma_browser_ui.cpp	T	dl->AddTriangleFilled(ImVec2(pc.x - tr * 0.6f, pc.y - tr), ImVec2(pc.x - tr * 0.6f, pc.y + tr), ImVec2(pc.x + tr, pc.y), on ? c.P.text : c.P.textFaint);	icon
+src/packs/plasma/plasma_drawer_ui.cpp	G	void pianoGlyph(const Ctx& c, ImVec2 at, ImU32 col) {	icon
+src/packs/plasma/plasma_frame_ui.cpp	G	void themeGlyph(const Ctx& c, ImVec2 m, float r, ImU32 col) {	icon
+src/packs/plasma/plasma_look_ui.cpp	T	dl->AddTriangleFilled(ImVec2(g.x - r * 1.05f, g.y - r * 0.95f), ImVec2(g.x - r * 0.15f, g.y - r * 0.6f), ImVec2(g.x - r * 0.95f, g.y - r * 0.05f), gc);	icon
+src/packs/plasma/plasma_look_ui.cpp	X	case 3: dl->AddLine(ImVec2(g.x - r, g.y), ImVec2(g.x + r, g.y), gc, lw), dl->AddLine(ImVec2(g.x - r, g.y - r * 0.7f), ImVec2(g.x + r, g.y - r * 0.7f), gc, lw); break;	icon
+src/packs/plasma/plasma_look_ui.cpp	X	dl->AddLine(ImVec2(g.x - r * 0.3f, g.y + r * 0.3f), ImVec2(g.x + r * 0.5f, g.y - r * 0.5f), gc, lw);	icon
+src/packs/plasma/plasma_look_ui.cpp	X	dl->AddLine(ImVec2(g.x - r * 0.45f, g.y), ImVec2(g.x + r * 0.45f, g.y - r * 0.5f), gc, lw), dl->AddLine(ImVec2(g.x - r * 0.45f, g.y), ImVec2(g.x + r * 0.45f, g.y + r * 0.5f), gc, lw);	icon
+src/packs/plasma/plasma_look_ui.cpp	X	dl->AddLine(ImVec2(g.x - r, g.y + r), ImVec2(g.x + r, g.y + r), gc, lw);	icon
+src/packs/plasma/plasma_look_ui.cpp	X	dl->AddLine(ImVec2(g.x - r, g.y - r * 0.7f), ImVec2(g.x + r, g.y - r * 0.7f), gc, lw);	icon
+src/packs/plasma/plasma_look_ui.cpp	X	for (int i = 0; i < 3; ++i) dl->AddLine(ImVec2(g.x - r, g.y - r * 0.7f + i * r * 0.7f), ImVec2(g.x + r, g.y - r * 0.7f + i * r * 0.7f), gc, lw);	icon
+src/packs/plasma/plasma_map_ui.cpp	T	c.dl->AddTriangleFilled(c.p(x0 + 1, y0 + h - 2), c.p(x1 - 1, y0 + h - 2), c.p(x1 - 1, y0 + 3), theme::withAlpha(c.P.frame, 0.35f));	stays	a ramp, fade or arrow whose shape or place follows its value
+src/packs/plasma/plasma_mod_ui.cpp	T	else c.dl->AddTriangleFilled(ImVec2(m.x - d * 0.5f, m.y - d), ImVec2(m.x - d * 0.5f, m.y + d), ImVec2(m.x + d * 0.7f, m.y), P.label);	icon
+src/packs/plasma/plasma_mod_ui.cpp	T	if (open) c.dl->AddTriangleFilled(ImVec2(m.x - d, m.y - d * 0.5f), ImVec2(m.x + d, m.y - d * 0.5f), ImVec2(m.x, m.y + d * 0.7f), P.label);	icon
+src/packs/plasma/plasma_mod_ui.cpp	X	c.dl->AddLine(ImVec2(q.x - r * 0.6f, q.y), ImVec2(q.x + r * 0.6f, q.y), col, t);	icon
+src/packs/plasma/plasma_mod_ui.cpp	X	c.dl->AddLine(ImVec2(q.x - r, q.y), ImVec2(q.x + r, q.y), col, t);	icon
+src/packs/plasma/plasma_mod_ui.cpp	X	if (i == 0) c.dl->AddLine(ImVec2(q.x, q.y - r), ImVec2(q.x, q.y + r), col, t);	icon
+src/packs/plasma/plasma_osc_ui.cpp	T	c.dl->AddTriangleFilled(c.p(px - 3.5f, y), c.p(px + 3.5f, y), c.p(px, y + 4.5f), c.P.hot);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/plasma/plasma_pages_ui.cpp	G	void curveGlyph(const Ctx& c, float x, float y, float w, float h, double bend, const Curve* cv, ImU32 col) {	stays	the curve itself: it follows the tension
+src/packs/plasma/plasma_pages_ui.cpp	X	c.dl->AddLine(ImVec2(m.x - r * 0.2f, m.y - r * 0.7f), ImVec2(m.x + r * 0.85f, m.y - r * 0.9f), col, th);	icon
+src/packs/plasma/plasma_pages_ui.cpp	X	c.dl->AddLine(ImVec2(m.x - r * 0.4f, m.y + r * 0.85f), ImVec2(m.x + r * 0.4f, m.y + r * 0.85f), col, th);	icon
+src/packs/plasma/plasma_pages_ui.cpp	X	c.dl->AddLine(ImVec2(m.x - r, m.y), ImVec2(m.x + r, m.y), col, th);	icon
+src/packs/plasma/plasma_pages_ui.cpp	X	for (int i = 0; i < 3; ++i) c.dl->AddLine(ImVec2(m.x - r * 0.4f, m.y - r * 0.45f + i * r * 0.45f), ImVec2(m.x + r * 0.4f, m.y - r * 0.45f + i * r * 0.45f), col, th);	icon
+src/packs/plasma/plasma_patch_ui.cpp	G	void fxTypeGlyph(ImDrawList* dl, int t, ImVec2 a, ImVec2 b, ImU32 col, ImU32 faint) {	icon
+src/packs/plasma/plasma_seq_ui.cpp	T	else c.dl->AddTriangleFilled(ImVec2(q.x - s, q.y), q, ImVec2(q.x, q.y + s), c.P.accent);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/plasma/plasma_seq_ui.cpp	T	if (mk2 == 0) c.dl->AddTriangleFilled(q, ImVec2(q.x + s, q.y), ImVec2(q.x, q.y + s), c.P.accent);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/plasma/plasma_synth_ui.cpp	G	void partGlyph(Ctx& c, int p, float x, float y, float w, float h, ImU32 col) {	icon
+src/packs/plasma/plasma_synth_ui.cpp	T	c.dl->AddConvexPolyFilled(pts, 7, IM_COL32(250, 250, 250, 255));	icon
+src/packs/plasma/plasma_synth_ui.cpp	T	else c.dl->AddTriangleFilled(ImVec2(m.x - d, m.y - d * 0.5f), ImVec2(m.x + d, m.y - d * 0.5f), ImVec2(m.x, m.y + d * 0.7f), ac);	icon
+src/packs/plasma/plasma_synth_ui.cpp	T	if (fold) c.dl->AddTriangleFilled(ImVec2(m.x - d * 0.5f, m.y - d), ImVec2(m.x - d * 0.5f, m.y + d), ImVec2(m.x + d * 0.7f, m.y), ac);	icon
+src/packs/plasma/plasma_ui.cpp	G	void iconSourceMeter(ImDrawList* dl, ImVec2 c, float r, float v, bool bipolar, bool idle, ImU32 track, ImU32 lit) {	stays	a meter: it follows the source's value
+src/packs/plasma/plasma_ui.cpp	T	c.dl->AddTriangleFilled(ImVec2(lx - c.s(3), a.y), ImVec2(lx + c.s(3), a.y), ImVec2(lx, a.y + ah), c.P.hot);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/plasma/plasma_ui.cpp	T	c.dl->AddTriangleFilled(ImVec2(nx, b.y), ImVec2(nx + c.s(8), b.y + c.s(5)), ImVec2(nx + c.s(16), b.y), bg);	stays	the pointer of a pop-over, or the edge marks of a range
+src/packs/plasma/plasma_ui.cpp	X	c.dl->AddLine(ImVec2(m.x + d * 0.5f, m.y - d), ImVec2(m.x - d * 0.5f, m.y), P.text, std::max(1.f, c.s(M(1.3f))));	icon
+src/packs/plasma/plasma_ui.cpp	X	c.dl->AddLine(ImVec2(m.x + d * 0.5f, m.y), ImVec2(m.x - d * 0.5f, m.y + d), P.textFaint, std::max(1.f, c.s(M(1.1f))));	icon
+src/packs/plasma/plasma_ui.cpp	X	c.dl->AddLine(ImVec2(m.x - d * 0.5f, m.y - d), ImVec2(m.x + d * 0.5f, m.y), P.textFaint, std::max(1.f, c.s(M(1.1f))));	icon
+src/packs/plasma/plasma_ui.cpp	X	c.dl->AddLine(ImVec2(m.x - d * 0.5f, m.y), ImVec2(m.x + d * 0.5f, m.y + d), P.text, std::max(1.f, c.s(M(1.3f))));	icon
+src/packs/plasma/plasma_wted_ui.cpp	G	void brushIcon(const Ctx& c, int b, float x, float y, float w, float h, ImU32 col) {	icon
+src/packs/plasma/plasma_wted_ui.cpp	T	c.dl->AddTriangleFilled(ImVec2(m.x - a * 0.5f, m.y - a), ImVec2(m.x - a * 0.5f, m.y + a), ImVec2(m.x + a * 0.7f, m.y), P.label);	icon
+src/packs/plasma/plasma_wted_ui.cpp	T	c.dl->AddTriangleFilled(ImVec2(m.x - a * 0.5f, m.y - a), ImVec2(m.x - a * 0.5f, m.y + a), ImVec2(m.x + a * 0.7f, m.y), P.label);	icon
+src/packs/plasma/plasma_wted_ui.cpp	X	c.dl->AddLine(ImVec2(m.x + a * 0.5f * sg, m.y - a), ImVec2(m.x - a * 0.5f * sg, m.y), P.label, std::max(1.f, c.s(M(1.3f))));	icon
+src/packs/plasma/plasma_wted_ui.cpp	X	c.dl->AddLine(ImVec2(m.x + a * 0.5f * sg, m.y - a), ImVec2(m.x - a * 0.5f * sg, m.y), P.label, std::max(1.f, c.s(M(1.3f))));	icon
+src/packs/plasma/plasma_wted_ui.cpp	X	c.dl->AddLine(ImVec2(m.x - a * 0.5f * sg, m.y), ImVec2(m.x + a * 0.5f * sg, m.y + a), P.label, std::max(1.f, c.s(M(1.3f))));	icon
+src/packs/plasma/plasma_wted_ui.cpp	X	c.dl->AddLine(ImVec2(m.x - a * 0.5f * sg, m.y), ImVec2(m.x + a * 0.5f * sg, m.y + a), P.label, std::max(1.f, c.s(M(1.3f))));	icon
+src/packs/platter/platter_deck_ui.cpp	T	dl->AddTriangleFilled(ImVec2(c.x - 10 * s, c.y - 8 * s), ImVec2(c.x - 10 * s, c.y + 8 * s), ImVec2(c.x + 1 * s, c.y), g);	icon
+src/packs/platter/platter_deck_ui.cpp	T	dl->AddTriangleFilled(ImVec2(x - 4, p1.y - 1), ImVec2(x + 4, p1.y - 1), ImVec2(x, p1.y - 6), cueColor());	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/platter/platter_deck_ui.cpp	T	dl->AddTriangleFilled(ImVec2(x - 5, p0.y + 1), ImVec2(x + 6, p0.y + 1), ImVec2(x + 0.5f, p0.y + 8), cueColor());	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/platter/platter_ui.cpp	G	void padlock(ImDrawList* dl, ImVec2 c, float s, ImU32 col, bool open) {	icon
+src/packs/samplers/dwave_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2((kx(k) + kx(k + 1)) * 0.5f, ky0 + cv.d(7.0f)), ImVec2(kx(k) + 1.0f, ky0 + cv.d(1.0f)),	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/samplers/multisampler_ui.h	T	cv.dl->AddTriangleFilled(ImVec2((kx(k) + kx(k + 1)) * 0.5f, ky0 + cv.d(7.0f)), ImVec2(kx(k) + 1.0f, ky0 + cv.d(1.0f)), ImVec2(kx(k + 1) - 1.0f, ky0 + cv.d(1.0f)),	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/samplers/patchplayer_ui.cpp	S	if (lg::button(cv, "##ppstar", px + 2 * lg::kCtl + 12 + pw, sy, 34, lg::kCtl, "\xE2\x98\x85", star, star ? "Remove the star" : "Star this patch (Starred list)", fam) &&	icon
+src/packs/samplers/patchplayer_ui.cpp	S	if (railRow(cv, "##recent", bx, y, bw, std::string("\xE2\x86\xBA ") + i18n::tr("Recent"), static_cast<int>(recent.size()), ui.place == 2, fam))	icon
+src/packs/samplers/patchplayer_ui.cpp	S	if (railRow(cv, "##starred", bx, y, bw, std::string("\xE2\x98\x85 ") + i18n::tr("Starred"), static_cast<int>(starred.size()), ui.place == 1, fam))	icon
+src/packs/samplers/samplers_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2(xe, w1.y), ImVec2(xe - fl, w1.y), ImVec2(xe, w1.y - fl), C.hot);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/samplers/samplers_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2(xs, w0.y), ImVec2(xs + fl, w0.y), ImVec2(xs, w0.y + fl), C.textHi);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/scribe/scribe_canvas_ui.cpp	T	dl->AddTriangleFilled(ImVec2(ax0, ay), ImVec2(ax0 + 5, ay - 3), ImVec2(ax0 + 5, ay + 3), ink);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/scribe/scribe_canvas_ui.cpp	T	dl->AddTriangleFilled(ImVec2(ax1, ay), ImVec2(ax1 - 5, ay - 3), ImVec2(ax1 - 5, ay + 3), ink);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/scribe/scribe_canvas_ui.cpp	T	dl->AddTriangleFilled(ImVec2(ex, my), ImVec2(ex + dir * 8, my - 5), ImVec2(ex + dir * 8, my + 5), P.playhead);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/seltmann/seltmann_seq_ui.cpp	T	dl->AddTriangleFilled(ImVec2(cx - 5, by1 + 5), ImVec2(cx + 5, by1 + 5), ImVec2(cx, by1 - 1), accent());	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/seltmann/seltmann_seq_ui.cpp	T	dl->AddTriangleFilled(ImVec2(q1.x - 7, q0.y + 1), ImVec2(q1.x - 1, q0.y + 1), ImVec2(q1.x - 1, q0.y + 7), theme::withAlpha(accent(), 0.95f));	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/seltmann/seltmann_seq_ui.cpp	T	dl->AddTriangleFilled(ImVec2(x - 4, by0 - 3), ImVec2(x + 4, by0 - 3), ImVec2(x, by0 + 2), P.paper);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/seltmann/seltmann_seq_ui.cpp	X	dl->AddLine(ImVec2(c.x - arm, c.y), ImVec2(c.x + arm + 1, c.y), plus, lit ? 1.5f : 1.0f);	icon
+src/packs/seltmann/seltmann_wave_ui.cpp	T	dl->AddTriangleFilled(ImVec2(cx - 3.5f, cy - 4), ImVec2(cx - 3.5f, cy + 4), ImVec2(cx + 4, cy), theme::withAlpha(P.ink, alpha));	icon
+src/packs/seltmann/seltmann_wave_ui.cpp	T	dl->AddTriangleFilled(ImVec2(x - 4.5f, g0.y - 6), ImVec2(x + 4.5f, g0.y - 6), ImVec2(x, g0.y), col);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/seltmann/seltmann_wave_ui.cpp	T	if (!editCuts) dl->AddTriangleFilled(ImVec2(x - 4.5f, p1.y - 2), ImVec2(x + 4.5f, p1.y - 2), ImVec2(x, p1.y - 8), col);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/spacefx/banddelay_ui.cpp	S	const bool copyHit = action(a, cv, "##copy", u.bank ? "\xE2\x86\x92" "A" : "\xE2\x86\x92" "B", slotX(2) + bw * 2.0f - 22.0f, r1, slot - (bw * 2.0f - 22.0f), kRowH, "Copy every curve of this bank to the other bank"); gsf::live::item("copyBank"); if (copyHit) {	icon
+src/packs/spacefx/multidelay_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2(c.x - cv.d(2.5f), c.y - cv.d(3.5f)), ImVec2(c.x + cv.d(2.5f), c.y), ImVec2(c.x - cv.d(2.5f), c.y + cv.d(3.5f)),	stays	a cable's or a signal path's end: it follows the routing
+src/packs/spacefx/spacefx_info.cpp	S	X(MdxFbGain) = lin(t + "feedback filter gain", "\xC3\x97", 0.1, 2, 1);	stays	the multiplication sign of a value or its unit, not a picture
+src/packs/spacefx/spacefx_info.cpp	S	X(MdxInGain) = lin(t + "input filter gain", "\xC3\x97", 0.1, 2, 1);	stays	the multiplication sign of a value or its unit, not a picture
+src/packs/spacefx/spacefx_info.cpp	S	p.params[CvStretch] = lg("Stretch", "\xC3\x97", 0.5, 2, 1);	stays	the multiplication sign of a value or its unit, not a picture
+src/packs/spacefx/spacefx_info.cpp	S	p.params[HvHighMult] = lg("High decay", "\xC3\x97", 0.05, 2, 0.55);	stays	the multiplication sign of a value or its unit, not a picture
+src/packs/spacefx/spacefx_info.cpp	S	p.params[HvLowMult] = lg("Low decay", "\xC3\x97", 0.25, 4, 1.2);	stays	the multiplication sign of a value or its unit, not a picture
+src/packs/spectral/spectral_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2(xi - cv.d(5), inY), ImVec2(xi + cv.d(5), inY), ImVec2(xi, inY + cv.d(8)), cyan);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/spectral/spectral_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2(xo, outY - cv.d(1)), ImVec2(xo - cv.d(5), outY + cv.d(7)), ImVec2(xo + cv.d(5), outY + cv.d(7)), amber);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/spectral/spread_ui.cpp	X	cv.dl->AddLine(ImVec2(c.x - R, c.y), ImVec2(c.x + R, c.y), C.gridLine, 1.0f);	stays	the axes of a graph
+src/packs/synths/analog_ui.cpp	G	void drawRightArrow(ImDrawList* dl, ImVec2 c, float halfLen, ImU32 col) {	icon
+src/packs/synths/analog_ui.cpp	X	dl->AddLine(ImVec2(c.x - halfLen, c.y), ImVec2(c.x + halfLen, c.y), col, 1.2f);	icon
+src/packs/synths/sawswarm_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2(sx - bw, baseY), ImVec2(sx, topY), ImVec2(sx + bw, baseY), theme::withAlpha(col, 0.16f));	stays	a ramp, fade or arrow whose shape or place follows its value
+src/packs/synths/synths_widgets.h	G	inline void glyph(ImDrawList* dl, int kind, ImVec2 c, float w, float h, ImU32 col, float pw = 0.5f) {	icon
+src/packs/synths/synths_widgets.h	G	inline void glyphPicker(App& a, const PluginTarget& t, int param, const int* glyphs, int count, float bw = 28, float bh = 22) {	icon
+src/packs/synths/wavetable_ui.cpp	G	void drawRightArrow(const dusk::Canvas& cv, ImVec2 c, float s, ImU32 col) {	icon
+src/packs/synths/wavetable_ui.cpp	X	cv.dl->AddLine(ImVec2(c.x - s, c.y), ImVec2(c.x + s, c.y), col, 1.3f);	icon
+src/packs/terrace/terrace_columns.inc	T	c.dl->AddConvexPolyFilled(q, 4, theme::withAlpha(L.text, 0.08f));	stays	the filled area of a graph or a value's shape
+src/packs/tracker/tracker_rail.inc	T	dl->AddTriangleFilled(ImVec2(px, fy), ImVec2(px + fx, fy), ImVec2(px, fy + dir * cv.d(9.0f)), withAlpha(mk[m].col, on ? 255 : 225));	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/tracker/tracker_ui.cpp	T	dl->AddTriangleFilled(ImVec2(x, fy), ImVec2(x + fx, fy), ImVec2(x, fy + dir * 9), withAlpha(mk[m].col, on ? 255 : 220));	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/utility/utility_b21_ui.cpp	X	cv.dl->AddLine(ImVec2(c.x + r * 0.7071f, c.y - r * 0.7071f), ImVec2(c.x - r * 0.7071f, c.y + r * 0.7071f), C.gridSub, 1.0f);	stays	the axes of a graph
+src/packs/utility/utility_b21_ui.cpp	X	cv.dl->AddLine(ImVec2(c.x - r * 0.7071f, c.y - r * 0.7071f), ImVec2(c.x + r * 0.7071f, c.y + r * 0.7071f), C.gridSub, 1.0f);	stays	the axes of a graph
+src/packs/utility/utility_b21_ui.cpp	X	cv.dl->AddLine(ImVec2(c.x, c.y - r), ImVec2(c.x, c.y + r), C.gridSub, 1.0f);	stays	the axes of a graph
+src/packs/utility/utility_bankeq_ui.cpp	T	cv.dl->AddTriangleFilled(ImVec2(tip.x - cv.d(4.0f), tip.y - cv.d(5.0f)), ImVec2(tip.x + cv.d(4.0f), tip.y - cv.d(5.0f)), tip, lineTint);	stays	a playhead, marker, range flag or needle: its place follows a value
+src/packs/utility/utility_curveeq_ui.cpp	G	void menuGlyph(const Canvas& cv, float x, float y, float w, float h) {	icon
+src/packs/utility/utility_curveeq_ui.cpp	X	cv.dl->AddLine(ImVec2(c.x - cv.d(6.0f), c.y + cv.d(4.0f) * i), ImVec2(c.x + cv.d(6.0f), c.y + cv.d(4.0f) * i), cv.c.textDim, cv.d(1.4f));	icon
+src/packs/utility/utility_view_ui.cpp	T	dl->AddConvexPolyFilled(q, 4, theme::withAlpha(P.text, 0.10f));	stays	the filled area of a graph or a value's shape
+src/packs/utility/utility_view_ui.cpp	T	dl->AddConvexPolyFilled(q, 4, theme::withAlpha(col, C.dark ? 0.20f : 0.24f));	stays	the filled area of a graph or a value's shape
+src/packs/utility/utility_view_ui.cpp	X	dl->AddLine(ImVec2(c.x + d, c.y - d), ImVec2(c.x - d, c.y + d), P.gridStep);	stays	the axes of a graph
+src/packs/utility/utility_view_ui.cpp	X	dl->AddLine(ImVec2(c.x - d, c.y - d), ImVec2(c.x + d, c.y + d), P.gridStep);	stays	the axes of a graph
+src/packs/utility/utility_view_ui.cpp	X	dl->AddLine(ImVec2(c.x - rad, c.y), ImVec2(c.x + rad, c.y), P.gridStep);	stays	the axes of a graph
+src/packs/utility/utility_view_ui.cpp	X	dl->AddLine(ImVec2(c.x, c.y - rad), ImVec2(c.x, c.y + rad), P.gridStep);	stays	the axes of a graph
+src/packs/utility/utility_view_ui.cpp	X	dl->AddLine(ImVec2(cc.x + d, cc.y - d), ImVec2(cc.x - d, cc.y + d), c.gridSub);	stays	the axes of a graph
+src/packs/utility/utility_view_ui.cpp	X	dl->AddLine(ImVec2(cc.x - d, cc.y - d), ImVec2(cc.x + d, cc.y + d), c.gridSub);	stays	the axes of a graph
+src/packs/utility/utility_view_ui.cpp	X	dl->AddLine(ImVec2(cc.x - rad, cc.y), ImVec2(cc.x + rad, cc.y), c.gridSub);	stays	the axes of a graph
+src/packs/utility/utility_view_ui.cpp	X	dl->AddLine(ImVec2(cc.x, cc.y - rad), ImVec2(cc.x, cc.y + rad), c.gridLine);	stays	the axes of a graph

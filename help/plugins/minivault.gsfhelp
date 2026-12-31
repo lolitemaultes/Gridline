@@ -1,0 +1,87 @@
+--- topic
+id: plugin[gl.minivault]
+kind: window
+title: Vault
+summary: A reverb built from eight feedback delay lines.
+keywords: [reverb, room, space, tail]
+tags: [plugins, effects]
+status: draft
+---
+Size, Decay (up to 30 seconds) and Damp shape the tail, and Pre-delay adds a gap of up to 200 ms. Width and Early set the spread and the level of the first reflections.
+
+--- topic
+id: plugin[gl.minivault]/params/size
+kind: pluginParam
+param: 0
+title: Size
+summary: How big the room is.
+keywords: [size, room]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minivault]/params/decay
+kind: pluginParam
+param: 1
+title: Decay
+summary: How long the reverb rings, up to 30 seconds.
+keywords: [decay, time, rt60]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minivault]/params/damp
+kind: pluginParam
+param: 2
+title: Damp
+summary: How fast the highs die away in the tail.
+keywords: [damp, high cut]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minivault]/params/preDelay
+kind: pluginParam
+param: 3
+title: Pre-delay
+summary: A short gap before the reverb starts, up to 200 ms.
+keywords: [pre-delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minivault]/params/width
+kind: pluginParam
+param: 4
+title: Width
+summary: How wide the reverb is; 0 is mono.
+keywords: [width, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minivault]/params/early
+kind: pluginParam
+param: 5
+title: Early
+summary: How loud the first reflections are.
+keywords: [early reflections]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minivault]/params/mix
+kind: pluginParam
+param: 6
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

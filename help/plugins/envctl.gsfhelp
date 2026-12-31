@@ -1,0 +1,1012 @@
+--- topic
+id: plugin[gl.envctl]
+kind: window
+title: Envelope Mod
+summary: Note-triggered envelopes and LFOs that move other plugins' controls.
+keywords: [envelope, lfo, modulation, controller]
+tags: [plugins, controls]
+status: draft
+---
+The simple engine runs four units. Each unit is an envelope of up to six points plus an LFO, with its own key range. The articulator engine runs eight richer units with drawn curves and Mod X and Y inputs.
+
+--- topic
+id: plugin[gl.envctl]/params/engine
+kind: pluginParam
+param: 113
+title: Engine
+summary: Simple runs four envelope and LFO units; articulators runs eight richer drawn ones.
+keywords: [engine, simple, articulators]
+tags: [plugins, instruments]
+status: draft
+---
+It makes no sound: its outputs Env A to H move other settings. Older projects open with Simple.
+
+--- topic
+id: plugin[gl.envctl]/params/continuousOutput
+kind: pluginParam
+param: 112
+title: Continuous output
+summary: Keeps the outputs moving even while no note is held.
+keywords: [continuous, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/modX
+kind: pluginParam
+param: 202
+title: Mod X
+summary: A free input for the articulators' Mod X maps.
+keywords: [mod x, mapping]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing while the maps are flat.
+
+--- topic
+id: plugin[gl.envctl]/params/modY
+kind: pluginParam
+param: 203
+title: Mod Y
+summary: A free input for the articulators' Mod Y maps.
+keywords: [mod y, mapping]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing while the maps are flat.
+
+--- topic
+id: plugin[gl.envctl]/params/envABase
+kind: pluginParam
+param: 0
+title: Envelope A base
+summary: A fixed value added to output A.
+keywords: [base, offset]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envAEnvelope
+kind: pluginParam
+param: 1
+title: Envelope A envelope
+summary: How far envelope A's envelope moves its output, up or down.
+keywords: [envelope, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envALfo
+kind: pluginParam
+param: 2
+title: Envelope A LFO
+summary: How far envelope A's LFO moves its output.
+keywords: [lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envAMode
+kind: pluginParam
+param: 3
+title: Envelope A mode
+summary: Sum adds the envelope and LFO; product lets the LFO scale the envelope.
+keywords: [mode, sum, product]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envAPoints
+kind: pluginParam
+param: 4
+title: Envelope A points
+summary: How many points the envelope has, 2 to 6.
+keywords: [envelope, points]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envASustain
+kind: pluginParam
+param: 5
+title: Envelope A sustain
+summary: The point the envelope holds at while a key is down, or none.
+keywords: [envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+Letting go then runs the points after it. With the sustain on or past the last point, the envelope stops where it is.
+
+--- topic
+id: plugin[gl.envctl]/params/envALoop
+kind: pluginParam
+param: 6
+title: Envelope A loop
+summary: Loops the envelope back to its start while a key is held.
+keywords: [envelope, loop]
+tags: [plugins, instruments]
+status: draft
+---
+It needs a sustain point.
+
+--- topic
+id: plugin[gl.envctl]/params/envALfoShape
+kind: pluginParam
+param: 7
+title: Envelope A LFO shape
+summary: The LFO's wave: sine, triangle, square, saw or random.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envALfoSync
+kind: pluginParam
+param: 8
+title: Envelope A LFO sync
+summary: Times the LFO to the tempo, by its length.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.envctl]/params/envALfoRate
+kind: pluginParam
+param: 9
+title: Envelope A LFO rate
+summary: How fast the LFO runs, 0.01 to 20 Hz, when it is not synced.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envALfoLength
+kind: pluginParam
+param: 10
+title: Envelope A LFO length
+summary: How long one LFO cycle lasts when synced, in note lengths.
+keywords: [lfo, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envALfoDelay
+kind: pluginParam
+param: 11
+title: Envelope A LFO delay
+summary: How long the LFO takes to fade in after a note.
+keywords: [lfo, delay, fade in]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envALowKey
+kind: pluginParam
+param: 12
+title: Envelope A low key
+summary: The lowest note that starts envelope A.
+keywords: [key, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envAHighKey
+kind: pluginParam
+param: 13
+title: Envelope A high key
+summary: The highest note that starts envelope A.
+keywords: [key, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envAVelocity
+kind: pluginParam
+param: 14
+title: Envelope A velocity
+summary: How much softer notes shrink the envelope.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envARetrigger
+kind: pluginParam
+param: 15
+title: Envelope A retrigger
+summary: Restarts the envelope and LFO with every note.
+keywords: [retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+Off, notes played while one is held are ignored. It starts on.
+
+--- topic
+id: plugin[gl.envctl]/params/envAPoint{n}Time
+kind: pluginParam
+param: 16
+title: Envelope A point {n} time
+summary: How long the envelope takes to reach point {n}, up to 10 seconds.
+keywords: [envelope, point, time]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the points on the graph.
+
+--- topic
+id: plugin[gl.envctl]/params/envAPoint{n}Level
+kind: pluginParam
+param: 17
+title: Envelope A point {n} level
+summary: The level of the envelope's point {n}.
+keywords: [envelope, point, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envBBase
+kind: pluginParam
+param: 28
+title: Envelope B base
+summary: A fixed value added to output B.
+keywords: [base, offset]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envBEnvelope
+kind: pluginParam
+param: 29
+title: Envelope B envelope
+summary: How far envelope B's envelope moves its output, up or down.
+keywords: [envelope, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envBLfo
+kind: pluginParam
+param: 30
+title: Envelope B LFO
+summary: How far envelope B's LFO moves its output.
+keywords: [lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envBMode
+kind: pluginParam
+param: 31
+title: Envelope B mode
+summary: Sum adds the envelope and LFO; product lets the LFO scale the envelope.
+keywords: [mode, sum, product]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envBPoints
+kind: pluginParam
+param: 32
+title: Envelope B points
+summary: How many points the envelope has, 2 to 6.
+keywords: [envelope, points]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envBSustain
+kind: pluginParam
+param: 33
+title: Envelope B sustain
+summary: The point the envelope holds at while a key is down, or none.
+keywords: [envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+Letting go then runs the points after it. With the sustain on or past the last point, the envelope stops where it is.
+
+--- topic
+id: plugin[gl.envctl]/params/envBLoop
+kind: pluginParam
+param: 34
+title: Envelope B loop
+summary: Loops the envelope back to its start while a key is held.
+keywords: [envelope, loop]
+tags: [plugins, instruments]
+status: draft
+---
+It needs a sustain point.
+
+--- topic
+id: plugin[gl.envctl]/params/envBLfoShape
+kind: pluginParam
+param: 35
+title: Envelope B LFO shape
+summary: The LFO's wave: sine, triangle, square, saw or random.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envBLfoSync
+kind: pluginParam
+param: 36
+title: Envelope B LFO sync
+summary: Times the LFO to the tempo, by its length.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.envctl]/params/envBLfoRate
+kind: pluginParam
+param: 37
+title: Envelope B LFO rate
+summary: How fast the LFO runs, 0.01 to 20 Hz, when it is not synced.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envBLfoLength
+kind: pluginParam
+param: 38
+title: Envelope B LFO length
+summary: How long one LFO cycle lasts when synced, in note lengths.
+keywords: [lfo, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envBLfoDelay
+kind: pluginParam
+param: 39
+title: Envelope B LFO delay
+summary: How long the LFO takes to fade in after a note.
+keywords: [lfo, delay, fade in]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envBLowKey
+kind: pluginParam
+param: 40
+title: Envelope B low key
+summary: The lowest note that starts envelope B.
+keywords: [key, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envBHighKey
+kind: pluginParam
+param: 41
+title: Envelope B high key
+summary: The highest note that starts envelope B.
+keywords: [key, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envBVelocity
+kind: pluginParam
+param: 42
+title: Envelope B velocity
+summary: How much softer notes shrink the envelope.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envBRetrigger
+kind: pluginParam
+param: 43
+title: Envelope B retrigger
+summary: Restarts the envelope and LFO with every note.
+keywords: [retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+Off, notes played while one is held are ignored. It starts on.
+
+--- topic
+id: plugin[gl.envctl]/params/envBPoint{n}Time
+kind: pluginParam
+param: 44
+title: Envelope B point {n} time
+summary: How long the envelope takes to reach point {n}, up to 10 seconds.
+keywords: [envelope, point, time]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the points on the graph.
+
+--- topic
+id: plugin[gl.envctl]/params/envBPoint{n}Level
+kind: pluginParam
+param: 45
+title: Envelope B point {n} level
+summary: The level of the envelope's point {n}.
+keywords: [envelope, point, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envCBase
+kind: pluginParam
+param: 56
+title: Envelope C base
+summary: A fixed value added to output C.
+keywords: [base, offset]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envCEnvelope
+kind: pluginParam
+param: 57
+title: Envelope C envelope
+summary: How far envelope C's envelope moves its output, up or down.
+keywords: [envelope, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envCLfo
+kind: pluginParam
+param: 58
+title: Envelope C LFO
+summary: How far envelope C's LFO moves its output.
+keywords: [lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envCMode
+kind: pluginParam
+param: 59
+title: Envelope C mode
+summary: Sum adds the envelope and LFO; product lets the LFO scale the envelope.
+keywords: [mode, sum, product]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envCPoints
+kind: pluginParam
+param: 60
+title: Envelope C points
+summary: How many points the envelope has, 2 to 6.
+keywords: [envelope, points]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envCSustain
+kind: pluginParam
+param: 61
+title: Envelope C sustain
+summary: The point the envelope holds at while a key is down, or none.
+keywords: [envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+Letting go then runs the points after it. With the sustain on or past the last point, the envelope stops where it is.
+
+--- topic
+id: plugin[gl.envctl]/params/envCLoop
+kind: pluginParam
+param: 62
+title: Envelope C loop
+summary: Loops the envelope back to its start while a key is held.
+keywords: [envelope, loop]
+tags: [plugins, instruments]
+status: draft
+---
+It needs a sustain point.
+
+--- topic
+id: plugin[gl.envctl]/params/envCLfoShape
+kind: pluginParam
+param: 63
+title: Envelope C LFO shape
+summary: The LFO's wave: sine, triangle, square, saw or random.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envCLfoSync
+kind: pluginParam
+param: 64
+title: Envelope C LFO sync
+summary: Times the LFO to the tempo, by its length.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.envctl]/params/envCLfoRate
+kind: pluginParam
+param: 65
+title: Envelope C LFO rate
+summary: How fast the LFO runs, 0.01 to 20 Hz, when it is not synced.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envCLfoLength
+kind: pluginParam
+param: 66
+title: Envelope C LFO length
+summary: How long one LFO cycle lasts when synced, in note lengths.
+keywords: [lfo, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envCLfoDelay
+kind: pluginParam
+param: 67
+title: Envelope C LFO delay
+summary: How long the LFO takes to fade in after a note.
+keywords: [lfo, delay, fade in]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envCLowKey
+kind: pluginParam
+param: 68
+title: Envelope C low key
+summary: The lowest note that starts envelope C.
+keywords: [key, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envCHighKey
+kind: pluginParam
+param: 69
+title: Envelope C high key
+summary: The highest note that starts envelope C.
+keywords: [key, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envCVelocity
+kind: pluginParam
+param: 70
+title: Envelope C velocity
+summary: How much softer notes shrink the envelope.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envCRetrigger
+kind: pluginParam
+param: 71
+title: Envelope C retrigger
+summary: Restarts the envelope and LFO with every note.
+keywords: [retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+Off, notes played while one is held are ignored. It starts on.
+
+--- topic
+id: plugin[gl.envctl]/params/envCPoint{n}Time
+kind: pluginParam
+param: 72
+title: Envelope C point {n} time
+summary: How long the envelope takes to reach point {n}, up to 10 seconds.
+keywords: [envelope, point, time]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the points on the graph.
+
+--- topic
+id: plugin[gl.envctl]/params/envCPoint{n}Level
+kind: pluginParam
+param: 73
+title: Envelope C point {n} level
+summary: The level of the envelope's point {n}.
+keywords: [envelope, point, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envDBase
+kind: pluginParam
+param: 84
+title: Envelope D base
+summary: A fixed value added to output D.
+keywords: [base, offset]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envDEnvelope
+kind: pluginParam
+param: 85
+title: Envelope D envelope
+summary: How far envelope D's envelope moves its output, up or down.
+keywords: [envelope, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envDLfo
+kind: pluginParam
+param: 86
+title: Envelope D LFO
+summary: How far envelope D's LFO moves its output.
+keywords: [lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envDMode
+kind: pluginParam
+param: 87
+title: Envelope D mode
+summary: Sum adds the envelope and LFO; product lets the LFO scale the envelope.
+keywords: [mode, sum, product]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envDPoints
+kind: pluginParam
+param: 88
+title: Envelope D points
+summary: How many points the envelope has, 2 to 6.
+keywords: [envelope, points]
+tags: [plugins, instruments]
+status: draft
+---
+Simple engine only.
+
+--- topic
+id: plugin[gl.envctl]/params/envDSustain
+kind: pluginParam
+param: 89
+title: Envelope D sustain
+summary: The point the envelope holds at while a key is down, or none.
+keywords: [envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+Letting go then runs the points after it. With the sustain on or past the last point, the envelope stops where it is.
+
+--- topic
+id: plugin[gl.envctl]/params/envDLoop
+kind: pluginParam
+param: 90
+title: Envelope D loop
+summary: Loops the envelope back to its start while a key is held.
+keywords: [envelope, loop]
+tags: [plugins, instruments]
+status: draft
+---
+It needs a sustain point.
+
+--- topic
+id: plugin[gl.envctl]/params/envDLfoShape
+kind: pluginParam
+param: 91
+title: Envelope D LFO shape
+summary: The LFO's wave: sine, triangle, square, saw or random.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envDLfoSync
+kind: pluginParam
+param: 92
+title: Envelope D LFO sync
+summary: Times the LFO to the tempo, by its length.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.envctl]/params/envDLfoRate
+kind: pluginParam
+param: 93
+title: Envelope D LFO rate
+summary: How fast the LFO runs, 0.01 to 20 Hz, when it is not synced.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envDLfoLength
+kind: pluginParam
+param: 94
+title: Envelope D LFO length
+summary: How long one LFO cycle lasts when synced, in note lengths.
+keywords: [lfo, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envDLfoDelay
+kind: pluginParam
+param: 95
+title: Envelope D LFO delay
+summary: How long the LFO takes to fade in after a note.
+keywords: [lfo, delay, fade in]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envDLowKey
+kind: pluginParam
+param: 96
+title: Envelope D low key
+summary: The lowest note that starts envelope D.
+keywords: [key, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envDHighKey
+kind: pluginParam
+param: 97
+title: Envelope D high key
+summary: The highest note that starts envelope D.
+keywords: [key, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envDVelocity
+kind: pluginParam
+param: 98
+title: Envelope D velocity
+summary: How much softer notes shrink the envelope.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/envDRetrigger
+kind: pluginParam
+param: 99
+title: Envelope D retrigger
+summary: Restarts the envelope and LFO with every note.
+keywords: [retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+Off, notes played while one is held are ignored. It starts on.
+
+--- topic
+id: plugin[gl.envctl]/params/envDPoint{n}Time
+kind: pluginParam
+param: 100
+title: Envelope D point {n} time
+summary: How long the envelope takes to reach point {n}, up to 10 seconds.
+keywords: [envelope, point, time]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the points on the graph.
+
+--- topic
+id: plugin[gl.envctl]/params/envDPoint{n}Level
+kind: pluginParam
+param: 101
+title: Envelope D point {n} level
+summary: The level of the envelope's point {n}.
+keywords: [envelope, point, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/art{n}Base
+kind: pluginParam
+param: 114
+title: Articulator {n} base
+summary: The value output {n} starts from.
+keywords: [articulator, base]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/art{n}Envelope
+kind: pluginParam
+param: 115
+title: Articulator {n} envelope
+summary: How far articulator {n}'s drawn envelope moves its output.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+Only articulator 1's envelope starts on.
+
+--- topic
+id: plugin[gl.envctl]/params/art{n}Lfo
+kind: pluginParam
+param: 116
+title: Articulator {n} LFO
+summary: How far articulator {n}'s LFO moves its output.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+The LFO starts off.
+
+--- topic
+id: plugin[gl.envctl]/params/art{n}AttackScale
+kind: pluginParam
+param: 117
+title: Articulator {n} attack
+summary: Stretches or shortens the attack of articulator {n}'s envelope.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/art{n}DecayScale
+kind: pluginParam
+param: 118
+title: Articulator {n} decay
+summary: Stretches or shortens the decay of articulator {n}'s envelope.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/art{n}SustainOffset
+kind: pluginParam
+param: 119
+title: Articulator {n} sustain
+summary: Raises or lowers articulator {n}'s envelope once it reaches its decay point.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/art{n}ReleaseScale
+kind: pluginParam
+param: 120
+title: Articulator {n} release
+summary: Stretches or shortens articulator {n}'s envelope after the key is let go.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/art{n}LfoSpeed
+kind: pluginParam
+param: 121
+title: Articulator {n} LFO speed
+summary: How fast articulator {n}'s LFO runs.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/art{n}LfoTension
+kind: pluginParam
+param: 122
+title: Articulator {n} LFO bend
+summary: Bends articulator {n}'s LFO wave.
+keywords: [articulator, lfo, bend]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/art{n}LfoSkew
+kind: pluginParam
+param: 123
+title: Articulator {n} LFO skew
+summary: Moves the peak of articulator {n}'s LFO wave.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.envctl]/params/art{n}LfoWidth
+kind: pluginParam
+param: 124
+title: Articulator {n} LFO width
+summary: The pulse width of articulator {n}'s LFO wave.
+keywords: [articulator, lfo, width]
+tags: [plugins, instruments]
+status: draft
+---

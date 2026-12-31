@@ -1,0 +1,261 @@
+--- topic
+id: plugin[gl.granular]
+kind: window
+title: Granular
+summary: A granular sampler that plays a sample as a cloud of short grains.
+keywords: [granular, sampler, grains, texture]
+tags: [plugins, instruments]
+status: draft
+---
+Position, spread, grain size and density set where grains are taken and how many, with random pitch, stereo and wobble. Keys change the pitch, pick a position or pick one of 16 steps.
+
+--- topic
+id: plugin[gl.granular]/params/position
+kind: pluginParam
+param: 0
+title: Position
+summary: Where in the sample the grains are taken from.
+keywords: [position, grains, sample]
+tags: [plugins, instruments]
+status: draft
+---
+You can also drag on the waveform. In Steps mode the keys set it instead.
+
+--- topic
+id: plugin[gl.granular]/params/spread
+kind: pluginParam
+param: 1
+title: Spread
+summary: How far around the position grains are picked at random.
+keywords: [spread, random, position]
+tags: [plugins, instruments]
+status: draft
+---
+Grains come from either side of the position.
+
+--- topic
+id: plugin[gl.granular]/params/grainSize
+kind: pluginParam
+param: 2
+title: Grain size
+summary: How long each grain is.
+keywords: [grain, size, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/density
+kind: pluginParam
+param: 3
+title: Density
+summary: How many grains start each second.
+keywords: [density, grains, rate]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it is grains per bar instead.
+
+--- topic
+id: plugin[gl.granular]/params/pitchRandom
+kind: pluginParam
+param: 4
+title: Pitch random
+summary: Randomly detunes each grain, up to 12 semitones either way.
+keywords: [pitch, random, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/stereo
+kind: pluginParam
+param: 5
+title: Stereo
+summary: Spreads grains at random between left and right.
+keywords: [stereo, pan, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/attack
+kind: pluginParam
+param: 6
+title: Attack
+summary: How long a note takes to fade in.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/release
+kind: pluginParam
+param: 7
+title: Release
+summary: How long a note fades after a key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/freezePosition
+kind: pluginParam
+param: 8
+title: Freeze position
+summary: Keeps the grains at one spot; off, they move through the sample.
+keywords: [freeze, scan, position]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/volume
+kind: pluginParam
+param: 9
+title: Volume
+summary: The output level.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/speed
+kind: pluginParam
+param: 10
+title: Speed
+summary: How fast the position moves through the sample; negative goes backwards.
+keywords: [speed, scan]
+tags: [plugins, instruments]
+status: draft
+---
+It needs freeze position off. Each grain still plays forwards.
+
+--- topic
+id: plugin[gl.granular]/params/grainShape
+kind: pluginParam
+param: 11
+title: Grain shape
+summary: How soft each grain's start and end are.
+keywords: [grain, shape, window]
+tags: [plugins, instruments]
+status: draft
+---
+At the top grains fade fully in and out; lower is harder.
+
+--- topic
+id: plugin[gl.granular]/params/loop
+kind: pluginParam
+param: 12
+title: Loop
+summary: Keeps moving round the sample; off, the note ends at the sample's end.
+keywords: [loop, scan]
+tags: [plugins, instruments]
+status: draft
+---
+It needs freeze position off.
+
+--- topic
+id: plugin[gl.granular]/params/keys
+kind: pluginParam
+param: 13
+title: Keys
+summary: What a key does: change the pitch, pick a position, or pick one of 16 steps.
+keywords: [keys, pitch, position, steps]
+tags: [plugins, instruments]
+status: draft
+---
+In Pitch mode C4 plays the sample at its own pitch.
+
+--- topic
+id: plugin[gl.granular]/params/baseNote
+kind: pluginParam
+param: 14
+title: Base note
+summary: The key that picks the start of the sample in Position and Steps modes.
+keywords: [base note, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pitch mode ignores it.
+
+--- topic
+id: plugin[gl.granular]/params/tempoSync
+kind: pluginParam
+param: 15
+title: Tempo sync
+summary: Sets the density in grains per bar of the song tempo.
+keywords: [tempo, sync, density]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/wobble
+kind: pluginParam
+param: 16
+title: Wobble
+summary: How far a slow wobble bends each grain's pitch, up to 12 semitones.
+keywords: [wobble, vibrato, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/wobbleRate
+kind: pluginParam
+param: 17
+title: Wobble rate
+summary: How fast the wobble runs.
+keywords: [wobble, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/timeJitter
+kind: pluginParam
+param: 18
+title: Time jitter
+summary: Spaces the grains unevenly while keeping the same average rate.
+keywords: [jitter, timing, random]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/stepHold
+kind: pluginParam
+param: 19
+title: Step hold
+summary: In Steps mode, how long the position stays put after a key before it moves on.
+keywords: [steps, hold]
+tags: [plugins, instruments]
+status: draft
+---
+It needs freeze position off.
+
+--- topic
+id: plugin[gl.granular]/params/pitch
+kind: pluginParam
+param: 20
+title: Pitch
+summary: Shifts every grain by up to 24 semitones.
+keywords: [pitch, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.granular]/params/level
+kind: pluginParam
+param: 21
+title: Level
+summary: How grains are mixed: balanced keeps the level even as grains overlap; classic is fixed.
+keywords: [level, balance, gain]
+tags: [plugins, instruments]
+status: draft
+---

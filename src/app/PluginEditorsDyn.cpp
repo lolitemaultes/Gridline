@@ -1,6 +1,7 @@
 // Gridline — dynamics editor dispatch: the FL-form / Dusk Grid editors in
 // PluginEditorsDynFl.cpp, plus the K-401 Batch 7 Option A Dusk Grid Maximizer
 // editor (Ceiling History, 3-Band Crossover & Dual-Release Lab, 40 real params).
+#include "app/PluginUI.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,9 +11,12 @@
 #include <string>
 #include "../engine/Dsp.h"
 #include "DuskGridUi.h"
+#include "HeaderPartsTable.h"
 #include "PluginEditorsB2.h"
 #include "PluginEditorsCommon.h"
 #include "PluginEditorsDynFl.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl {
 
@@ -149,7 +153,6 @@ void editorMaximizer(App& a, const PluginTarget& t, float width) {
   constexpr float kW = 980.0f, kH = 602.0f;
   const dusk::Canvas cv = b2ed::begin(t, width, kW, kH, 36);
   const auto& C = cv.c;
-  const auto& P = theme::pal();
   const ImU32 colRose = theme::mix(C.danger, theme::litRole(theme::role::kMute), 0.30f);
   const ImU32 colViolet = theme::litRole(theme::role::kLfo[0]);
   const ImU32 bandCol[3] = {C.hot, C.led, C.mod};
@@ -255,30 +258,45 @@ void editorMaximizer(App& a, const PluginTarget& t, float width) {
   static const char* const kSlopes[2] = {"12 dB", "24 dB"};
   const ImU32 stageCol = stage < 3 ? bandCol[stage] : C.hot;
   if (b2ed::items(t)) {
-  dusk::tintSeg(a, t, cv, MxStage, 270, 12, 232, 22, kStages, 4, stageCol, 9.0f, dusk::TintOpts().salt(100));
-  {
-    ImGui::PushFont(app().fontMonoBold, cv.font(8.4f));
-    const float sy = theme::textTop(ImGui::GetFont(), cv.font(8.4f), cv.p(0, 12).y, cv.d(22.0f));
-    cv.dl->AddText(ImVec2(cv.p(514, 0).x, sy), C.textFaint, "SOLO");
+  // K-543: in the body (no room on the header row) the switches start at the card's left edge, not after the title
+  const float dx = b2ed::inBody(t) ? 246.0f : 0.0f;
+  dusk::tintSeg(a, t, cv, MxStage, 270 - dx, 12, 232, 22, kStages, 4, stageCol, 9.0f, dusk::TintOpts().salt(100));
+  {  // K-543 sheet: the caption at the segments' text size, on their baseline (it read as a smaller label)
+    ImGui::PushFont(app().fontRegular, cv.font(9.0f));
+    const float sy = theme::textTop(ImGui::GetFont(), cv.font(9.0f), cv.p(0, 12).y, cv.d(22.0f));
+    const char* solo = i18n::tr("Solo");
+    const float sw = ui::TextSizeExact(solo).x;
+    cv.dl->AddText(ImVec2(std::round(cv.p(541 - dx, 0).x - sw), sy), C.textDim, solo);
     ImGui::PopFont();
   }
-  dusk::tintSeg(a, t, cv, MxSolo, 548, 12, 126, 22, kSolos, 4, colRose, 9.0f, dusk::TintOpts().salt(200));
-  dusk::tintSeg(a, t, cv, MxSlope, 686, 12, 120, 22, kSlopes, 2, C.mod, 9.0f, dusk::TintOpts().salt(300));
+  dusk::tintSeg(a, t, cv, MxSolo, 548 - dx, 12, 126, 22, kSolos, 4, colRose, 9.0f, dusk::TintOpts().salt(200));
+  dusk::tintSeg(a, t, cv, MxSlope, 686 - dx, 12, 120, 22, kSlopes, 2, C.mod, 9.0f, dusk::TintOpts().salt(300));
   const dusk::Canvas& cvBar = cv;
   const dusk::Canvas cv = b2ed::pulled(cvBar, 0);
   {
-    char laBuf[40];
+    char laBuf[64];
     const int laSmp = static_cast<int>(std::lround(lookaheadMs * 0.001 * sr));
-    if (laSmp > 0) std::snprintf(laBuf, sizeof laBuf, "%.1f ms LA \xC2\xB7 %d smp", lookaheadMs, laSmp);
-    else std::snprintf(laBuf, sizeof laBuf, "%.1f ms LA", lookaheadMs);
-    ImGui::PushFont(app().fontMono, cv.font(9.0f));
-    const ImVec2 ts = ui::TextSizeExact(laBuf);
-    const float ty = theme::textTop(ImGui::GetFont(), cv.font(9.0f), cv.p(0, 12).y, cv.d(22.0f));
-    cv.dl->AddText(ImVec2(cv.p(936, 0).x - ts.x, ty), laSmp > 0 ? colViolet : C.textDim, laBuf);
+    // K-543 sheet: named in words ("LA" read as an unlabelled code), the word at Solo's caption size and the value in
+    // mono at the same size, both on the segments' baseline; the two mini meters that followed it are gone (the IN /
+    // OUT meters of the history card show the same levels). In the body it follows the slope group (one run from the
+    // left, the group gap); on the header row it keeps the row's right end.
+    if (laSmp > 0) std::snprintf(laBuf, sizeof laBuf, "%.1f ms \xC2\xB7 %d smp", lookaheadMs, laSmp);
+    else std::snprintf(laBuf, sizeof laBuf, "%.1f ms", lookaheadMs);
+    const char* laWord = i18n::tr("Lookahead");
+    const float fs = cv.font(9.0f), boxY = cv.p(0, 12).y, boxH = cv.d(22.0f);
+    ImGui::PushFont(app().fontRegular, fs);
+    const float ww = ui::TextSizeExact(laWord).x, wy = theme::textTop(ImGui::GetFont(), fs, boxY, boxH);
+    ImGui::PopFont();
+    ImGui::PushFont(app().fontMono, fs);
+    const float vw = ui::TextSizeExact(laBuf).x, vy = theme::textTop(ImGui::GetFont(), fs, boxY, boxH);
+    const float gap = cv.d(5.0f);
+    const float x0 = b2ed::inBody(t) ? cv.p(806 - dx + 14, 0).x : cv.p(958, 0).x - vw - gap - ww;
+    cv.dl->AddText(ImVec2(std::round(x0 + ww + gap), vy), laSmp > 0 ? colViolet : C.textDim, laBuf);
+    ImGui::PopFont();
+    ImGui::PushFont(app().fontRegular, fs);
+    cv.dl->AddText(ImVec2(std::round(x0), wy), C.textDim, laWord);
     ImGui::PopFont();
   }
-  dusk::meterBar(cv, 944, 13, 6, 20, inPeakDb, false, 48.0f);
-  dusk::meterBar(cv, 953, 13, 6, 20, outPeakDb, false, 48.0f);
   }
   if (b2ed::inStrip()) return;
 
@@ -441,7 +459,7 @@ void editorMaximizer(App& a, const PluginTarget& t, float width) {
     };
     const float y0db = vp0.y + padT + ph * 0.34f;
     auto dbToY = [&](double db) {
-      return std::clamp(y0db - static_cast<float>(db) * (ph * 0.62f / 24.0f), vp0.y + padT + 1.0f, vp0.y + padT + ph - 1.0f);
+      return gl::clampSafe(y0db - static_cast<float>(db) * (ph * 0.62f / 24.0f), vp0.y + padT + 1.0f, vp0.y + padT + ph - 1.0f);
     };
     const float x1 = fToX(f1), x2 = fToX(f2);
     const float spans[3][2] = {{vp0.x + padL, x1}, {x1, x2}, {x2, vp0.x + padL + pw}};
@@ -760,36 +778,25 @@ void editorMaximizer(App& a, const PluginTarget& t, float width) {
     const ParamId rpid = t.pid(MxRelCurve);
     ImGui::PushID(MxRelCurve + 900);
     const float bw = 70.0f / 4.0f;
-    const float r = cv.d(2.5f);
+    // K-633: two joined rows of four, no lit border, no bar
+    for (int row = 0; row < 2; ++row) dusk::segTrack(cv, cv.p(569.0f, 507.0f + 25.0f * static_cast<float>(row)), cv.p(639.0f, 529.0f + 25.0f * static_cast<float>(row)));
     for (int k = 0; k < 8; ++k) {
       const int row = k / 4, col = k % 4;
       const float bx = 569.0f + static_cast<float>(col) * bw;
       const float by = 507.0f + static_cast<float>(row) * 25.0f;
-      const ImVec2 p0 = cv.p(bx, by), p1 = cv.p(bx + bw - (col < 3 ? 1.5f : 0.0f), by + 22.0f);
+      const ImVec2 p0 = cv.p(bx, by), p1 = cv.p(bx + bw, by + 22.0f);
       ImGui::PushID(k);
       ImGui::SetCursorScreenPos(p0);
-      if (ImGui::InvisibleButton("##mxrc", ImVec2(p1.x - p0.x, p1.y - p0.y)) && k != relCurve) {
+      const bool mxrcHit = ImGui::InvisibleButton("##mxrc", ImVec2(p1.x - p0.x, p1.y - p0.y)); pui::nameParamItem(rpid, k); if (mxrcHit && k != relCurve) {
         a.doc.setParam(rpid, static_cast<double>(k), false);
       }
       if (k == 0) pui::devItemHere(rpid);
       pui::paramMenuItem(a, rpid);
-      const bool hov = ImGui::IsItemHovered(), on = (k == relCurve);
-      if (on) {
-        dusk::vgradRect(cv.dl, p0, p1, theme::mix(P.surface800, colViolet, C.dark ? 0.28f : 0.18f),
-                        theme::mix(P.surface900, colViolet, C.dark ? 0.16f : 0.10f), r);
-        cv.dl->AddRect(p0, p1, theme::withAlpha(colViolet, C.dark ? 0.72f : 0.85f), r, 0, 1.0f);
-        cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(2.5f), p1.y - cv.d(2.4f)), ImVec2(p1.x - cv.d(2.5f), p1.y - cv.d(0.8f)), colViolet, 1.0f);
-      } else {
-        dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : C.raisedTop, C.raisedBot, r);
-        cv.dl->AddRect(p0, p1, C.raisedBorder, r, 0, 1.0f);
-      }
+      const bool held = ImGui::IsItemActive(), hov = ImGui::IsItemHovered(), on = (k == relCurve);
       char num[4];
       std::snprintf(num, sizeof num, "%d", k + 1);
-      ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(8.8f));
-      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(8.8f), p0, ImVec2(p1.x, p1.y - (on ? cv.d(1.0f) : 0.0f)),
-                        on ? colViolet : hov ? C.text : C.textDim, num);
-      ImGui::PopFont();
-      if (hov) a.setHint(std::string("Release curve ") + num + "/8 (1 exponential -> 8 linear dB/s)");
+      dusk::segInTrack(cv, cv.p(569.0f, by), cv.p(639.0f, by + 22.0f), 4, col, on, hov, held, false, colViolet, num, 8.8f, "mxRelCurve");
+      if (hov) a.setHint(keycaps::fill(i18n::N_("Release curve %s/8 (1 exponential \xE2\x86\x92 8 linear dB/s)"), {num}));
       ImGui::PopID();
     }
     ImGui::PopID();
@@ -816,9 +823,13 @@ void editorMaximizer(App& a, const PluginTarget& t, float width) {
 }
 
 // B2: the top strip (stage, solo, slope, look-ahead, meters) on the plugin header row (b2ed strip pass).
-const pui::HeaderPartsReg kHdrMaximizer("gl.maximizer", b2ed::stripParts<editorMaximizer, 270, 960, 23>);
+constexpr pui::HeaderPartsEntry kHeaderParts[] = {
+    {"gl.maximizer", b2ed::stripParts<editorMaximizer, 270, 960, 23>},
+};
 
 }  // namespace
+
+pui::HeaderPartsFn dynHeaderParts(const std::string& type) { return pui::findParts(kHeaderParts, type); }
 
 const char* const* names3() {
   static const char* n[3] = {"LOW", "MID", "HIGH"};

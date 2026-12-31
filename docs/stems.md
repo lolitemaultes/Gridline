@@ -7,9 +7,8 @@ the background, and nothing is sent anywhere.
 ## Where to find it
 
 * **Playlist**: right-click an audio clip, or open the menu on its title strip, and choose
-  **Split stems...** (Studio, Clips and Smooth).
-* **Audio clip window**: **Edit audio... > Send and split > Split stems...**, also in the Clips band
-  and in Smooth's audio editor.
+  **Split stems...** (Studio).
+* **Audio clip window**: **Edit audio... > Send and split > Split stems...**.
 * **Browser**: right-click an audio file and choose **Split stems...**. The results appear under
   **Stems** in the browser.
 * **Loupe**: **File > Split stems...** splits the sound that is open (with your edits).
@@ -21,7 +20,7 @@ Only the audio you chose is separated, so a short part takes far less time than 
 * **A clip** splits the part of its file it plays: a clip you sliced, trimmed or cut out of a whole
   song with the split or slice tool splits that part, not the song. A looping clip splits its loop
   once.
-* **A time selection** in the playlist (or the Marquee tool's area in Smooth) that covers only part
+* **A time selection** in the playlist that covers only part
   of the clip splits the clip's part inside it.
 * **The Audio clip window** splits its selection when there is one, as its other tools do.
 * **Loupe** splits its selection when there is one, else the whole sound.

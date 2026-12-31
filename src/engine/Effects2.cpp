@@ -9,6 +9,7 @@
 #include "Dsp.h"
 #include "Effects.h"
 #include "WaveCurve.h"
+#include "../core/ClampSafe.h"
 #include <functional>
 #include <string>
 
@@ -298,9 +299,9 @@ class WaveshaperFx final : public Effect {
       return -(T(j) + (T(j + 1) - T(j)) * (-f));
     }
     const double t = x * (g * M * 0.5) + M * 0.5;
-    if (!hq) return T(static_cast<int>(std::clamp(std::nearbyint(t), 0.0, static_cast<double>(M))));
+    if (!hq) return T(static_cast<int>(gl::clampSafe(std::nearbyint(t), 0.0, static_cast<double>(M))));
     const double ti = std::trunc(t);
-    const int i = static_cast<int>(std::clamp(ti, -1.0, static_cast<double>(M)));
+    const int i = static_cast<int>(gl::clampSafe(ti, -1.0, static_cast<double>(M)));
     return T(i) + (T(i + 1) - T(i)) * (t - ti);
   }
   void processFl(const PluginState& s, const ProcessContext& ctx, float* L, float* R, int n) {

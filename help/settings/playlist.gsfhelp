@@ -1,0 +1,11 @@
+--- topic
+id: settings/ui/playlistZoom
+kind: setting
+title: Playlist time zoom
+summary: The playlist's horizontal zoom as you last left it; the next start opens at the same zoom.
+keywords: [zoom, horizontal, time, remember, view]
+tags: [playlist, view, settings]
+status: draft
+---
+Kept by itself whenever a zoom settles, however it was made: the mouse wheel, the zoom slider, the scroller's ends,
+the zoom commands or the zoom tool. Each song still keeps the zoom inside its own range. Zero means the default zoom.

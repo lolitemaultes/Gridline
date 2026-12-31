@@ -190,6 +190,8 @@ void testRoundTrip(bool installed) {
     expect(c && c->plugin == want, (inst[i].type + ": comes back as the built-in with the exact state" + tag).c_str());
     const auto* p = entry(e.rep, "channel 'Ch" + std::to_string(i + 1) + "'");
     expect(p && p->quality == "suite", (inst[i].type + ": reported as a Gridline Suite plugin" + tag).c_str());
+    // K-570 d: "Written as" names the Suite plugin that is written, not FL's hosting wrapper
+    expect(p && p->flName == suite::findMember(inst[i].type)->name, (inst[i].type + ": the report names the Suite plugin (" + (p ? p->flName : "") + ")" + tag).c_str());
   }
   const MixerTrack* t = back.mixer.size() > 1 ? &back.mixer[1] : nullptr;
   for (size_t k = 0; k < fx.size(); ++k) {

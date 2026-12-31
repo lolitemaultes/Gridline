@@ -9,6 +9,7 @@
 #include <sstream>
 #include "harmor.h"
 #include "models.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models::hm {
 
@@ -457,7 +458,7 @@ bool imageFromPicture(const std::string& path, int rows, ImageData& out) {
   for (int c = 0; c < im->w; ++c)
     for (int k = 0; k < rows; ++k) {
       // Bottom row = fundamental; the picture's rows spread over the partials.
-      const int y = std::clamp(im->h - 1 - k * im->h / rows, 0, im->h - 1);
+      const int y = gl::clampSafe(im->h - 1 - k * im->h / rows, 0, im->h - 1);
       const float v = (im->at(im->r, c, y) + im->at(im->g, c, y) + im->at(im->b, c, y)) / 3.0f;
       out.gain[static_cast<size_t>(c) * static_cast<size_t>(rows) + static_cast<size_t>(k)] =
           static_cast<uint8_t>(std::clamp(std::lround(v * 255.0f), 0L, 255L));

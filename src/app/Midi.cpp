@@ -1,4 +1,5 @@
 #include "Midi.h"
+#include "../core/I18n.h"
 #include "../core/ThreadJoin.h"
 #include "../core/ThreadName.h"
 #include <algorithm>
@@ -128,7 +129,8 @@ void MidiManager::scan() {
 void MidiManager::adopt(MidiProbeResult r) {
   inputs = std::move(r.inputs);
   outputs = std::move(r.outputs);
-  status = std::to_string(inputs.size()) + " input(s), " + std::to_string(outputs.size()) + " output(s) found (" + midiBackendName() + ")";
+  status = i18n::plural(static_cast<long>(inputs.size()), "%d input", "%d inputs") + ", " +
+           i18n::plural(static_cast<long>(outputs.size()), "%d output found (%s)", "%d outputs found (%s)", midiBackendName());
   for (const auto& n : inputs)
     if (!inputConfig(n)) {  // a new device: enabled, next free port number
       MidiInputConfig c;
@@ -355,7 +357,7 @@ void MidiManager::reconcile(const std::vector<std::string>& prevIns, const std::
     status = "MIDI error";
     return;
   }
-  status = std::to_string(ins_.size()) + " input(s) open" + (outputOpen() ? ", output open" : "");
+  status = i18n::plural(static_cast<long>(ins_.size()), "%d input open", "%d inputs open") + (outputOpen() ? i18n::tr(", output open") : "");
 }
 
 void MidiManager::waitForService(double seconds) {
@@ -394,7 +396,7 @@ void MidiManager::apply() {
     if (!output.empty()) {
       openOutput();
     }
-    status = std::to_string(ins_.size()) + " input(s) open" + ((out_ && out_->isPortOpen()) || fakeOut_ ? ", output open" : "");
+    status = i18n::plural(static_cast<long>(ins_.size()), "%d input open", "%d inputs open") + ((out_ && out_->isPortOpen()) || fakeOut_ ? i18n::tr(", output open") : "");
   } catch (const RtMidiError& e) {
     status = "MIDI error: " + e.getMessage();
   } catch (const std::exception& e) {
@@ -615,6 +617,8 @@ void MidiManager::onMessage(const std::string& port, int portNumber, const std::
     lastActivity_.store(t);
     {
       std::lock_guard<std::mutex> lk(mu_);
+      // K-479: a surface's own controls are not played; its pads are (as the notes they played)
+      if (played.status && played_) played.playedSeq = played_->append(t, played_->port(port.c_str()), played.status, played.data1, played.data2, PlayedEvent::kSurfacePad);
       if (pending_.size() < 4096) pending_.push_back({s, a, b, port, portNumber, t});
       if (played.status && pending_.size() < 4096) pending_.push_back(played);
     }
@@ -640,7 +644,14 @@ void MidiManager::onMessage(const std::string& port, int portNumber, const std::
   lastActivity_.store(t);
   {
     std::lock_guard<std::mutex> lk(mu_);
-    if (pending_.size() < 4096) pending_.push_back({s, a, b, port, portNumber, t});
+    // K-479: everything played on an input that plays (a DJ deck's controller plays nothing), as played (after
+    // the velocity curve); no allocation (a fixed ring)
+    uint32_t seq = PlayedLog::kNoSeq;
+    if (played_ && notes && !packs::platter::hub::claimed(deck)) seq = played_->append(t, played_->port(port.c_str()), s, a, b);
+    if (pending_.size() < 4096) {
+      pending_.push_back({s, a, b, port, portNumber, t});
+      pending_.back().playedSeq = seq;
+    }
   }
   uiwake::poke();  // K-142 (follow-up)
 }
@@ -673,6 +684,21 @@ void MidiManager::onUmpPacket(const std::string& port, int portNumber, const mid
     me.hasHighRes = ev.isMidi2;
     me.highResValue = ev.normalized;
     std::lock_guard<std::mutex> lk(mu_);
+    // K-479: kept at full resolution; the per-note kinds (no MIDI 1.0 equivalent) by their note and controller
+    using K = midi2::HighResMidiEvent::Kind;
+    const bool perNote = ev.kind == K::RegisteredPerNoteCtrl || ev.kind == K::AssignablePerNoteCtrl || ev.kind == K::PerNotePitchBend;
+    if (perNote) {  // P6b: for the interface (live recording)
+      me.umpKind = static_cast<uint8_t>(ev.kind);
+      me.umpChannel = ev.channel;
+      me.umpNote = ev.note;
+      me.umpIndex = ev.controller;
+      me.umpValue = ev.value32;
+    }
+    if (played_ && portNumber >= 0 && ev.kind != K::PerNoteManagement) {
+      const uint32_t hi = ev.kind == K::NoteOn || ev.kind == K::NoteOff ? ev.velocity16 : ev.value32;
+      me.playedSeq = played_->appendUmp(t, played_->port(port.c_str()), static_cast<uint8_t>(ev.kind), ev.channel, ev.status7, perNote ? ev.note : ev.data1_7,
+                                        ev.data2_7, hi, ev.controller, perNote);
+    }
     if (pending_.size() < 4096) pending_.push_back(std::move(me));
   }
   uiwake::poke();
@@ -789,6 +815,15 @@ bool MidiManager::deviceMessage(const std::string& device, const std::vector<uns
       return true;
     }
   }
+  return false;
+}
+
+bool MidiManager::deviceUmp(const std::string& device, const midi2::UmpPacket& pkt) {
+  for (auto& p : ins_)
+    if (p->name == device && p->open()) {
+      onUmpPacket(p->name, p->notes ? p->number : -(p->number + 2), pkt);
+      return true;
+    }
   return false;
 }
 

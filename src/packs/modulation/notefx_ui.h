@@ -13,6 +13,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "../../app/A11yTree.h"
 #include "../../app/DuskGridUi.h"
 #include "../../core/I18n.h"
 #include "../../core/PluginBrand.h"
@@ -25,6 +26,13 @@ namespace gl::packs::modulation::nfx {
 
 using dusk::Canvas;
 namespace lg = dusk::lg;
+
+// K-475 A8c: describes the item just drawn for screen readers (a shown name, already translated), with state bits.
+inline void a11yName(a11y::Role role, const std::string& name, uint16_t states = 0, const std::string& value = {}) {
+  if (!a11ytree::collecting()) return;
+  a11ytree::node(role, name, value);
+  if (states) a11ytree::states(states);
+}
 
 inline constexpr float kW = 600.0f;   // design width (the Note FX panel's width)
 inline constexpr float kM = 14.0f;    // margin
@@ -77,7 +85,7 @@ inline void titleBand(App& a, const Canvas& cv, const char* type, const char* ta
   float liveW = 0.0f;
   if (live && *live) {
     liveW = lg::textW(cv, app().fontMono, 10.5f, live);
-    const float xr = kW - kM - rightReserve;
+    const float xr = cv.w - kM - rightReserve;  // K-488: the canvas's own right edge (the 900 px Note Script window too)
     const ImVec2 led = cv.p(xr - liveW - 10.0f, 24.0f);
     if (lit) {
       if (cv.c.dark) cv.dl->AddCircleFilled(led, cv.d(5.5f), theme::withAlpha(cv.c.led, 0.25f), 14);
@@ -89,13 +97,14 @@ inline void titleBand(App& a, const Canvas& cv, const char* type, const char* ta
     cv.dl->AddText(ImVec2(cv.p(xr - liveW, 0).x, theme::textTop(ImGui::GetFont(), cv.font(10.5f), cv.p(0, 12).y, cv.d(24.0f))),
                    lit ? cv.c.text : cv.c.textDim, live);
     ImGui::PopFont();
+    lg::geo("text", "band.live", xr - liveW - 13.2f, 18.0f, liveW + 13.2f, 12.0f);  // LED .. text end, on the band's centre line (y 24)
     liveW += 22.0f;
   }
   // B2: no description line in the strip (the description is the wordmark's hover hint)
   if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(at, ImVec2(at.x + nameW, at.y + cv.d(20.0f))))
     a.setHint(name + "  \xC2\xB7  " + i18n::tr(tagline ? tagline : ""));
-  cv.dl->AddLine(cv.p(1.0f, 40.0f), cv.p(kW - 1.0f, 40.0f), cv.c.cardBorder, 1.0f);
-  lg::geo("band", "title", 0, 0, kW, 40);
+  cv.dl->AddLine(cv.p(1.0f, 40.0f), cv.p(cv.w - 1.0f, 40.0f), cv.c.cardBorder, 1.0f);
+  lg::geo("band", "title", 0, 0, cv.w, 40);
 }
 
 // A card in the mockups' style: title in capitals (13 px bold), optional note at the right.
@@ -105,6 +114,13 @@ inline void card(const Canvas& cv, const char* name, float x, float y, float w, 
   lg::card(cv, name, x, y, w, h, title ? t.c_str() : nullptr, tint, note);
 }
 
+// The width of a column of captions left of what they name: `least`, or the widest one with 8 px behind it (a translation
+// ran under the keys, sweep 0.8.0).
+inline float captionColumn(const Canvas& cv, std::initializer_list<const char*> captions, float least) {
+  float w = least;
+  for (const char* s : captions) w = std::max(w, std::ceil(lg::textW(cv, app().fontBold, lg::kFCap, lg::upper(i18n::tr(s)).c_str())) + 8.0f);
+  return w;
+}
 // Small caption over a control (10 px, dim, capitals), as the mockups label fields.
 inline void caption(const Canvas& cv, float x, float y, const char* s, ImU32 col = 0) {
   const std::string u = lg::upper(i18n::tr(s));
@@ -200,10 +216,43 @@ inline void drawKeys(const Canvas& cv, const KeyGeom& g, const std::function<ImU
 }
 
 // ---- controls ------------------------------------------------------------------------------------------
+// The line top that puts text of any face and size on its row's baseline (the one switches, choice rows and buttons use): a value,
+// a caption and a sentence in one row stand on one line (theme::centreText centres each face by itself, up to 2 px off).
+// `rowPt`: the size of the words in that row.
+inline float rowTop(ImFont* font, float px, float top, float h, const Canvas& cv, float rowPt = lg::kFBody) {
+  const float body = cv.font(rowPt);
+  ImFont* sans = app().fontRegular ? app().fontRegular : ImGui::GetFont();
+  return std::round(theme::baselineOf(sans, body, theme::textTop(sans, body, top, h)) - theme::baselineOf(font, px, 0.0f));
+}
+// Text in the row box [y, y + h] on that baseline: from x, or centred between x and x1.
+inline void rowText(const Canvas& cv, ImFont* font, float pt, float x, float y, float h, ImU32 col, const char* s, float x1 = -1.0f,
+                    float rowPt = lg::kFBody) {
+  ImGui::PushFont(font, cv.font(pt));
+  const float px = ImGui::GetFontSize();  // as lg::text draws it (a push rounds the size: 10.5 is drawn at 11)
+  ImGui::PopFont();
+  if (!font) font = ImGui::GetFont();
+  const float top = rowTop(font, px, cv.p(0, y).y, cv.d(h), cv, rowPt);
+  if (x1 < 0) {
+    cv.dl->AddText(font, px, ImVec2(cv.p(x, 0).x, top), col, s);
+    return;
+  }
+  const float a = cv.p(x, 0).x, b = cv.p(x1, 0).x;
+  const std::string t = theme::fitTextAt(font, px, s, b - a - 2);
+  float i0 = 0, i1 = 0;
+  theme::inkX(font, px, t.c_str(), &i0, &i1);
+  cv.dl->AddText(font, px, ImVec2(std::round((a + b) * 0.5f - (i0 + i1) * 0.5f), top), col, t.c_str());
+}
+
+// The same, ending at `xr`.
+inline void rowTextRight(const Canvas& cv, ImFont* font, float pt, float xr, float y, float h, ImU32 col, const char* s, float rowPt = lg::kFBody) {
+  rowText(cv, font, pt, xr - lg::textW(cv, font, pt, s), y, h, col, s, -1.0f, rowPt);
+}
+
 // A whole-number parameter as a stepper: a minus face, the value (drag sideways or the wheel to change it,
 // right-click for the parameter menu), a plus face. One undo step per click or drag.
 inline bool stepper(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h,
-                    const std::function<std::string(double)>& fmt, const char* gname = nullptr, bool dead = false) {
+                    const std::function<std::string(double)>& fmt, const char* gname = nullptr, bool dead = false,
+                    float rowPt = lg::kFBody) {
   const Song& s = a.doc.song();
   const ParamId pid = t.pid(param);
   auto desc = describeParam(s, pid);
@@ -220,9 +269,14 @@ inline bool stepper(App& a, const PluginTarget& t, const Canvas& cv, int param, 
     const ImVec2 p0 = cv.p(bx, y), p1 = cv.p(bx + bw, y + h);
     ImGui::SetCursorScreenPos(p0);
     const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+    if (a11ytree::collecting())  // K-475 A8c: the minus / plus zones read as what they do
+      a11ytree::node(a11y::Role::Button, desc->name + (dir > 0 ? i18n::tr(": one up") : i18n::tr(": one down")));
     const bool hov = ImGui::IsItemHovered();
     anyHov = anyHov || hov;
-    if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##pmenu");  // shown by dragParamItem below
+    if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {  // shown by dragParamItem below
+      const pui::ParamIds ids(pid);
+      ImGui::OpenPopup("##pmenu");
+    }
     if (hov) cv.dl->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + 1.0f), ImVec2(p1.x - 1.0f, p1.y - 1.0f), theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.45f), cv.d(3.0f));
     if (hov) a.setHint(desc->name + (dir > 0 ? i18n::tr(": one up") : i18n::tr(": one down")));
     if (clicked) {
@@ -230,6 +284,7 @@ inline bool stepper(App& a, const PluginTarget& t, const Canvas& cv, int param, 
       if (nv != v) a.doc.setParam(pid, nv, false), changed = true;
     }
   };
+  audit::track(f0, f1);  // K-544: minus, value and plus are one box (crowd::joined)
   cv.dl->AddRectFilled(f0, f1, cv.c.fieldBg, cv.d(4.0f));
   stepBtn("##dn", x, -1);
   stepBtn("##up", x + w - bw, 1);
@@ -237,21 +292,17 @@ inline bool stepper(App& a, const PluginTarget& t, const Canvas& cv, int param, 
   ImGui::InvisibleButton("##val", ImVec2(std::max(1.0f, cv.d(w - 2 * bw)), f1.y - f0.y));
   anyHov = anyHov || ImGui::IsItemHovered();
   act = ImGui::IsItemActive();
-  audit::nextKind(align::kKnob);
+  audit::nextKind(align::kField);  // a value in a box, not a dial
   if (!dead && pui::dragParamItem(a, pid, *desc, v, 120.0f, true)) changed = true;
   pui::devItemHere(pid, f0, f1);
   if (dead) ImGui::EndDisabled();
   cv.dl->AddRect(f0, f1, act || anyHov ? cv.c.onBorder : cv.c.fieldBorder, cv.d(4.0f), 0, 1.0f);
   for (int dir : {-1, 1}) {
     const ImVec2 c(dir < 0 ? cv.p(x + 11.0f, 0).x : cv.p(x + w - 11.0f, 0).x, (f0.y + f1.y) * 0.5f);
-    const float k = cv.d(3.5f);
-    cv.dl->AddLine(ImVec2(c.x - k, c.y), ImVec2(c.x + k, c.y), cv.c.textDim, cv.d(1.3f));
-    if (dir > 0) cv.dl->AddLine(ImVec2(c.x, c.y - k), ImVec2(c.x, c.y + k), cv.c.textDim, cv.d(1.3f));
+    ui::drawIconBox(cv.dl, dir > 0 ? ui::Icon::Plus : ui::Icon::Minus, c, cv.d(12.0f), cv.c.textDim);  // K-600: one box, so both have one weight
   }
   const std::string vs = fmt ? fmt(changed ? v : *getParam(a.doc.song(), pid)) : desc->format(v);
-  ImGui::PushFont(app().fontMono, cv.font(lg::kFValue));
-  theme::centreText(cv.dl, ImGui::GetFont(), cv.font(lg::kFValue), cv.p(x + bw, y), cv.p(x + w - bw, y + h), act ? cv.c.textHi : cv.c.text, vs.c_str());
-  ImGui::PopFont();
+  rowText(cv, app().fontMono, lg::kFValue, x + bw, y, h, act ? cv.c.textHi : cv.c.text, vs.c_str(), x + w - bw, rowPt);
   ImGui::PopID();
   if (dead) lg::dimCover(cv, x, y, w, h);
   lg::geo("btn", gname ? gname : "stepper", x, y, w, h);
@@ -271,17 +322,16 @@ inline bool valueField(App& a, const PluginTarget& t, const Canvas& cv, int para
   ImGui::PushID(param + 61089409);
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
+  audit::nextField();  // K-544: a field, not a button
   ImGui::InvisibleButton("##vf", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-  audit::nextKind(align::kKnob);
+  audit::nextKind(align::kField);  // a value in a box, not a dial
   const bool changed = pui::dragParamItem(a, pid, *desc, v, 160.0f, true);
   pui::devItemHere(pid, p0, p1);
   cv.dl->AddRectFilled(p0, p1, hov || act ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f) : cv.c.fieldBg, cv.d(4.0f));
   cv.dl->AddRect(p0, p1, act ? cv.c.onBorder : hov ? theme::withAlpha(cv.c.onBorder, 0.6f) : cv.c.fieldBorder, cv.d(4.0f), 0, 1.0f);
   const std::string vs = fmt ? fmt(changed ? v : *cur) : desc->format(v);
-  ImGui::PushFont(app().fontMono, cv.font(lg::kFValue));
-  theme::centreText(cv.dl, ImGui::GetFont(), cv.font(lg::kFValue), p0, p1, textCol ? textCol : act ? cv.c.textHi : cv.c.text, vs.c_str());
-  ImGui::PopFont();
+  rowText(cv, app().fontMono, lg::kFValue, x, y, h, textCol ? textCol : act ? cv.c.textHi : cv.c.text, vs.c_str(), x + w);
   ImGui::PopID();
   lg::geo("btn", gname ? gname : "field", x, y, w, h);
   return changed;
@@ -301,6 +351,7 @@ inline bool rangeBar(App& a, const PluginTarget& t, const Canvas& cv, int pLo, i
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##rb", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Slider, dLo->name + ", " + dHi->name, text(lo, hi));  // K-475 A8c: both ends, shown as text
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   const ImGuiIO& io = ImGui::GetIO();
   const float bx0 = p0.x + cv.d(2.0f), bw = std::max(1.0f, p1.x - p0.x - cv.d(4.0f));
@@ -309,15 +360,28 @@ inline bool rangeBar(App& a, const PluginTarget& t, const Canvas& cv, int pLo, i
   static int grabbed = 0;  // 0 lo, 1 hi (of the bar being dragged)
   const int nearer = (std::fabs(io.MousePos.x - xLo) < std::fabs(io.MousePos.x - xHi) || (xLo == xHi && io.MousePos.x < xLo)) ? 0 : 1;
   bool changed = false;
-  if (ImGui::IsItemActivated()) grabbed = nearer;
-  if (act && io.MouseDelta.x != 0.0f) {
+  // K-538: the end follows the pointer: measured from the press (it added each frame's movement, so past either end
+  // of the bar and back it no longer met the pointer); Shift: fine.
+  static graphpt::DragAnchor endDrag;
+  if (ImGui::IsItemActivated()) grabbed = nearer, endDrag.end();
+  if (act) {
     const ParamId pid = grabbed ? idHi : idLo;
     const ParamDesc& d = grabbed ? *dHi : *dLo;
     const double cur = grabbed ? hi : lo;
-    const double nv = d.clamp(cur + (d.max - d.min) * io.MouseDelta.x / bw * (io.KeyShift ? 0.15 : 1.0));
+    const double per = (io.KeyShift ? 0.15 : 1.0) / bw;
+    if (!endDrag.on) endDrag.begin(norm(d, cur), io.MouseClickedPos[ImGuiMouseButton_Left].x, per);
+    const double nv = d.clamp(d.min + endDrag.at(io.MousePos.x, per, 0.0, 1.0) * (d.max - d.min));
     if (nv != cur) a.doc.setParam(pid, nv, true), changed = true;
   }
-  if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+  if (ImGui::IsItemDeactivated()) a.doc.endGesture(), endDrag.end();
+  {  // K-538 (--dev-input "ptat nfx.range<pLo> <0 lo | 1 hi>"): the two ends where they are drawn
+    const double nLo = norm(*dLo, getParam(s, idLo).value_or(lo)), nHi = norm(*dHi, getParam(s, idHi).value_or(hi));
+    pui::DevPoints dp;
+    dp.x0 = bx0, dp.x1 = bx0 + bw, dp.y0 = p0.y, dp.y1 = p1.y;
+    dp.pts = {{nLo, 0.5, 0.0}, {nHi, 0.5, 1.0}};
+    dp.drag = act ? grabbed : -1;
+    pui::devPointsSet("nfx.range" + std::to_string(pLo), dp);
+  }
   if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
     a.doc.endGesture();
     a.doc.beginGroup("reset range");  // both ends, one undo step
@@ -347,9 +411,7 @@ inline bool rangeBar(App& a, const PluginTarget& t, const Canvas& cv, int pLo, i
     cv.dl->AddRectFilled(ImVec2(ex - cv.d(1.5f), p0.y + cv.d(3.0f)), ImVec2(ex + cv.d(1.5f), p1.y - cv.d(3.0f)), tint, cv.d(1.0f));
   cv.dl->AddRect(p0, p1, act ? cv.c.onBorder : cv.c.fieldBorder, r, 0, 1.0f);
   const std::string vs = text ? text(lo, hi) : dLo->format(lo) + "-" + dHi->format(hi);
-  ImGui::PushFont(app().fontMono, cv.font(lg::kFValue));
-  theme::centreText(cv.dl, ImGui::GetFont(), cv.font(lg::kFValue), p0, p1, dim ? cv.c.textFaint : cv.c.textHi, vs.c_str());
-  ImGui::PopFont();
+  rowText(cv, app().fontMono, lg::kFValue, x, y, h, dim ? cv.c.textFaint : cv.c.textHi, vs.c_str(), x + w);
   if (hov || act) a.setHint(dLo->name + " / " + dHi->name + ": " + vs + "   (" + i18n::tr("drag an end, scroll, double-click: reset") + ")");
   ImGui::PopID();
   lg::geo("btn", gname ? gname : "range", x, y, w, h);
@@ -368,6 +430,8 @@ inline void targetField(const EditTarget& e, const Canvas& cv, int slot, float x
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   if (ImGui::InvisibleButton("##tf", ImVec2(p1.x - p0.x, p1.y - p0.y))) ImGui::OpenPopup("##tfpop");
+  if (a11ytree::collecting())  // K-475 A8c: a list that picks the channel, its choice as the value
+    a11ytree::node(a11y::Role::ComboBox, i18n::tr("Channel that plays these notes"), cc ? cc->name : std::string(i18n::tr(none)));
   const bool hov = ImGui::IsItemHovered();
   if (hov) e.a->setHint(std::string(i18n::tr("Channel that plays these notes")) + ": " + (cc ? cc->name : std::string(i18n::tr(none))));
   cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f) : cv.c.fieldBg, cv.d(4.0f));
@@ -450,10 +514,10 @@ inline void roll(const Canvas& cv, float x, float y, float w, float h, int lo, i
   cv.dl->PopClipRect();
 }
 
-// Hover read-out of a graph: tooltip and hint line (as dusk::graphPad shows them).
-inline void readout(App& a, const std::string& r, const char* how) {
+// Hover read-out of a graph: tooltip and hint line (as dusk::graphPad shows them); g0..g1: the graph, which the read-out stays in.
+inline void readout(App& a, const std::string& r, const char* how, ImVec2 g0, ImVec2 g1) {
   a.setHint(r + "   (" + i18n::tr(how) + ")");
-  dusk::graphReadout(r);
+  dusk::graphReadout(r, g0, g1);
 }
 
 }  // namespace gl::packs::modulation::nfx

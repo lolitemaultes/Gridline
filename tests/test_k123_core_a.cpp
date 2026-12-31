@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -12,6 +13,7 @@
 #include <string>
 #include <vector>
 #include "../src/core/Automation.h"
+#include "../src/core/RecordSpill.h"
 #include "../src/core/Settings.h"
 #include "../src/core/Song.h"
 #include "../src/engine/ArmedRing.h"
@@ -43,6 +45,7 @@ struct Rig {
   float loopGain = 1.0f;    // (an interface that turns the polarity over: negative)
   std::vector<float> hist;  // every output frame (left), for the loopback
   std::vector<float> outL;  // output of the last run
+  bool pumping = true;      // false: the recorder is not read meanwhile (a busy interface thread)
 
   explicit Rig(double rate = 48000) : sr(rate), eng(rate) {
     song = makeEmptySong();
@@ -80,7 +83,7 @@ struct Rig {
       outL.insert(outL.end(), L.begin(), L.begin() + n);
       frame += n;
       done += n;
-      if (prog) rec.pump(eng, ringsOf(*prog));
+      if (prog && pumping) rec.pump(eng, ringsOf(*prog));
     }
   }
   double spt() const { return sr * 60.0 / (song.tempo * song.ppq); }  // samples per tick
@@ -407,6 +410,219 @@ void testLoopWrapNoPad() {
   expect(std::fabs(takes[1].L[0] - takes[0].L.back() - 1e-5f) < 1e-6f, "no frame lost or doubled at the wrap");
 }
 
+// ---------------------------------------------------------------- K-829: the fade of a pass that ends at a loop wrap
+
+struct LoopCase {
+  const char* name;
+  int block = 512;
+  Tick from = 0, to = 0;     // the loop; the punch range is `pa` to `pb` (0 0: the loop's)
+  Tick pa = 0, pb = 0;
+  double passes = 2.5;
+  double fade = 0.010;
+  bool tempo = false;        // half the tempo from the loop's middle
+  bool late = false;         // the recorder is read only every 40 blocks
+  bool spill = false;        // the takes are placed from what the spill files keep of them
+  int padAfter = 0;          // frames after the punch out (a punch end inside the loop)
+};
+
+// Every pass is a clip at its place, as long as the pass, and fades out over half the punch crossfade before its end
+// (plus what is kept after it), whatever comes after it in the song.
+void testLoopPunchFades(const LoopCase& k) {
+  Rig r;
+  r.song.mixer[1].input = 0;
+  r.song.mixer[1].armed = true;
+  if (k.tempo) {
+    const auto td = describeParam(r.song, songParam(SongParam::Tempo));
+    AutomationClip a;
+    a.id = r.song.allocateId(), a.owner = kSongId, a.index = static_cast<uint32_t>(SongParam::Tempo);
+    a.points = {{0, static_cast<float>(td->toNormalized(120)), 0, AutoShape::Hold},
+                {(k.from + k.to) / 2, static_cast<float>(td->toNormalized(60)), 0, AutoShape::Hold}};
+    Clip ac;
+    ac.id = r.song.allocateId(), ac.kind = ClipKind::Automation, ac.source = a.id, ac.track = 9, ac.length = k.to * 2;
+    r.song.automations.push_back(a);
+    r.song.playlist.push_back(ac);
+  }
+  r.build();
+  TempoMap map;
+  map.build(r.song);
+  const auto secs = [&](Tick a, Tick b) { return map.secondsAt(static_cast<double>(b)) - map.secondsAt(static_cast<double>(a)); };
+  const Tick pa = k.pb > 0 ? k.pa : k.from, pb = k.pb > 0 ? k.pb : k.to;
+  r.eng.setLooping(true);
+  r.eng.setLoopRange(k.from, k.to);
+  r.eng.setPunch(static_cast<double>(pa), static_cast<double>(pb));
+  r.eng.setPosition(k.from);
+  r.input = [](int64_t f, int) { return 0.1f + 0.5f * ramp(f); };
+  r.rec.begin();
+  r.rec.setPunchPads(armRingsOf(*r.prog), k.fade, r.sr);
+  r.eng.setRecording(true);
+  r.eng.play();
+  const auto total = static_cast<int64_t>(secs(k.from, k.to) * r.sr * k.passes);
+  if (k.late) {
+    for (int64_t done = 0; done < total; done += k.block * 40) {
+      r.pumping = false;
+      r.run(k.block * 39, k.block);
+      r.pumping = true;
+      r.run(k.block, k.block);
+    }
+  } else {
+    r.run(total, k.block);
+  }
+  r.finish();
+  std::vector<RecordedTake> takes = r.rec.release();
+  if (k.spill) {  // as Recover recording builds them (RecordSpillUi): the info's text and the frames
+    std::vector<RecordedTake> back;
+    for (const RecordedTake& t : takes) {
+      recspill::TakeInfo in, out;
+      in.mixer = t.mixer, in.startTick = t.startTick, in.pass = t.pass, in.sampleRate = r.sr, in.name = "take";
+      in.punchIn = t.punchIn, in.punchOut = t.punchOut, in.punchInTick = t.punchInTick, in.punchOutTick = t.punchOutTick;
+      in.padBefore = t.padBefore, in.padAfter = t.padAfter, in.done = true;
+      expect(recspill::parseInfo(recspill::infoText(in), out), "K-829: the spill's info reads back");
+      RecordedTake q;
+      q.mixer = static_cast<ObjectId>(out.mixer), q.startTick = out.startTick, q.pass = out.pass, q.done = true;
+      q.L = t.L, q.R = t.R;
+      q.punchIn = out.punchIn, q.punchOut = out.punchOut, q.punchInTick = out.punchInTick, q.punchOutTick = out.punchOutTick;
+      q.padBefore = out.padBefore, q.padAfter = out.padAfter, q.padInDone = q.padOutDone = true;
+      back.push_back(std::move(q));
+    }
+    takes.swap(back);
+  }
+  const std::string what = std::string("K-829: ") + k.name + ", block " + std::to_string(k.block) + ": ";
+  const auto whole = static_cast<size_t>(k.passes);
+  expect(takes.size() >= whole, (what + std::to_string(whole) + " whole passes (" + std::to_string(takes.size()) + " takes)").c_str());
+  if (takes.size() < whole) return;
+  TakeCommitOptions o;
+  static int run = 0;
+  o.dir = gDir + "/LoopFades" + std::to_string(++run);
+  o.sampleRate = r.sr;
+  o.punchFade = k.fade;
+  const TakeCommitResult res = commitTakes(r.song, takes, o);
+  expect(res.clips.size() == takes.size(), (what + "a clip for every pass").c_str());
+  if (res.clips.size() != takes.size()) return;
+  const double tick = secs(pb - 1, pb) * 1.001;  // (the points are whole ticks)
+  bool places = true, fades = true, frames = true;
+  std::string got;
+  for (size_t i = 0; i < whole; ++i) {
+    const Clip* c = r.song.clip(res.clips[i]);
+    if (!c) { places = false; continue; }
+    const bool pad = k.padAfter > 0;
+    places = places && c->start <= pa && c->start >= pa - 2 && std::abs(c->start + c->length - pb) <= (pad ? 2 : 1);
+    frames = frames && takes[i].padAfter == k.padAfter &&
+             std::llabs(takes[i].frames() - takes[i].padBefore - takes[i].padAfter - std::llround(secs(pa, pb) * r.sr)) <= 2;
+    const double want = k.fade > 0 ? k.fade * (pad ? 1.0 : 0.5) : 0.0;
+    fades = fades && c->fadeOut >= want - 1e-9 && c->fadeOut <= want + (k.fade > 0 ? 2 * tick : 0.0);
+    char b[64];
+    std::snprintf(b, sizeof b, " %.4f", c->fadeOut);
+    got += b;
+  }
+  expect(places, (what + "every pass at its place, as long as it was").c_str());
+  expect(frames, (what + "with the frames of its pass").c_str());
+  expect(fades, (what + "fades out over the punch fade only (s:" + got + ")").c_str());
+}
+
+void testLoopPunchFadeCases() {
+  const Tick bar = 4 * 96, odd = 2 * 96 + 37;
+  for (const int block : {64, 512}) {
+    LoopCase k;
+    k.block = block, k.to = odd;
+    k.name = "loop, wrap inside a block", testLoopPunchFades(k);
+    k.passes = 5.4, k.from = 96, k.to = 96 + odd;
+    k.name = "five passes of a loop further on", testLoopPunchFades(k);
+    k.spill = true;
+    k.name = "the same from the spill", testLoopPunchFades(k);
+    k.spill = false, k.fade = 0;
+    k.name = "punch fade off", testLoopPunchFades(k);
+    k = {}, k.block = block, k.to = bar + 5, k.tempo = true;
+    k.name = "tempo change in the loop", testLoopPunchFades(k);
+    k = {}, k.block = block, k.to = 11, k.passes = 6.5;
+    k.name = "a loop of 11 ticks", testLoopPunchFades(k);
+    k = {}, k.block = block, k.to = bar + 5, k.pa = 96, k.pb = 3 * 96 + 7, k.padAfter = 250;
+    k.name = "punch end inside the loop", testLoopPunchFades(k);
+    k = {}, k.block = block, k.to = bar, k.late = true;
+    k.name = "the recorder read late", testLoopPunchFades(k);
+  }
+}
+
+// Two loops one after the other, then a stop at a pass's end and a start somewhere else: a punch that ended there
+// ended there, wherever the song is by the time the recorder is read.
+void testPunchEndsBeforeAnotherPlace() {
+  Rig r;
+  r.song.mixer[1].input = 0;
+  r.song.mixer[1].armed = true;
+  r.build();
+  r.eng.setLooping(true);
+  r.eng.setLoopRange(0, 100);
+  r.eng.setPunch(0, 100);
+  r.input = [](int64_t, int) { return 0.5f; };
+  r.rec.begin();
+  r.rec.setPunchPads(armRingsOf(*r.prog), 0.010, r.sr);
+  r.eng.setRecording(true);
+  r.eng.play();
+  r.run(static_cast<int64_t>(250 * r.spt()), 512);
+  r.eng.setLoopRange(400, 513);  // the second loop, further on
+  r.eng.setPunch(400, 513);
+  r.eng.setPosition(400);
+  r.run(static_cast<int64_t>(260 * r.spt()), 512);
+  r.finish();
+  const std::vector<RecordedTake> takes = r.rec.release();
+  int first = 0, second = 0;
+  bool ends = true;
+  for (const RecordedTake& t : takes) {
+    if (!t.punchOut) continue;
+    const double e = t.startTick + static_cast<double>(t.frames()) / r.spt();
+    ends = ends && std::fabs(t.punchOutTick - e) < 0.02 && t.padAfter == 0;
+    ++(t.startTick < 400 ? first : second);
+  }
+  expect(first >= 2 && second >= 2 && ends, "K-829: two loops one after the other: every pass's punch out is its own end");
+
+  // Quick punch over the wrap: the punch goes on through the loop's end (no punch out there) and ends in the next pass.
+  Rig q;
+  q.song.mixer[1].input = 0;
+  q.song.mixer[1].armed = true;
+  q.build();
+  q.eng.setLooping(true);
+  q.eng.setLoopRange(0, 101);
+  q.input = [](int64_t, int) { return 0.5f; };
+  q.rec.begin();
+  q.rec.setQuickPunch(true);
+  q.rec.setPunchPads(armRingsOf(*q.prog), 0.010, q.sr);
+  q.eng.play();
+  q.run(static_cast<int64_t>(60 * q.spt()), 500);
+  q.eng.setRecording(true);
+  q.run(static_cast<int64_t>(80 * q.spt()), 500);  // over the wrap, to tick 39
+  q.eng.setRecording(false);
+  q.run(static_cast<int64_t>(20 * q.spt()), 500);
+  q.finish();
+  const std::vector<RecordedTake> qt = q.rec.release();
+  expect(qt.size() == 2 && qt[0].punchIn && !qt[0].punchOut && qt[0].padAfter == 0 && std::fabs(qt[0].startTick + static_cast<double>(qt[0].frames()) / q.spt() - 101) < 0.02,
+         "K-829: quick punch over the wrap: the first piece runs to the loop's end, no punch out there");
+  expect(qt.size() == 2 && !qt[1].punchIn && qt[1].punchOut && qt[1].padAfter > 0 && std::fabs(qt[1].punchOutTick - 39) < 0.02,
+         "K-829: quick punch over the wrap: the second ends at its punch, with the audio after it");
+
+  // Stopped as the punch ended, started again further on before the recorder was read.
+  Rig s;
+  s.song.mixer[1].input = 0;
+  s.song.mixer[1].armed = true;
+  s.build();
+  s.eng.setPunch(0, 96);
+  s.input = [](int64_t, int) { return 0.5f; };
+  s.rec.begin();
+  s.rec.setPunchPads(armRingsOf(*s.prog), 0.010, s.sr);
+  s.eng.setRecording(true);
+  s.eng.play();
+  s.pumping = false;
+  s.run(static_cast<int64_t>(96 * s.spt()), 500);  // (to the frame)
+  s.eng.stop();
+  s.run(2000, 500);
+  s.eng.setPosition(4000);
+  s.eng.play();
+  s.run(4000, 500);
+  s.pumping = true;
+  s.finish();
+  const std::vector<RecordedTake> st = s.rec.release();
+  expect(!st.empty() && st[0].startTick < 1 && std::llabs(st[0].frames() - static_cast<int64_t>(96 * s.spt())) <= 1 && (!st[0].punchOut || std::fabs(st[0].punchOutTick - 96) < 0.02),
+         ("K-829: stopped at the punch's end, started elsewhere: the punch out stays (" + std::to_string(st.empty() ? -9 : st[0].punchOutTick) + ")").c_str());
+}
+
 // ---------------------------------------------------------------- start on the first sound
 
 void testStartOnInput() {
@@ -574,6 +790,8 @@ int main() {
   testPunchCrossfade(0.25f);
   testPunchFadeOff();
   testLoopWrapNoPad();
+  testLoopPunchFadeCases();
+  testPunchEndsBeforeAnotherPlace();
   testStartOnInput();
   testFindLag();
   testLoopback();

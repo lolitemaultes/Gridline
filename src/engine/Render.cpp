@@ -40,8 +40,16 @@ GL_RENDER_NOINLINE AudioBuffer renderSongCaught(const Song& source, const Render
     std::shared_ptr<const Program> prog;
     {
       const host::OfflineBuildScope offlineBuild;  // GitHub #92: hosted plugins report the latency they render with
+      builder.setVideoSound(opt.videoSound && !opt.patternMode);
       prog = builder.build(song);
     }
+    const std::shared_ptr<VideoSoundPlayer> videoSound = builder.videoSound();  // K-94
+    const auto noVideoSound = [&] {
+      if (opt.error) *opt.error = kNoVideoSound;
+      return AudioBuffer(static_cast<size_t>(opt.channels), 0);
+    };
+    if (videoSound) videoSound->setCancelled([&opt] { return opt.cancel && opt.cancel->load(); });
+    else if (opt.videoSound && !opt.patternMode && song.video.exportable()) return noVideoSound();
     Tick end = opt.patternMode ? (prog->pattern(opt.pattern) ? prog->pattern(opt.pattern)->length : 0) : prog->songEnd;
     if (end <= start) return AudioBuffer(static_cast<size_t>(opt.channels), 0);
     end += opt.tail;
@@ -76,16 +84,34 @@ GL_RENDER_NOINLINE AudioBuffer renderSongCaught(const Song& source, const Render
     AudioBuffer out(static_cast<size_t>(opt.channels), static_cast<size_t>(total));
     std::vector<float> L(static_cast<size_t>(span)), R(static_cast<size_t>(span));
     int bs = std::clamp(opt.blockSize, 1, AudioEngine::kMaxBlock);
+    // K-480: a surround layout rendered to more than two planes: the bed's channels after L and R (in
+    // the layout's order). With no layout the planes after the second stay silent, as before.
+    // Listening on headphones or the fold-down: two planes (the ears, or the fold-down), the others silent.
+    eng.setListenOn(opt.listen);
+    if (opt.measuredHead && opt.listen == spatial::ListenOn::Headphones) eng.setMeasuredHead(spatial::measuredHeadFor(eng.sampleRate()));
+    const bool speakers = opt.listen == spatial::ListenOn::Speakers;
+    const int bedCh = std::min(opt.channels, speakers && prog->layout != spatial::Layout::Stereo ? spatial::channels(prog->layout) : 2);
+    std::vector<float> bedBuf(bedCh > 2 ? static_cast<size_t>(spatial::kMaxBed) * static_cast<size_t>(bs) : 0);
+    float* bed[spatial::kMaxBed] = {};
+    for (int c = 0; c < spatial::kMaxBed && bedCh > 2; ++c) bed[c] = bedBuf.data() + static_cast<size_t>(c) * static_cast<size_t>(bs);
     int64_t reported = 0;
     for (int64_t pos = 0; pos < span; pos += bs) {
       if (opt.cancel && opt.cancel->load(std::memory_order_relaxed)) break;
       int n = static_cast<int>(std::min<int64_t>(bs, span - pos));
-      eng.process(L.data() + pos, R.data() + pos, n);
+      if (bedCh > 2) {
+        eng.process(L.data() + pos, R.data() + pos, n, nullptr, bed);
+        for (int c = 2; c < bedCh; ++c)
+          for (int i = 0; i < n; ++i)
+            if (pos + i >= lat) out.plane(static_cast<size_t>(c))[pos + i - lat] = bed[c][i];
+      } else {
+        eng.process(L.data() + pos, R.data() + pos, n);
+      }
       if (opt.progress && pos - reported >= opt.sampleRate / 4) {  // four times per second of audio
         reported = pos;
         opt.progress(static_cast<double>(pos) / static_cast<double>(span));
       }
     }
+    if (videoSound && videoSound->failed()) return noVideoSound();  // never a file with a hole in it
     if (opt.progress) opt.progress(1.0);
     std::copy(L.begin() + lat, L.end(), out.plane(0));
     if (opt.channels > 1) std::copy(R.begin() + lat, R.end(), out.plane(1));
@@ -203,7 +229,15 @@ GL_RENDER_NOINLINE RenderResult renderAudioCaught(const Song& source, const Rend
     std::shared_ptr<const Program> prog;
     {
       const host::OfflineBuildScope offlineBuild;  // GitHub #92: hosted plugins report the latency they render with
+      builder.setVideoSound(job.videoSound);
       prog = builder.build(song);
+    }
+    const std::shared_ptr<VideoSoundPlayer> videoSound = builder.videoSound();  // K-94
+    if (videoSound) {
+      videoSound->setCancelled([&job] { return job.cancel && job.cancel->load(); });
+    } else if (job.videoSound && song.video.exportable()) {
+      res.error = kNoVideoSound;
+      return res;
     }
     Tick A = 0, B = 0;
     if (job.scope == RenderScope::Pattern) {
@@ -245,6 +279,7 @@ GL_RENDER_NOINLINE RenderResult renderAudioCaught(const Song& source, const Rend
     // stop at the end of the body lands exactly on its sample.
     eng.setFixedBlock(AudioEngine::kOfflineBlock);
     eng.addBlockBarrier(body);
+    eng.setNothingAfter(body);
     eng.setInterpolation(static_cast<int>(job.interp));
     eng.setThreads(job.threads);
     if (job.scope == RenderScope::Pattern) {
@@ -257,11 +292,28 @@ GL_RENDER_NOINLINE RenderResult renderAudioCaught(const Song& source, const Rend
     }
     eng.setLooping(true);  // passes wrap at B exactly; the transport stops after the last one
     eng.play();
+    // K-480 S7: the bed's planes (the job's channels past two are its channels 2..; L and R its own).
+    const bool speakers = job.listen != spatial::ListenOn::Headphones && job.listen != spatial::ListenOn::StereoFold;
+    eng.setListenOn(job.listen);
+    if (job.measuredHead && job.listen == spatial::ListenOn::Headphones) {
+      const spatial::MeasuredHead* head = spatial::measuredHeadFor(sr);
+      if (!head) {  // never the other head without a word
+        res.error = "the measured head's file is missing, or the sample rate with oversampling is over 384 kHz";
+        return res;
+      }
+      eng.setMeasuredHead(head);
+    }
+    const int outCh = job.channels > 2 ? std::min(job.channels, spatial::kMaxBed) : 2;
+    const int bedCh = outCh > 2 && speakers && prog->layout != spatial::Layout::Stereo ? std::min(outCh, spatial::channels(prog->layout)) : 2;
+    std::vector<std::vector<float>> X(static_cast<size_t>(outCh - 2));  // planes 2.. (silent past bedCh)
 
     std::vector<float> L, R;
     L.reserve(static_cast<size_t>(body + lat + tailCap + fixedFrames));
     R.reserve(static_cast<size_t>(body + lat + tailCap + fixedFrames));
     const int bs = std::clamp(job.blockSize, 1, AudioEngine::kMaxBlock);
+    std::vector<float> bedBuf(bedCh > 2 ? static_cast<size_t>(spatial::kMaxBed) * static_cast<size_t>(bs) : 0);
+    float* bed[spatial::kMaxBed] = {};
+    for (int c = 0; c < spatial::kMaxBed && bedCh > 2; ++c) bed[c] = bedBuf.data() + static_cast<size_t>(c) * static_cast<size_t>(bs);
     const float silent = static_cast<float>(std::pow(10.0, job.silenceDb / 20.0));
     const int64_t hold = sr;  // a tail ends after one second below the silence level
     int64_t pos = 0, lastLoud = -1;
@@ -269,7 +321,15 @@ GL_RENDER_NOINLINE RenderResult renderAudioCaught(const Song& source, const Rend
     auto step = [&](int64_t n) {
       L.resize(static_cast<size_t>(pos + n));
       R.resize(static_cast<size_t>(pos + n));
-      eng.process(L.data() + pos, R.data() + pos, static_cast<int>(n));
+      for (auto& x : X) x.resize(static_cast<size_t>(pos + n), 0.0f);
+      if (bedCh > 2) {
+        eng.process(L.data() + pos, R.data() + pos, static_cast<int>(n), nullptr, bed);
+        std::copy(bed[spatial::kL], bed[spatial::kL] + n, L.data() + pos);  // the bed's own L / R, not the fold-down
+        std::copy(bed[spatial::kR], bed[spatial::kR] + n, R.data() + pos);
+        for (int c = 2; c < bedCh; ++c) std::copy(bed[c], bed[c] + n, X[static_cast<size_t>(c - 2)].data() + pos);
+      } else {
+        eng.process(L.data() + pos, R.data() + pos, static_cast<int>(n));
+      }
       if (job.tailBusy) {  // K-319
         if (job.tailBusy()) {
           lastLoud = pos + n - 1;
@@ -279,6 +339,8 @@ GL_RENDER_NOINLINE RenderResult renderAudioCaught(const Song& source, const Rend
           if (std::fabs(L[static_cast<size_t>(i)]) > silent || std::fabs(R[static_cast<size_t>(i)]) > silent) {
             lastLoud = i;
           }
+          for (int c = 2; c < bedCh; ++c)
+            if (std::fabs(X[static_cast<size_t>(c - 2)][static_cast<size_t>(i)]) > silent) lastLoud = i;
         }
       }
       pos += n;
@@ -297,6 +359,10 @@ GL_RENDER_NOINLINE RenderResult renderAudioCaught(const Song& source, const Rend
       res.cancelled = true;
       return res;
     }
+    if (videoSound && videoSound->failed()) {  // K-94: never a file with a hole in it
+      res.error = kNoVideoSound;
+      return res;
+    }
     // Output frames (after dropping the PDC latency).
     int64_t frames = body;
     if (job.tail == TailMode::Leave) frames = std::max(body, std::min(pos - lat, lastLoud + 1 - lat));
@@ -306,11 +372,14 @@ GL_RENDER_NOINLINE RenderResult renderAudioCaught(const Song& source, const Rend
       oL[static_cast<size_t>(i)] = L[static_cast<size_t>(i + lat)];
       oR[static_cast<size_t>(i)] = R[static_cast<size_t>(i + lat)];
     }
+    std::vector<std::vector<float>> oX(X.size());
+    for (size_t c = 0; c < X.size(); ++c) oX[c].assign(X[c].begin() + lat, X[c].begin() + lat + frames);
     if (job.tail == TailMode::Wrap && body > 0) {
       const int64_t end = std::min(pos - lat, lastLoud + 1 - lat);
       for (int64_t i = body; i < end; ++i) {
         oL[static_cast<size_t>(i % body)] += L[static_cast<size_t>(i + lat)];
         oR[static_cast<size_t>(i % body)] += R[static_cast<size_t>(i + lat)];
+        for (size_t c = 0; c < X.size(); ++c) oX[c][static_cast<size_t>(i % body)] += X[c][static_cast<size_t>(i + lat)];
       }
     }
     if (os > 1) {  // decimate to the output rate (the body stays sample-exact)
@@ -323,13 +392,19 @@ GL_RENDER_NOINLINE RenderResult renderAudioCaught(const Song& source, const Rend
       dR.resize(static_cast<size_t>(want), 0.0f);
       oL.swap(dL);
       oR.swap(dR);
+      for (auto& x : oX) {
+        std::vector<float> d = resampleChannel(x.data(), x.size(), sr, job.sampleRate, 48);
+        d.resize(static_cast<size_t>(want), 0.0f);
+        x.swap(d);
+      }
       res.bodyFrames = baseBody;
     } else {
       res.bodyFrames = body;
     }
-    res.audio.resize(2, oL.size());
+    res.audio.resize(static_cast<size_t>(outCh), oL.size());
     std::copy(oL.begin(), oL.end(), res.audio.plane(0));
     std::copy(oR.begin(), oR.end(), res.audio.plane(1));
+    for (size_t c = 0; c < oX.size(); ++c) std::copy(oX[c].begin(), oX[c].end(), res.audio.plane(c + 2));
     if (job.progress) job.progress(1.0);
     return res;
   } catch (...) {
@@ -390,6 +465,7 @@ Song playlistTrackSong(const Song& song, int track) { return playlistTracksSong(
 
 Song playlistTracksSong(const Song& song, const std::vector<int>& tracks) {
   Song s = song;
+  s.video = SongVideo{};  // K-94: its sound is on no track
   // Other tracks' notes and audio go; automation keeps playing everywhere.
   s.playlist.erase(std::remove_if(s.playlist.begin(), s.playlist.end(),
                                   [&](const Clip& c) {
@@ -434,6 +510,7 @@ namespace {
 // Parts of a split render share the full song's scope so they line up.
 RenderJob partJob(const Song& song, const RenderJob& job, size_t k, size_t count) {
   RenderJob j = job;
+  j.videoSound = false;  // K-94: the video's sound belongs to no track
   if (job.scope == RenderScope::Song) {
     Tick a = 0, b = 0;
     renderScopeTicks(prepareRenderSong(song, job), job, a, b);
@@ -459,7 +536,10 @@ int renderStems(const Song& song, const RenderJob& job, const std::vector<Object
     part.mixer = tracks[k];
     part.index = idx;
     part.name = mixerTrackName(song, static_cast<size_t>(idx));
-    RenderResult r = renderAudio(stemSong(song, tracks[k], masterFx), partJob(song, job, k, tracks.size()));
+    const Song ps = stemSong(song, tracks[k], masterFx);
+    RenderJob pj = partJob(song, job, k, tracks.size());
+    if (job.partTap) pj.tapPass = job.partTap(ps);  // K-321 c
+    RenderResult r = renderAudio(ps, pj);
     if (r.cancelled) break;
     ++done;
     if (!sink(part, std::move(r))) break;
@@ -481,7 +561,10 @@ int renderPlaylistTrackSets(const Song& song, const RenderJob& job, const std::v
     part.track = sets[k].tracks.front();
     part.index = part.track + 1;
     part.name = sets[k].name;
-    RenderResult r = renderAudio(playlistTracksSong(song, sets[k].tracks), partJob(song, job, k, sets.size()));
+    const Song ps = playlistTracksSong(song, sets[k].tracks);
+    RenderJob pj = partJob(song, job, k, sets.size());
+    if (job.partTap) pj.tapPass = job.partTap(ps);  // K-321 c
+    RenderResult r = renderAudio(ps, pj);
     if (r.cancelled) break;
     ++done;
     if (!sink(part, std::move(r))) break;

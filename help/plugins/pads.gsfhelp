@@ -1,0 +1,367 @@
+--- topic
+id: plugin[gl.pads]
+kind: window
+title: Abacus
+summary: A drum sampler of 32 pads, each with velocity layers of its own samples.
+keywords: [drums, pads, sampler, layers]
+tags: [plugins, instruments]
+status: draft
+---
+The pads sit in two banks of 16, and each pad has tune, level, pan, cut groups, an envelope, one shot and reverse. A pad's layers are split by velocity, and when several fit a hit they can play together, in turn or at random.
+
+--- topic
+id: plugin[gl.pads]/params/baseNote
+kind: pluginParam
+param: 80
+title: Base note
+summary: The note pad 1 plays on; each later pad set to auto plays one note higher.
+keywords: [base note, note, key]
+tags: [plugins, instruments]
+status: draft
+---
+It only moves pads whose own note is set to auto. With 32 pads, a base note above 96 puts the last pads above the highest note, where they never play.
+
+--- topic
+id: plugin[gl.pads]/params/velocityToLevel
+kind: pluginParam
+param: 81
+title: Velocity to level
+summary: How much softer pads sound when hit softly.
+keywords: [velocity, level, dynamics]
+tags: [plugins, instruments]
+status: draft
+---
+It applies only to pads with velocity scaling on. At 0 every hit is full level; at 100% a hit's level follows its velocity.
+
+--- topic
+id: plugin[gl.pads]/params/volume
+kind: pluginParam
+param: 82
+title: Volume
+summary: The output level of all pads together.
+keywords: [volume, master, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Tune
+kind: pluginParam
+param: 0
+title: Pad {n} tune
+summary: Retunes pad {n} by up to 24 semitones up or down.
+keywords: [tune, pitch, semitone]
+tags: [plugins, instruments]
+status: draft
+---
+The sample is resampled, so it also plays faster when tuned up and slower when tuned down. Each layer's own tune is added.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Level
+kind: pluginParam
+param: 1
+title: Pad {n} level
+summary: How loud pad {n} is.
+keywords: [level, volume, pad]
+tags: [plugins, instruments]
+status: draft
+---
+Each layer's level, the hit's velocity and Volume multiply it.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Pan
+kind: pluginParam
+param: 2
+title: Pad {n} pan
+summary: Places pad {n} left or right.
+keywords: [pan, stereo, pad]
+tags: [plugins, instruments]
+status: draft
+---
+Each layer's own pan is added to it.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}CutGroup
+kind: pluginParam
+param: 3
+title: Pad {n} cut group
+summary: The cut group pad {n} belongs to: a hit on a pad that cuts this group silences it.
+keywords: [cut, choke, group, hi-hat]
+tags: [plugins, instruments]
+status: draft
+---
+Groups 1 to 8, or None. Pads 4 and 5 start in group 1. A silenced pad fades out over 5 ms.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Reverse
+kind: pluginParam
+param: 4
+title: Pad {n} reverse
+summary: Plays pad {n} backwards, from its end point to its start.
+keywords: [reverse, backwards]
+tags: [plugins, instruments]
+status: draft
+---
+A layer with its own reverse on plays forwards again.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Note
+kind: pluginParam
+param: 83
+title: Pad {n} note
+summary: The note that plays pad {n}, or auto to follow the base note.
+keywords: [note, key, trigger, pad]
+tags: [plugins, instruments]
+status: draft
+---
+Auto plays on the base note plus the pad's place (pad 1 on the base note itself). Pads set to the same note all play together.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}CutBy
+kind: pluginParam
+param: 84
+title: Pad {n} cut by
+summary: The cut group that a hit on pad {n} silences.
+keywords: [cut, choke, group]
+tags: [plugins, instruments]
+status: draft
+---
+With None, the pad silences its own cut group instead, so a new hit also stops its own earlier one.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Mute
+kind: pluginParam
+param: 85
+title: Pad {n} mute
+summary: Stops pad {n} from playing new hits.
+keywords: [mute, pad]
+tags: [plugins, instruments]
+status: draft
+---
+A hit that is already sounding plays on. A muted pad also cuts nothing.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Solo
+kind: pluginParam
+param: 86
+title: Pad {n} solo
+summary: While any pad is soloed, only soloed pads play new hits.
+keywords: [solo, pad]
+tags: [plugins, instruments]
+status: draft
+---
+Hits that are already sounding play on. Mute wins over solo.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}VelocityScaling
+kind: pluginParam
+param: 87
+title: Pad {n} velocity scaling
+summary: Lets velocity to level change how loud pad {n} plays.
+keywords: [velocity, scaling, dynamics]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on. Off, the pad plays at full level however hard it is hit. Velocity still picks its layers either way.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}LayerMode
+kind: pluginParam
+param: 88
+title: Pad {n} layer mode
+summary: Which of pad {n}'s layers play when more than one fits the hit's velocity.
+keywords: [layer, round robin, random, stack]
+tags: [plugins, instruments]
+status: draft
+---
+Stack plays them all at once. Cycle and Cycle back step forwards or backwards through them, hit by hit. Random picks one; Random no repeat never picks the same one twice in a row.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Attack
+kind: pluginParam
+param: 89
+title: Pad {n} attack
+summary: How long pad {n} takes to fade in, up to 2 seconds.
+keywords: [attack, envelope, fade in]
+tags: [plugins, instruments]
+status: draft
+---
+The envelope is ignored while the pad's drawn volume envelope is on.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Hold
+kind: pluginParam
+param: 90
+title: Pad {n} hold
+summary: How long pad {n} stays at full level after the attack, up to 10 seconds.
+keywords: [hold, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Decay
+kind: pluginParam
+param: 91
+title: Pad {n} decay
+summary: How long pad {n} takes to fall to its sustain level, up to 10 seconds.
+keywords: [decay, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+It falls quickly at first and then more slowly, and is almost at the sustain level after this time.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Sustain
+kind: pluginParam
+param: 92
+title: Pad {n} sustain
+summary: The level pad {n} settles at after the decay.
+keywords: [sustain, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+It stays there until the sample ends or the release starts.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Release
+kind: pluginParam
+param: 93
+title: Pad {n} release
+summary: How long pad {n} takes to fade out after the key is let go.
+keywords: [release, envelope, fade out]
+tags: [plugins, instruments]
+status: draft
+---
+It only applies with one shot off; a one-shot pad ignores the key release.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}OneShot
+kind: pluginParam
+param: 94
+title: Pad {n} one shot
+summary: Lets pad {n} play to the end of its sample however briefly the key is held.
+keywords: [one shot, gate, release]
+tags: [plugins, instruments]
+status: draft
+---
+Off, letting go of the key starts the release. It starts on.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Start
+kind: pluginParam
+param: 95
+title: Pad {n} start
+summary: Moves where pad {n} starts playing in its samples.
+keywords: [start, offset, sample]
+tags: [plugins, instruments]
+status: draft
+---
+It is added to each layer's own start point.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Layer{m}On
+kind: pluginParam
+param: 291
+title: Pad {n} layer {m} on
+summary: Turns layer {m} of pad {n} on or off.
+keywords: [layer, on]
+tags: [plugins, instruments]
+status: draft
+---
+Each pad has four layers here; layer 1 starts on. A layer with no sample never plays.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Layer{m}VelocityLow
+kind: pluginParam
+param: 292
+title: Pad {n} layer {m} velocity low
+summary: The softest hit, 0 to 127, that plays layer {m} of pad {n}.
+keywords: [velocity, range, layer]
+tags: [plugins, instruments]
+status: draft
+---
+A layer plays when the hit's velocity is from its low to its high value. Ranges of different layers may overlap; the layer mode decides then.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Layer{m}VelocityHigh
+kind: pluginParam
+param: 293
+title: Pad {n} layer {m} velocity high
+summary: The hardest hit, 0 to 127, that plays layer {m} of pad {n}.
+keywords: [velocity, range, layer]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Layer{m}Level
+kind: pluginParam
+param: 294
+title: Pad {n} layer {m} level
+summary: How loud layer {m} of pad {n} is.
+keywords: [level, layer]
+tags: [plugins, instruments]
+status: draft
+---
+The pad's own level multiplies it.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Layer{m}Pan
+kind: pluginParam
+param: 295
+title: Pad {n} layer {m} pan
+summary: Places layer {m} of pad {n} left or right.
+keywords: [pan, layer]
+tags: [plugins, instruments]
+status: draft
+---
+It is added to the pad's own pan.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Layer{m}Tune
+kind: pluginParam
+param: 296
+title: Pad {n} layer {m} tune
+summary: Retunes layer {m} of pad {n} by up to 24 semitones.
+keywords: [tune, pitch, layer]
+tags: [plugins, instruments]
+status: draft
+---
+It is added to the pad's own tune.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Layer{m}Reverse
+kind: pluginParam
+param: 297
+title: Pad {n} layer {m} reverse
+summary: Plays layer {m} of pad {n} backwards.
+keywords: [reverse, layer]
+tags: [plugins, instruments]
+status: draft
+---
+With the pad's own reverse also on, the layer plays forwards.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Layer{m}Start
+kind: pluginParam
+param: 298
+title: Pad {n} layer {m} start
+summary: Where in its sample layer {m} of pad {n} starts playing.
+keywords: [start, sample, layer]
+tags: [plugins, instruments]
+status: draft
+---
+The pad's start is added to it.
+
+--- topic
+id: plugin[gl.pads]/params/pad{n}Layer{m}End
+kind: pluginParam
+param: 299
+title: Pad {n} layer {m} end
+summary: Where in its sample layer {m} of pad {n} stops playing.
+keywords: [end, sample, layer]
+tags: [plugins, instruments]
+status: draft
+---
+It is always kept after the start point.

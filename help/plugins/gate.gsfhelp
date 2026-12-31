@@ -1,0 +1,125 @@
+--- topic
+id: plugin[gl.gate]
+kind: window
+title: Gate
+summary: A noise gate that turns the sound down when it falls below a threshold.
+keywords: [gate, noise, dynamics, expander]
+tags: [plugins, effects]
+status: draft
+---
+Attack, hold and release set how it opens and closes, and Range sets how far it turns the sound down. Look-ahead, key filters and hysteresis help it open cleanly, and Duck turns the sound down above the threshold instead.
+
+--- topic
+id: plugin[gl.gate]/params/threshold
+kind: pluginParam
+param: 0
+title: Threshold
+summary: The level at which the gate opens.
+keywords: [threshold, gate]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gate]/params/attack
+kind: pluginParam
+param: 1
+title: Attack
+summary: How fast the gate opens.
+keywords: [attack, open]
+tags: [plugins, effects]
+status: draft
+---
+In duck mode it sets how fast the sound comes back.
+
+--- topic
+id: plugin[gl.gate]/params/hold
+kind: pluginParam
+param: 2
+title: Hold
+summary: How long the gate stays open after the sound falls below the threshold.
+keywords: [hold]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gate]/params/release
+kind: pluginParam
+param: 3
+title: Release
+summary: How fast the gate closes.
+keywords: [release, close]
+tags: [plugins, effects]
+status: draft
+---
+In duck mode it sets how fast the sound is turned down.
+
+--- topic
+id: plugin[gl.gate]/params/range
+kind: pluginParam
+param: 4
+title: Range
+summary: How far the closed gate turns the sound down; at 0 dB it does nothing.
+keywords: [range, floor, depth]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gate]/params/hysteresis
+kind: pluginParam
+param: 5
+title: Hysteresis
+summary: How far below the threshold the sound must fall to close the gate.
+keywords: [hysteresis]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gate]/params/lookAhead
+kind: pluginParam
+param: 6
+title: Look-ahead
+summary: Delays the sound so the gate opens just before each hit.
+keywords: [look-ahead, latency]
+tags: [plugins, effects]
+status: draft
+---
+Gridline makes up for the delay.
+
+--- topic
+id: plugin[gl.gate]/params/keyHighPass
+kind: pluginParam
+param: 7
+title: Key high pass
+summary: Ignores lows below this frequency when deciding to open.
+keywords: [key, filter, high-pass]
+tags: [plugins, effects]
+status: draft
+---
+At the bottom it is off.
+
+--- topic
+id: plugin[gl.gate]/params/keyLowPass
+kind: pluginParam
+param: 8
+title: Key low pass
+summary: Ignores highs above this frequency when deciding to open.
+keywords: [key, filter, low-pass]
+tags: [plugins, effects]
+status: draft
+---
+At the top it is off.
+
+--- topic
+id: plugin[gl.gate]/params/duckInverse
+kind: pluginParam
+param: 9
+title: Duck (inverse)
+summary: Turns the sound down when the level is above the threshold, instead of up.
+keywords: [duck, inverse]
+tags: [plugins, effects]
+status: draft
+---

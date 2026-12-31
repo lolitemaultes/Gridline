@@ -5,6 +5,7 @@
 #include "I18n.h"
 #include "Project.h"
 #include "Settings.h"
+#include "ClampSafe.h"
 
 namespace gl::setuptour {
 
@@ -28,7 +29,7 @@ void markSetupDone(Settings& s) {
 const LookSpec& lookSpec(LookPreset p) {
   static const LookSpec kSpecs[kLookPresetCount] = {
       {LookPreset::Dark, "dark", N_("Dark"), N_("Dark grey panels"), true, 0.0f, 0.0f, 0.0f, 0.0f, false},
-      {LookPreset::Light, "light", N_("Light"), N_("Light panels"), false, 0.0f, 0.0f, 0.0f, 0.0f, false},
+      {LookPreset::Light, "light", C_("theme", "Light"), N_("Light panels"), false, 0.0f, 0.0f, 0.0f, 0.0f, false},
       {LookPreset::Night, "night", N_("Night"), N_("Darker panels for dim rooms"), true, -0.92f, 0.14f, 0.0f, -0.15f, false},
       {LookPreset::Tinted, "tinted", N_("Tinted"), N_("Blue-grey panels"), true, -0.12f, 0.06f, 0.08f, 0.45f, false},
   };
@@ -79,46 +80,6 @@ const std::vector<TourStep>& tourStepsFor(layout::Preset preset) {
        N_("Balance channel levels, stereo pan, sends, and stack effect chains on any insert track or the master."),
        N_("Drag a fader to balance a track, or click an empty effect slot on the right to add an effect.")},
   };
-  static const std::vector<TourStep> kLive = {
-      {TourTarget::Transport, "transport", N_("Control bar and transport"),
-       N_("Launch playback, dial in tempo, toggle loop and metronome, and watch your master meters along the top."),
-       N_("Press Space to play or pause, and press Tab anytime to switch between clip grid and timeline.")},
-      {TourTarget::Browser, "browser", N_("Browser"),
-       N_("Find sounds, instruments, effects, and presets on the left. Click to preview or drag straight onto any track."),
-       N_("Drag an effect from the Browser directly into the Device chain at the bottom.")},
-      {TourTarget::Playlist, "playlist", N_("Clip grid and arrangement"),
-       N_("Play loops in the clip grid, or place them in order on the timeline."),
-       N_("Click a clip's launch triangle to trigger it in time, or double-click a clip to inspect its notes.")},
-      {TourTarget::PianoRoll, "piano", N_("Clip and note editor"),
-       N_("Shape MIDI notes, timing, and velocities for the selected clip right in the lower editor view."),
-       N_("Click in the grid to add notes, or drag the velocity stalks below to add groove.")},
-      {TourTarget::DeviceChain, "device", N_("Device chain"),
-       N_("See every instrument and effect on the selected track laid out left to right as live device cards."),
-       N_("Click + to add an effect. Click a device's lamp to switch it off and on and compare.")},
-      {TourTarget::Mixer, "mixer", N_("Mixer"),
-       N_("Adjust track volumes, pan, sends, mute, and solo across every track in your set."),
-       N_("Click S to solo a track and hear how it sits in the mix.")},
-  };
-  static const std::vector<TourStep> kLogic = {
-      {TourTarget::Transport, "transport", N_("Control bar and transport"),
-       N_("Play, record, toggle cycle loop, check tempo and time signature, and toggle panes from the top control bar."),
-       N_("Press Space to play, and use the toolbar icons on the left to show or hide panes.")},
-      {TourTarget::Inspector, "inspector", N_("Track inspector"),
-       N_("View and edit the selected track's settings, instrument, audio inserts, and channel strip right beside the tracks."),
-       N_("Select any track header to inspect its fader, sends, and effect slots immediately.")},
-      {TourTarget::Browser, "browser", N_("Browser and library"),
-       N_("Browse instruments, presets, and audio loops to load onto your selected track or drag into the arrangement."),
-       N_("Click a sample to preview it, or drag it onto an empty track lane.")},
-      {TourTarget::Playlist, "playlist", N_("Tracks area"),
-       N_("Arrange MIDI regions, audio clips, and automation lanes across your song timeline."),
-       N_("Drag regions to move them, or drag the top ruler to adjust the cycle loop range.")},
-      {TourTarget::PianoRoll, "piano", N_("Piano roll editor"),
-       N_("Edit notes, chords, and dynamics for the selected region inside the lower editor pane."),
-       N_("Click to draw notes or drag a selection box to transpose a whole phrase together.")},
-      {TourTarget::Mixer, "mixer", N_("Mixer"),
-       N_("Mix every channel strip side by side with faders, meters, pan knobs, sends, and insert effects."),
-       N_("Click an insert slot on any channel strip to add EQ, compression, or reverb.")},
-  };
   static const std::vector<TourStep> kTracker = {
       {TourTarget::TrackerHeader, "header", N_("Song header and order list"),
        N_("Control playback, tempo, pattern sequence order, instruments, and page views from the top command band."),
@@ -140,8 +101,6 @@ const std::vector<TourStep>& tourStepsFor(layout::Preset preset) {
        N_("Adjust faders or open an effect slot on any insert track to sculpt your sound.")},
   };
   switch (preset) {
-    case layout::Preset::Live: return kLive;
-    case layout::Preset::Logic: return kLogic;
     case layout::Preset::Tracker: return kTracker;
     default: return kStudio;
   }
@@ -164,10 +123,10 @@ Rect clampSpotlightRect(const Rect& viewport, const Rect& target, float pad, flo
   const float vy0 = viewport.y + edge;
   const float vx1 = std::max(vx0 + 1.0f, viewport.x + viewport.w - edge);
   const float vy1 = std::max(vy0 + 1.0f, viewport.y + viewport.h - edge);
-  const float x0 = std::clamp(target.x - pad, vx0, vx1 - 1.0f);
-  const float y0 = std::clamp(target.y - pad, vy0, vy1 - 1.0f);
-  const float x1 = std::clamp(target.x + target.w + pad, x0 + 1.0f, vx1);
-  const float y1 = std::clamp(target.y + target.h + pad, y0 + 1.0f, vy1);
+  const float x0 = gl::clampSafe(target.x - pad, vx0, vx1 - 1.0f);
+  const float y0 = gl::clampSafe(target.y - pad, vy0, vy1 - 1.0f);
+  const float x1 = gl::clampSafe(target.x + target.w + pad, x0 + 1.0f, vx1);
+  const float y1 = gl::clampSafe(target.y + target.h + pad, y0 + 1.0f, vy1);
   return {x0, y0, x1 - x0, y1 - y0};
 }
 
@@ -197,18 +156,18 @@ CardPlacement placeCalloutCard(const Rect& viewport, const Rect& spotlight, floa
     float ax;
     float ay;
   };
-  const float alignY = std::clamp(spCy - cardH * 0.5f, minY, maxY);
-  const float alignX = std::clamp(spCx - cardW * 0.5f, minX, maxX);
+  const float alignY = gl::clampSafe(spCy - cardH * 0.5f, minY, maxY);
+  const float alignX = gl::clampSafe(spCx - cardW * 0.5f, minX, maxX);
 
   const Cand cands[4] = {
-      {CardSide::Right, spaceRight >= cardW, spaceRight - cardW, std::clamp(spRight + gap, minX, maxX), alignY, spRight,
-       std::clamp(alignY + cardH * 0.5f, spotlight.y + 12.0f, std::max(spotlight.y + 12.0f, spBottom - 12.0f))},
-      {CardSide::Left, spaceLeft >= cardW, spaceLeft - cardW, std::clamp(spotlight.x - gap - cardW, minX, maxX), alignY, spotlight.x,
-       std::clamp(alignY + cardH * 0.5f, spotlight.y + 12.0f, std::max(spotlight.y + 12.0f, spBottom - 12.0f))},
-      {CardSide::Bottom, spaceBottom >= cardH, spaceBottom - cardH, alignX, std::clamp(spBottom + gap, minY, maxY),
-       std::clamp(alignX + cardW * 0.5f, spotlight.x + 12.0f, std::max(spotlight.x + 12.0f, spRight - 12.0f)), spBottom},
-      {CardSide::Top, spaceTop >= cardH, spaceTop - cardH, alignX, std::clamp(spotlight.y - gap - cardH, minY, maxY),
-       std::clamp(alignX + cardW * 0.5f, spotlight.x + 12.0f, std::max(spotlight.x + 12.0f, spRight - 12.0f)), spotlight.y},
+      {CardSide::Right, spaceRight >= cardW, spaceRight - cardW, gl::clampSafe(spRight + gap, minX, maxX), alignY, spRight,
+       gl::clampSafe(alignY + cardH * 0.5f, spotlight.y + 12.0f, std::max(spotlight.y + 12.0f, spBottom - 12.0f))},
+      {CardSide::Left, spaceLeft >= cardW, spaceLeft - cardW, gl::clampSafe(spotlight.x - gap - cardW, minX, maxX), alignY, spotlight.x,
+       gl::clampSafe(alignY + cardH * 0.5f, spotlight.y + 12.0f, std::max(spotlight.y + 12.0f, spBottom - 12.0f))},
+      {CardSide::Bottom, spaceBottom >= cardH, spaceBottom - cardH, alignX, gl::clampSafe(spBottom + gap, minY, maxY),
+       gl::clampSafe(alignX + cardW * 0.5f, spotlight.x + 12.0f, std::max(spotlight.x + 12.0f, spRight - 12.0f)), spBottom},
+      {CardSide::Top, spaceTop >= cardH, spaceTop - cardH, alignX, gl::clampSafe(spotlight.y - gap - cardH, minY, maxY),
+       gl::clampSafe(alignX + cardW * 0.5f, spotlight.x + 12.0f, std::max(spotlight.x + 12.0f, spRight - 12.0f)), spotlight.y},
   };
 
   // Prefer the first fitting candidate with the best clear room (Right > Left > Bottom > Top on ties).

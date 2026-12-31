@@ -1,5 +1,5 @@
 # Gridline - the redrawn space and spectral effect editors (Convolver, Cloister, Cipher, Plumb) in the real app
-# (hidden, isolated config and HOME, SDL's dummy audio), in each layout (Studio, Clips, Smooth, Tracker):
+# (hidden, isolated config and HOME, SDL's dummy audio), in Studio and the Tracker:
 #   1. a right-click on one of the editor's switches and on one of its knobs opens the parameter menu;
 #   2. a real pointer drag on the knob changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch flips it;
@@ -70,7 +70,7 @@ set(editors
   "gl.hall fxeditor|Device 38 8"
   "gl.vocoder fxeditor|Device 56 4"
   "gl.pitcher fxeditor|Device 7 6")
-set(layouts studio live logic tracker)
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)

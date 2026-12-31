@@ -1,10 +1,13 @@
 // Gridline — chord tools (J-31). See ChordTools.h.
 #include "ChordTools.h"
+
+#include "I18n.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <set>
 #include "NoteTools.h"
+#include "ClampSafe.h"
 
 namespace gl::chord {
 
@@ -28,7 +31,7 @@ std::string trim(const std::string& s) {
 
 const Quality& qual(int i) {
   const auto& q = qualities();
-  return q[static_cast<size_t>(std::clamp(i, 0, static_cast<int>(q.size()) - 1))];
+  return q[static_cast<size_t>(gl::clampSafe(i, 0, static_cast<int>(q.size()) - 1))];
 }
 
 // The progression's scale, as a seven-note list (major / natural minor stand-ins).
@@ -593,14 +596,14 @@ std::vector<Note> renderChord(const ChordProgression& p, size_t i, Tick start, b
   const Tick L = chordLength(p, i);
   const Tick cycle = p.perf.cycle > 0 ? p.perf.cycle : L;
   const auto& rs = rhythms();
-  const Rhythm& r = rs[static_cast<size_t>(std::clamp(p.perf.rhythm, 0, static_cast<int>(rs.size()) - 1))];
+  const Rhythm& r = rs[static_cast<size_t>(gl::clampSafe(p.perf.rhythm, 0, static_cast<int>(rs.size()) - 1))];
   const double gate = std::clamp(p.perf.gate, 0.05, 1.0);
   for (Tick cs = 0; cs < L; cs += cycle) {
     for (const Hit& h : r.hits) {
       const Tick at = cs + static_cast<Tick>(std::llround(h.at * static_cast<double>(cycle)));
       if (at >= L) continue;
       Tick len = static_cast<Tick>(std::llround(h.len * static_cast<double>(cycle) * gate));
-      len = std::clamp<Tick>(len, 1, L - at);
+      len = gl::clampSafe<Tick>(len, 1, L - at);
       std::vector<int> pitches;
       switch (h.part) {
         case Hit::All:
@@ -658,7 +661,7 @@ std::vector<Note> render(const ChordProgression& p, Tick start, bool withMain, b
 }
 
 const char* nonChordModeName(NonChordMode m) {
-  static const char* const n[] = {"Replace all notes", "Replace clashing notes", "Keep notes", "Snap notes to the chords"};
+  static const char* const n[] = {i18n::N_("Replace all notes"), i18n::N_("Replace clashing notes"), i18n::N_("Keep notes"), i18n::N_("Snap notes to the chords")};
   const int i = static_cast<int>(m);
   return i >= 0 && i < static_cast<int>(NonChordMode::Count) ? n[i] : "";
 }
@@ -775,7 +778,7 @@ int snapNotes(std::vector<Note>& notes, const ChordProgression& p, Tick start) {
 
 void invert(Chord& c, int dir) {
   const int n = static_cast<int>(qual(c.quality).steps.size()) + std::max(0, c.extra);
-  c.inversion = std::clamp(c.inversion + (dir > 0 ? 1 : dir < 0 ? -1 : 0), -2 * n, 2 * n);
+  c.inversion = gl::clampSafe(c.inversion + (dir > 0 ? 1 : dir < 0 ? -1 : 0), -2 * n, 2 * n);
 }
 
 void transpose(Chord& c, int semitones) {
@@ -806,7 +809,7 @@ int addPassingChord(ChordProgression& p, size_t i, Tick beat) {
   const Tick L = chordLength(p, i);
   if (L < 2 * beat) return -1;
   Tick first = (L / 2) / beat * beat;
-  first = std::clamp<Tick>(first, beat, L - beat);
+  first = gl::clampSafe<Tick>(first, beat, L - beat);
   const Chord& next = p.chords[(i + 1) % p.chords.size()];
   Chord pass = p.chords[i];
   pass.root = mod12(next.root + 7);  // the dominant of the next chord

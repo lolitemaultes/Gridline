@@ -12,7 +12,10 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include "../../app/A11yTree.h"  // K-475 A8g
 #include "../../app/App.h"
+#include "../../core/Motion.h"  // K-475 A1
+#include "../../app/ButtonFace.h"
 #include "../../app/DuskRowsUi.h"
 #include "../../app/LayoutAudit.h"
 #include "../../app/PluginSkin.h"
@@ -20,12 +23,15 @@
 #include "../../app/Theme.h"
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
+#include "../../core/Harmony.h"
 #include "../../core/Params.h"
+#include "../../core/SongTools.h"
 #include "../../engine/Program.h"
 #include "../PacksUi.h"
 #include "../piano_keys.h"
 #include "../dynamics/hb2_parts.h"
 #include "autox.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::autox {
 
@@ -40,7 +46,7 @@ const char* const kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "
 
 struct Look {
   bool dark = true;
-  ImU32 win, panel, field, line, btn, seg, text, dim, faint, acc, accInk, knob, knobTrack, pointer, pass, keyW, keyB, keyOff;
+  ImU32 win, panel, field, line, btn, text, dim, faint, acc, accInk, knob, knobTrack, pointer, pass, keyW, keyB, keyOff;
 };
 
 Look look() {
@@ -49,10 +55,10 @@ Look look() {
   L.dark = P.dark;
   if (P.dark) {
     L.win = theme::rgb(0x353D42), L.panel = theme::rgb(0x434C51), L.field = theme::rgb(0x23282B), L.line = theme::rgb(0x293034);
-    L.btn = theme::rgb(0x4A5459), L.seg = theme::rgb(0x353D42), L.knob = theme::mix(P.text, P.textDim, 0.08f);
+    L.btn = theme::rgb(0x4A5459), L.knob = theme::mix(P.text, P.textDim, 0.08f);
     L.knobTrack = theme::rgb(0x2A3034), L.pointer = theme::rgb(0x262C30);
   } else {
-    L.win = P.surface900, L.panel = P.surface800, L.field = P.field, L.line = P.line, L.btn = P.surface700, L.seg = P.surface900;
+    L.win = P.surface900, L.panel = P.surface800, L.field = P.field, L.line = P.line, L.btn = P.surface700;
     L.knob = theme::mix(P.paper, P.surface700, 0.35f), L.knobTrack = theme::withAlpha(P.text, 0.16f), L.pointer = P.text;  // K-457: a light face in Light
   }
   L.text = P.text, L.dim = P.textDim, L.faint = P.textFaint;
@@ -147,6 +153,7 @@ float th(const Ctx& c, float v = 1) { return std::max(1.0f, c.s(v)); }
 bool hit(Ctx& c, const char* id, float x, float y, float w, float h, bool* hov = nullptr) {
   ImGui::SetCursorScreenPos(c.p(x, y));
   ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, c.s(w)), std::max(1.0f, c.s(h))));
+  gsf::live::autoItem(id);  // K-482 H1: named from its id (a caller's own name for it replaces this)
   if (hov) *hov = ImGui::IsItemHovered();
   return ImGui::IsItemClicked(ImGuiMouseButton_Left);
 }
@@ -169,15 +176,24 @@ void paramItem(Ctx& c, int k) {
   ImGui::PopID();
 }
 
+// K-633: the one button face. The track of a choice row, one of its cells (the face; the caller draws its word or glyph in
+// the returned text colour) and a lone button that is lit while `on`.
+void track(Ctx& c, float x, float y, float w, float h) { ui::face::track(c.dl, c.p(x, y), c.p(x + w, y + h), c.s(4)); }
+theme::FaceLook cell(Ctx& c, float x, float y, float w, float h, int n, int i, bool on, bool hov) {
+  ImVec2 a, b;
+  ui::face::segmentRect(c.p(x, y), c.p(x + w, y + h), n, i, c.s(2), &a, &b, c.s(2));
+  return ui::face::segment(c.dl, a, b, c.s(3), on, hov, false, false, c.L.acc, "autox::cell");
+}
+theme::FaceLook lone(Ctx& c, float x, float y, float w, float h, bool on, bool hov) {
+  return ui::face::toggle(c.dl, c.p(x, y), c.p(x + w, y + h), c.s(4), on, hov, false, false, c.L.acc, "autox::lone");
+}
+
 bool button(Ctx& c, const char* id, float x, float y, float w, float h, const char* label, bool on, const char* tip = nullptr) {
   bool hov = false;
   const bool clicked = hit(c, id, x, y, w, h, &hov);
-  const Look& L = c.L;
-  rect(c, x, y, w, h, hov ? theme::mix(L.btn, L.text, 0.08f) : L.btn, 4);
-  rectLine(c, x, y, w, h, L.line, 4);
-  if (on) rect(c, x + 3, y + h - 3, w - 6, 2, L.acc, 1);
+  const theme::FaceLook look = lone(c, x, y, w, h, on, hov);
   ImFont* f = on ? fBold() : fReg();
-  textC(c, f, 12, x + w * 0.5f, y + (h - textSize(c, f, 12, "Ag").y) * 0.5f, on ? L.acc : L.text, label);
+  textC(c, f, 12, x + w * 0.5f, y + (h - textSize(c, f, 12, "Ag").y) * 0.5f, look.text, label);
   if (hov && tip) c.a.setHint(tip);
   return clicked;
 }
@@ -185,7 +201,6 @@ bool button(Ctx& c, const char* id, float x, float y, float w, float h, const ch
 // A segmented switch over a choice parameter.
 // `order` (optional): the value shown in each cell, left to right (labels follow the cells).
 void segParam(Ctx& c, int k, float x, float y, float w, float h, const char* const* labels, int count, const char* tip, const int* order = nullptr) {
-  const Look& L = c.L;
   int cur = ival(c, k);
   if (order)
     for (int i = 0; i < count; ++i)
@@ -194,7 +209,7 @@ void segParam(Ctx& c, int k, float x, float y, float w, float h, const char* con
         break;
       }
   const float cw = w / static_cast<float>(count);
-  rect(c, x, y, w, h, L.seg, 4);
+  track(c, x, y, w, h);
   ImGui::PushID(k);
   for (int i = 0; i < count; ++i) {
     ImGui::PushID(i);
@@ -202,19 +217,14 @@ void segParam(Ctx& c, int k, float x, float y, float w, float h, const char* con
     const float cx = x + cw * static_cast<float>(i);
     if (hit(c, "##seg", cx, y, cw, h, &hov) && i != cur) setParam(c, k, order ? order[i] : i);
     paramItem(c, k);
+    pui::nameParamItem(c.t.pid(k), order ? order[i] : i);  // K-482 H1: each segment its option (they shared one path)
     if (hov && tip) c.a.setHint(tip);
     ImGui::PopID();
-    if (i == cur) {
-      rect(c, cx + 1, y + 1, cw - 2, h - 2, theme::mix(L.btn, L.text, 0.06f), 3);
-      rect(c, cx + 4, y + h - 3, cw - 8, 2, L.acc, 1);
-    } else if (hov) {
-      rect(c, cx + 1, y + 1, cw - 2, h - 2, theme::withAlpha(L.text, 0.06f), 3);
-    }
+    const theme::FaceLook look = cell(c, x, y, w, h, count, i, i == cur, hov);
     ImFont* f = i == cur ? fBold() : fReg();
-    textC(c, f, 12, cx + cw * 0.5f, y + (h - textSize(c, f, 12, "Ag").y) * 0.5f, i == cur ? L.acc : L.dim, tr(labels[i]));
+    textC(c, f, 12, cx + cw * 0.5f, y + (h - textSize(c, f, 12, "Ag").y) * 0.5f, look.text, tr(labels[i]));
   }
   ImGui::PopID();
-  rectLine(c, x, y, w, h, L.line, 4);
 }
 
 // A labelled combo field over a choice parameter: the caption left, the value right, a list on click.
@@ -233,7 +243,7 @@ void comboParam(Ctx& c, int k, float x, float y, float w, const char* caption, c
   rect(c, x, y, w, h, hov ? theme::mix(L.field, L.text, 0.05f) : L.field, 4);
   rectLine(c, x, y, w, h, L.line, 4);
   textV(c, fReg(), 11.5f, x + 8, y, h, L.dim, caption);
-  const int cur = std::clamp(ival(c, k), 0, static_cast<int>(d.choices.size()) - 1);
+  const int cur = gl::clampSafe(ival(c, k), 0, static_cast<int>(d.choices.size()) - 1);
   const char* v = d.choices.empty() ? "" : tr(d.choices[static_cast<size_t>(cur)].c_str());
   textV(c, fReg(), 12, x + w - 20 - textSize(c, fReg(), 12, v).x, y, h, L.text, v);
   const ImVec2 a0 = c.p(x + w - 10, y + h * 0.5f - 1.5f);
@@ -243,8 +253,70 @@ void comboParam(Ctx& c, int k, float x, float y, float w, const char* caption, c
   if (ImGui::BeginPopup(id)) {
     for (size_t i = 0; i < d.choices.size(); ++i)
       if (ImGui::Selectable(tr(d.choices[i].c_str()), static_cast<int>(i) == cur)) setParam(c, k, static_cast<double>(i));
+    if (k == AxKey) {  // K-477 H5: or take the key from the song
+      ImGui::Separator();
+      if (ImGui::Selectable(tr("From the song's key"))) setParam(c, AxKeyFrom, KfSongKey);
+      if (ImGui::Selectable(tr("From the song's chords"))) setParam(c, AxKeyFrom, KfSongChords);
+    }
     ImGui::EndPopup();
   }
+}
+
+// K-477 H5: with Key from the song, one greyed field in place of Key and Scale: the key (and chord) it
+// follows at the playhead, "from the song"; a click picks Own key, Song key or Song chords.
+void songKeyField(Ctx& c, float x, float y, float w) {
+  const Look& L = c.L;
+  const int from = std::clamp(ival(c, AxKeyFrom), 0, static_cast<int>(KfCount) - 1);
+  const Song& song = c.a.doc.song();
+  const Tick at = static_cast<Tick>(c.a.engine.position());
+  const ops::KeyAt k = ops::keyAt(song, at);
+  std::string v = k.found() ? ops::keyName(k.root, k.scale) : std::string(tr("no key in the song"));
+  if (from == KfSongChords)
+    if (const HarmonyChord* ch = harmony::chordAt(song.harmony, at)) v += ", " + harmony::format(ch->spell);
+  const float h = 26;
+  bool hov = false;
+  if (hit(c, "##keyfrom", x, y, w, h, &hov)) ImGui::OpenPopup("##keyfrom");
+  paramItem(c, AxKeyFrom);
+  if (hov)
+    c.a.setHint(k.found() ? tr("Tuned to the song's key (and chords) where it plays. Click to choose")
+                          : tr("The song has no key here: Key and Scale are used. Click to choose"));
+  rect(c, x, y, w, h, hov ? theme::mix(L.field, L.text, 0.05f) : theme::mix(L.field, L.panel, 0.5f), 4);
+  rectLine(c, x, y, w, h, L.line, 4);
+  textV(c, fReg(), 11.5f, x + 8, y, h, L.dim, tr("Key"));
+  const char* tail = tr("from the song");
+  const float tw = textSize(c, fReg(), 11.5f, tail).x;
+  textV(c, fReg(), 11.5f, x + w - 20 - tw, y, h, L.faint, tail);
+  const float vx = x + 8 + textSize(c, fReg(), 11.5f, tr("Key")).x + 12;
+  textV(c, fBold(), 12, vx, y, h, k.found() ? L.dim : L.faint, v.c_str());
+  const ImVec2 a0 = c.p(x + w - 10, y + h * 0.5f - 1.5f);
+  const float dd = c.s(3.5f);
+  c.dl->AddTriangleFilled(ImVec2(a0.x - dd, a0.y), ImVec2(a0.x + dd, a0.y), ImVec2(a0.x, a0.y + dd), L.dim);
+  ImGui::SetNextWindowPos(c.p(x, y + h + 2));
+  if (ImGui::BeginPopup("##keyfrom")) {
+    static const char* const kFrom[3] = {i18n::N_("Own key (Key and Scale)"), i18n::N_("The song's key"), i18n::N_("The song's chords")};
+    for (int i = 0; i < 3; ++i)
+      if (ImGui::Selectable(tr(kFrom[i]), i == from)) setParam(c, AxKeyFrom, i);
+    ImGui::EndPopup();
+  }
+}
+
+// K-477 H5: the tones the voice is tuned to now: Key and Scale, or the song's key (and chord) at the playhead
+// as the effect reads it (song mode: the engine's harmony is in song time).
+uint16_t scaleNow(const Ctx& c) {
+  const uint16_t own = scalePitchClasses(ival(c, AxKey), ival(c, AxScale));
+  const int from = ival(c, AxKeyFrom);
+  if (from == KfOwn) return own;
+  const Song& song = c.a.doc.song();
+  const Tick at = static_cast<Tick>(c.a.engine.position());
+  uint16_t m = own;
+  if (const ops::KeyAt k = ops::keyAt(song, at); k.found()) m = ops::keyMask(k.root, k.scale);  // (the song's scale list)
+  if (from == KfSongChords)
+    if (const HarmonyChord* ch = harmony::chordAt(song.harmony, at)) {
+      const auto pc = harmony::pitchClasses(ch->spell);
+      for (int i = 0; i < 12; ++i)
+        if (pc[static_cast<size_t>(i)]) m = static_cast<uint16_t>(m | (1u << i));
+    }
+  return m;
 }
 
 std::string display(int k, double v) {
@@ -319,6 +391,7 @@ void slider(Ctx& c, int k, float x, float y, float w, const char* label, const c
   ImGui::BeginDisabled(off);
   ImGui::InvisibleButton("##s", ImVec2(c.s(w), c.s(32)));
   if (!off) pui::dragParamItem(c.a, c.t.pid(k), d, v, c.s(w), true);
+  else if (a11ytree::collecting()) a11ytree::node(a11y::Role::Slider, label, display(k, v)), a11ytree::states(a11y::state::Disabled);  // K-475: greyed out, still read
   ImGui::EndDisabled();
   const bool hov = !off && (ImGui::IsItemHovered() || ImGui::IsItemActive());
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && (off ? offHint : tip)) c.a.setHint(off ? offHint : tip);
@@ -348,6 +421,7 @@ void lamp(Ctx& c, int k, float x, float y, const char* label, const char* tip, c
   ImGui::BeginDisabled(off);
   if (hit(c, id, x, y, w, 18, &hov) && !off) setParam(c, k, on ? 0 : 1);
   if (!off) paramItem(c, k);
+  else if (a11ytree::collecting()) a11ytree::node(a11y::Role::Toggle, label), a11ytree::states(static_cast<uint16_t>(a11y::state::Disabled | (on ? a11y::state::Pressed : 0)));  // K-475
   ImGui::EndDisabled();
   if (off) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) c.a.setHint(offHint);
@@ -389,7 +463,7 @@ std::string noteName(int midi) {
 
 // The effective state of each pitch class.
 int noteState(const Ctx& c, int pc) {
-  return effectiveNoteState(ival(c, AxNote0 + pc), scalePitchClasses(ival(c, AxKey), ival(c, AxScale)), pc);
+  return effectiveNoteState(ival(c, AxNote0 + pc), scaleNow(c), pc);
 }
 
 // ------------------------------------------------------------------ the B layout (K-400b)
@@ -409,40 +483,37 @@ void knobCell(Ctx& c, int k, float cx, float cy, float r, const char* label, con
   textC(c, fMono(), 12, cx, cy + r + 24, c.L.acc, display(k, val(c, k)).c_str());  // every value alike; the hint says when the engine ignores it
 }
 
-// Equal cells, the current one lit (underline), on the control height. View state, not a parameter.
+// Equal cells, the current one lit, on the control height. View state, not a parameter.
 void tabs(Ctx& c, float x, float y, float w, const char* const* names, int n, int& cur, const char* tip) {
-  const Look& L = c.L;
   const float cw = w / static_cast<float>(n);
-  rect(c, x, y, w, CH, L.seg, 4);
+  track(c, x, y, w, CH);
   for (int i = 0; i < n; ++i) {
     const float tx = x + cw * static_cast<float>(i);
     char id[24];
     std::snprintf(id, sizeof id, "##span%d", i);
     bool hov = false;
     if (hit(c, id, tx, y, cw, CH, &hov)) cur = i;
+    a11ytree::node(a11y::Role::Radio, names[i]);
+    a11ytree::states(i == cur ? a11y::state::Selected : 0);
+    if (tip) a11ytree::hint(tip);
     if (hov && tip) c.a.setHint(tip);
-    if (i == cur) {
-      rect(c, tx + 1, y + 1, cw - 2, CH - 2, theme::mix(L.btn, L.text, 0.06f), 3);
-      rect(c, tx + 6, y + CH - 3, cw - 12, 2, L.acc, 1);
-    } else if (hov) {
-      rect(c, tx + 1, y + 1, cw - 2, CH - 2, theme::withAlpha(L.text, 0.06f), 3);
-    }
+    const theme::FaceLook look = cell(c, x, y, w, CH, n, i, i == cur, hov);
     ImFont* f = i == cur ? fBold() : fReg();
-    textC(c, f, 12, tx + cw * 0.5f, y + (CH - textSize(c, f, 12, "Ag").y) * 0.5f, i == cur ? L.text : L.dim, names[i]);
+    textC(c, f, 12, tx + cw * 0.5f, y + (CH - textSize(c, f, 12, "Ag").y) * 0.5f, look.text, names[i]);
   }
-  rectLine(c, x, y, w, CH, L.line, 4);
 }
 
 // A pill button on the control height (lit: in use).
 bool chip(Ctx& c, const char* id, float x, float y, float w, const char* label, bool on, const char* tip) {
-  const Look& L = c.L;
   bool hov = false;
   const bool clicked = hit(c, id, x, y, w, CH, &hov);
+  a11ytree::node(a11y::Role::Button, label);
+  a11ytree::states(on ? a11y::state::Pressed : 0);
+  if (tip) a11ytree::hint(tip);
   if (hov && tip) c.a.setHint(tip);
-  rect(c, x, y, w, CH, on ? theme::withAlpha(L.acc, L.dark ? 0.18f : 0.16f) : (hov ? theme::mix(L.btn, L.text, 0.08f) : L.btn), CH * 0.5f);
-  rectLine(c, x, y, w, CH, on ? theme::withAlpha(L.acc, 0.7f) : L.line, CH * 0.5f);
+  const theme::FaceLook look = lone(c, x, y, w, CH, on, hov);
   ImFont* f = on ? fBold() : fReg();
-  textC(c, f, 12, x + w * 0.5f, y + (CH - textSize(c, f, 12, "Ag").y) * 0.5f, on ? L.acc : L.text, label);
+  textC(c, f, 12, x + w * 0.5f, y + (CH - textSize(c, f, 12, "Ag").y) * 0.5f, look.text, label);
   return clicked;
 }
 
@@ -452,6 +523,8 @@ bool moreButton(Ctx& c, const char* id, float x, float y, bool open, const char*
   const float w = 30, h = 20;
   bool hov = false;
   const bool clicked = hit(c, id, x, y, w, h, &hov);
+  a11ytree::node(a11y::Role::Button, tip ? tip : "");
+  a11ytree::states(open ? a11y::state::Pressed : 0);
   if (hov && tip) c.a.setHint(tip);
   if (hov || open) rect(c, x, y, w, h, open ? theme::withAlpha(L.acc, 0.18f) : theme::withAlpha(L.text, 0.08f), 4);
   for (int i = -1; i <= 1; ++i) c.dl->AddCircleFilled(c.p(x + w * 0.5f + 6.0f * static_cast<float>(i), y + h * 0.5f), c.s(1.8f), open ? L.acc : hov ? L.text : L.dim, 8);
@@ -506,7 +579,7 @@ void popCorrection(Ctx& c) {
   float y = P;
   text(c, fBold(), 12.5f, x, y - 2, c.L.text, tr("Correction"));
   y += 24;
-  static const char* const shp[2] = {i18n::N_("Dead zone"), i18n::N_("Smooth")};
+  static const char* const shp[2] = {i18n::N_("Dead zone"), C_("curve shape", "Smooth")};
   segParam(c, AxFlexShape, x, y, w, CH, shp, 2,
            tr("Dead zone: pitch inside Flex is left alone, beyond it corrected. Smooth: corrected more the further it is off"));
   y += CH + G;
@@ -622,9 +695,12 @@ void heardKey(Ctx& c, float x, float y, float w) {
   const float bw = 64;
   if (hit(c, "##heard", x, y, w - bw - 4, CH, &hov) && c.hasLive)
     if (auto rt = c.a.builder.effectRuntime(c.t.owner, c.t.slot); rt && rt->fx) resetHeardKey(rt->fx.get());
+  if (a11ytree::collecting())
+    a11ytree::node(a11y::Role::Button, tr("Heard key"), have ? std::string(kNoteNames[key]) + " " + (sc == 1 ? tr("major") : tr("minor")) : std::string(tr("listening...")));
   if (hov) c.a.setHint(tr("The key of what was sung (the last two minutes). Click to start listening again"));
   rect(c, x, y, w, CH, hov ? theme::mix(L.field, L.text, 0.05f) : L.field, 4);
   rectLine(c, x, y, w, CH, L.line, 4);
+  audit::track(c.p(x, y), c.p(x + w, y + CH));  // K-544: the field and its Apply are one box (crowd::joined)
   c.dl->AddCircleFilled(c.p(x + 12, y + CH * 0.5f), c.s(3.5f), have ? theme::rgb(0x6BCB77) : L.faint, 12);
   textV(c, fReg(), 12, x + 22, y, CH, L.dim, tr("Heard:"));
   const float hx = x + 22 + textSize(c, fReg(), 12, tr("Heard:")).x + 6;
@@ -649,6 +725,8 @@ void heardKey(Ctx& c, float x, float y, float w) {
     ns.params[AxScale] = static_cast<float>(sc);
     setPluginState(c.a, c.t, ns, tr("Apply heard key"));
   }
+  a11ytree::node(a11y::Role::Button, same ? tr("The heard key is the one in use") : tr("Set Key and Scale to the heard key"));
+  a11ytree::states(can ? 0 : a11y::state::Disabled);
   if (bh) c.a.setHint(can ? tr("Set Key and Scale to the heard key") : same ? tr("The heard key is the one in use") : tr("Sing a few seconds first"));
   rect(c, ax, y + 3, bw, CH - 6, can ? theme::withAlpha(L.acc, bh ? 0.3f : 0.2f) : theme::withAlpha(L.text, 0.05f), 3);
   const char* lbl = same ? tr("In use") : tr("Apply");
@@ -684,6 +762,7 @@ void meterBar(Ctx& c, float x, float y, float w) {
   textR(c, vf, 12, x + w, y + (CH - textSize(c, vf, 12, "0").y) * 0.5f, voiced ? L.acc : L.faint, b);
   bool hov = false;
   hit(c, "##meter", x, y, w, CH, &hov);
+  a11ytree::node(a11y::Role::Image, tr("Pitch correction"), b);
   if (hov) c.a.setHint(voiced ? tr("The note the voice was tuned to and how far off it was sung") : tr("Waiting for a voice"));
 }
 
@@ -716,7 +795,7 @@ void stageRange(Ctx& c, float& m0, float& m1) {
 void cycleNote(Ctx& c, int pc) {
   const int st = noteState(c, pc);
   const int next = st == NsTune ? NsOff : st == NsOff ? NsPass : NsTune;
-  const int scaleState = effectiveNoteState(NsScale, scalePitchClasses(ival(c, AxKey), ival(c, AxScale)), pc);
+  const int scaleState = effectiveNoteState(NsScale, scaleNow(c), pc);
   setParam(c, AxNote0 + pc, next == scaleState ? NsScale : next);
 }
 void noteHint(Ctx& c, int pc, int st) {
@@ -756,6 +835,7 @@ void laneKeys(Ctx& c, float x, float y, float w, float h, float m0, float m1) {
     char id[24];
     std::snprintf(id, sizeof id, "##lane%d", m);
     bool hov = false;
+    audit::nextGridCell();  // a lane is a key of the piano: the same note an octave up is the same switch
     const bool clicked = hit(c, id, x, yy, w, lh, &hov);
     ImGui::PushID(m);
     paramItem(c, AxNote0 + pc);
@@ -820,6 +900,8 @@ void stageGraph(Ctx& c, float gx, float gy, float gw, float gh, float m0, float 
   rectLine(c, gx, gy, gw, gh, L.line, 4);
   bool hov = false;
   if (hit(c, "##stage", gx, gy, gw, gh, &hov)) c.u.frozen = !c.u.frozen;
+  a11ytree::node(a11y::Role::Toggle, tr("Freeze the pitch history"));
+  a11ytree::states(c.u.frozen ? a11y::state::Pressed : 0);
   if (hov) c.a.setHint(c.u.frozen ? tr("Frozen: click to follow the voice again") : tr("Click to freeze the pitch history and look at it"));
   if (c.u.frozen) {
     const char* fz = tr("frozen");
@@ -869,7 +951,7 @@ float viewShare(Ctx& c) {
   Ui& u = c.u;
   // The editor opens on the saved view without a fade; the layout audit (which draws the editor unseen with
   // every value of the view switch first) measures the view it shows, never a cross-fade of both.
-  if (u.view < 0 || audit::on()) {
+  if (u.view < 0 || audit::on() || !motion::animationsOn()) {  // K-475 A1: no cross-fade under reduced motion
     u.view = want, u.viewFrom = static_cast<float>(want), u.viewStart = now - kSwapSeconds;
   } else if (u.view != want) {  // a new swap starts where the last one is (a click mid-fade turns it round)
     u.viewFrom = u.viewFrom + (static_cast<float>(u.view) - u.viewFrom) * easeOut((now - u.viewStart) / kSwapSeconds);
@@ -891,11 +973,10 @@ void fadeSince(ImDrawList* dl, int v0, float a) {
 // cell's underline slides with the swap.
 constexpr float kViewSwitchW = 68;
 void viewSwitch(Ctx& c, float x, float y, float share) {
-  const Look& L = c.L;
   const float w = kViewSwitchW, cw = w / 2;
   const int saved = ival(c, AxView) == AvNeedle ? 1 : 0;
   const int cur = share >= 0.5f ? 1 : 0;  // the lit cell: the view shown (it changes halfway through the swap)
-  rect(c, x, y, w, CH, L.seg, 4);
+  track(c, x, y, w, CH);
   static const char* const tips[2] = {i18n::N_("Graph view"), i18n::N_("Needle view")};
   static const char* const hints[2] = {i18n::N_("Graph view: the pitch sung and tuned over the last seconds, the notes as lanes"),
                                        i18n::N_("Needle view: how far off the note is on a dial, the notes on a piano")};
@@ -905,13 +986,9 @@ void viewSwitch(Ctx& c, float x, float y, float share) {
     if (hit(c, i ? "##viewNeedle" : "##viewGraph", cx, y, cw, CH, &hov) && i != saved) setParam(c, AxView, i);
     ui::Tooltip(tips[i]);
     if (hov) c.a.setHint(tr(hints[i]));
-    if (i == cur) rect(c, cx + 1, y + 1, cw - 2, CH - 2, theme::mix(L.btn, L.text, 0.06f), 3);
-    else if (hov) rect(c, cx + 1, y + 1, cw - 2, CH - 2, theme::withAlpha(L.text, 0.06f), 3);
-    const ImU32 ink = i == cur ? L.acc : hov ? L.text : L.dim;
+    const ImU32 ink = cell(c, x, y, w, CH, 2, i, i == cur, hov).text;
     ui::drawIconFitC(c.dl, i ? ui::Icon::ViewTunerNeedle : ui::Icon::ViewPitchGraph, c.p(cx + cw * 0.5f, y + CH * 0.5f), ImVec2(c.s(16), c.s(14)), ink);
   }
-  rect(c, x + cw * share + 4, y + CH - 3, cw - 8, 2, L.acc, 1);  // the underline, sliding with the swap
-  rectLine(c, x, y, w, CH, L.line, 4);
 }
 
 // ------------------------------------------------------------------ the Needle view
@@ -971,6 +1048,7 @@ void needleDial(Ctx& c, float x, float y, float w, float h) {
   }
   bool hov = false;
   hit(c, "##dial", x, y, w, h, &hov);
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, tr("Tuning needle"));  // K-475
   if (hov) c.a.setHint(voiced ? tr("The note the voice was tuned to and how far off it was sung") : tr("Waiting for a voice"));
 }
 
@@ -993,6 +1071,7 @@ void needleKeys(Ctx& c, float x, float y, float w, float h, bool input) {
         char id[24];
         std::snprintf(id, sizeof id, "##nk%d_%d", m, i);
         bool hov = false;
+        audit::nextGridCell();  // K-544: a key of the piano (cells of a grid, not a button row)
         const bool clicked = hit(c, id, hr[i].x0, hr[i].y0, hr[i].x1 - hr[i].x0, hr[i].y1 - hr[i].y0, &hov);
         ImGui::PushID(m * 2 + i);
         paramItem(c, AxNote0 + pc);
@@ -1060,8 +1139,12 @@ void stage(Ctx& c, float share) {
   const float sx = M, sy = kTop, sw = kStageW, sh = kStageH;
   panel(c, sx, sy, sw, sh, nullptr);
   const float hw = (sw - 2 * P - 2 * G) / 4;
-  comboParam(c, AxKey, sx + P, sy + P, hw, tr("Key"), tr("The key the scale starts on"));
-  comboParam(c, AxScale, sx + P + hw + G, sy + P, hw, tr("Scale"), tr("The notes the voice is tuned to (Chromatic: every note)"));
+  if (ival(c, AxKeyFrom) != KfOwn) {
+    songKeyField(c, sx + P, sy + P, 2 * hw + G);
+  } else {
+    comboParam(c, AxKey, sx + P, sy + P, hw, tr("Key"), tr("The key the scale starts on (or the song's key, at the end of the list)"));
+    comboParam(c, AxScale, sx + P + hw + G, sy + P, hw, tr("Scale"), tr("The notes the voice is tuned to (Chromatic: every note)"));
+  }
   heardKey(c, sx + P + 2 * (hw + G), sy + P, sw - 2 * P - 2 * (hw + G));
   // the swap: the main area cross-fades; only the view it goes to takes clicks
   const bool toNeedle = ival(c, AxView) == AvNeedle;
@@ -1137,6 +1220,7 @@ void inspector(Ctx& c) {
     textV(c, fReg(), 12, kx, y + P + CH + G, CH, L.faint, b);
     bool hov = false;
     hit(c, "##lat", kx, y + P + CH + G, half, CH, &hov);
+    a11ytree::node(a11y::Role::Label, b);
     if (hov) c.a.setHint(tr("The delay the engine adds; the mixer compensates it so the track stays in time"));
   }
   const int hm = ival(c, AxHarmMode);

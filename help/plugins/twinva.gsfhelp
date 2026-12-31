@@ -1,0 +1,742 @@
+--- topic
+id: plugin[gl.twinva]
+kind: window
+title: Twin VA
+summary: A synth of two oscillators with unison, hard sync and ring modulation into a filter.
+keywords: [synth, analog, unison, oscillators]
+tags: [plugins, instruments]
+status: draft
+---
+Each oscillator plays a saw or a pulse with up to seven unison copies, and noise can be blended in. A low-pass, band-pass or high-pass filter follows. A mod envelope can move the cutoff, the pitch or the pulse width.
+
+--- topic
+id: plugin[gl.twinva]/params/oscAShape
+kind: pluginParam
+param: 0
+title: Oscillator A shape
+summary: Oscillator A's wave: saw or pulse.
+keywords: [oscillator, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/oscAWidth
+kind: pluginParam
+param: 1
+title: Oscillator A width
+summary: Oscillator A's pulse width; at the top a square.
+keywords: [pulse width]
+tags: [plugins, instruments]
+status: draft
+---
+Only heard with the pulse shape.
+
+--- topic
+id: plugin[gl.twinva]/params/oscBShape
+kind: pluginParam
+param: 4
+title: Oscillator B shape
+summary: Oscillator B's wave: saw or pulse.
+keywords: [oscillator, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/oscBWidth
+kind: pluginParam
+param: 5
+title: Oscillator B width
+summary: Oscillator B's pulse width; at the top a square.
+keywords: [pulse width]
+tags: [plugins, instruments]
+status: draft
+---
+Only heard with the pulse shape.
+
+--- topic
+id: plugin[gl.twinva]/params/oscBSync
+kind: pluginParam
+param: 2
+title: Oscillator B sync
+summary: Restarts oscillator B every time A starts a cycle.
+keywords: [sync, hard sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/oscBRing
+kind: pluginParam
+param: 3
+title: Oscillator B ring
+summary: Multiplies oscillator B by A for a ring-modulated sound.
+keywords: [ring modulation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/oscBPitch
+kind: pluginParam
+param: 6
+title: Oscillator B pitch
+summary: Tunes oscillator B by up to 24 semitones.
+keywords: [oscillator, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/oscBDetune
+kind: pluginParam
+param: 7
+title: Oscillator B detune
+summary: Tunes oscillator B up by up to 50 cents.
+keywords: [oscillator, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/oscBalance
+kind: pluginParam
+param: 8
+title: Oscillator balance
+summary: Blends from oscillator A to B.
+keywords: [oscillator, balance]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 only oscillator A is heard.
+
+--- topic
+id: plugin[gl.twinva]/params/noiseBalance
+kind: pluginParam
+param: 9
+title: Noise balance
+summary: Blends the oscillators towards white noise.
+keywords: [noise]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/unison
+kind: pluginParam
+param: 75
+title: Unison
+summary: How many copies each oscillator plays, 1 to 7.
+keywords: [unison, voices]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/unisonDetune
+kind: pluginParam
+param: 29
+title: Unison detune
+summary: How far the unison copies are detuned, up to 50 cents.
+keywords: [unison, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/unisonSpread
+kind: pluginParam
+param: 30
+title: Unison spread
+summary: How far the unison copies spread left and right.
+keywords: [unison, spread]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/cutoff
+kind: pluginParam
+param: 18
+title: Cutoff
+summary: Where the filter works, 16 Hz to 20 kHz.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/resonance
+kind: pluginParam
+param: 19
+title: Resonance
+summary: How much the filter rings at its cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/filterMode
+kind: pluginParam
+param: 66
+title: Filter mode
+summary: Low-pass, band-pass or high-pass.
+keywords: [filter, mode]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/keyTracking
+kind: pluginParam
+param: 20
+title: Key tracking
+summary: Raises the cutoff for higher notes.
+keywords: [key tracking, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/velocityTracking
+kind: pluginParam
+param: 21
+title: Velocity tracking
+summary: Lowers the cutoff for softer notes.
+keywords: [velocity, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/envAmount
+kind: pluginParam
+param: 10
+title: Envelope amount
+summary: How far the mod envelope moves its target, up or down.
+keywords: [envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/envTarget
+kind: pluginParam
+param: 65
+title: Envelope target
+summary: What the mod envelope moves: cutoff, pitch or pulse width.
+keywords: [envelope, target]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/envAttack
+kind: pluginParam
+param: 11
+title: Envelope attack
+summary: How long the mod envelope takes to rise.
+keywords: [envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/envDecay
+kind: pluginParam
+param: 12
+title: Envelope decay
+summary: How long the mod envelope takes to fall to its sustain.
+keywords: [envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/envSustain
+kind: pluginParam
+param: 13
+title: Envelope sustain
+summary: The level the mod envelope holds.
+keywords: [envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/envRelease
+kind: pluginParam
+param: 14
+title: Envelope release
+summary: How long the mod envelope takes to fall after the key is let go.
+keywords: [envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/ampAttack
+kind: pluginParam
+param: 22
+title: Amp attack
+summary: How long each note takes to fade in.
+keywords: [amp, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/ampDecay
+kind: pluginParam
+param: 23
+title: Amp decay
+summary: How long each note takes to fall to its sustain level.
+keywords: [amp, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/ampSustain
+kind: pluginParam
+param: 24
+title: Amp sustain
+summary: The level a held note settles at.
+keywords: [amp, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/ampRelease
+kind: pluginParam
+param: 25
+title: Amp release
+summary: How long a note fades after the key is let go.
+keywords: [amp, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/lfoAmount
+kind: pluginParam
+param: 26
+title: LFO amount
+summary: How far the LFO moves its target, up or down.
+keywords: [lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/lfoTarget
+kind: pluginParam
+param: 67
+title: LFO target
+summary: What the LFO moves: cutoff, pitch, pulse width or pan.
+keywords: [lfo, target]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/lfoShape
+kind: pluginParam
+param: 68
+title: LFO shape
+summary: The LFO's wave: saw, pulse, triangle, sine or random.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/lfoRate
+kind: pluginParam
+param: 28
+title: LFO rate
+summary: How fast the LFO runs when it is not synced; at 0 it stops.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+The lower half of the knob is very slow.
+
+--- topic
+id: plugin[gl.twinva]/params/lfoSync
+kind: pluginParam
+param: 80
+title: LFO sync
+summary: Times the LFO to the tempo, from a 16th note to four bars, or free.
+keywords: [lfo, sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/lfoRetrigger
+kind: pluginParam
+param: 27
+title: LFO retrigger
+summary: Restarts the LFO for each note; off, one LFO runs for all notes.
+keywords: [lfo, retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/wheelAmount
+kind: pluginParam
+param: 43
+title: Wheel amount
+summary: How far the mod wheel moves its target.
+keywords: [mod wheel, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/wheelTarget
+kind: pluginParam
+param: 71
+title: Wheel target
+summary: What the mod wheel moves: cutoff, LFO amount, pitch or pulse width.
+keywords: [mod wheel, target]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/modWheel
+kind: pluginParam
+param: 74
+title: Mod wheel
+summary: The lowest value the mod wheel gives.
+keywords: [mod wheel]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/bendRange
+kind: pluginParam
+param: 78
+title: Bend range
+summary: How far the pitch wheel bends, 1 to 12 semitones.
+keywords: [pitch bend, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/gain
+kind: pluginParam
+param: 15
+title: Gain
+summary: The output level.
+keywords: [gain, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/fine
+kind: pluginParam
+param: 16
+title: Fine
+summary: Fine-tunes the synth by up to 100 cents.
+keywords: [fine, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/transpose
+kind: pluginParam
+param: 17
+title: Transpose
+summary: Shifts the synth by up to 24 semitones.
+keywords: [transpose, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/mono
+kind: pluginParam
+param: 44
+title: Mono
+summary: Plays one note at a time.
+keywords: [mono]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/octaver
+kind: pluginParam
+param: 45
+title: Octaver
+summary: Adds a quieter copy of each note an octave below.
+keywords: [octaver, octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/polyphony
+kind: pluginParam
+param: 76
+title: Polyphony
+summary: How many notes can play at once, up to 16.
+keywords: [polyphony, voices]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/glide
+kind: pluginParam
+param: 46
+title: Glide
+summary: How long each note glides from the last, up to 2 seconds.
+keywords: [glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts in mono.
+
+--- topic
+id: plugin[gl.twinva]/params/glideHeldNotes
+kind: pluginParam
+param: 72
+title: Glide held notes
+summary: Glides only between overlapping notes.
+keywords: [glide, legato]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/glideConstantTime
+kind: pluginParam
+param: 73
+title: Glide constant time
+summary: Makes every glide take the same time, however far it goes.
+keywords: [glide, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/arpeggiator
+kind: pluginParam
+param: 69
+title: Arpeggiator
+summary: Plays held notes one after another: up, down, up and down, random, or off.
+keywords: [arpeggiator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/arpRange
+kind: pluginParam
+param: 70
+title: Arpeggiator range
+summary: Repeats the arpeggio over 1 to 4 octaves.
+keywords: [arpeggiator, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/arpStep
+kind: pluginParam
+param: 77
+title: Arpeggiator step
+summary: How long each arpeggio step lasts.
+keywords: [arpeggiator, step]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/gateMix
+kind: pluginParam
+param: 47
+title: Gate mix
+summary: How deeply the 16-step trance gate cuts the sound.
+keywords: [gate, trance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/gateSmooth
+kind: pluginParam
+param: 48
+title: Gate smooth
+summary: Softens the gate's edges.
+keywords: [gate, smooth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/gateStep
+kind: pluginParam
+param: 79
+title: Gate step length
+summary: How long each of the gate's 16 steps lasts.
+keywords: [gate, step]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/gateStep{n}
+kind: pluginParam
+param: 49
+title: Gate step {n}
+summary: Whether the gate is open on step {n}.
+keywords: [gate, step]
+tags: [plugins, instruments]
+status: draft
+---
+Odd steps start open.
+
+--- topic
+id: plugin[gl.twinva]/params/delay
+kind: pluginParam
+param: 31
+title: Delay
+summary: Turns the tempo delay on.
+keywords: [delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/delayLeft
+kind: pluginParam
+param: 32
+title: Delay left
+summary: The left delay time, 1 to 8 sixteenth notes.
+keywords: [delay, left]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/delayRight
+kind: pluginParam
+param: 33
+title: Delay right
+summary: The right delay time, 1 to 8 sixteenth notes.
+keywords: [delay, right]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/delayFeedback
+kind: pluginParam
+param: 34
+title: Delay feedback
+summary: How many times the delay repeats.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/delayDepth
+kind: pluginParam
+param: 35
+title: Delay depth
+summary: How much the delay time wavers.
+keywords: [delay, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/delayLowCut
+kind: pluginParam
+param: 36
+title: Delay low cut
+summary: Removes lows from the repeats.
+keywords: [delay, low cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/delayHighCut
+kind: pluginParam
+param: 37
+title: Delay high cut
+summary: Removes highs from the repeats.
+keywords: [delay, high cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/delayWet
+kind: pluginParam
+param: 38
+title: Delay wet
+summary: How loud the delay is.
+keywords: [delay, wet]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/chorus
+kind: pluginParam
+param: 39
+title: Chorus
+summary: Turns the chorus on.
+keywords: [chorus]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/chorusRate
+kind: pluginParam
+param: 40
+title: Chorus rate
+summary: How fast the chorus sways.
+keywords: [chorus, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/chorusDepth
+kind: pluginParam
+param: 41
+title: Chorus depth
+summary: How far the chorus sways.
+keywords: [chorus, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinva]/params/chorusWet
+kind: pluginParam
+param: 42
+title: Chorus wet
+summary: How much chorus is heard.
+keywords: [chorus, wet]
+tags: [plugins, instruments]
+status: draft
+---

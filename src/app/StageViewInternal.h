@@ -25,6 +25,7 @@ struct Tok {
   size_t index = 0;  // mixer index
   double pan = 0, depth = 0, sep = 0, focus = 0, volume = 0.8;  // shown (live while automation plays)
   double sPan = 0, sDepth = 0;                                    // stored
+  double az = 0;  // K-480 round stage: its angle as shown (live, or where a drag drops it)
   bool live = false;
   int group = -1;  // its group (View::groups), -1 on its own
   int cell = -1;   // its cell in the group's tray (-1: behind "+N")
@@ -54,6 +55,7 @@ struct Preview {
   std::vector<ObjectId> ids;
   std::vector<st::Pos> to;
   std::vector<st::Guess> why;  // Arrange by sound only
+  std::vector<double> az;      // K-480 the round stage: each one's angle (with to[k].depth); empty on the stereo stage
   int unsure = 0;
   bool active() const { return kind != PreviewKind::None; }
 };
@@ -73,7 +75,11 @@ struct View {
   bool roomOpen = false;     // the room popover is open: the stage gets an outline
   ObjectId dragId = kNoId;   // a track being dragged on the stage: the panel shows where the drop puts it
   double dragPan = 0, dragDepth = 0;
+  std::string spaceCell;  // K-626 dev report: the Space cell's middle and its control's left and right edge
+  std::string panelLead;  // K-480 dev report: the panel's first cell this frame ("caption: value"; empty: none)
   bool cardOpen = false;     // the first-run card is up
+  std::vector<std::string> cardItems, cellTexts, cellNames, slimItems, barItems;  // K-673 dev report: the parts of the card, under the panel's knobs, of the slim panel and the toolbar: where, whole or cut
+  float slimH = 136;         // the slim panel's height (kSlimPanel)
   ObjectId room = kNoId;     // K-224: the room shown (StageSettings::id; kNoId: the first). This computer only
   std::vector<ObjectId> soloRooms;  // K-270: the rooms whose headphones are on (ids; empty: every room plays). This computer only, never saved
   float fullW = 0, fullH = 0, fullX = 0;  // K-224: the body before the rooms column takes its side
@@ -94,6 +100,8 @@ struct View {
   int groupRowsFit = 0;             // the Tracker look: the group rows its Groups list has room for
 };
 View& view();
+inline constexpr float kRoomPopoverW = 300;  // the space's popover
+inline constexpr float kSlimPanel = 290;  // K-673: a panel narrower than this has everything below each other
 // A corner radius as drawn: none in the Tracker look (its boxes are square), else `r`.
 inline float corner(float r) { return view().trk ? 0.0f : r; }
 
@@ -117,6 +125,12 @@ bool moveRoomKeepShown(App& a, int from, int to);
 std::string panText(double pan);        // "Centre", "60% right"
 std::string dbText(double gain, bool sign);  // "-12 dB" (gain is linear amplitude)
 std::string levelText(double volume);   // the fader in dB
+
+// The listener on screen (the head, its nose and the cups), for keeping trays and the first-run card off it.
+inline st::Rect listenerRect(const st::Geo& g) {
+  const float s = g.scale, r = 15.0f * s;
+  return {g.cx - r - 9.0f * s, g.listenerY - r - 7.0f * s, g.cx + r + 9.0f * s, g.listenerY + r + 1.0f * s};
+}
 
 // ---- roles ----
 st::Guess guessOf(App& a, size_t index);   // what plays on it, how it sounded, its name
@@ -170,6 +184,8 @@ void devPick(App& a, const std::vector<std::string>& args);  // "stage pick ..."
 
 // ---- edits shared with the Tracker look (StageView.cpp; each one undo step, as the keys make them) ----
 void nudgeParam(App& a, const std::vector<ObjectId>& ids, int mixerParam, double delta, double lo, double hi, const char* label);
+// K-480: turns every one round the listener by `deg` (wrapping through behind), one undo step per press.
+void nudgeTurn(App& a, const std::vector<ObjectId>& ids, double deg);
 void stepLevel(App& a, const std::vector<ObjectId>& ids, double notches);
 void muteTracks(App& a, const std::vector<ObjectId>& ids);
 void soloTracks(App& a, const std::vector<ObjectId>& ids);
@@ -186,6 +202,10 @@ void trackerColours();
 // The floor as the Tracker draws it (a sunken well, hard lines, the distance rows and the pan scale).
 void trackerFloor(App& a, ImDrawList* dl);
 void trackerListener(ImDrawList* dl);
+// K-480: the round stage in the Tracker look (the same geometry as Studio's, hard edges, dotted distance
+// rings, the angle marks in the monospaced face) and the square listener at the round stage's centre.
+void trackerRoundFloor(App& a, ImDrawList* dl, const st::RoundGeo& g);
+void trackerListenerAt(ImDrawList* dl, ImVec2 c, float scale);
 // A raised bevel on a tile or chip (its edges only).
 void trackerBevel(ImDrawList* dl, ImVec2 mn, ImVec2 mx, bool sunken = false);
 // The console column at the right: Arrange (the stage's buttons), the selection's boxes, the groups.
@@ -205,6 +225,7 @@ void presetsMenu(App& a);
 void roomPopover(App& a);
 void effectsPopover(App& a, ObjectId id);
 void firstRunCard(App& a);
+std::string partRow(const char* what, ImVec2 mn, ImVec2 mx, bool whole);  // K-673 dev report: one line of cardItems and the others
 void openEffects(App& a, ObjectId id);
 
 }  // namespace stageui::detail

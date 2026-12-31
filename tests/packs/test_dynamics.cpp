@@ -136,7 +136,15 @@ int main() {
     expect(info != nullptr, (std::string("catalogue has ") + ty).c_str());
     if (!info) continue;
     expect(info->kind == PluginKind::Effect, "is an effect");
-    expect(info->presets.size() >= 2 && info->presets.size() <= 6, (std::string(ty) + " has 2-6 presets").c_str());
+    const std::string tys(ty);
+    if (tys == "gl.amprack" || tys == "gl.overdrive" || tys == "gl.fastdist" || tys == "gl.squeeze")
+      expect(info->presets.size() == 20, (tys + " has 20 presets (K-481 batch 13)").c_str());
+    else if (tys == "gl.master" || tys == "gl.emphasis" || tys == "gl.enhance" || tys == "gl.transplit")
+      expect(info->presets.size() == 16, (tys + " has 16 presets (K-481 batch 15)").c_str());
+    else if (tys == "gl.effector")
+      expect(info->presets.size() == 10, (tys + " has 10 presets (K-481 batch 18)").c_str());
+    else
+      expect(info->presets.size() >= 2 && info->presets.size() <= 6, (tys + " has 2-6 presets").c_str());
     expect(info->editorWidth > 0, "editor width set");
     bool rangesOk = true;
     for (const auto& d : info->params) rangesOk = rangesOk && d.min <= d.def && d.def <= d.max && !d.name.empty();

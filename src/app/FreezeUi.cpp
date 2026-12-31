@@ -1,5 +1,10 @@
 // Gridline - K-87: freezing and hibernating in the app (FreezeUi.h).
 #include "FreezeUi.h"
+
+#if defined(__linux__)
+#include <unistd.h>
+#endif
+#include <cstdio>
 #include "../core/ThreadJoin.h"
 #include "../core/ThreadName.h"
 #include <algorithm>
@@ -27,7 +32,7 @@
 #include "Windows.h"
 #include "HostedUi.h"
 #include "PluginUI.h"
-#include "LiveLook.h"
+#include "RenderSheetUi.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -137,6 +142,7 @@ size_t lockDigest(const Song& s, Unit u) {
     if (const Channel* c = s.channel(id)) {
       hashPlugin(h, c->plugin);
       for (const auto& n : c->noteFx) hashPlugin(h, n);
+      if (c->noteFxOff) h ^= std::hash<uint32_t>{}(c->noteFxOff) + 0x9e3779b9u + (h << 6) + (h >> 2);  // K-630
     }
   };
   auto mixer = [&](ObjectId id) {
@@ -358,8 +364,11 @@ void scanNeeds(App& a) {
   // Editors open.
   if (const Channel* c = s.channel(a.settingsChannel)) markNeeded(freeze::channelUnit(c->id), now);
   if (a.fxEditor.first != kNoId) markNeeded(freeze::mixerUnit(a.fxEditor.first), now);
+  // K-547 (Options > Keep hibernating plugins asleep until Play): while the song is stopped, a hibernating
+  // unit wakes only when it is played or its editor opens, not for being about to play.
+  const bool holdAsleep = !a.engine.playing() && a.settings.getBool("freeze.sleepUntilPlay");
   // The selected channel (the typing keyboard plays it).
-  if (anyAsleep)
+  if (anyAsleep && !holdAsleep)
     if (const Channel* c = s.channel(a.selChannel); c && c->hibernate) markNeeded(freeze::channelUnit(c->id), now);
   // Throttled: what the song or the pattern is about to play.
   if (now - g.lastScan < 0.2 && g.scanRev == a.doc.revision()) return;
@@ -375,10 +384,10 @@ void scanNeeds(App& a) {
   if (mode == PlayMode::Pattern) {
     if (const Pattern* p = s.pattern(a.curPattern))
       for (const auto& c : s.channels)
-        if (hasNotesIn(*p, c.id)) needChannel(c, true);
+        if (hasNotesIn(*p, c.id) && !(holdAsleep && c.hibernate)) needChannel(c, true);  // (frozen ones play live in pattern mode)
     return;
   }
-  if (!anyAsleep) return;
+  if (!anyAsleep || holdAsleep) return;  // (song mode: only hibernating units wake ahead)
   // Song mode: hibernating units wake a little before their notes (4 s ahead while playing; while
   // stopped, those within 2 s of the song position, so play starts with them loaded).
   const double tempo = std::max(10.0, s.tempo);
@@ -795,7 +804,7 @@ bool drawMarker(App& a, ImDrawList* dl, Unit u, ImVec2 c, float size) {
 void drawShade(App& a, ImDrawList* dl, Unit u, ImVec2 p0, ImVec2 p1) {
   if (!coveredNow(a, u)) return;
   const auto& P = pal();
-  dl->AddRectFilled(p0, p1, theme::withAlpha(P.surface900, 0.5f), theme::kRadiusSm);
+  dl->AddRectFilled(p0, p1, theme::withAlpha(P.surface900, 0.5f), theme::radiusSm());
 }
 
 // ---------------------------------------------------------------- menus
@@ -804,10 +813,11 @@ namespace {
 
 // N48-18: `track` (Clips' track menu): "Freeze track" alone, as the reference's track menu, without
 // the hibernate and keep-running rows.
-void unitItems(App& a, const std::vector<Unit>& units, bool many, bool track = false) {
+void freezeItems(App& a, const std::vector<Unit>& units, bool many, bool track = false) {
   const Song& s = a.doc.song();
-  std::vector<Unit> canFreeze, frozenOnes, stale, canSleep, sleeping;
+  std::vector<Unit> canFreeze, frozenOnes, stale;
   std::string why;
+  const bool channels = units.empty() || !units.front().mixer;  // (the mixer's menu acts on its selected tracks)
   for (Unit u : units) {
     if (freeze::frozen(s, u)) {
       frozenOnes.push_back(u);
@@ -817,31 +827,47 @@ void unitItems(App& a, const std::vector<Unit>& units, bool many, bool track = f
       if (w.empty()) canFreeze.push_back(u);
       else if (why.empty()) why = w;
     }
-    if (freeze::hibernating(s, u)) sleeping.push_back(u);
-    else if (!freeze::frozen(s, u) && freeze::whyNotHibernate(s, u).empty() && freeze::coveringTrack(s, u) == kNoId) canSleep.push_back(u);
   }
   const bool allFrozen = !units.empty() && frozenOnes.size() == units.size();
   if (allFrozen) {
     // (Each action runs at the start of the next frame: these menus are drawn inside views that hold
     // references into the song while they draw, and an unfreeze replaces the song. App::later.)
-    if (ImGui::MenuItem(many ? tr("Unfreeze selected") : track ? tr("Unfreeze track") : tr("Unfreeze"))) a.later([&a, frozenOnes] { unfreezeUnits(a, frozenOnes); });
+    if (ImGui::MenuItem(many ? (channels ? tr("Unfreeze selected channels") : tr("Unfreeze selected")) : track ? tr("Unfreeze track") : tr("Unfreeze"))) a.later([&a, frozenOnes] { unfreezeUnits(a, frozenOnes); });
     devRackItem(many ? "menu unfreeze selected" : "menu unfreeze");
     ui::Hint("Loads its plugins again and plays them live; the render stays on disk");
     if (!stale.empty() && ImGui::MenuItem(tr("Render the freeze again"))) a.later([&a, stale] { refreezeUnits(a, stale); });
   } else {
-    if (ImGui::MenuItem(many ? tr("Freeze selected") : track ? tr("Freeze track") : tr("Freeze"), nullptr, false, !canFreeze.empty()))
+    if (ImGui::MenuItem(many ? (channels ? tr("Freeze selected channels") : tr("Freeze selected")) : track ? tr("Freeze track") : tr("Freeze"), nullptr, false, !canFreeze.empty()))
       a.later([&a, canFreeze] { freezeUnits(a, canFreeze); });
     devRackItem(many ? "menu freeze selected" : "menu freeze");
     if (canFreeze.empty() && !why.empty()) ui::Hint(why);
     else ui::Hint("Renders its sound once and unloads its plugins; volume, pan and sends stay live");
   }
-  if (track) return;
+}
+
+void hibernateItem(App& a, const std::vector<Unit>& units, bool many) {
+  const Song& s = a.doc.song();
+  std::vector<Unit> canSleep, sleeping;
+  const bool channels = units.empty() || !units.front().mixer;
+  for (Unit u : units) {
+    if (freeze::hibernating(s, u)) sleeping.push_back(u);
+    else if (!freeze::frozen(s, u) && freeze::whyNotHibernate(s, u).empty() && freeze::coveringTrack(s, u) == kNoId) canSleep.push_back(u);
+  }
   const bool allSleeping = !units.empty() && sleeping.size() == units.size();
-  if (ImGui::MenuItem(many ? tr("Hibernate selected") : tr("Hibernate"), nullptr, allSleeping, allSleeping || !canSleep.empty())) {
+  if (ImGui::MenuItem(many ? (channels ? tr("Hibernate selected channels") : tr("Hibernate selected")) : tr("Hibernate"), nullptr, allSleeping, allSleeping || !canSleep.empty())) {
     std::vector<Unit> which = allSleeping ? sleeping : canSleep;
     a.later([&a, which, allSleeping] { setHibernate(a, which, !allSleeping); });
   }
-  ui::Hint("Unloads its plugins on this computer until they are needed (an editor, a note, the song about to play it)");
+  ui::Hint("Unloads its plugins on this computer until they are needed (an editor, a note, the song about to play it). "
+           "While stopped, plugins in the current pattern or near the song position stay loaded unless "
+           "Options > Keep hibernating plugins asleep until Play is on; Freeze always frees their memory");
+}
+
+void unitItems(App& a, const std::vector<Unit>& units, bool many, bool track = false) {
+  freezeItems(a, units, many, track);
+  if (track) return;
+  hibernateItem(a, units, many);
+  const Song& s = a.doc.song();
   // K-277: channels whose instrument may rest while silent (Rest silent instruments) can be kept running.
   std::vector<ObjectId> chans;
   bool allKept = true;
@@ -885,14 +911,24 @@ void trackMenuItems(App& a, int track, bool freezeOnly) {
 
 void toolsMacroItems(App& a) {
   const Song& s = a.doc.song();
+  // K-547: the rack selection's rows, here for the command palette too (it lists the menu bar's items).
+  std::vector<Unit> sel;
+  std::vector<ObjectId> rows;
+  for (const auto& c : s.channels)
+    if (a.selChannels.count(c.id) || c.id == a.selChannel) sel.push_back(freeze::channelUnit(c.id)), rows.push_back(c.id);
+  freezeItems(a, sel, true);
+  hibernateItem(a, sel, true);
+  if (ImGui::MenuItem(tr("Render selected channels to audio clips"), nullptr, false, renderui::channelsRenderable(a, rows)))
+    a.later([&a, rows] { renderui::renderChannels(a, rows); });
+  ui::Hint("One render per selected channel, each on its own track where the pattern plays (one undo step)");
+  ImGui::Separator();
   bool anyFrozen = false, anySleeping = false;
   for (const auto& c : s.channels) anyFrozen |= c.freeze.frozen(), anySleeping |= c.hibernate;
   for (const auto& m : s.mixer) anyFrozen |= m.freeze.frozen(), anySleeping |= m.hibernate;
   if (ImGui::MenuItem(tr("Unfreeze all"), nullptr, false, anyFrozen)) unfreezeAll(a);
-  if (livelook::active(a)) return;  // N50-09: Clips has no hibernation (its Freeze menu is Unfreeze all)
   if (ImGui::MenuItem(tr("Hibernate unused plugins"))) {
     const int n = hibernateUnused(a);
-    a.notify(n ? "Hibernating " + std::to_string(n) + " unused plugin(s)" : std::string("No unused plugins to hibernate"));
+    a.notify(n ? i18n::plural(n, "Hibernating %d unused plugin", "Hibernating %d unused plugins") : std::string("No unused plugins to hibernate"));
   }
   ui::Hint("Channels without notes and mixer tracks nothing plays into unload their plugins until they are needed");
   if (ImGui::MenuItem(tr("Wake all"), nullptr, false, anySleeping)) wakeAll(a);
@@ -902,13 +938,16 @@ void optionsItems(App& a) {
   const bool re = a.settings.getBool("freeze.autoRefreeze");
   if (ImGui::MenuItem(tr("Refreeze out-of-date freezes"), nullptr, re)) a.settings.set("freeze.autoRefreeze", !re);
   ui::Hint("On: an edit a freeze depends on plays live and renders again a second later. Off: the old render plays on, marked amber");
-  const bool clips = livelook::active(a);  // N49-12: Clips keeps the freeze and rest rows, not Studio's hibernation
   const bool hib = a.settings.getBool("freeze.autoHibernate");
-  if (!clips && ImGui::MenuItem(tr("Hibernate unused plugins automatically"), nullptr, hib)) a.settings.set("freeze.autoHibernate", !hib);
+  if (ImGui::MenuItem(tr("Hibernate unused plugins automatically"), nullptr, hib)) a.settings.set("freeze.autoHibernate", !hib);
   const bool rest = a.settings.getBool("freeze.restSilent");  // K-277
   if (ImGui::MenuItem(tr("Rest silent instruments"), nullptr, rest)) a.settings.set("freeze.restSilent", !rest);
   ui::Hint("Instruments that are silent with no notes to play stop using the processor until a note comes");
-  if (!clips && ImGui::BeginMenu(tr("Woken plugins sleep again after"))) {
+  const bool hold = a.settings.getBool("freeze.sleepUntilPlay");  // K-547
+  if (ImGui::MenuItem(tr("Keep hibernating plugins asleep until Play"), nullptr, hold)) a.settings.set("freeze.sleepUntilPlay", !hold);
+  ui::Hint("Saves memory: while the song is stopped, hibernating plugins stay unloaded and load when you press Play "
+           "(their first notes can start a little late)");
+  if (ImGui::BeginMenu(tr("Woken plugins sleep again after"))) {
     const double cur = sleepAfter(a);
     const struct {
       const char* label;
@@ -948,8 +987,26 @@ bool devCommand(App& a, const std::vector<std::string>& args) {
     return true;
   };
   Unit u;
+  if (args[0] == "select") {  // K-547: freeze select <row>...: these rack rows selected
+    std::set<ObjectId> sel;
+    for (size_t i = 1; i < args.size(); ++i)
+      if (const int k = std::atoi(args[i].c_str()); k >= 0 && k < static_cast<int>(s.channels.size())) sel.insert(s.channels[static_cast<size_t>(k)].id);
+    if (!sel.empty()) a.selChannel = *sel.begin(), a.selChannels = sel;
+    return true;
+  }
   if (args[0] == "state") {
-    std::printf("FREEZE STATE builds %llu\n", static_cast<unsigned long long>(a.builder.builds()));
+    // (K-547: the installed plugin instances alive and the process's resident memory, MB; -1 where not read)
+    double rss = -1;
+#if defined(__linux__)
+    if (FILE* f = std::fopen("/proc/self/statm", "r")) {
+      long pages = 0, resident = 0;
+      if (std::fscanf(f, "%ld %ld", &pages, &resident) == 2) rss = static_cast<double>(resident) * static_cast<double>(sysconf(_SC_PAGESIZE)) / (1024.0 * 1024.0);
+      std::fclose(f);
+    }
+#endif
+    const double secs = a.engine.position() / std::max(1, s.ppq) * 60.0 / std::max(10.0, s.tempo);
+    std::printf("FREEZE STATE builds %llu hosted %d rss %.0f playing %d pos %.3f\n", static_cast<unsigned long long>(a.builder.builds()),
+                host::liveHostedInstances(), rss, a.engine.playing() ? 1 : 0, secs);
     auto line = [&](Unit x) {
       const bool loaded = x.mixer ? [&] {
         const MixerTrack* m = s.mixerTrack(x.id);

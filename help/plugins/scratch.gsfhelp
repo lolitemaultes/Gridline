@@ -1,0 +1,183 @@
+--- topic
+id: plugin[gl.scratch]
+kind: window
+title: Scratch Sampler
+summary: A sampler that plays a sample back and forth along drawn scratch moves.
+keywords: [scratch, sampler, turntable, moves]
+tags: [plugins, instruments]
+status: draft
+---
+Each key can play its own move, or every key can play one move at its own pitch. A move's length is in beats or seconds, and it can loop while the key is held. The drawn curve sets either the record's place or its speed.
+
+--- topic
+id: plugin[gl.scratch]/params/volume
+kind: pluginParam
+param: 0
+title: Volume
+summary: The output level.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratch]/params/start
+kind: pluginParam
+param: 1
+title: Start
+summary: Where in the sample the bottom of a move points.
+keywords: [start, region]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the marker on the waveform.
+
+--- topic
+id: plugin[gl.scratch]/params/end
+kind: pluginParam
+param: 2
+title: End
+summary: Where in the sample the top of a move points.
+keywords: [end, region]
+tags: [plugins, instruments]
+status: draft
+---
+It can sit before the start, which turns the moves around.
+
+--- topic
+id: plugin[gl.scratch]/params/length
+kind: pluginParam
+param: 3
+title: Length
+summary: How long one move lasts, in beats or seconds.
+keywords: [length, move, duration]
+tags: [plugins, instruments]
+status: draft
+---
+Tempo sync decides which. It is set when a key is pressed.
+
+--- topic
+id: plugin[gl.scratch]/params/tempoSync
+kind: pluginParam
+param: 4
+title: Tempo sync
+summary: Sets the move length in beats of the song tempo; off, in seconds.
+keywords: [tempo, sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratch]/params/keys
+kind: pluginParam
+param: 5
+title: Keys
+summary: Each key plays its own move, or every key plays one move at its own pitch.
+keywords: [keys, pitched, moves]
+tags: [plugins, instruments]
+status: draft
+---
+In move-per-key mode, octaves change the speed.
+
+--- topic
+id: plugin[gl.scratch]/params/rootNote
+kind: pluginParam
+param: 6
+title: Root note
+summary: The key that plays at normal speed.
+keywords: [root, note]
+tags: [plugins, instruments]
+status: draft
+---
+In pitched mode it also picks which move plays.
+
+--- topic
+id: plugin[gl.scratch]/params/pitchFollow
+kind: pluginParam
+param: 7
+title: Pitch follow
+summary: How much the key changes the speed; at 0 every key plays alike.
+keywords: [pitch, follow, key]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratch]/params/smoothing
+kind: pluginParam
+param: 8
+title: Smoothing
+summary: How gently the record follows the drawn move.
+keywords: [smoothing]
+tags: [plugins, instruments]
+status: draft
+---
+In speed mode the record also spins up from a stop.
+
+--- topic
+id: plugin[gl.scratch]/params/attack
+kind: pluginParam
+param: 9
+title: Attack
+summary: How long each note takes to fade in.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratch]/params/release
+kind: pluginParam
+param: 10
+title: Release
+summary: How long each note fades after a key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratch]/params/loopMove
+kind: pluginParam
+param: 11
+title: Loop move
+summary: Repeats the move while the key is held; off, the note ends with the move.
+keywords: [loop, move]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratch]/params/interpolation
+kind: pluginParam
+param: 12
+title: Interpolation
+summary: How smoothly the sample is played at other speeds: linear or cubic.
+keywords: [interpolation, quality]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratch]/params/speed
+kind: pluginParam
+param: 13
+title: Speed
+summary: How fast the moves play.
+keywords: [speed, rate]
+tags: [plugins, instruments]
+status: draft
+---
+In speed mode it also speeds up the record.
+
+--- topic
+id: plugin[gl.scratch]/params/curve
+kind: pluginParam
+param: 14
+title: Curve
+summary: Whether the drawn move sets the record's place or its speed.
+keywords: [curve, position, speed]
+tags: [plugins, instruments]
+status: draft
+---
+In speed mode, the middle is stopped and the top and bottom play twice as fast forwards and backwards.

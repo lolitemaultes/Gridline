@@ -3,8 +3,11 @@
 // eight macro cards, the break odds and quick switches. A card's chevron folds out its page in a
 // drawer under a compact row of the macros. Presets, settings, the dice and the knob menu sit on
 // top. Drawn at 1100 x 680 form units, scaled to the window. c080 ("Same order, family cards"):
-// every surface is the family's (dusk:: cards, wells, faces, machined knobs); the macro colours
-// and Chater's pink are the accents.
+// every surface is the family's (dusk:: cards, wells, faces, machined knobs). K-598 (user 12-22): one
+// accent, the family's, and the seven macros keep their seven colours (macroBox marks where).
+#include "app/PluginUI.h"
+#include "app/GsfLive.h"
+#include "app/A11yTree.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -15,6 +18,10 @@
 #include <map>
 #include <sstream>
 #include "../../app/App.h"
+#include "../../app/ColourKeep.h"
+#include "../../app/LayoutAudit.h"
+#include "../../app/AuditStill.h"
+#include "../../app/ThemeFamily.h"
 #include "../../app/AutomationEditor.h"
 #include "../../app/EditorZoomUi.h"
 #include "../../app/MidiUi.h"
@@ -26,6 +33,7 @@
 #include "../../engine/Program.h"
 #include "../PacksUi.h"
 #include "chater_widgets.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::chater {
 
@@ -41,7 +49,9 @@ const Look& look() {
   const theme::Palette& P = theme::pal();
   L.dark = P.dark;
   const theme::Palette& D = theme::darkFaces();
-  // c080: the family's surfaces in every theme (the tiles, breaks, lanes and blocks keep their colours)
+  // c080: the family's surfaces in every theme; K-598: the plugin's one accent
+  L.accent = theme::rgb(theme::familyRole(theme::familyOf(kType)).rrggbb);
+  const ImU32 acc = theme::lit(L.accent);
   L.win = P.surface900, L.top = P.chrome, L.tape = P.well, L.side = P.surface800, L.menu = theme::popupBg(P);
   L.panel = P.dark ? theme::mix(P.surface800, P.surface700, 0.25f) : theme::mix(P.surface800, P.paper, 0.35f);
   L.panel2 = P.surface700, L.line = P.line, L.cell = P.field, L.cellLine = P.line, L.card = P.surface700;
@@ -49,24 +59,16 @@ const Look& look() {
   L.knob = P.dark ? theme::rgb(0x171B1D) : theme::mix(P.surface900, P.paper, 0.6f);
   L.knobInk = P.dark ? D.paper : P.text;
   // K-457: a pressed button: the text colour as its face on dark faces, a lit accent tint on light ones
-  L.onBg = P.dark ? P.text : theme::mix(L.panel2, theme::rgb(0xFF5FA2), 0.24f);
-  L.onInk = P.dark ? theme::rgb(0x121619) : theme::rgb(0xB02A68);
+  L.onBg = P.dark ? P.text : theme::onTint(P, acc, L.panel2);
+  L.onInk = P.dark ? theme::rgb(0x121619) : theme::accentInk(P, acc, {L.onBg});
   L.ink = theme::rgb(0x121619);
   L.text = P.text, L.text2 = P.textDim, L.text3 = P.textFaint;
   L.wave = theme::withAlpha(P.textDim, P.dark ? 0.8f : 0.7f);
-  L.accent = theme::rgb(0xFF5FA2), L.accentInk = P.dark ? theme::rgb(0xFF8DBF) : theme::rgb(0xD63A80), L.accentBg = theme::rgb(0xFF5FA2, 0.13f);
-  L.led = theme::lit(theme::rgb(0xA8E44A));
+  L.accentInk = theme::accentInk(P, acc, {L.tape, L.panel}), L.accentBg = theme::withAlpha(L.accent, 0.13f);
+  L.led = acc;
   L.white = D.paper;
   const uint32_t tiles[8] = {0x5FD8FF, 0xFF5FA2, 0xA98BFF, 0xFFB03A, 0xF4EC6A, 0xFF7A4D, 0x6C95FF, 0xC9D3D8};
   for (int i = 0; i < 8; ++i) L.tile[i] = theme::rgb(tiles[i]);
-  const uint32_t ev[6] = {0xFF6FB1, 0xB79BFF, 0xFFB45E, 0x7FD8C0, 0x6FA8FF, 0x8E9AA1};
-  for (int i = 0; i < 6; ++i) L.ev[i] = theme::lit(theme::rgb(ev[i]));
-  const uint32_t g[5] = {0x8DA6B4, 0x7FE3FF, 0x9FE9FF, 0xE9B8FF, 0xFFF0A0};
-  for (int i = 0; i < 5; ++i) L.g[i] = theme::lit(theme::rgb(g[i]));
-  const uint32_t b[10] = {0x8597A0, 0xFF6FB1, 0xFF9E3D, 0x9EE6FF, 0xF7F08A, 0xFF8A5C, 0xB79BFF, 0x6FA8FF, 0x7FD8C0, 0xB9C5CB};
-  for (int i = 0; i < 10; ++i) L.b[i] = theme::lit(theme::rgb(b[i]));
-  const uint32_t l[5] = {0xD673EA, 0x62AEF5, 0xA8E44A, 0xFF9E3D, 0x7FD8C0};
-  for (int i = 0; i < 5; ++i) L.l[i] = theme::lit(theme::rgb(l[i]));
   return L;
 }
 
@@ -74,7 +76,7 @@ const char* breakName(int type) {
   static const char* n[BrCount] = {"", i18n::N_("Repeat"), i18n::N_("Reverse"), i18n::N_("Tape"), i18n::N_("Scrub"), i18n::N_("Jump"), i18n::N_("Skip")};
   return type > 0 && type < BrCount ? tr(n[type]) : "";
 }
-ImU32 breakColour(const Look& L, int type) { return type > 0 && type < BrCount ? L.ev[type - 1] : L.wave; }
+ImU32 breakColour(const Look& L, int type) { return type > 0 && type < BrCount ? pink(L) : L.wave; }
 
 int pageTile(int page) {
   switch (page) {
@@ -94,31 +96,7 @@ int shownTile(const Ui& u) { return u.openTile >= 0 && u.openTile < 8 && tilePag
 
 ImU32 groupColour(const Look& L, int k) {
   if (k <= PMix) return L.tile[std::clamp(k, 0, 7)];
-  if (k >= PDamp && k <= PWash) return L.tile[PHaze];
-  if ((k >= PWow && k <= PEnsemble) || (k >= PHiss && k <= PWowRate)) return L.tile[PMemory];
-  if (k >= PRmShimmer && k <= PRmMod) return L.b[7];
-  if (k == PEcDiffuse) return L.b[8];
-  if (k >= PLength && k <= PHold) return L.b[0];
-  if ((k >= PTrigMode && k <= PSeed)) return L.b[2];
-  if (k >= POddRepeat && k <= POddSkip) return L.ev[k - POddRepeat];
-  if (k >= PDivision && k <= PGate) return L.ev[0];
-  if (k >= PTapeTime && k <= PScrubRate) return L.ev[2];
-  if (k >= PGrDensity && k <= PGrWindow) return L.g[2];
-  if (k >= PIntervals && k <= PDetune) return L.g[3];
-  if (k >= PScale && k <= PSnap) return L.g[1];
-  if (k >= PShFeedback && k <= PShSpread) return L.g[4];
-  if (k >= PCrChord && k <= PCrMix) return L.b[3];
-  if (k >= PHaLift && k <= PHaMix) return L.b[4];
-  if (k >= PGtBits && k <= PGtMix) return L.b[5];
-  if (k >= PWidth && k <= POrbit) return L.b[6];
-  if (k >= PRmSize && k <= PRmMix) return L.b[7];
-  if (k >= PEcTime && k <= PEcPingPong) return L.b[8];
-  if (k >= PLowCut && k <= PSafety) return L.b[9];
-  if (k >= PSwA && k < PSwB) return L.l[0];
-  if (k >= PSwB && k < PSwB + SwCount) return L.l[1];
-  if (k >= PFoAttack && k <= PFoFloor) return L.l[2];
-  if (k >= PLink0 && k < PLink0 + kLinks * LkCount) return L.l[3];
-  return L.accent;
+  return pink(L);
 }
 
 // ------------------------------------------------------------------ prefs
@@ -236,6 +214,12 @@ dusk::Canvas canvas(Ctx& c) {
 
 ImU32 tone(const Look& L, int i) { return theme::lit(L.tile[std::clamp(i, 0, 7)]); }
 ImU32 pink(const Look& L) { return theme::lit(L.accent); }
+ImU32 onLit(const Look& L) { return theme::pal().dark ? L.ink : theme::readableOn(IM_COL32_WHITE, pink(L)); }
+void macroBox(Ctx& c, int i, float x, float y, float w, float h) {
+  if (i < 0 || i > 6) return;  // (the eighth, Mix, is grey)
+  ++c.u.marks;
+  colourlog::keep(c.p(x, y), c.p(x + w, y + h), "macro", i + 1);
+}
 
 void face(Ctx& c, float x, float y, float w, float h, bool on, bool hov, ImU32 tn, float r) {
   const theme::Palette& P = theme::pal();
@@ -281,10 +265,24 @@ bool hit(Ctx& c, const char* id, float x, float y, float w, float h, bool* hov) 
   return ImGui::IsItemClicked(ImGuiMouseButton_Left);
 }
 
+// The parameter's own name, for the choices drawn without a label.
+std::string paramName(int k) {
+  const PluginInfo* in = findPlugin(kType);
+  return in && k >= 0 && static_cast<size_t>(k) < in->params.size() ? tr(in->params[static_cast<size_t>(k)].name.c_str()) : std::string();
+}
+
+// K-475 A8c: names the item hit() just drew for screen readers (nothing when the editor is blocked: hit() drew none).
+void a11yName(Ctx& c, a11y::Role role, const std::string& name, const std::string& value, uint16_t states) {
+  if (!a11ytree::collecting() || blocked(c)) return;
+  a11ytree::node(role, name, value);
+  if (states) a11ytree::states(states);
+}
+
 bool button(Ctx& c, const char* id, float x, float y, float w, float h, const char* label, bool on, float fontSize) {
   bool hov = false;
   const bool clicked = hit(c, id, x, y, w, h, &hov);
   const Look& L = c.L;
+  if (label && *label) a11yName(c, a11y::Role::Button, label, {}, on ? a11y::state::Pressed : 0);
   face(c, x, y, w, h, on, hov, pink(L));
   const dusk::Palette D = dusk::colors();
   textC(c, on ? fBold() : fReg(), fontSize, x + w * 0.5f, y + (h - 16) * 0.5f, on ? D.textHi : hov ? D.text : D.textDim, label);
@@ -395,6 +393,10 @@ bool knob(Ctx& c, int k, float cx, float cy, float r, ImU32 col, int kind, const
   int mac = -1;
   for (const auto& row : macroRows())
     if (row.param == k && row.kind != MkInner && mac < 0) mac = row.macro;
+  if (mac >= 0 && std::fabs(ne - n) > 0.004f) {  // the macro's share, in its colour
+    const float o = c.s(r + 4);
+    if (mac < 7) colourlog::keep(ImVec2(C.x - o, C.y - o), ImVec2(C.x + o, C.y + o), "macro", mac + 1);
+  }
   drawKnob(c, C, r * 2, n, ne, d.min < 0 && d.max > 0, col, mac >= 0 ? tone(c.L, mac) : col, hov, act);
   if (pui::paramLinked(c.a, c.t.pid(k))) c.dl->AddCircleFilled(ImVec2(C.x + R * 0.78f, C.y - R * 0.78f), c.s(2.4f), theme::pal().hot, 12);
   if (k > PMix && locked(c.st.params, k)) padlock(c, ImVec2(C.x + R * 0.95f, C.y - R * 0.95f), c.s(7), c.L.text2, true);
@@ -422,7 +424,7 @@ void knobMenu(Ctx& c) {
   ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 8);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(5, 5));
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6, 2));
-  ImGui::SetNextWindowSizeConstraints(ImVec2(214, 0), ImVec2(300, 2000));
+  ImGui::SetNextWindowSizeConstraints(ImVec2(214, 0), ImVec2(FLT_MAX, FLT_MAX));  // as wide as its longest row (a pattern's name can be in one)
   if (c.u.menuParam >= 0) ImGui::SetNextWindowPos(c.u.menuPos, ImGuiCond_Appearing);
   if (ImGui::BeginPopup("##chknob")) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
@@ -442,7 +444,7 @@ void knobMenu(Ctx& c) {
         const std::string vs = display(k, val);
         const float tw = fMono()->CalcTextSizeA(11, 1e9f, 0, vs.c_str()).x;
         dl->AddText(fMono(), 11, ImVec2(p0.x + w - 9 - tw, p0.y + 7), L.ink, vs.c_str());
-        ImGui::Dummy(ImVec2(w, 30));
+        ImGui::Dummy(ImVec2(204, 30));  // (not w: the menu would never get narrower again)
       }
       if (ImGui::MenuItem(tr("Type a value..."), "Enter")) c.u.typeParam = k;
       if (ImGui::MenuItem(tr("Reset to default"), display(k, d.def).c_str(), false, !d.isDefault(val))) setParam(c, k, d.def);
@@ -524,9 +526,12 @@ void knobMenu(Ctx& c) {
         }
         ImGui::PopStyleColor();
       }
-      automationMenuItems(c.a, c.t.pid(k));
-      ImGui::Separator();
-      remoteLinkMenuItems(c.a, c.t.pid(k));
+      if (!c.a.singlePlugin) {  // (App::singlePlugin: the host automates and links it)
+        ImGui::Separator();
+        automationMenuItems(c.a, c.t.pid(k));
+        ImGui::Separator();
+        remoteLinkMenuItems(c.a, c.t.pid(k));
+      }
     }
     ImGui::EndPopup();
   }
@@ -554,6 +559,7 @@ float segmented(Ctx& c, int k, float x, float y, float h, const char* const* lab
     bool hov = false;
     ImGui::PushID(k);
     if (hit(c, id, cx, y, widths[i], h, &hov) && i != cur) setParam(c, k, i);
+    a11yName(c, a11y::Role::Radio, labels[i], paramName(k), i == cur ? a11y::state::Selected : 0);
     ImGui::PopID();
     const bool on = i == cur;
     face(c, cx, y, widths[i], h, on, hov, pink(c.L));
@@ -565,6 +571,18 @@ float segmented(Ctx& c, int k, float x, float y, float h, const char* const* lab
 }
 
 float ledToggle(Ctx& c, int k, float x, float y, const char* label) {
+  {  // K-542 (user 2026-12-17): the name and an [Off | On] pair in Chater's pink, no LED dot; returns the width used
+    const dusk::Canvas cv = canvas(c);
+    const float w = textSize(c, fReg(), 11, label).x + 12 + dusk::onOffPairW(cv, 10.0f), h = 22;
+    const bool on = c.v(k) >= 0.5;
+    dusk::OnOffOpts o;
+    o.accent = pink(c.L);
+    ImGui::PushID(k);
+    const int pick = dusk::onOffDraw(cv, "##led", x, y, w, h, label, on, o);
+    ImGui::PopID();
+    if (pick >= 0) setParam(c, k, pick == 1 ? 1.0 : 0.0);
+    return w;
+  }
   const Look& L = c.L;
   const dusk::Palette D = dusk::colors();
   const bool on = c.v(k) >= 0.5;
@@ -572,6 +590,7 @@ float ledToggle(Ctx& c, int k, float x, float y, const char* label) {
   bool hov = false;
   ImGui::PushID(k);
   if (hit(c, "##led", x, y, w, h, &hov)) setParam(c, k, on ? 0.0 : 1.0);
+  a11yName(c, a11y::Role::Toggle, label, {}, on ? a11y::state::Pressed : 0);
   ImGui::PopID();
   face(c, x, y, w, h, on, hov, pink(L));
   const ImVec2 d = c.p(x + 11, y + h * 0.5f);
@@ -602,6 +621,7 @@ void dropdown(Ctx& c, int k, float x, float y, float w, float h, const char* lab
   ImGui::PushID(k);
   ImGui::PushID("dd");
   if (hit(c, "##dd", bx, y, bw, h, &hov)) ImGui::OpenPopup("##ddm");
+  a11yName(c, a11y::Role::ComboBox, label ? std::string(label) : paramName(k), c.v(k) >= 0 && static_cast<size_t>(std::lround(c.v(k))) < d.choices.size() ? d.choices[static_cast<size_t>(std::lround(c.v(k)))] : "");
   rect(c, bx, y, bw, h, hov ? theme::mix(D.fieldBg, D.raisedTop, 0.25f) : D.fieldBg, 3);
   rectLine(c, bx, y, bw, h, hov ? theme::withAlpha(pink(L), 0.8f) : D.fieldBorder, 3);
   const int cur = static_cast<int>(std::lround(c.v(k)));
@@ -640,8 +660,18 @@ void diceGlyph(Ctx& c, float x, float y, float sz, ImU32 col) {
 // (`dot`); `count` >= 0 adds a small badge (Motion's links in use).
 bool faceButton(Ctx& c, const dusk::Canvas& cv, const char* id, float x, float y, float w, float h, const char* label, bool on, ImU32 tn, ImU32 dot = 0,
                 int count = -1, bool led = false) {
+  if (led) {  // K-542 (user 2026-12-17): an [Off | On] pair beside the name, no LED dot (true: the caller flips the state)
+    dusk::OnOffOpts o;
+    o.accent = dot ? dot : tn;
+    const int pick = dusk::onOffDraw(cv, id, x, y, w, h, label, on, o, [&](int side) {
+      if (side < 0) gsf::live::autoItem(id);
+    });
+    (void)count;
+    return pick >= 0;
+  }
   bool hov = false;
   const bool clicked = hit(c, id, x, y, w, h, &hov);
+  a11yName(c, a11y::Role::Toggle, label, count > 0 ? std::to_string(count) : std::string(), on ? a11y::state::Pressed : 0);
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   face(c, x, y, w, h, on, hov, tn);
   float tx = x + 10;
@@ -683,6 +713,7 @@ bool faceButton(Ctx& c, const dusk::Canvas& cv, const char* id, float x, float y
 bool fieldButton(Ctx& c, const dusk::Canvas& cv, const char* id, float x, float y, float w, float h, const char* label, const char* value, ImU32 dot) {
   bool hov = false;
   const bool clicked = hit(c, id, x, y, w, h, &hov);
+  a11yName(c, a11y::Role::ComboBox, label, value ? value : "");
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f) : cv.c.fieldBg, cv.d(3.0f));
   cv.dl->AddRect(p0, p1, hov ? theme::withAlpha(dot, 0.8f) : cv.c.fieldBorder, cv.d(3.0f), 0, 1.0f);
@@ -723,9 +754,10 @@ void presetGroup(Ctx& c, float x0) {
   const int np = in ? static_cast<int>(in->presets.size()) : 1;
   bool hl = false, hr = false, hm = false;
   c.dl->AddRectFilled(cv.p(px, py), cv.p(px + pw, py + ph), cv.c.fieldBg, cv.d(3.0f));
-  if (hit(c, "##pprev", px, py, 24, ph, &hl)) loadFactory(c, (c.u.lastPreset - 1 + np) % np);
-  if (hit(c, "##pnext", px + pw - 24, py, 24, ph, &hr)) loadFactory(c, (c.u.lastPreset + 1) % np);
-  if (hit(c, "##pname", px + 24, py, pw - 48, ph, &hm)) c.u.presets = !c.u.presets, c.u.settings = c.u.dice = false;
+  gl::audit::track(cv.p(px, py), cv.p(px + pw, py + ph));  // K-544: <, the name and > are one box (crowd::joined)
+  const bool pprevHit = hit(c, "##pprev", px, py, 24, ph, &hl); gsf::live::item("previousPreset"); a11yName(c, a11y::Role::Button, tr("Previous preset")); if (pprevHit) loadFactory(c, (c.u.lastPreset - 1 + np) % np);
+  const bool pnextHit = hit(c, "##pnext", px + pw - 24, py, 24, ph, &hr); gsf::live::item("nextPreset"); a11yName(c, a11y::Role::Button, tr("Next preset")); if (pnextHit) loadFactory(c, (c.u.lastPreset + 1) % np);
+  const bool pnameHit = hit(c, "##pname", px + 24, py, pw - 48, ph, &hm); gsf::live::item("presetName"); a11yName(c, a11y::Role::Button, tr("Preset"), c.u.presetName); if (pnameHit) c.u.presets = !c.u.presets, c.u.settings = c.u.dice = false;
   c.dl->AddRect(cv.p(px, py), cv.p(px + pw, py + ph), hm ? theme::withAlpha(pk, 0.8f) : cv.c.fieldBorder, cv.d(3.0f), 0, 1.0f);
   ::gl::ui::drawIconFit(c.dl, ::gl::ui::Icon::ChevronLeft, cv.p(px + 9, py + 8), cv.p(px + 15, py + ph - 8), hl ? cv.c.textHi : cv.c.textDim);
   ::gl::ui::drawIconFit(c.dl, ::gl::ui::Icon::Chevron, cv.p(px + pw - 15, py + 8), cv.p(px + pw - 9, py + ph - 8), hr ? cv.c.textHi : cv.c.textDim);
@@ -733,15 +765,13 @@ void presetGroup(Ctx& c, float x0) {
   int bank = -1;
   if (c.u.lastPreset >= 0 && static_cast<size_t>(c.u.lastPreset) < presetMeta().size()) bank = presetMeta()[static_cast<size_t>(c.u.lastPreset)].bank;
   if (bank >= 0) {
-    static const int bankTile[kBanks] = {6, 1, 4, 0, 3, 7, 2, 5};
     std::string bn = tr(bankName(bank));
-    for (auto& ch : bn) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    bn = i18n::upper(bn);
     const float bw = cTextW(cv, fMonoBold(), 8.8f, bn.c_str()) + 12;
-    const ImU32 bt = tone(L, bankTile[bank]);
+    const ImU32 bt = cv.c.textDim;
     const float bx = px + pw - 28 - bw;
-    c.dl->AddRectFilled(cv.p(bx, py + 5), cv.p(bx + bw, py + ph - 5), theme::withAlpha(bt, cv.c.dark ? 0.16f : 0.13f), cv.d(3.0f));
-    c.dl->AddRect(cv.p(bx, py + 5), cv.p(bx + bw, py + ph - 5), theme::withAlpha(bt, 0.55f), cv.d(3.0f), 0, 1.0f);
-    cTextC(cv, fMonoBold(), 8.8f, bx, py + 5, bx + bw, py + ph - 5, bt, bn.c_str());
+    gl::ui::face::plate(c.dl, cv.p(bx, py + 5), cv.p(bx + bw, py + ph - 5), cv.d(3.0f));  // K-536: read-only, no lit rim
+    cTextC(cv, fMonoBold(), 8.8f, bx, py + 5, bx + bw, py + ph - 5, dusk::plateInk(cv, bt), bn.c_str());
     nameRight = bx - 6;
   }
   c.dl->PushClipRect(cv.p(px + 24, py), cv.p(nameRight, py + ph), true);
@@ -749,11 +779,11 @@ void presetGroup(Ctx& c, float x0) {
                 c.u.presetName.c_str());
   c.dl->PopClipRect();
   // Presets, Roll
-  if (faceButton(c, cv, "##presets", x0 + 256, py, 76, ph, tr("Presets"), c.u.presets, pk)) c.u.presets = !c.u.presets, c.u.settings = c.u.dice = false;
+  const bool presetsHit = faceButton(c, cv, "##presets", x0 + 256, py, 76, ph, tr("Presets"), c.u.presets, pk); gsf::live::item("presets"); if (presetsHit) c.u.presets = !c.u.presets, c.u.settings = c.u.dice = false;
   {
     bool hov = false;
     const bool on = c.u.dice;
-    if (hit(c, "##roll", x0 + 338, py, 76, ph, &hov)) c.u.dice = !c.u.dice, c.u.settings = c.u.presets = false;
+    const bool rollHit = hit(c, "##roll", x0 + 338, py, 76, ph, &hov); gsf::live::item("randomizer"); a11yName(c, a11y::Role::Toggle, tr("Roll"), {}, on ? a11y::state::Pressed : 0); if (rollHit) c.u.dice = !c.u.dice, c.u.settings = c.u.presets = false;
     face(c, x0 + 338, py, 76, ph, on, hov, pk);
     diceGlyph(c, x0 + 350, py + 6.5f, 13, on ? pk : cv.c.text);
     const float fs = 10.6f;
@@ -777,7 +807,7 @@ void ownSwitches(Ctx& c, float x0) {
   }
   if (faceButton(c, cv, "##settings", dx + 890, py, 80, ph, tr("Settings"), c.u.settings, pk)) c.u.settings = !c.u.settings, c.u.dice = c.u.presets = false;
   // Output knob, level and meter
-  knob(c, POutput, dx + 990, py + ph * 0.5f, 12, tone(L, 7), KnobTile);
+  knob(c, POutput, dx + 990, py + ph * 0.5f, 12, pk, KnobTile);
   {  // the level on the badge's baseline (both mono 9.4 in the same 16 px band)
     const float fs = cv.font(9.4f);
     c.dl->AddText(fMono(), fs, ImVec2(cv.p(dx + 1008, 0).x, theme::textTop(fMono(), fs, cv.p(0, py + ph * 0.5f - 8).y, cv.d(16))), cv.c.textDim,
@@ -786,6 +816,7 @@ void ownSwitches(Ctx& c, float x0) {
   {
     const float lv = c.hasLive ? std::max(c.live.outL, c.live.outR) : 0.0f;
     const float db = 20 * std::log10(std::max(1e-5f, lv));
+    colourlog::keep(cv.p(dx + 1051, py), cv.p(dx + 1081, py + ph), "meter");
     for (int i = 0; i < 5; ++i) {
       const float h = 6 + i * 3.6f;
       const float on = std::clamp((db + 48 - i * 9) / 9.0f, 0.0f, 1.0f);
@@ -851,12 +882,14 @@ void tape(Ctx& c, bool compact) {
     if (!compact) {
       char n[8];
       std::snprintf(n, sizeof n, "%d", b + 1);
-      cText(cv, fMono(), 9.0f, bx + 4, wy + 1, cv.c.textFaint, n);
+      cTextC(cv, fMono(), 9.4f, bx + 1, wy + 1, bx + 13, wy + 16, cv.c.textFaint, n);  // on one line with the tempo and bar tags
     }
   }
   // break regions (the live events of this pass)
-  const float top = wy + (compact ? 4 : 14), bot = wy + wh - 4;
+  const float top = wy + (compact ? 4 : 19), bot = wy + wh - 4;  // under the tempo and bar tags: they hid the last bar's breaks
   const double now = c.hasLive ? c.live.beat : 0.0;
+  struct Name { float x; ImU32 col; std::string s; };
+  std::vector<Name> names;  // drawn over the waveform, not under it
   if (c.hasLive)
     for (const FiredBreak& e : c.live.events) {
       if (!e.seq || e.type <= BrNone || e.beat > now + 1e-6 || now - e.beat >= win - 1e-6) continue;
@@ -881,8 +914,8 @@ void tape(Ctx& c, bool compact) {
       if (wash > 0.02f && ended < now) {
         const float tx1 = std::min({wx + ww, rx1 + (rx1 - rx0) * 1.2f * wash, wx + ww * static_cast<float>(inWin / win)});
         if (tx1 > rx1 + 1)
-          c.dl->AddRectFilledMultiColor(cv.p(rx1, top + (bot - top) * 0.35f), cv.p(tx1, bot), theme::withAlpha(L.b[7], 0.14f * wash + 0.04f), clear, clear,
-                                        theme::withAlpha(L.b[7], 0.14f * wash + 0.04f));
+          c.dl->AddRectFilledMultiColor(cv.p(rx1, top + (bot - top) * 0.35f), cv.p(tx1, bot), theme::withAlpha(pink(L), 0.14f * wash + 0.04f), clear, clear,
+                                        theme::withAlpha(pink(L), 0.14f * wash + 0.04f));
       }
       c.dl->AddRectFilled(cv.p(rx0 + ew * 0.5f, top), cv.p(rx1 - ew * 0.5f, top + 2), col);
       if (!compact && rx1 - rx0 > 26) {
@@ -893,7 +926,7 @@ void tape(Ctx& c, bool compact) {
         else std::snprintf(lab, sizeof lab, "%s", breakName(e.type));
         const float room = rx1 - rx0 - 8;
         if (cTextW(cv, fBold(), 9.2f, lab) > room) std::snprintf(lab, sizeof lab, "%s", breakName(e.type));
-        if (cTextW(cv, fBold(), 9.2f, lab) <= room) cText(cv, fBold(), 9.2f, rx0 + 4, top + 4, col, lab);
+        if (cTextW(cv, fBold(), 9.2f, lab) <= room) names.push_back({rx0 + 4, col, lab});
       }
     }
   // the waveform: one column per slice of the four bars
@@ -910,6 +943,11 @@ void tape(Ctx& c, bool compact) {
     const float px = wx + ww * static_cast<float>(inWin / win);
     c.dl->AddLine(cv.p(px, top - 4), cv.p(px, bot), pk, cv.d(1.5f));
   }
+  for (const Name& n : names) {
+    ImGui::PushFont(fBold(), cv.font(9.2f));
+    dusk::plotLabel(c.dl, cv.p(n.x, top + 4), n.col, n.s.c_str());
+    ImGui::PopFont();
+  }
   // chips: tempo and bar
   if (!compact) {
     char t1[24], t2[24];
@@ -918,9 +956,9 @@ void tape(Ctx& c, bool compact) {
     const float w2 = cTextW(cv, fMono(), 9.4f, t2) + 14, w1 = cTextW(cv, fMono(), 9.4f, t1) + 14;
     const float r = wx + ww;
     auto chip = [&](float cx, float cw, const char* s) {
-      c.dl->AddRectFilled(cv.p(cx, wy + 4), cv.p(cx + cw, wy + 20), cv.c.fieldBg, cv.d(3.0f));
-      c.dl->AddRect(cv.p(cx, wy + 4), cv.p(cx + cw, wy + 20), cv.c.fieldBorder, cv.d(3.0f), 0, 1.0f);
-      cTextC(cv, fMono(), 9.4f, cx, wy + 4, cx + cw, wy + 20, cv.c.textDim, s);
+      c.dl->AddRectFilled(cv.p(cx, wy + 1), cv.p(cx + cw, wy + 16), cv.c.fieldBg, cv.d(3.0f));
+      c.dl->AddRect(cv.p(cx, wy + 1), cv.p(cx + cw, wy + 16), cv.c.fieldBorder, cv.d(3.0f), 0, 1.0f);
+      cTextC(cv, fMono(), 9.4f, cx, wy + 1, cx + cw, wy + 16, cv.c.textDim, s);
     };
     chip(r - w2, w2, t2);
     chip(r - w2 - 6 - w1, w1, t1);
@@ -987,6 +1025,7 @@ const char* macroName(int i) {
 // A macro's card: the family card with the macro's colour as its top edge and a faint wash; quiet
 // diagonal stripes in its colour when the last roll moved it.
 void macroCard(Ctx& c, const dusk::Canvas& cv, int i, float x, float y, float w, float h) {
+  macroBox(c, i, x - 2, y - 2, w + 4, h + 4);  // the card, its knob, number and lock
   dusk::card(cv, x, y, w, h);
   const ImU32 tc = tone(c.L, i);
   c.dl->AddRectFilledMultiColor(cv.p(x + 1, y + 1), cv.p(x + w - 1, y + h * 0.55f), theme::withAlpha(tc, cv.c.dark ? 0.10f : 0.08f),
@@ -1005,7 +1044,9 @@ void lockButton(Ctx& c, const dusk::Canvas& cv, int i, float x, float y, float s
   const bool lk = locked(c.st.params, i);
   bool lh = false;
   ImGui::PushID(i + 600);
-  if (hit(c, "##lock", x, y, s, s, &lh)) {
+  const bool lockHit = hit(c, "##lock", x, y, s, s, &lh); gsf::live::item(("locks/lock[#param:" + std::to_string(i) + "]").c_str());
+  a11yName(c, a11y::Role::Toggle, std::string(tr("Lock from dice")) + ": " + macroName(i), {}, lk ? a11y::state::Pressed : 0);
+  if (lockHit) {
     std::vector<float> p = c.st.params;
     setLocked(p, i, !lk);
     setState(c, p, lk ? tr("Unlock from dice") : tr("Lock from dice"));
@@ -1019,7 +1060,7 @@ void lockButton(Ctx& c, const dusk::Canvas& cv, int i, float x, float y, float s
 void openButton(Ctx& c, const dusk::Canvas& cv, int i, float x, float y, float s) {
   bool oh = false;
   ImGui::PushID(i + 700);
-  if (hit(c, "##open", x, y, s, s, &oh)) c.u.page = tilePage(i), c.u.openTile = i;
+  const bool openHit = hit(c, "##open", x, y, s, s, &oh); gsf::live::item(("open[#param:" + std::to_string(i) + "]").c_str()); a11yName(c, a11y::Role::Button, std::string(tr("Open page")) + ": " + macroName(i)); if (openHit) c.u.page = tilePage(i), c.u.openTile = i;  // GSF: keyed like locks/lock[#param:i]
   ImGui::PopID();
   face(c, x, y, s, s, false, oh, tone(c.L, i));
   dusk::chevronDown(c.dl, cv.p(x + s * 0.5f, y + s * 0.5f), cv.d(3.4f), oh ? tone(c.L, i) : cv.c.textDim);
@@ -1066,9 +1107,11 @@ void compactTiles(Ctx& c) {
     const bool pick = open == i;
     ImGui::PushID(i);
     macroCard(c, cv, i, x, y, w, h);
-    if (pick) c.dl->AddRect(cv.p(x - 1.5f, y - 1.5f), cv.p(x + w + 1.5f, y + h + 1.5f), tone(c.L, i), cv.d(6.0f), 0, cv.d(2.0f));
+    // the chosen one's frame, on the card's edge: its top and the card's coloured edge are one line (it stood 3 px outside)
+    if (pick) c.dl->AddRect(cv.p(x + 1, y + 1), cv.p(x + w - 1, y + h - 1), tone(c.L, i), cv.d(4.0f), 0, cv.d(2.0f));
     bool hov = false;
     if (hit(c, "##tile", x, y, 66, h, &hov)) c.u.page = pick ? PgMain : tilePage(i), c.u.openTile = pick ? -1 : i;
+    a11yName(c, a11y::Role::Button, std::string(tr("Open page")) + ": " + macroName(i), {}, pick ? a11y::state::Expanded : 0);
     cText(cv, fBold(), 12.0f, x + 10, y + 12, pick || hov ? cv.c.textHi : cv.c.text, macroName(i));
     char val[8];
     std::snprintf(val, sizeof val, "%d", static_cast<int>(std::lround(c.v(i) * 100)));
@@ -1098,7 +1141,7 @@ void quick(Ctx& c) {
     const float x = ox + 14, y = by + 40, w = ow - 28, h = bh - 50, gap = 10;
     for (int i = 0; i < 6; ++i) {
       const int k = POddRepeat + i;
-      const ImU32 col = L.ev[i];
+      const ImU32 col = pink(L);
       double val = c.v(k);
       const float f = static_cast<float>(std::clamp(val / 100.0, 0.0, 1.0));
       char n[12];
@@ -1120,7 +1163,7 @@ void quick(Ctx& c) {
         ImGui::SetCursorScreenPos(cv.p(cx, y));
         ImGui::InvisibleButton("##odds", cv.sz(cw, barH));
         pui::dragParamTrack(c.a, c.t.pid(k), in->params[static_cast<size_t>(k)], val, cv.p(0, y).y, cv.d(barH), false);
-        if (ImGui::IsItemHovered()) c.a.setHint(std::string(breakName(i + 1)) + " " + tr("odds") + ": " + n + "   (drag)");
+        if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("%s odds: %s   (drag)"), {std::string(breakName(i + 1)), n}));
       }
       ImGui::PopID();
     }
@@ -1140,16 +1183,17 @@ void quick(Ctx& c) {
   const float gap = 6, cw = (w - gap) / 2, ch = (h - gap * 2) / 3;
   auto cell = [&](int i, float& cx, float& cy) { cx = x + static_cast<float>(i % 2) * (cw + gap), cy = y + static_cast<float>(i / 2) * (ch + gap); };
   float cx, cy;
+  const dusk::OnOffBlock column(x, cw, {"Hold capture", "Breaks on hits"});  // K-545: one pair width down the column
   cell(0, cx, cy);
-  if (faceButton(c, cv, "##hold", cx, cy, cw, ch, tr("Hold capture"), c.v(PHold) >= 0.5, L.b[0], L.b[0], -1, true)) setParam(c, PHold, c.v(PHold) >= 0.5 ? 0.0 : 1.0);
+  const bool holdHit = faceButton(c, cv, "##hold", cx, cy, cw, ch, tr("Hold capture"), c.v(PHold) >= 0.5, pink(L), pink(L), -1, true); pui::nameParamItem(c.t.pid(PHold)); if (holdHit) setParam(c, PHold, c.v(PHold) >= 0.5 ? 0.0 : 1.0);
   cell(1, cx, cy);
-  if (faceButton(c, cv, "##freeze", cx, cy, cw, ch, tr("Freeze space"), c.v(PRmFreeze) >= 0.5, L.b[7], L.b[7], -1, true))
+  const bool freezeHit = faceButton(c, cv, "##freeze", cx, cy, cw, ch, tr("Freeze space"), c.v(PRmFreeze) >= 0.5, pink(L), pink(L), -1, true); pui::nameParamItem(c.t.pid(PRmFreeze)); if (freezeHit)
     setParam(c, PRmFreeze, c.v(PRmFreeze) >= 0.5 ? 0.0 : 1.0);
   cell(2, cx, cy);
   {
     const int mode = static_cast<int>(std::lround(c.v(PTrigMode)));
     const bool hits = mode != TrigGrid;
-    if (faceButton(c, cv, "##hits", cx, cy, cw, ch, tr("Breaks on hits"), hits, pink(L), pink(L), -1, true)) {
+    const bool hitsHit = faceButton(c, cv, "##hits", cx, cy, cw, ch, tr("Breaks on hits"), hits, pink(L), pink(L), -1, true); pui::nameParamItem(c.t.pid(PTrigMode)); if (hitsHit) {
       setParam(c, PTrigMode, hits ? TrigGrid : TrigBoth);
       if (mode == TrigHits) setParam(c, PTrigMode, TrigGrid);
     }
@@ -1161,7 +1205,7 @@ void quick(Ctx& c) {
     if (scale == 0) lab = tr("None");
     else lab = display(PRoot, c.v(PRoot)) + " " + display(PScale, scale);
     for (size_t i = 1; i < lab.size(); ++i) lab[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(lab[i])));
-    if (fieldButton(c, cv, "##scale", cx, cy, cw, ch, tr("Scale"), lab.c_str(), L.g[1])) ImGui::OpenPopup("##scalemenu");
+    const bool scaleHit = fieldButton(c, cv, "##scale", cx, cy, cw, ch, tr("Scale"), lab.c_str(), pink(L)); pui::nameParamItem(c.t.pid(PScale)); if (scaleHit) ImGui::OpenPopup("##scalemenu");
     ImGui::PushStyleColor(ImGuiCol_PopupBg, theme::vec(L.menu));
     if (ImGui::BeginPopup("##scalemenu")) {
       if (in) {
@@ -1180,11 +1224,11 @@ void quick(Ctx& c) {
     ImGui::PopStyleColor();
   }
   cell(4, cx, cy);
-  if (fieldButton(c, cv, "##lean", cx, cy, cw, ch, tr("Lean"), display(PLean, c.v(PLean)).c_str(), L.b[2]))
+  const bool leanHit = fieldButton(c, cv, "##lean", cx, cy, cw, ch, tr("Lean"), display(PLean, c.v(PLean)).c_str(), pink(L)); pui::nameParamItem(c.t.pid(PLean)); if (leanHit)
     setParam(c, PLean, (static_cast<int>(std::lround(c.v(PLean))) + 1) % 4);
   cell(5, cx, cy);
-  if (!gBlock) dusk::valueBar(c.a, c.t, cv, PDensity, cx, cy, cw, ch, i18n::N_("Density"), L.b[2], [](double v) { return display(PDensity, v); });
-  else dusk::readout(cv, cx, cy, cw, ch, tr("Density"), display(PDensity, c.v(PDensity)).c_str(), static_cast<float>(std::clamp(c.v(PDensity), 0.0, 1.0)), L.b[2]);
+  if (!gBlock) dusk::valueBar(c.a, c.t, cv, PDensity, cx, cy, cw, ch, i18n::N_("Density"), pink(L), [](double v) { return display(PDensity, v); });
+  else dusk::readout(cv, cx, cy, cw, ch, tr("Density"), display(PDensity, c.v(PDensity)).c_str(), static_cast<float>(std::clamp(c.v(PDensity), 0.0, 1.0)), pink(L));
 }
 
 // ------------------------------------------------------------------ dev views (screenshots)
@@ -1256,7 +1300,7 @@ void devReport(Ctx& c) {
   ImGui::PushID("chmenu");
   const bool menu = ImGui::IsPopupOpen("##chknob");
   ImGui::PopID();
-  std::printf("chater state: page=%d settings=%d presets=%d dice=%d menu=%d\n", c.u.page, c.u.settings ? 1 : 0, c.u.presets ? 1 : 0, c.u.dice ? 1 : 0, menu ? 1 : 0);
+  std::printf("chater state: page=%d settings=%d presets=%d dice=%d menu=%d tight=%d macros=%d\n", c.u.page, c.u.settings ? 1 : 0, c.u.presets ? 1 : 0, c.u.dice ? 1 : 0, menu ? 1 : 0, c.u.tight, c.u.marks);
   std::fflush(stdout);
 }
 
@@ -1308,6 +1352,7 @@ void drawDice(Ctx& c) {
   const Look& L = c.L;
   const float x = 364, y = 52, w = 330, h = 208;
   c.dl->AddRectFilled(c.p(x + 2, y + 8), c.p(x + w + 2, y + h + 12), theme::withAlpha(L.ink, 0.35f), c.s(10));
+  audit::overlay(c.p(x, y), c.p(x + w, y + h), c.dl);  // (the page under the panel is hidden there on purpose)
   rect(c, x, y, w, h, L.menu, 5);
   rectLine(c, x, y, w, h, L.line, 5);
   text(c, fBold(), 13.5f, ImVec2(x + 14, y + 13), L.text, tr("Roll the dice"));
@@ -1323,6 +1368,7 @@ void drawDice(Ctx& c) {
       std::snprintf(id, sizeof id, "##am%d", i);
       bool hov = false;
       if (hit(c, id, cx, y + 40, bw, 22, &hov)) c.u.diceAmount = i;
+      a11yName(c, a11y::Role::Radio, lab, tr("Amount"), c.u.diceAmount == i ? a11y::state::Selected : 0);
       const bool on = c.u.diceAmount == i;
       face(c, cx, y + 40, bw, 22, on, hov, pink(L));
       textC(c, on ? fMonoBold() : fMono(), 10.5f, cx + bw * 0.5f, y + 44, on ? pink(L) : hov ? L.text : L.text2, lab);
@@ -1340,6 +1386,7 @@ void drawDice(Ctx& c) {
       std::snprintf(id, sizeof id, "##sc%d", i);
       bool hov = false;
       if (hit(c, id, cx, cy, bw, 22, &hov)) c.u.diceScopes ^= 1 << i;
+      a11yName(c, a11y::Role::Toggle, lab, tr("What rolls"), c.u.diceScopes & (1 << i) ? a11y::state::Pressed : 0);
       const bool on = c.u.diceScopes & (1 << i);
       face(c, cx, cy, bw, 22, on, hov, pink(L));
       textC(c, on ? fBold() : fReg(), 11, cx + bw * 0.5f, cy + 4, on ? L.text : hov ? L.text2 : L.text3, lab);
@@ -1356,6 +1403,7 @@ void drawDice(Ctx& c) {
       --c.u.historyAt;
       setState(c, c.u.history[static_cast<size_t>(c.u.historyAt)], tr("Earlier roll"));
     }
+    a11yName(c, a11y::Role::Button, tr("Earlier roll"));
     textC(c, fBold(), 13, x + 100, y + 129, c.u.historyAt > 0 ? L.text2 : L.text3, "\xE2\x80\xB9");
     text(c, fReg(), 11.5f, ImVec2(x + 112, y + 132), L.text, hs);
     const float tw = textSize(c, fReg(), 11.5f, hs).x;
@@ -1363,6 +1411,7 @@ void drawDice(Ctx& c) {
       ++c.u.historyAt;
       setState(c, c.u.history[static_cast<size_t>(c.u.historyAt)], tr("Later roll"));
     }
+    a11yName(c, a11y::Role::Button, tr("Later roll"));
     textC(c, fBold(), 13, x + 124 + tw, y + 129, c.u.historyAt + 1 < n ? L.text2 : L.text3, "\xE2\x80\xBA");
   }
   c.dl->AddLine(c.p(x + 14, y + 158), c.p(x + w - 14, y + 158), L.line, c.s(1));
@@ -1377,6 +1426,7 @@ void drawDice(Ctx& c) {
       for (int i = 0; i < 8; ++i) setLocked(p, i, !all);
       setState(c, p, lab);
     }
+    a11yName(c, a11y::Role::Button, lab);
     face(c, x + 14, y + 168, bw, 28, false, hov, pink(L));
     textC(c, fReg(), 11.5f, x + 14 + bw * 0.5f, y + 174, hov ? L.text : L.text2, lab);
   }
@@ -1397,6 +1447,7 @@ void drawDice(Ctx& c) {
       c.u.rolledAt = c.now;
       setState(c, r, tr("Roll the dice"));
     }
+    a11yName(c, a11y::Role::Button, tr("Roll the dice"));
     face(c, x + w - 60, y + 168, 46, 28, true, hov, pink(L));
     textC(c, fBold(), 11.5f, x + w - 37, y + 174, L.text, tr("Roll"));
   }
@@ -1474,7 +1525,7 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
   // Visuals: Calm keeps the tape and meters but stills the grain sparkle, Still draws nothing live
   if (prefs(a).visuals >= 1 && c.hasLive)
     for (auto& g : c.live.grains) g.alive = false;
-  if (prefs(a).visuals == 2) c.hasLive = false;
+  if (prefs(a).visuals == 2 || audit::stillPictures) c.hasLive = false;
   // the preset name: follow what the header knows (a browser drop names it there)
   if (u.devFrames == 0) {
     std::string type;
@@ -1493,6 +1544,7 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
       u.saving = false;
     }
     u.lastFrame = fr;
+    u.tight = u.marks = 0;
   }
   ImGui::PushID("gl.chater");
   devView(c);

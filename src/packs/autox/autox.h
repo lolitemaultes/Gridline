@@ -70,8 +70,16 @@ enum Param : int {
   AxHarmHumanize, // 0..1: drift of the harmonies' pitch and timing
   // ---- appended (0.7.9): editor view state, saved per instance; never automated, sounds the same either way
   AxView,         // choice: Graph (the pitch history), Needle (a tuner dial and a piano)
+  // ---- K-477 H5 (appended): the key it tunes to (Own: Key and Scale above, as before)
+  AxKeyFrom,      // choice: Own, Song key, Song chords (KeyFrom)
   AxCount
 };
+// K-477 H5: Song key tunes to the song's key at the playhead (song mode); Song chords to that key's
+// tones with the current chord's tones preferred (a chord tone wins unless a scale tone is more than
+// kChordPreferSemis nearer). Where the song has no key (and no chord) it uses Key and Scale.
+enum KeyFrom : int { KfOwn = 0, KfSongKey, KfSongChords, KfCount };
+inline constexpr double kChordPreferSemis = 0.35;
+inline constexpr double kKeyChangeHoldS = 0.05;  // a new key or chord waits for the next note, at most this long
 
 enum NoteState : int { NsScale = 0, NsPass, NsOff, NsTune, NsCount };
 enum Engine : int { EnLive = 0, EnStudio, EnLiveHq, EnCount };  // EnLiveHq: K-400b E4 (appended)

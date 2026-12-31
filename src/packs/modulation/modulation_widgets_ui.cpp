@@ -5,9 +5,13 @@
 #include <map>
 #include <vector>
 #include "modulation_widgets.h"
+#include "../../app/AuditStill.h"
 #include "../../app/DrawSmoothUi.h"
 #include "../../app/PluginSkin.h"
+#include "../../app/Widgets.h"
 #include "modulation_skin.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::modulation {
 
@@ -122,10 +126,10 @@ void combo(const EditTarget& e, int param, float width) {
   auto d = describeParam(s, pid);
   if (!d || d->choices.empty()) return;
   int cur = static_cast<int>(getParam(s, pid).value_or(0) + 0.5);
-  cur = std::clamp(cur, 0, static_cast<int>(d->choices.size()) - 1);
+  cur = gl::clampSafe(cur, 0, static_cast<int>(d->choices.size()) - 1);
   ImGui::PushID(param);
   ImGui::SetNextItemWidth(width);
-  if (ImGui::BeginCombo("##c", d->choices[static_cast<size_t>(cur)].c_str())) {
+  if (gl::ui::FitBeginCombo("##c", d->choices[static_cast<size_t>(cur)].c_str())) {
     for (size_t i = 0; i < d->choices.size(); ++i)
       if (ImGui::Selectable(d->choices[i].c_str(), static_cast<int>(i) == cur)) e.a->doc.setParam(pid, static_cast<double>(i), false);
     ImGui::EndCombo();
@@ -188,6 +192,12 @@ void drawHistory(ImDrawList* dl, ImVec2 p0, ImVec2 size, uint64_t key, int lane,
   auto it = rings().find({key, lane});
   if (it == rings().end() || it->second.count < 2) return;
   const Ring& r = it->second;
+  if (audit::stillPictures) {  // when a value changed depends on the engine's own time: the newest one, as a level line
+    const float y = p0.y + size.y - std::clamp(r.v[(r.head + 239) % 240], 0.0f, 1.0f) * size.y;
+    const ImVec2 level[2] = {ImVec2(p0.x, y), ImVec2(p0.x + size.x, y)};
+    dl->AddPolyline(level, 2, col, 0, thickness);
+    return;
+  }
   ImVec2 pts[240];
   int n = r.count;
   for (int i = 0; i < n; ++i) {
@@ -316,7 +326,7 @@ void barLane(const EditTarget& e, const char* id, int first, int count, int stri
     }
   }
   if (ImGui::IsItemActive() && io.KeyCtrl) {
-    int i = std::clamp(static_cast<int>((io.MousePos.x - p0.x) / bw), 0, count - 1);
+    int i = gl::clampSafe(static_cast<int>((io.MousePos.x - p0.x) / bw), 0, count - 1);
     ParamId pid = e.pid(first + i * stride);
     if (auto d = describeParam(s, pid)) e.a->doc.setParam(pid, d->def, true);
   }
@@ -325,11 +335,11 @@ void barLane(const EditTarget& e, const char* id, int first, int count, int stri
     e.a->doc.endGesture();
   }
   if (ImGui::IsItemHovered()) {
-    int i = std::clamp(static_cast<int>((io.MousePos.x - p0.x) / bw), 0, count - 1);
+    int i = gl::clampSafe(static_cast<int>((io.MousePos.x - p0.x) / bw), 0, count - 1);
     ParamId pid = e.pid(first + i * stride);
     auto d = describeParam(s, pid);
     auto v = getParam(s, pid);
-    if (d && v) e.a->setHint(d->name + ": " + d->format(*v) + "   (drag to draw, Ctrl = reset)");
+    if (d && v) e.a->setHint(keycaps::fill(i18n::N_("%s: %s   (drag to draw, Ctrl = reset)"), {i18n::trParam(d->name), d->format(*v)}));
   }
   ImGui::PopID();
 }

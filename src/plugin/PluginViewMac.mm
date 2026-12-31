@@ -27,6 +27,7 @@
 #include "PluginView.h"
 #include "../host/ui/NativeView.h"
 #include "../host/ui/ObjcClass.h"
+#include "../core/ClampSafe.h"
 
 // NSOpenGL is deprecated (still supported); the editor uses it like SDL does.
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -269,6 +270,7 @@ class MacView final : public View {
   }
   void tick() override {}
   int frames() const override { return frames_; }
+  bool ownsGl(const GlBinding& g) const { return ctx_ && g.a == ctx_; }
   Frame* frame() override { return glReady_ ? own_.get() : nullptr; }
   NSView* nsView() const { return view_; }
 
@@ -556,8 +558,8 @@ class MacHostWindow final : public HostWindow {
       NSScreen* sc = [owner_ screen] ? [owner_ screen] : [NSScreen mainScreen];
       const NSRect vis = [sc visibleFrame];
       NSRect f = [win_ frame];
-      f.origin.x = std::clamp(f.origin.x, vis.origin.x, std::max(vis.origin.x, NSMaxX(vis) - f.size.width));
-      f.origin.y = std::clamp(f.origin.y, vis.origin.y, std::max(vis.origin.y, NSMaxY(vis) - f.size.height));
+      f.origin.x = gl::clampSafe(f.origin.x, vis.origin.x, std::max(vis.origin.x, NSMaxX(vis) - f.size.width));
+      f.origin.y = gl::clampSafe(f.origin.y, vis.origin.y, std::max(vis.origin.y, NSMaxY(vis) - f.size.height));
       [win_ setFrameOrigin:f.origin];
     }
     if (resizable) [win_ setContentMinSize:NSMakeSize(host::layout::kMinWindowW, L.bar.h + host::layout::kMinPluginH)];
@@ -641,6 +643,7 @@ class MacHostWindow final : public HostWindow {
     }
   }
   int barFrames() const override { return bar_.frames(); }
+  bool ownsGl(const GlBinding& g) const override { return bar_.ownsGl(g); }
   bool ownedByEditor() const override { return win_ && owner_ && [win_ parentWindow] == owner_; }
   bool visible() const override { return win_ && [win_ isVisible]; }
   bool pluginViewSize(int& w, int& h) const override {

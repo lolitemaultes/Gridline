@@ -1,14 +1,13 @@
 # Gridline - 0.7.8: the Audio clip window's tabs of modules, laid out. Runs the app hidden (isolated
 # config, fixed frame time) on a copy of the test song with a sampler channel playing an audio clip
-# (clip 70) and checks, in Studio, Clips (the window Channel settings open) and the Tracker, at 1024 x 700 and 1440 x 900,
+# (clip 70) and checks, in Studio and the Tracker, at 1024 x 700 and 1440 x 900,
 # dark and light, on every tab in turn, that every control sits inside its module, none overlaps
 # another, every label has its width, each title is clear of its row's right side, the modules keep
 # their gap, the button rows, knob names, knobs and values share their lines in every module, no
 # module goes past the panel sideways (nothing scrolls sideways) and the tabs sit in the bar without
-# overlapping (the "clipeditor strip" check). At 1440 x 900 in Studio, Clips and the Tracker every
+# overlapping (the "clipeditor strip" check). At 1440 x 900 in Studio and the Tracker every
 # tab fits without scrolling. A module alone in its row (Sample, Filter) is at most 640 px wide (its
-# own width when wider), not the panel's. The Clips layout's bands and Smooth show the settings in their own places
-# (k078_nativeclip_app checks those): in Clips the tabs are checked in the window Channel settings open.
+# own width when wider), not the panel's.
 #   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -P k078_clipstrip_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -25,7 +24,7 @@ file(WRITE "${OUT}/song.gridline.json" "${demo}")
 
 set(tabs 0 1 2 3 4 5 6 7 8 9)
 
-foreach(layout studio live tracker)
+foreach(layout studio tracker)
   foreach(size 1024x700 1440x900)
     foreach(theme dark light)
       set(tag "${layout}_${size}_${theme}")
@@ -39,11 +38,7 @@ foreach(layout studio live tracker)
       endif()
       file(WRITE "${cfg}/gridline/settings.json"
            "{\"format\": \"gridline-settings\", \"values\": {\"ui.clipWindowView\": \"advanced\", \"ui.layoutChosen\": true, \"ui.layoutDev\": true, \"ui.layout\": \"${layout}\", \"keys.profile\": \"${layout}\", \"ui.menuStyle\": \"${layout}\", \"theme.mode\": \"${theme}\", \"ui.darkTheme\": ${dark}, \"tracker.sampleView\": \"advanced\"}}\n")
-      if(layout STREQUAL "live")
-        set(s "4 clipeditor host window\n6 clipeditor channel 60\n12 clipeditor strip\n")
-      else()
-        set(s "6 clipeditor dbl 70\n12 clipeditor strip\n")
-      endif()
+      set(s "6 clipeditor dbl 70\n12 clipeditor strip\n")
       set(f 14)
       foreach(t ${tabs})
         math(EXPR g "${f} + 4")

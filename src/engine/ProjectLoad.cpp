@@ -1,11 +1,14 @@
 // Gridline — J-167: opening a project without freezing the interface (see ProjectLoad.h).
 #include "ProjectLoad.h"
+#include "Slicing.h"
 #include "../core/ThreadJoin.h"
 #include "../core/ThreadName.h"
 #include "../host/CrossFormat.h"
 #include "../core/Crash.h"
 #include <algorithm>
+#include <condition_variable>
 #include <cstdio>
+#include <deque>
 #include <exception>
 #include <filesystem>
 #include <mutex>
@@ -268,6 +271,9 @@ struct Loader::Job {
       sign();
     }
     if (res.fromZip) res.missingRefs = missingFiles(res.song);  // (for the relink window, without a stat on the UI thread)
+    // K-471 P7: the built-in drums a channel plays, rendered here and not in the build of the swap's frame.
+    for (const Channel& c : res.song.channels)
+      for (const std::string& p : builtinSamplesOf(c.plugin)) sampleCache().get(p);
     items = ProgramBuilder::preloadItems(res.song);
     standins = standin::summary(res.song);
     swaps = host::xformat::summary(res.song);
@@ -279,7 +285,67 @@ struct Loader::Job {
   }
 };
 
+// K-471 P7: the first-block warm-ups of the prepared built-in effects (a Delay allocates and zeroes its
+// lines there), on threads of their own while the interface keeps drawing. A job's runtime is shared with
+// nothing else until the load is Ready, which needs every job finished (the release below, the acquire in
+// warmFinished()); a cancel drops the jobs not started and joins the threads.
+struct Loader::WarmPool {
+  std::mutex m;
+  std::condition_variable cv;
+  std::deque<ProgramBuilder::WarmJob> jobs;
+  bool stop = false;
+  std::atomic<int> finished{0};
+  int delayMs = 0;
+  std::vector<std::thread> threads;
+
+  explicit WarmPool(int delay) : delayMs(delay) {
+    const unsigned hw = std::thread::hardware_concurrency();
+    const int n = std::clamp(hw > 1 ? static_cast<int>(hw) - 1 : 1, 1, 4);
+    for (int i = 0; i < n; ++i) threads.emplace_back([this] { run(); });
+  }
+  ~WarmPool() {
+    {
+      std::lock_guard<std::mutex> l(m);
+      stop = true;
+    }
+    cv.notify_all();
+    for (std::thread& t : threads)
+      if (t.joinable()) t.join();
+  }
+  void push(ProgramBuilder::WarmJob&& j) {
+    {
+      std::lock_guard<std::mutex> l(m);
+      jobs.push_back(std::move(j));
+    }
+    cv.notify_one();
+  }
+  void run() {
+    gl::threads::setName("gl-load-warm");
+    for (;;) {
+      ProgramBuilder::WarmJob j;
+      {
+        std::unique_lock<std::mutex> l(m);
+        cv.wait(l, [this] { return stop || !jobs.empty(); });
+        if (stop) return;
+        j = std::move(jobs.front());
+        jobs.pop_front();
+      }
+      if (delayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+      runWarmJob(j.rt, j.state, j.aux, j.sampleRate);
+      j = ProgramBuilder::WarmJob{};
+      finished.fetch_add(1, std::memory_order_release);
+    }
+  }
+};
+
 Loader::Loader() = default;
+
+void Loader::stopWarm() {
+  if (warm_) warmDoneBefore_ = warm_->finished.load(std::memory_order_acquire);
+  warm_.reset();
+}
+int Loader::warmQueued() const { return warmPushed_; }
+int Loader::warmFinished() const { return warm_ ? warm_->finished.load(std::memory_order_acquire) : warmDoneBefore_; }
 
 namespace {
 // A reader stuck in a read that never returns must not hold up quitting: after a moment it is left
@@ -298,6 +364,7 @@ void joinOrLeave(std::thread& t, const std::atomic<bool>& done) {
 }  // namespace
 
 Loader::~Loader() {
+  stopWarm();
   if (job_) job_->cancel.store(true);
   if (job_) joinOrLeave(worker_, job_->done);
   else gl::threads::safeJoin(worker_);
@@ -322,6 +389,7 @@ void Loader::start(Request r) {
   pre_.setSampleRate(req_.sampleRate);
   pre_.setPdc(req_.pdc);
   pre_.setAsyncSamples(true);
+  pre_.setDeferPreloadWarmUps(true);  // K-471 P7 (WarmPool)
   job_ = std::make_shared<Job>();
   job_->req = req_;
   add(Level::Info, N_("Opening %s"), fileName(req_.path));
@@ -330,6 +398,8 @@ void Loader::start(Request r) {
 }
 
 void Loader::clear() {
+  stopWarm();
+  warmPushed_ = warmDoneBefore_ = 0;
   phase_ = Phase::Idle;
   res_ = Result{};
   pre_ = ProgramBuilder{};
@@ -355,6 +425,7 @@ void Loader::cancel() {
     job_.reset();
   }
   // Prepared plugins are destroyed here (UI thread); held samples are let go, unread ones stay unread.
+  stopWarm();  // K-471 P7: (the warm-ups not started are dropped; a running one finishes first)
   pre_ = ProgramBuilder{};
   {
     std::vector<std::string> unread;
@@ -419,6 +490,7 @@ void Loader::pollReader() {
       add(Level::Warning, N_("No Gridline equivalent yet: %s"), name + (n > 1 ? " (x" + std::to_string(n) + ")" : std::string()));
   }
   // Every sample is requested at once: the cache decodes them on its background decoders.
+  const SampleCache::FoldScope fold(res_.song.surround.foldFiles);  // K-480 Q6: as the project being opened reads them
   for (const auto& p : job->samples) {
     SampleItem it;
     it.path = p;
@@ -436,6 +508,7 @@ void Loader::pollReader() {
 
 void Loader::pollSamples() {
   SampleCache& cache = sampleCache();
+  const SampleCache::FoldScope fold(res_.song.surround.foldFiles);  // K-480 Q6
   for (auto& s : samples_) {
     if (s.done) continue;
     SamplePtr p = cache.request(s.path);
@@ -488,6 +561,11 @@ bool Loader::prepareNext(double deadline) {
     const Clock::time_point t = Clock::now();
     sleepMs(req_.devDelayMs);
     const bool ok = pre_.preload(res_.song, it);
+    for (ProgramBuilder::WarmJob& j : pre_.takeWarmJobs()) {  // K-471 P7: its warm-up on a warm thread
+      if (!warm_) warm_ = std::make_unique<WarmPool>(req_.devWarmDelayMs);
+      warm_->push(std::move(j));
+      ++warmPushed_;
+    }
     const int ms = msSince(t);
     for (const auto& c : host::xformat::takeLoadChecks())  // K-78: a state moved from another format, read back
       add(c.find("did not take") != std::string::npos ? Level::Warning : Level::Info, "%s", c);
@@ -514,7 +592,10 @@ bool Loader::step(double budgetSeconds) {
   pollSamples();
   prepareNext(deadline);
   pollSamples();
-  if (nextItem_ >= items_.size() && samplesDone_ >= static_cast<int>(samples_.size())) {
+  // K-471 P7: Ready only once every effect warm-up has finished (acquire: their work is visible here,
+  // before the prepared runtimes are handed over and built into a program the audio thread plays).
+  if (nextItem_ >= items_.size() && samplesDone_ >= static_cast<int>(samples_.size()) && warmFinished() >= warmQueued()) {
+    stopWarm();
     add(Level::Info, N_("Prepared in %s"), std::to_string(static_cast<int>(elapsed() * 1000.0)) + " ms");
     phase_ = Phase::Ready;
   }
@@ -524,7 +605,7 @@ bool Loader::step(double budgetSeconds) {
 void Loader::finish() {
   while (step(1.0)) {
     if (awaitingChoice()) choose(0);  // no frames to ask in: the suggested one
-    if (phase_ == Phase::Reading || (nextItem_ >= items_.size() && samplesDone_ < static_cast<int>(samples_.size())))
+    if (phase_ == Phase::Reading || (nextItem_ >= items_.size() && (samplesDone_ < static_cast<int>(samples_.size()) || warmFinished() < warmQueued())))
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
 }
@@ -618,6 +699,12 @@ Now Loader::now() const {
     n.count = static_cast<int>(items_.size());
     return n;
   }
+  if (samplesDone_ >= static_cast<int>(samples_.size()) && warmFinished() < warmQueued()) {  // only effect warm-ups are left
+    n.kind = Now::Kind::Warming;
+    n.count = warmQueued();
+    n.index = std::min(warmFinished() + 1, n.count);
+    return n;
+  }
   n.kind = Now::Kind::Sample;
   n.count = static_cast<int>(samples_.size());
   n.index = std::min(samplesDone_ + 1, n.count);
@@ -643,6 +730,7 @@ std::string Loader::current() const {
     case Now::Kind::Failed: return "Could not open the project";
     case Now::Kind::Plugin: std::snprintf(b, sizeof b, "Starting plugin %s (%d of %d)", n.name.c_str(), n.index, n.count); return b;
     case Now::Kind::Sample: std::snprintf(b, sizeof b, "Loading sample %s (%d of %d)", n.name.c_str(), n.index, n.count); return b;
+    case Now::Kind::Warming: std::snprintf(b, sizeof b, "Getting the effects ready (%d of %d)", n.index, n.count); return b;
   }
   return {};
 }

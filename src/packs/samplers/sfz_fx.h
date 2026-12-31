@@ -11,6 +11,7 @@
 #include <vector>
 #include "../../core/SfzMap.h"
 #include "../../engine/Dsp.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::samplers::sfzfx {
 
@@ -172,7 +173,7 @@ struct Ring {
   }
   float tap(double d) const {
     if (b.empty()) return 0.f;
-    d = std::clamp(d, 1.0, static_cast<double>(mask - 2));
+    d = gl::clampSafe(d, 1.0, static_cast<double>(mask - 2));
     const size_t i = static_cast<size_t>(d);
     const float fr = static_cast<float>(d - static_cast<double>(i));
     const float a = b[(w - i) & mask], c = b[(w - i - 1) & mask];
@@ -294,7 +295,7 @@ inline void process(const Def& d, State& s, float* L, float* R, int n, double sr
       const double lv[3] = {pct(9), pct(10), pct(11)};
       const double pan[3] = {p[12] / 100.0, p[13] / 100.0, p[14] / 100.0};
       const bool ping = p[15] > 0.5f;
-      const double damp = p[6] > 0 ? std::exp(-dsp::kTwoPi * std::clamp(static_cast<double>(p[6]), 20.0, sr * 0.45) / sr) : 0.0;
+      const double damp = p[6] > 0 ? std::exp(-dsp::kTwoPi * gl::clampSafe(static_cast<double>(p[6]), 20.0, sr * 0.45) / sr) : 0.0;
       const double lfoInc = p[18] / sr, mod = p[19] / 1000.0 * sr, spread = p[20] / 1000.0 * sr;
       for (int i = 0; i < n; ++i) {
         const double in = (L[i] + R[i]) * 0.5 * input;

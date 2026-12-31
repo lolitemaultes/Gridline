@@ -1,7 +1,10 @@
 // Gridline — instrument editor skin (see InstrumentSkin.h).
+#include "A11yTree.h"  // K-475 A8b
+#include "../core/NoteTools.h"
 #include "Look.h"
 #include "KeyLight.h"
 #include "InstrumentSkin.h"
+#include "A11yKeys.h"
 #include "KeyGlide.h"
 #include <algorithm>
 #include <cmath>
@@ -12,6 +15,8 @@
 #include "LayoutAudit.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl::iskin {
 
@@ -167,6 +172,7 @@ void drawWheel(const Skin& k, ImVec2 p, float S, double n, bool centered, ImU32 
   ImDrawList* dl = k.dl();
   ImVec2 c(p.x + S * 0.5f, p.y + S * 0.5f);
   float r = S * 0.5f;
+  a11ykeys::noteFace(c, r);
   if (look::styled()) {  // J-129 control style
     look::Knob lk;
     lk.norm = static_cast<float>(n), lk.bipolar = centered, lk.state = (hov ? look::Hover : 0) | (act ? look::Active : 0);
@@ -286,7 +292,7 @@ bool dragValue(App& a, double& v, const ParamDesc& d, float pixels, bool horizon
   if (wantType) ImGui::OpenPopup("##type");
   if (ui::ValueTypePopup(d, &v)) changed = true;
   if (hov || act) {
-    a.setHint(d.name + ": " + d.format(v) + "   (" + ui::ParamControlHint() + ")");
+    a.setHint(std::string(i18n::trParam(d.name)) + ": " + d.format(v) + "   (" + ui::ParamControlHint() + ")");
     if (act || ImGui::GetCurrentContext()->HoveredIdTimer > 0.5f) ImGui::SetTooltip("%s", d.format(v).c_str());
   }
   return changed;
@@ -377,7 +383,7 @@ bool check(App& a, const PluginTarget& t, const Skin& k, int param, float x, flo
   if (on) dl->AddRectFilled(k.at(bx - 2, by - 2), k.at(bx + bs + 2, by + bs + 2), theme::withAlpha(k.c.led, 0.18f), k.px(4));
   text(k, bx + bs + 5, y, w - bs - 9, h, caption, size, on || hov ? k.c.text : k.c.textDim, 0, false, true);
   if (pressed) a.doc.setParam(t.pid(param), on ? 0 : 1, false);
-  if (hov) a.setHint(pv.d->name + ": " + (on ? "on" : "off") + "   (click to switch)");
+  if (hov) a.setHint(keycaps::fill(on ? i18n::N_("%s: on   (click to switch)") : i18n::N_("%s: off   (click to switch)"), {pv.d->name}));
   ImGui::PopID();
   return pressed;
 }
@@ -391,11 +397,12 @@ bool switchBtn(App& a, const PluginTarget& t, const Skin& k, int param, float x,
   ImVec2 p = k.at(x, y), q = k.at(x + w, y + h);
   ImGui::SetCursorScreenPos(p);
   bool pressed = ImGui::InvisibleButton("##sw", ImVec2(q.x - p.x, q.y - p.y));
+  pui::nameParamItem(t.pid(param));  // K-482 H1
   bool hov = ImGui::IsItemHovered();
   if (hov) k.dl()->AddRectFilled(p, q, theme::withAlpha(IM_COL32_WHITE, 0.06f), k.px(3));
   icon(k.dl(), p, q, on);
   if (pressed) a.doc.setParam(t.pid(param), on ? 0 : 1, false);
-  if (hov) a.setHint(pv.d->name + ": " + (on ? "on" : "off") + "   (click to switch)");
+  if (hov) a.setHint(keycaps::fill(on ? i18n::N_("%s: on   (click to switch)") : i18n::N_("%s: off   (click to switch)"), {pv.d->name}));
   ImGui::PopID();
   return pressed;
 }
@@ -411,26 +418,26 @@ bool selector(App& a, const PluginTarget& t, const Skin& k, int param, float x, 
   ImGuiIO& io = ImGui::GetIO();
   bool hov = ImGui::IsItemHovered();
   const int count = std::max<int>(1, static_cast<int>(pv.d->choices.size()));
-  int cur = std::clamp(static_cast<int>(std::lround(pv.v)), 0, count - 1);
+  int cur = gl::clampSafe(static_cast<int>(std::lround(pv.v)), 0, count - 1);
   bool changed = false;
   if (ImGui::IsItemDeactivated() && io.MouseDragMaxDistanceSqr[0] < 16.0f) {
     int dir = io.MousePos.x >= (p.x + q.x) * 0.5f ? 1 : -1;
     int nx = cur + dir;
-    nx = endless ? (nx + count) % count : std::clamp(nx, 0, count - 1);
+    nx = endless ? (nx + count) % count : gl::clampSafe(nx, 0, count - 1);
     if (nx != cur) a.doc.setParam(t.pid(param), nx, false), cur = nx, changed = true;
   } else {
     double val = pv.v;
     if (hov && io.MouseWheel != 0) {
       int nx = cur + (io.MouseWheel < 0 ? 1 : -1);
-      nx = endless ? (nx + count) % count : std::clamp(nx, 0, count - 1);
+      nx = endless ? (nx + count) % count : gl::clampSafe(nx, 0, count - 1);
       a.doc.setParam(t.pid(param), nx, false), cur = nx, changed = true;
       io.MouseWheel = 0;
     }
     if (pui::dragParamItem(a, t.pid(param), *pv.d, val, 220.0f, true)) changed = true;
-    cur = std::clamp(static_cast<int>(std::lround(val)), 0, count - 1);  // K-446: as automation moves it, too
+    cur = gl::clampSafe(static_cast<int>(std::lround(val)), 0, count - 1);  // K-446: as automation moves it, too
   }
   item(k.dl(), p, q, cur);
-  if (hov) a.setHint(pv.d->name + ": " + pv.d->choices[static_cast<size_t>(cur)] + "   (click left/right half to step · drag · wheel)");
+  if (hov) a.setHint(keycaps::fill(i18n::N_("%s: %s   (click left/right half to step · drag · wheel)"), {pv.d->name, pv.d->choices[static_cast<size_t>(cur)]}));
   ImGui::PopID();
   return changed;
 }
@@ -534,6 +541,10 @@ int keyboard(App& a, const PluginTarget& t, const Skin& k, float x, float y, flo
   ImVec2 m = ImGui::GetIO().MousePos;
   const float ww = (q.x - p.x) / static_cast<float>(whites), bh = (q.y - p.y) * 0.62f, bw = ww * 0.62f;
   auto whiteNote = [&](int i) { return lowNote + (i / 7) * 12 + wOff[i % 7]; };
+  if (a11ytree::collecting() && whites > 0) {  // K-475 A8b: the keyboard, with the notes it plays
+    a11ytree::node(a11y::Role::Group, i18n::tr("Keyboard"), tools::pitchName(lowNote) + " \xE2\x80\x93 " + tools::pitchName(whiteNote(whites - 1)));
+    a11ytree::range(lowNote, whiteNote(whites - 1), 1);
+  }
   int hoverNote = -1;
   if (hov) {
     for (int i = 0; i < whites && hoverNote < 0; ++i)
@@ -541,7 +552,7 @@ int keyboard(App& a, const PluginTarget& t, const Skin& k, float x, float y, flo
         float bx = p.x + (i + 1) * ww - bw * 0.5f;
         if (m.x >= bx && m.x < bx + bw && m.y < p.y + bh) hoverNote = whiteNote(i) + 1;
       }
-    if (hoverNote < 0) hoverNote = whiteNote(std::clamp(static_cast<int>((m.x - p.x) / ww), 0, whites - 1));
+    if (hoverNote < 0) hoverNote = whiteNote(gl::clampSafe(static_cast<int>((m.x - p.x) / ww), 0, whites - 1));
   }
   static keyglide::Held held;
   int clicked = -1;
@@ -578,7 +589,9 @@ int keyboard(App& a, const PluginTarget& t, const Skin& k, float x, float y, flo
       std::snprintf(nm, sizeof nm, "C%d", note / 12 - 1);
       ImFont* f = app().fontMono;
       float fs = std::min(9.0f, ww * 0.8f);
-      dl->AddText(f, fs, ImVec2(x0 + 2, q.y - fs - 3), lerp(kc.white, IM_COL32_BLACK, 0.55f), nm);
+      // K-518: the label reads at 4.5:1 on the key as drawn (it was a darker shade of the key colour, 1.97:1 on
+      // the dark-slate keys of the audition keyboards in Dark); light keys keep the darker shade, which reads.
+      dl->AddText(f, fs, ImVec2(x0 + 2, q.y - fs - 3), theme::readableOn(lerp(kc.white, IM_COL32_BLACK, 0.55f), wc, 4.5f), nm);
     }
   }
   for (int i = 0; i + 1 < whites; ++i) {
@@ -589,7 +602,7 @@ int keyboard(App& a, const PluginTarget& t, const Skin& k, float x, float y, flo
   }
   if (hov && hoverNote >= 0) {
     static const char* nn[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-    a.setHint(std::string(nn[hoverNote % 12]) + std::to_string(hoverNote / 12 - 1) + (pickOnly ? "   (click to pick)" : "   (click to play)"));
+    a.setHint(keycaps::fill(pickOnly ? i18n::N_("%s   (click to pick)") : i18n::N_("%s   (click to play)"), {std::string(nn[hoverNote % 12]) + std::to_string(hoverNote / 12 - 1)}));
   }
   ImGui::PopID();
   return clicked;
@@ -600,7 +613,7 @@ void wave(ImDrawList* dl, const Sample* smp, ImVec2 p0, ImVec2 p1, ImU32 col, do
   if (centre) dl->AddLine(ImVec2(p0.x, mid), ImVec2(p1.x, mid), centre);
   if (!smp || smp->frames() == 0) return;
   const size_t n = smp->frames();
-  from = std::clamp(from, 0.0, 1.0), to = std::clamp(to, from, 1.0);
+  from = std::clamp(from, 0.0, 1.0), to = gl::clampSafe(to, from, 1.0);
   const size_t f0 = static_cast<size_t>(from * static_cast<double>(n)), f1 = std::max(f0 + 1, static_cast<size_t>(to * static_cast<double>(n)));
   const int w = std::max(1, static_cast<int>(p1.x - p0.x));
   for (int x = 0; x < w; ++x) {

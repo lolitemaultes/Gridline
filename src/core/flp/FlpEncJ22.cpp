@@ -29,6 +29,7 @@
 #include "FlpGen.h"
 #include "FlpJ22Metal.h"
 #include "FlpJ22Strings.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::enc {
 
@@ -1360,7 +1361,7 @@ void alApplyParams(const PluginState& g, AlloyModel& M) {
   }
   uint8_t* o = M.opt;
   auto i32opt = [&](int at, int k, int lo, int hi, int ofs) {
-    if (std::clamp(optI(o, at) - ofs, lo, hi) != P(k)) setOptI(o, at, P(k) + ofs);
+    if (gl::clampSafe(optI(o, at) - ofs, lo, hi) != P(k)) setOptI(o, at, P(k) + ofs);
   };
   auto flag = [&](int at, int k) {
     if ((o[at] != 0) != (P(k) != 0)) o[at] = static_cast<uint8_t>(P(k) != 0);

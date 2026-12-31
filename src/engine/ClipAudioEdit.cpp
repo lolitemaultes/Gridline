@@ -10,6 +10,7 @@
 #include "ClipSource.h"
 #include "Sample.h"
 #include "SampleWarpRender.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::clipedit {
 
@@ -82,7 +83,7 @@ Result apply(const std::string& src, int64_t a, int64_t b, Op op, const Args& ar
     return r;
   }
   const int64_t n = c.frames();
-  ed::Range sel{std::clamp<int64_t>(a, 0, n), std::clamp<int64_t>(b, 0, n)};
+  ed::Range sel{gl::clampSafe<int64_t>(a, 0, n), gl::clampSafe<int64_t>(b, 0, n)};
   if (!opUsesRange(op) || sel.empty()) sel = ed::Range{0, n};
   ed::Content out;
   ed::EditMap map;
@@ -162,12 +163,20 @@ Result apply(const std::string& src, int64_t a, int64_t b, Op op, const Args& ar
     r.error = "The edit left no audio";
     return r;
   }
+  // K-321d: the new file keeps the trail of the one it was made from (a silenced range plays none
+  // of it; a warp moves each section by its markers).
+  if (op == Op::ApplyWarp) {
+    ed::setProv(out, ed::pieceTrail(ed::trailOf(c), ed::warpPieces(args.warp, c.a().seconds()), out.a().seconds(), opName(op)));
+  } else {
+    ed::setProv(out, ed::mapProv(c, out, op == Op::Silence ? ed::EditMap::insertSilence(sel) : map, opName(op)));
+  }
   std::error_code ec;
   fs::create_directories(dir, ec);
   char name[96];
   std::snprintf(name, sizeof name, "%s %016llx.wav", fs::path(src).stem().string().substr(0, 40).c_str(),
                 static_cast<unsigned long long>(hashAudio(out.a())));
   const std::string path = (fs::path(dir) / name).string();
+  // origin: map (the edit's map of the file's trail)
   if (!fs::is_regular_file(path, ec) && !ed::writeWavFile(path, out, 32, &err)) {
     r.error = err.empty() ? std::string("The file could not be written") : err;
     return r;
@@ -196,8 +205,8 @@ bool clipRangeFrames(const Song& s, ObjectId id, double t0, double t1, int64_t& 
   for (const AudibleSpan& sp : clipAudibleSpans(s, *c, tm)) {
     const double u0 = std::max(lo, sp.t0), u1 = std::min(hi, sp.t1);
     if (!(u1 > u0)) continue;
-    const double a0 = std::clamp(clipSourceAt(s, sp.pass, tm, u0), sp.s0, sp.s1);
-    const double a1 = u1 >= sp.t1 ? sp.s1 : std::clamp(clipSourceAt(s, sp.pass, tm, u1), sp.s0, sp.s1);
+    const double a0 = gl::clampSafe(clipSourceAt(s, sp.pass, tm, u0), sp.s0, sp.s1);
+    const double a1 = u1 >= sp.t1 ? sp.s1 : gl::clampSafe(clipSourceAt(s, sp.pass, tm, u1), sp.s0, sp.s1);
     s0 = any ? std::min(s0, std::min(a0, a1)) : std::min(a0, a1);
     s1 = any ? std::max(s1, std::max(a0, a1)) : std::max(a0, a1);
     any = true;
@@ -209,8 +218,8 @@ bool clipRangeFrames(const Song& s, ObjectId id, double t0, double t1, int64_t& 
     s0 = last - s0, s1 = last - s1;
   }
   const int64_t n = static_cast<int64_t>(src.sample->frames());
-  a = std::clamp<int64_t>(static_cast<int64_t>(std::llround(std::min(s0, s1) * rate)), 0, n);
-  b = std::clamp<int64_t>(static_cast<int64_t>(std::llround(std::max(s0, s1) * rate)), 0, n);
+  a = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(std::min(s0, s1) * rate)), 0, n);
+  b = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(std::max(s0, s1) * rate)), 0, n);
   return b > a;
 }
 

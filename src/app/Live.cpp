@@ -11,7 +11,6 @@
 #include "../core/Arrangements.h"
 #include "App.h"
 #include "Keys.h"
-#include "LiveLook.h"
 #include "LayoutPresets.h"
 #include "LayoutShellUi.h"
 #include "PadsView.h"
@@ -21,6 +20,8 @@
 #include "TrackerView.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl {
 
@@ -64,7 +65,7 @@ void stepArrangement(App& a, int delta) {
   const int n = arrangementCount(s);
   if (n <= 1) return;
   const int cur = s.arrangements.empty() ? 0 : s.currentArrangement;
-  const int next = std::clamp(cur + delta, 0, n - 1);
+  const int next = gl::clampSafe(cur + delta, 0, n - 1);
   if (next != cur) switchArrangement(a, next);
 }
 
@@ -83,12 +84,12 @@ void arrangementMenu(App& a) {
     char meta[48];
     if (i == cur && songPlay) {
       if (bars > 0) {
-        std::snprintf(meta, sizeof meta, "%d %s \xC2\xB7 %s", bars, bars == 1 ? i18n::tr("bar") : i18n::tr("bars"), i18n::tr("playing"));
+        std::snprintf(meta, sizeof meta, "%s \xC2\xB7 %s", i18n::plural(bars, "%d bar", "%d bars").c_str(), i18n::tr("playing"));
       } else {
         std::snprintf(meta, sizeof meta, "%s", i18n::tr("playing"));
       }
     } else if (bars > 0) {
-      std::snprintf(meta, sizeof meta, "%d %s", bars, bars == 1 ? i18n::tr("bar") : i18n::tr("bars"));
+      std::snprintf(meta, sizeof meta, "%s", i18n::plural(bars, "%d bar", "%d bars").c_str());
     } else {
       std::snprintf(meta, sizeof meta, "%s", i18n::tr("empty"));
     }
@@ -177,8 +178,8 @@ void arrangementDropdown(App& a, const char* id, float width, float height, Arra
     dl->AddRect(p0, p1, theme::withAlpha(P.ink, P.dark ? 0.55f : 0.22f), 2.0f);
   } else {
     const ImU32 face = open ? theme::mix(P.field, P.surface600, 0.5f) : hov ? theme::mix(P.field, P.surface700, 0.45f) : P.field;
-    dl->AddRectFilled(p0, p1, face, theme::kRadius);
-    dl->AddRect(p0, p1, open ? P.hot : P.line, theme::kRadius);
+    dl->AddRectFilled(p0, p1, face, theme::radius());
+    dl->AddRect(p0, p1, open ? P.hot : P.line, theme::radius());
   }
   float tx = p0.x + 7.0f;
   if (songPlay || n > 1) {
@@ -276,15 +277,15 @@ void liveTrackMenu(App& a, int track) {
   auto edit = [&](const char* label, auto fn) { a.doc.editPlaylistTrack(track, label, fn); };
   ImGui::SeparatorText(i18n::tr("Pad press"));
   for (int i = 0; i < static_cast<int>(PadMode::Count); ++i)
-    if (ImGui::MenuItem(padModeName(static_cast<PadMode>(i)), nullptr, t.pad == static_cast<PadMode>(i)))
+    if (ImGui::MenuItem(i18n::tr(padModeName(static_cast<PadMode>(i))), nullptr, t.pad == static_cast<PadMode>(i)))
       edit("change pad mode", [i](PlaylistTrack& x) { x.pad = static_cast<PadMode>(i); });
   ImGui::SeparatorText(i18n::tr("When the clip ends"));
   for (int i = 0; i < static_cast<int>(FollowMode::Count); ++i)
-    if (ImGui::MenuItem(followModeName(static_cast<FollowMode>(i)), nullptr, t.follow == static_cast<FollowMode>(i)))
+    if (ImGui::MenuItem(i18n::tr(followModeName(static_cast<FollowMode>(i))), nullptr, t.follow == static_cast<FollowMode>(i)))
       edit("change clip end action", [i](PlaylistTrack& x) { x.follow = static_cast<FollowMode>(i); });
   if (ImGui::BeginMenu(i18n::tr("Launch on"))) {
     for (int i = 0; i < kLaunchGridsBasic; ++i)
-      if (ImGui::MenuItem(launchGridName(static_cast<LaunchGrid>(i)), nullptr, t.launch == static_cast<LaunchGrid>(i)))
+      if (ImGui::MenuItem(i18n::tr(launchGridName(static_cast<LaunchGrid>(i))), nullptr, t.launch == static_cast<LaunchGrid>(i)))
         edit("change launch grid", [i](PlaylistTrack& x) { x.launch = static_cast<LaunchGrid>(i); });
     ImGui::EndMenu();
   }
@@ -292,7 +293,7 @@ void liveTrackMenu(App& a, int track) {
     if (ImGui::MenuItem(i18n::tr("Off (start from the clip start)"), nullptr, t.syncStart == LaunchGrid::Now))
       edit("change phase", [](PlaylistTrack& x) { x.syncStart = LaunchGrid::Now; });
     for (int i = 1; i < kLaunchGridsBasic; ++i) {
-      std::string label = std::string("With ") + launchGridName(static_cast<LaunchGrid>(i)) + " grid";
+      const std::string label = keycaps::fill(i18n::N_("With %s grid"), {i18n::tr(launchGridName(static_cast<LaunchGrid>(i)))});
       if (ImGui::MenuItem(label.c_str(), nullptr, t.syncStart == static_cast<LaunchGrid>(i)))
         edit("change phase", [i](PlaylistTrack& x) { x.syncStart = static_cast<LaunchGrid>(i); });
     }
@@ -303,7 +304,10 @@ void liveTrackMenu(App& a, int track) {
 }
 
 void setLiveArea(App& a, Tick end) {
-  a.doc.editSong(end > 0 ? "set live area" : "remove live area", [end](Song& s) { s.live.areaEnd = std::max<Tick>(0, end); });
+  a.doc.editSong(end > 0 ? "set live area" : "remove live area", [end](Song& s) {
+    s.live.areaEnd = std::max<Tick>(0, end);
+    s.live.gridOnly = false;  // K-489: Studio's own live area (shown in its Playlist)
+  });
 }
 
 void drawLivePads(App& a) {
@@ -312,34 +316,14 @@ void drawLivePads(App& a) {
     shownFrames = 0;
     return;
   }
-  const bool smooth = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-  if (shownFrames == 0 && smooth && !layoutui::hasDevOverride())
-    a.settings.set("ui.layout.logic.view", "pads");  // c080-pads-dock: Smooth opens on it next time too
   // K-100: opened (from a menu, a key or a link), the Pads view comes to the front of its tab group
-  // (the Tracker's pages; Studio: in front of the floating windows); Clips draws its own grid in the main view.
-  if (shownFrames == 0 && ImGui::GetFrameCount() > 8 && layoutui::active() != layout::Preset::Live && a.focusWindow.empty())
+  // (the Tracker's pages; Studio: in front of the floating windows).
+  if (shownFrames == 0 && ImGui::GetFrameCount() > 8 && a.focusWindow.empty())
     a.focusWindow = "Live pads";  // (not when a saved layout opens it at start)
   if (shownFrames == 0) {  // K-79: a first floating open goes over the middle of the window ...
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_FirstUseEver,
                             ImVec2(0.5f, 0.5f));
-  }
-  if (smooth) {
-    // c080-pads-dock (user 2026-11-30): in Smooth the pads share the main area with the tracks, a tab each (the
-    // centre draws no tab bar: the main-area switch picks one). A layout saved when they had a region of their
-    // own beside the tracks puts them back with the tracks.
-    for (ImGuiWindow* w : GImGui->Windows)
-      if (std::strcmp(ui::stableWindowName(w->Name), "Playlist") == 0 && w->DockId != 0) {
-        ImGuiWindow* self = ImGui::FindWindowByName("Pads###Live pads");
-        if (!self || self->DockId != w->DockId) ImGui::SetNextWindowDockID(w->DockId, ImGuiCond_Always);
-        // Just opened (or docked back), it comes to the front of the main area: the centre's tab bar is hidden,
-        // so the window is focused there until it is the one shown (as the Tracker brings its pages).
-        if (self && shownFrames < 6 && self->DockIsActive && self->DockNode && self->DockNode->VisibleWindow != self) {
-          layoutui::bringDocked(self);
-          ImGui::FocusWindow(self);
-        }
-        break;
-      }
   }
   if (shownFrames == 0 && layoutui::active() == layout::Preset::Studio) {
     // c080-pads-dock: in Studio a first open (no place saved for the window yet, as in a layout saved before
@@ -355,7 +339,7 @@ void drawLivePads(App& a) {
   if (shownFrames < 6) {  // ... and in front of the floating channel rack (it used to hide the empty-state text)
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     if (shownFrames < 3 && !w->DockIsActive) ImGui::BringWindowToDisplayFront(w);
-    ++shownFrames;  // (Smooth: its first frames bring it to the front of the main area, above)
+    ++shownFrames;
   }
   if (!vis) {
     ui::EndDockWindow();
@@ -366,12 +350,7 @@ void drawLivePads(App& a) {
     ui::EndDockWindow();
     return;
   }
-  if (livelook::active(a)) {  // K-112c: in the Live layout the pads are the clip grid (K-100: with the Perform rail beside it)
-    padsview::drawClips(a);
-    ui::EndDockWindow();
-    return;
-  }
-  padsview::draw(a);  // K-100: Studio and Smooth: the performance view (grid and rail)
+  padsview::draw(a);  // K-100: Studio: the performance view (grid and rail)
   ui::EndDockWindow();
 }
 

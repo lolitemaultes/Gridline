@@ -25,12 +25,6 @@ delete them there as in your browser folders.
   place.
 - The browser always keeps at least one tab.
 
-## In the Clips and Smooth layouts
-
-Those layouts show a list of places instead of tabs. Your folder tabs are listed there as places
-of their own, under **On this computer**. Right-click a place to rename it or remove it, or to add
-another folder as a place. A folder added in one layout shows in the others too.
-
 ## In the Tracker
 
 The Tracker draws the Browser in its own look, beside the pattern: the tabs are bevelled buttons
@@ -52,5 +46,4 @@ Hiding a folder hides the folders inside it too. Showing it again also shows any
 that you hid on its own, so nothing stays hidden where you cannot see it.
 
 The hidden folders are kept for you (per user, in `browser-hidden.txt` in Gridline's settings
-folder), not in the project, and are the same in every layout: Studio, Clips, Smooth and the
-Tracker.
+folder), not in the project, and are the same in every layout: Studio and the Tracker.

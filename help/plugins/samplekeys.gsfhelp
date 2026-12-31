@@ -1,0 +1,178 @@
+--- topic
+id: plugin[gl.samplekeys]
+kind: window
+title: Sample Keys
+summary: A sampled keyboard with hardness, muffle and tuning controls for each key.
+keywords: [keys, piano, sampled, keyboard]
+tags: [plugins, instruments]
+status: draft
+---
+Velocity can choose harder samples and open up the muffle. Detune and stretch tuning give it the feel of an old instrument, and it has pan or tremolo and overdrive. It needs sound sets installed on the computer.
+
+--- topic
+id: plugin[gl.samplekeys]/params/decay
+kind: pluginParam
+param: 0
+title: Decay
+summary: How long notes ring while a key is held; higher rings longer.
+keywords: [decay, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+Higher keys fade faster. At the very bottom notes do not fade at all.
+
+--- topic
+id: plugin[gl.samplekeys]/params/release
+kind: pluginParam
+param: 1
+title: Release
+summary: How long notes fade after a key is let go.
+keywords: [release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.samplekeys]/params/hardness
+kind: pluginParam
+param: 2
+title: Hardness
+summary: Plays a harder or softer sounding sample for each key.
+keywords: [hardness, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.samplekeys]/params/velocityHardness
+kind: pluginParam
+param: 3
+title: Velocity to hardness
+summary: How much harder notes pick a harder sample.
+keywords: [velocity, hardness]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.samplekeys]/params/muffle
+kind: pluginParam
+param: 4
+title: Muffle
+summary: How bright the sound is; lower is more muffled.
+keywords: [muffle, tone, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.samplekeys]/params/velocityMuffle
+kind: pluginParam
+param: 5
+title: Velocity to muffle
+summary: How much harder notes open up the muffle.
+keywords: [velocity, muffle]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.samplekeys]/params/velocitySensitivity
+kind: pluginParam
+param: 6
+title: Velocity sensitivity
+summary: How much velocity changes the level.
+keywords: [velocity, sensitivity, dynamics]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.samplekeys]/params/stereo
+kind: pluginParam
+param: 7
+title: Stereo
+summary: Spreads the keys across the stereo field and widens the sound.
+keywords: [stereo, width, spread]
+tags: [plugins, instruments]
+status: draft
+---
+The overall level drops a little as it rises.
+
+--- topic
+id: plugin[gl.samplekeys]/params/tune
+kind: pluginParam
+param: 8
+title: Tune
+summary: Tunes the instrument up or down by up to 100 cents.
+keywords: [tune, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.samplekeys]/params/detune
+kind: pluginParam
+param: 9
+title: Detune
+summary: Detunes the keys slightly against each other, like an old instrument.
+keywords: [detune, character]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.samplekeys]/params/stretch
+kind: pluginParam
+param: 10
+title: Stretch
+summary: Tunes the high keys slightly sharp or flat, up to half a semitone.
+keywords: [stretch, tuning]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.samplekeys]/params/treble
+kind: pluginParam
+param: 11
+title: Treble
+summary: Boosts or cuts the highs.
+keywords: [treble, tone, eq]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.samplekeys]/params/panTremolo
+kind: pluginParam
+param: 12
+title: Pan / tremolo
+summary: Moves the sound side to side (left of centre) or up and down in level (right of centre).
+keywords: [pan, tremolo, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is off.
+
+--- topic
+id: plugin[gl.samplekeys]/params/lfoRate
+kind: pluginParam
+param: 13
+title: LFO rate
+summary: How fast the pan or tremolo runs.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.samplekeys]/params/overdrive
+kind: pluginParam
+param: 14
+title: Overdrive
+summary: Adds a growl as notes are played harder.
+keywords: [overdrive, drive, growl]
+tags: [plugins, instruments]
+status: draft
+---

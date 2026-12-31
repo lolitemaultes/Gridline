@@ -23,22 +23,17 @@ bool has(const Keymap& k, const char* id, Key key, uint8_t mods) {
 }  // namespace
 
 int main() {
-  Keymap studio, clips, smooth, smoothMac, tracker;
+  Keymap studio, tracker;  // K-534: the Clips and Smooth sets went with those layouts
   studio.setProfile(Profile::Studio, false);
-  clips.setProfile(Profile::Live, false);
-  smooth.setProfile(Profile::Logic, false);
-  smoothMac.setProfile(Profile::Logic, true);
   tracker.setProfile(Profile::Tracker, false);
   expect(has(studio, "wave.warpMode", Key::W, 0), "Studio: W is warp mode");
-  expect(has(clips, "wave.warpMode", Key::W, kAlt), "Clips: Alt+W is warp mode");
-  expect(has(smooth, "wave.warpMode", Key::W, kAlt) && has(smoothMac, "wave.warpMode", Key::W, kAlt), "Smooth: Alt+W is warp mode");
   expect(has(tracker, "wave.warpMode", Key::W, kAlt), "Tracker: Alt+W is warp mode");
-  for (const Keymap* k : {&studio, &clips, &smooth, &smoothMac, &tracker}) expect(has(*k, "wave.spectrum", Key::W, kShift), "Shift+W: the spectrum");
+  for (const Keymap* k : {&studio, &tracker}) expect(has(*k, "wave.spectrum", Key::W, kShift), "Shift+W: the spectrum");
   const Command* w = findCommand("wave.warpMode");
   expect(w && w->context == Context::Waveform, "warp mode is a Waveform command");
   expect(std::string(contextName(Context::Waveform)) == "Waveform", "the context's name");
   // No clash in the Waveform context, or between it and a global command.
-  const std::pair<const char*, const Keymap*> sets[] = {{"Studio", &studio}, {"Clips", &clips}, {"Smooth", &smooth}, {"Smooth (Cmd)", &smoothMac}, {"Tracker", &tracker}};
+  const std::pair<const char*, const Keymap*> sets[] = {{"Studio", &studio}, {"Tracker", &tracker}};
   for (const auto& [name, k] : sets) {
     std::map<std::string, std::string> wave, global;
     int clash = 0;

@@ -76,5 +76,7 @@ PadsAuxView padsAuxView(const PadsAux* a);
 
 // Names of the built-in drum kit ("builtin:<name>" sample paths) in pad order.
 const std::vector<std::string>& builtinKit();
+// The "builtin:" samples an instrument plays, each once (the loader renders them before the swap: K-471).
+std::vector<std::string> builtinSamplesOf(const PluginState& st);
 
 }  // namespace gl

@@ -17,6 +17,7 @@
 #include <array>
 #include "sfx_common.h"
 #include "../../engine/EffectRest.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spacefx::detail {
 
@@ -45,7 +46,7 @@ inline void hallRefLengths(double size01, int out[16]) {
   double m = -0.20805368 * a * (1.0 - 5.806452 * b / a), sp = 0.006451613 * (b - m);
   for (int k = 0; k < 16; ++k) {
     long idx = static_cast<long>(std::floor(T[k] * sp + m));
-    idx = std::clamp(idx, 0L, static_cast<long>(pr.size()) - 1);
+    idx = gl::clampSafe(idx, 0L, static_cast<long>(pr.size()) - 1);
     out[k] = pr[static_cast<size_t>(idx)];
   }
 }
@@ -430,7 +431,9 @@ class HallRef {
     rs_ = std::sin(th);
     if (rs_ < 1e-12) rs_ = 0;
     lfoInc_ = clampd(pv(s, HvModFreq, 0.1f), 0, 1) / sr;
-    modRel_ = 0.1 * clampd(pv(s, HvModDepth, 0.1f), 0, 1) * ratio;
+    // (K-535: a share of each line's length, which already follows the sample rate; scaled by the rate as well it was
+    // 2.2 times deeper at 96 kHz)
+    modRel_ = 0.1 * clampd(pv(s, HvModDepth, 0.1f), 0, 1);
     diff_g_ = clampd(pv(s, HvDiffusion, 1), 0, 1);
     static const int apL[8] = {113, 167, 229, 317, 421, 547, 677, 829};
     static const int apR[8] = {127, 181, 241, 331, 439, 563, 691, 853};

@@ -1,6 +1,6 @@
 # Gridline - the redrawn EQ, filter and dynamics editors of round 21, batch 3 (Parametric EQ, Curve EQ, Morph EQ,
 # Biquad Filter, Quick Lowpass, Bass Boost, Limiter, Transient Split) in the real app (hidden, isolated config and
-# HOME, SDL's dummy audio), in each layout (Studio, Clips, Smooth, Tracker):
+# HOME, SDL's dummy audio), in Studio and the Tracker:
 #   1. a right-click on one of the editor's switches and on one of its knobs opens the parameter menu;
 #   2. a real pointer drag on the knob changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch flips it;
@@ -113,7 +113,7 @@ set(editors
   "gl.bassboost 2 0 1 up"
   "gl.limiter 18 0 0 up"
   "gl.transplit 21 0 9 up")
-set(layouts studio live logic tracker)
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)
@@ -165,8 +165,7 @@ foreach(e IN LISTS editors)
 128 quit discard
 ")
     set(what "${type} (${layout})")
-    # (Clips also shows an effect's parameters as plain knobs in the device band under the grid; "atparam"
-    # prefers the control in the plugin's editor window, and scrolls a control out of its window's view into it.)
+    # ("atparam" prefers the control in the plugin's editor window, and scrolls a control out of its window's view into it.)
     set(swcheck 1)
     if(swcheck)
     check("NOT out MATCHES \"param ${sw} not shown\"" "${what}: switch ${sw} is drawn")
@@ -354,7 +353,9 @@ endforeach()
 # ------------------------------------------------------------------ 6: the Limiter's Knee knob (compressor page)
 foreach(layout IN LISTS layouts)
   set(tag "gl_limiter_knee_${layout}")
-  run(${tag} ${layout} gl.limiter "20 atparam 19 84 0
+  # ("Comp" by its name, wherever the page switch stands)
+  run(${tag} ${layout} gl.limiter "18 gsfrequest 3
+20 atpath fxEditor[#mixer:3/slot:10]/params/view[#option:1]
 22 down 0
 23 up 0
 30 plug 10 19

@@ -29,6 +29,7 @@
 #include "../PluginParams.h"
 #include "FlpEncode.h"
 #include "FlpGen2.h"
+#include "../ClampSafe.h"
 
 namespace gl::packs::synths {
 std::string pixelToneDefaultData();  // pixel_info.cpp
@@ -278,6 +279,9 @@ Encoder voltageController() {
 // "SSLF", u32 size, then an FLS chunk file: magic, "HEAD" {u16 1, u16 1,
 // u16 name length, UTF-16 name}, "DATA" {"0rev", 43 × f32 0..1 in the
 // plugin's parameter order}.
+// K-481: Pocket Synth's Level (its 44th parameter) has no place in this state, which
+// FL reads as exactly 43 values: Level 100 % exports exactly, any other value exports
+// as Approx with Level listed as not carried (test_k481_engines_b2).
 enum MiniParam {
   MnVoicesMode, MnTranspose, MnSlide, MnMwDest, MnMwAmount, MnOscKind, MnOscMod, MnNoise,
   MnCutoff, MnPeak, MnKbd, MnVel, MnFAtk, MnFDec, MnFSus, MnFRel, MnFAmt,
@@ -1193,7 +1197,7 @@ void fpcWrite(const PluginState& g, Bytes& b, const EncodeContext& c) {
   PluginMapping m;
   if (!decodeAs("FPC", b, m, c)) return;
   for (const Field& f : fpcFields(b))
-    if (param(m.state, f.gl, NAN) != param(g, f.gl, NAN) && f.inverse) writeField(b, f.offset, f.type, std::clamp(f.inverse(param(g, f.gl)), f.lo, f.hi));
+    if (param(m.state, f.gl, NAN) != param(g, f.gl, NAN) && f.inverse) writeField(b, f.offset, f.type, gl::clampSafe(f.inverse(param(g, f.gl)), f.lo, f.hi));
 }
 
 Encoder fpc() {

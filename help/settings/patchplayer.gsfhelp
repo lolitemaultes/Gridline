@@ -1,0 +1,29 @@
+--- topic
+id: settings/patchplayer/files
+kind: setting
+title: Patch Player files
+summary: The sound files the Patch Player knows.
+keywords: [patch player, files]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/patchplayer/recent
+kind: setting
+title: Patch Player recent
+summary: The Patch Player's recently used patches.
+keywords: [patch player, recent]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/patchplayer/starred
+kind: setting
+title: Patch Player starred
+summary: The Patch Player's starred patches.
+keywords: [patch player, favourites]
+tags: [settings]
+status: draft
+---

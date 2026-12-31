@@ -1,5 +1,8 @@
 // Gridline — the master chain (RN-09). See Mastering.h.
 #include "Mastering.h"
+#include "../packs/modulation/braid.h"
+#include "I18n.h"
+#include "EffectSlots.h"
 #include <algorithm>
 #include <cmath>
 #include "Document.h"
@@ -95,10 +98,10 @@ const std::vector<std::string>& chainTypes() {
 
 const std::vector<Preset>& presets() {
   static const std::vector<Preset> p = {
-      {"Clean", {0.0f, 0.15f, 1.0f, 0.0f, -1.0f}},
-      {"Glue and shine", {1.0f, 0.35f, 1.1f, 3.0f, -1.0f}},
-      {"Warm and round", {-1.5f, 0.3f, 1.0f, 2.0f, -1.0f}},
-      {"Loud and wide", {0.5f, 0.55f, 1.2f, 6.0f, -0.8f}},
+      {i18n::N_("Clean"), {0.0f, 0.15f, 1.0f, 0.0f, -1.0f}},
+      {i18n::N_("Glue and shine"), {1.0f, 0.35f, 1.1f, 3.0f, -1.0f}},
+      {i18n::N_("Warm and round"), {-1.5f, 0.3f, 1.0f, 2.0f, -1.0f}},
+      {i18n::N_("Loud and wide"), {0.5f, 0.55f, 1.2f, 6.0f, -0.8f}},
   };
   return p;
 }
@@ -145,13 +148,14 @@ bool installMasterChain(Song& s, const Macros& m, std::string* why) {
   int lastUsed = -1;
   for (int i = 0; i < static_cast<int>(t.slots.size()); ++i)
     if (!t.slots[static_cast<size_t>(i)].plugin.empty()) lastUsed = i;
+  // K-525 (user approval 2026-12-10): a list without room after its last effect grows for the chain, up to
+  // kMaxEffectSlots; only a chain that would pass slot 50 is refused.
   const int first = std::max(lastUsed + 1, static_cast<int>(t.slots.size()) - kChainSlots);
-  bool free = first + kChainSlots <= static_cast<int>(t.slots.size());
-  for (int k = 0; free && k < kChainSlots; ++k) free = t.slots[static_cast<size_t>(first + k)].plugin.empty();
-  if (!free) {
-    if (why) *why = "The master needs five free effect slots after its last effect for the master chain.";
+  if (first + kChainSlots > kMaxEffectSlots) {
+    if (why) *why = "The master needs five free effect slots after its last effect for the master chain (it holds 50 at most).";
     return false;
   }
+  fxslots::reach(t, first + kChainSlots - 1);
   for (int k = 0; k < kChainSlots; ++k) {
     EffectSlot& slot = t.slots[static_cast<size_t>(first + k)];
     slot = EffectSlot{};
@@ -164,7 +168,9 @@ bool installMasterChain(Song& s, const Macros& m, std::string* why) {
 bool removeMasterChain(Song& s) {
   const int first = chainSlot(s);
   if (first < 0) return false;
+  const MixerTrack was = s.mixer[0];
   for (int k = 0; k < kChainSlots; ++k) s.mixer[0].slots[static_cast<size_t>(first + k)] = EffectSlot{};
+  braid::dropReplaced(was, s.mixer[0]);  // K-641
   return true;
 }
 

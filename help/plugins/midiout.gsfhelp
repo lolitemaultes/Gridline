@@ -1,0 +1,179 @@
+--- topic
+id: plugin[gl.midiout]
+kind: window
+title: MIDI Out
+summary: Sends its notes, program changes and controller knobs out as MIDI.
+keywords: [midi, output, controller, hardware]
+tags: [plugins, controls]
+status: draft
+---
+It makes no sound of its own. It sets the channel, port, program and bank, the velocity scale and curve, and the pitch bend range, and it can send each note on its own channel (MPE). Up to 72 knobs each send a CC, RPN, NRPN, aftertouch or a note, scaled between their own min and max.
+
+--- topic
+id: plugin[gl.midiout]/params/midiChannel
+kind: pluginParam
+param: 0
+title: MIDI channel
+summary: The MIDI channel notes and messages are sent on.
+keywords: [midi, channel]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.midiout]/params/program
+kind: pluginParam
+param: 1
+title: Program
+summary: The program change to send; 0 sends none.
+keywords: [program, patch]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Patch. It is sent when you change it, after the bank.
+
+--- topic
+id: plugin[gl.midiout]/params/velocityScale
+kind: pluginParam
+param: 2
+title: Velocity scale
+summary: Scales the velocity of every note sent, up to twice.
+keywords: [velocity, scale]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.midiout]/params/port
+kind: pluginParam
+param: 3
+title: Port
+summary: The MIDI port other channels can listen to.
+keywords: [port, midi]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.midiout]/params/bankMsb
+kind: pluginParam
+param: 4
+title: Bank MSB
+summary: The bank number sent before a program change, or off.
+keywords: [bank, msb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.midiout]/params/bankLsb
+kind: pluginParam
+param: 5
+title: Bank LSB
+summary: The fine bank number sent before a program change, or off.
+keywords: [bank, lsb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.midiout]/params/pitchBendRange
+kind: pluginParam
+param: 6
+title: Pitch bend range
+summary: Tells the receiver how far pitch bend reaches, in semitones.
+keywords: [pitch bend, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.midiout]/params/velocityCurve
+kind: pluginParam
+param: 7
+title: Velocity curve
+summary: Shapes velocities before they are sent: linear, soft, hard or fixed.
+keywords: [velocity, curve]
+tags: [plugins, instruments]
+status: draft
+---
+Velocity scale still applies to fixed.
+
+--- topic
+id: plugin[gl.midiout]/params/knob{n}
+kind: pluginParam
+param: 8
+title: Knob {n}
+summary: The value controller knob {n} sends.
+keywords: [knob, controller, cc]
+tags: [plugins, instruments]
+status: draft
+---
+It is sent whenever it changes, scaled between its min and max.
+
+--- topic
+id: plugin[gl.midiout]/params/knob{n}Type
+kind: pluginParam
+param: 9
+title: Knob {n} type
+summary: What knob {n} sends: CC, RPN, NRPN, aftertouch or a note.
+keywords: [knob, type, cc, rpn, nrpn]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.midiout]/params/knob{n}Number
+kind: pluginParam
+param: 10
+title: Knob {n} number
+summary: The controller, parameter or note number knob {n} sends.
+keywords: [knob, number]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.midiout]/params/knob{n}Min
+kind: pluginParam
+param: 11
+title: Knob {n} min
+summary: The value sent with knob {n} at the bottom.
+keywords: [knob, minimum]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.midiout]/params/knob{n}Max
+kind: pluginParam
+param: 12
+title: Knob {n} max
+summary: The value sent with knob {n} at the top.
+keywords: [knob, maximum]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.midiout]/params/knob{n}Channel
+kind: pluginParam
+param: 13
+title: Knob {n} channel
+summary: The channel knob {n} sends on; 0 uses the plugin's channel.
+keywords: [knob, channel]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.midiout]/params/mpe
+kind: pluginParam
+param: 440
+title: MPE
+summary: Sends each note on its own channel, with its own bend and pressure.
+keywords: [mpe, expression]
+tags: [plugins, instruments]
+status: draft
+---
+Turn it on in Channel settings with MPE out.

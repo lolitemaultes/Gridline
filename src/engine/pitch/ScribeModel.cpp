@@ -1,5 +1,6 @@
 // Gridline - Scribe document model (see ScribeModel.h and analysis/reports/k084-scribe/MODEL.md).
 #include "ScribeModel.h"
+#include "../../core/ClampSafe.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -11,7 +12,7 @@ namespace {
 
 float clampf(double v, double lo, double hi, double dflt) {
   if (!std::isfinite(v)) return static_cast<float>(dflt);
-  return static_cast<float>(std::clamp(v, lo, hi));
+  return static_cast<float>(gl::clampSafe(v, lo, hi));
 }
 // Floats are written with 4 decimals so a model always serialises to the same bytes.
 Json numq(double v) { return Json::makeNumber(std::round(v * 10000.0) / 10000.0); }
@@ -63,6 +64,7 @@ void thin(std::vector<CurvePoint>& c) {
 const char* const kNoteKeys[] = {"t0", "t1", "o0", "o1", "orig", "p", "dr", "vb", "vs", "ve", "vr", "vd", "vo", "tr", "f",
                                  "gn", "fi", "fo", "gi", "go", "cs", "br", "cv", "on", "lk", "nz", "oc"};
 const char* const kTopKeys[] = {"v", "src", "ana", "g", "notes"};
+const char* const kAnaKeys[] = {"key", "hash", "ver", "renderer", "mode", "lo", "hi", "sens", "file"};
 
 template <size_t N>
 Json unknownKeys(const Json& j, const char* const (&known)[N]) {
@@ -111,6 +113,7 @@ Model seedFromAnalysis(const MelodicAnalysis& a, const SourceRef& src, const Ana
   Model m;
   m.src = src;
   m.ana = ana;
+  if (a.mode == 1) m.ana.mode = "polyphonic";  // (K-470 K4: its notes may overlap)
   m.g.ref = singerA4(a);
   m.g.key = a.key.root;
   m.g.minor = a.key.minor;
@@ -130,13 +133,27 @@ double nearestScalePitch(const Globals& g, double midi) {
   const double x = midi - off;
   const int base = static_cast<int>(std::floor(x));
   double best = std::round(x), bd = 1e9;
+  const int key = g.songKey >= 0 ? g.songKey : g.key;  // K-477 H5: the song's key when it follows the song
+  const uint16_t mask = g.songKey >= 0 ? g.songMask : g.mask;
   for (int m = base - 12; m <= base + 13; ++m) {
-    const int pc = ((m - g.key) % 12 + 12) % 12;
-    if (!(g.mask & (1u << pc))) continue;
+    const int pc = ((m - key) % 12 + 12) % 12;
+    if (!(mask & (1u << pc))) continue;
     const double d = std::fabs(m - x);
     if (d < bd) bd = d, best = m;
   }
   return best + off;
+}
+
+void applySongKey(Model& m, const HarmonySpan* spans, int count, double tick) {
+  m.g.songKey = -1, m.g.songMask = 0;
+  if (!m.g.fromSong) return;
+  const HarmonySpan* sp = harmonySpanAt(spans, count, tick);
+  if (!sp || !sp->hasKey()) return;
+  const int root = ((sp->keyRoot % 12) + 12) % 12;
+  uint16_t rel = 0;  // the key's pitch classes from its root (as g.mask)
+  for (int k = 0; k < 12; ++k)
+    if ((sp->keyMask >> ((root + k) % 12)) & 1u) rel = static_cast<uint16_t>(rel | (1u << k));
+  m.g.songKey = root, m.g.songMask = rel;
 }
 
 double targetCentre(const Model& m, const NoteEdit& n) {
@@ -158,8 +175,8 @@ void normalize(Model& m) {
   g.breathDb = clampf(g.breathDb, -60, 12, 0);
   const int64_t N = m.src.frames > 0 ? m.src.frames : INT64_MAX / 4;
   for (NoteEdit& n : m.notes) {
-    n.t0 = std::clamp<int64_t>(n.t0, 0, N);
-    n.t1 = std::clamp<int64_t>(n.t1, n.t0, N);
+    n.t0 = gl::clampSafe<int64_t>(n.t0, 0, N);
+    n.t1 = gl::clampSafe<int64_t>(n.t1, n.t0, N);
     n.orig = clampf(n.orig, 0, 127, 60);
     n.pitch = clampf(n.pitch, 0, 127, n.orig);
     n.drift = clampf(n.drift, 0, 2, 1);
@@ -181,8 +198,8 @@ void normalize(Model& m) {
     n.breathDb = clampf(n.breathDb, -60, 12, 0);
     n.octave = std::clamp(n.octave, -1, 1);
     const int64_t lim = static_cast<int64_t>(std::max(1.0, m.src.sampleRate) * 4.0);  // offsets up to 4 s
-    n.o0 = std::clamp<int64_t>(n.o0, -lim, lim);
-    n.o1 = std::clamp<int64_t>(n.o1, -lim, lim);
+    n.o0 = gl::clampSafe<int64_t>(n.o0, -lim, lim);
+    n.o1 = gl::clampSafe<int64_t>(n.o1, -lim, lim);
     std::vector<CurvePoint> c;
     for (const CurvePoint& p : n.curve)
       if (std::isfinite(p.st) && p.t >= 0 && p.t <= n.t1 - n.t0) c.push_back({p.t, std::clamp(p.st, -24.f, 24.f)});
@@ -211,10 +228,11 @@ Json toJson(const Model& m) {
   s.object["n"] = numi(m.src.frames);
   s.object["ch"] = numi(m.src.channels);
   j.object["src"] = std::move(s);
-  Json a = Json::makeObject();
+  Json a = m.ana.extra.is(Json::Type::Object) ? m.ana.extra : Json::makeObject();
   a.object["key"] = Json::makeString(m.ana.key);
   a.object["hash"] = Json::makeString(m.ana.hash);
   a.object["ver"] = numi(m.ana.version);
+  if (m.ana.renderer != 1) a.object["renderer"] = numi(m.ana.renderer);  // K-470 K1: absent = renderer 1 (every Scribe before 1.1)
   a.object["mode"] = Json::makeString(m.ana.mode);
   a.object["lo"] = numq(m.ana.lo);
   a.object["hi"] = numq(m.ana.hi);
@@ -225,6 +243,7 @@ Json toJson(const Model& m) {
   const Globals d;
   g.object["key"] = numi(m.g.key);
   if (m.g.minor) g.object["minor"] = numi(1);
+  if (m.g.fromSong) g.object["fromSong"] = numi(1);  // K-477 H5
   g.object["mask"] = numi(m.g.mask);
   if (m.g.ref != d.ref) g.object["ref"] = numq(m.g.ref);
   if (m.g.pull != d.pull) g.object["pull"] = numq(m.g.pull);
@@ -295,6 +314,8 @@ bool fromJson(const Json& j, Model& out, std::string* err) {
     m.ana.key = a->text("key");
     m.ana.hash = a->text("hash");
     m.ana.version = jsonInt<uint32_t>(a->num("ver", 0));
+    m.ana.renderer = std::max<uint32_t>(1, jsonInt<uint32_t>(a->num("renderer", 1)));
+    m.ana.extra = unknownKeys(*a, kAnaKeys);
     m.ana.mode = a->text("mode", "melodic");
     m.ana.lo = a->num("lo", 65);
     m.ana.hi = a->num("hi", 1100);
@@ -304,6 +325,7 @@ bool fromJson(const Json& j, Model& out, std::string* err) {
   if (const Json* g = j.find("g"); g && g->is(Json::Type::Object)) {
     m.g.key = jsonInt<int>(g->num("key", 0));
     m.g.minor = g->num("minor", 0) != 0;
+    m.g.fromSong = g->num("fromSong", 0) != 0;  // K-477 H5 (absent: its own key)
     m.g.mask = static_cast<uint16_t>(jsonInt<int>(g->num("mask", 0xAB5)) & 0xFFF);
     m.g.ref = g->num("ref", 440);
     m.g.pull = static_cast<float>(g->num("pull", 0));

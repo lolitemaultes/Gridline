@@ -1,9 +1,12 @@
 // Gridline - Junction graphs, version 3: the model (see junction.h). No UI, no audio.
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <set>
+#include <utility>
 #include "../../core/Json.h"
 #include "../../core/PluginParams.h"
 #include "modulation_dsp.h"
@@ -116,9 +119,15 @@ std::string serializeJunction(const JGraph& g) {
          ",\"controls\":" + jsonStringify(controls, 0) + ",\"snaps\":" + jsonStringify(snaps, 0) + "}";
 }
 
+namespace {
+std::atomic<uint64_t> gParses{0};
+}
+uint64_t junctionParses() { return gParses.load(std::memory_order_relaxed); }
+
 bool parseJunction(const std::string& data, JGraph& out) {
   out = JGraph{};
   if (!isJunction3(data)) return false;
+  gParses.fetch_add(1, std::memory_order_relaxed);
   Json j;
   if (!jsonParse(data, j) || !j.is(Json::Type::Object)) return false;
   out.next = jsonInt<uint32_t>(j.num("next", kJFirstId));
@@ -198,6 +207,168 @@ bool parseJunction(const std::string& data, JGraph& out) {
       for (size_t k = 1; k + 1 < e.array.size(); k += 2) s.values.push_back({jsonInt<int>(e.array[k].number), static_cast<float>(e.array[k + 1].number)});
       out.snaps.push_back(std::move(s));
     }
+  return true;
+}
+
+// -------------------------------------------------- one change made in a later state
+namespace {
+
+struct Carry {
+  bool strict;
+  JCarry& n;
+  // One part: `now` goes from `a` to `b`.
+  template <class T>
+  void part(const T& a, const T& b, T& now) {
+    if (a == b || now == b) return;
+    if (strict && !(now == a)) {
+      ++n.left;
+      return;
+    }
+    now = b;
+    ++n.made;
+  }
+  void plugin(const PluginState& a, const PluginState& b, PluginState& now) {
+    if (a.type != b.type || now.type != a.type || a.params.size() != b.params.size() || now.params.size() != a.params.size()) {
+      part(a, b, now);  // another plugin: whole
+      return;
+    }
+    for (size_t k = 0; k < now.params.size(); ++k) part(a.params[k], b.params[k], now.params[k]);
+    part(a.data, b.data, now.data);
+    part(a.ins, b.ins, now.ins);
+    part(a.original, b.original, now.original);
+  }
+  void node(const JNode& a, const JNode& b, JNode& now) {
+    plugin(a.plugin, b.plugin, now.plugin);
+    part(a.name, b.name, now.name);
+    std::pair<float, float> at{now.x, now.y};
+    part(std::pair<float, float>{a.x, a.y}, std::pair<float, float>{b.x, b.y}, at);
+    now.x = at.first, now.y = at.second;
+    part(a.color, b.color, now.color);
+    part(a.mode, b.mode, now.mode);
+    part(a.mix, b.mix, now.mix);
+    part(a.flName, b.flName, now.flName);
+    part(a.flOrig, b.flOrig, now.flOrig);
+    part(a.flRaw, b.flRaw, now.flRaw);
+    part(a.maps, b.maps, now.maps);
+  }
+};
+
+bool sameCable(const JLink& a, const JLink& b) { return a.kind == b.kind && a.src == b.src && a.sp == b.sp && a.dst == b.dst && a.dp == b.dp; }
+
+// `now` in the order of `to`, where nobody has put it in another one or added to it.
+template <class T, class Same>
+void orderAs(const std::vector<T>& from, const std::vector<T>& to, const std::vector<T>& before, std::vector<T>& now, Same same) {
+  if (now.size() != to.size() || before.size() != from.size() || !std::equal(before.begin(), before.end(), from.begin(), same)) return;
+  std::vector<T> v;
+  for (const T& t : to) {
+    auto it = std::find_if(now.begin(), now.end(), [&](const T& x) { return same(x, t); });
+    if (it == now.end()) return;
+    v.push_back(*it);
+  }
+  now = std::move(v);
+}
+
+void carryGraph(const JGraph& a, const JGraph& b, JGraph& now, bool strict, JCarry& n) {
+  Carry c{strict, n};
+  const JGraph before = now;
+  const auto sameNode = [](const JNode& x, const JNode& y) { return x.id == y.id; };
+  const auto cable = [](auto& v, const JLink& l) { return std::find_if(v.begin(), v.end(), [&](const JLink& x) { return sameCable(x, l); }); };
+  // Modules the change adds, and those it changes.
+  for (const JNode& nb : b.nodes) {
+    const JNode* na = a.node(nb.id);
+    JNode* cur = now.node(nb.id);
+    if (na && cur) c.node(*na, nb, *cur);
+    else if (na) n.left += *na == nb ? 0 : 1;  // removed since
+    else if (cur) n.left += *cur == nb ? 0 : 1;  // its number is taken
+    else if (static_cast<int>(now.nodes.size()) >= kJMaxNodes) ++n.left;
+    else now.nodes.push_back(nb), ++n.made;
+  }
+  // Modules it removes: not one that was changed since, or that has a cable it did not have.
+  std::set<uint32_t> kept;
+  for (const JNode& na : a.nodes) {
+    const JNode* cur = now.node(na.id);
+    if (b.node(na.id) || !cur) continue;
+    const bool used = !(*cur == na) || std::any_of(now.links.begin(), now.links.end(), [&](const JLink& l) {
+      return (l.src == na.id || l.dst == na.id) && std::find(a.links.begin(), a.links.end(), l) == a.links.end();
+    });
+    if (strict && used) {
+      kept.insert(na.id);
+      ++n.left;
+      continue;
+    }
+    now.nodes.erase(now.nodes.begin() + (cur - now.nodes.data()));
+    now.links.erase(std::remove_if(now.links.begin(), now.links.end(), [&](const JLink& l) { return l.src == na.id || l.dst == na.id; }), now.links.end());
+    ++n.made;
+  }
+  // Cables, known by their two ends. A module that stays keeps the cables it has.
+  for (const JLink& la : a.links) {
+    const auto lb = cable(b.links, la);
+    const auto cur = cable(now.links, la);
+    if (cur == now.links.end()) {
+      if (lb != b.links.end() && !(*lb == la)) ++n.left;
+    } else if (lb != b.links.end()) {
+      c.part(la, *lb, *cur);
+    } else if (kept.count(la.src) || kept.count(la.dst)) {
+      continue;
+    } else if (strict && !(*cur == la)) {
+      ++n.left;
+    } else {
+      now.links.erase(cur);
+      ++n.made;
+    }
+  }
+  const auto known = [&](uint32_t id) { return id == kJInputs || id == kJOutputs || now.node(id); };
+  for (const JLink& lb : b.links) {
+    if (cable(a.links, lb) != a.links.end()) continue;
+    const auto cur = cable(now.links, lb);
+    if (cur != now.links.end()) n.left += *cur == lb ? 0 : 1;
+    else if (!known(lb.src) || !known(lb.dst)) ++n.left;
+    else now.links.push_back(lb), ++n.made;
+  }
+  orderAs(a.nodes, b.nodes, before.nodes, now.nodes, sameNode);
+  orderAs(a.links, b.links, before.links, now.links, sameCable);
+  c.part(a.controls, b.controls, now.controls);
+  c.part(a.snaps, b.snaps, now.snaps);
+  std::array<float, 4> io{now.inX, now.inY, now.outX, now.outY};
+  c.part(std::array<float, 4>{a.inX, a.inY, a.outX, a.outY}, std::array<float, 4>{b.inX, b.inY, b.outX, b.outY}, io);
+  now.inX = io[0], now.inY = io[1], now.outX = io[2], now.outY = io[3];
+  now.next = std::max({now.next, a.next, b.next});  // a module's number is never given twice
+}
+
+bool sameModules(const JGraph& a, const JGraph& b) {
+  return a.nodes.size() == b.nodes.size() && std::equal(a.nodes.begin(), a.nodes.end(), b.nodes.begin(), [](const JNode& x, const JNode& y) { return x.id == y.id; });
+}
+
+}  // namespace
+
+bool junctionCarry(const std::string& from, const std::string& to, const std::string& onto, bool strict, std::string& out, JCarry& n) {
+  JGraph a, b, now;
+  if (!parseJunction(from, a) || !parseJunction(to, b) || !parseJunction(onto, now) || serializeJunction(now) != onto) return false;
+  n = {};
+  carryGraph(a, b, now, strict, n);
+  out = serializeJunction(now);
+  return true;
+}
+
+bool junctionChange(const std::string& from, const std::string& to, JChange& out) {
+  if (!parseJunction(from, out.from) || !parseJunction(to, out.to) || serializeJunction(out.from) != from || serializeJunction(out.to) != to) return false;
+  JGraph &a = out.from, &b = out.to;
+  if (!sameModules(a, b) || a.links != b.links || a.controls != b.controls || a.snaps != b.snaps) return true;
+  JGraph x, y;  // only modules changed, the usual case: those alone
+  for (size_t i = 0; i < a.nodes.size(); ++i)
+    if (!(a.nodes[i] == b.nodes[i])) x.nodes.push_back(std::move(a.nodes[i])), y.nodes.push_back(std::move(b.nodes[i]));
+  for (auto [g, s] : {std::pair{&x, &a}, std::pair{&y, &b}}) g->next = s->next, g->inX = s->inX, g->inY = s->inY, g->outX = s->outX, g->outY = s->outY;
+  a = std::move(x), b = std::move(y);
+  return true;
+}
+
+bool junctionCarryAll(const std::vector<const JChange*>& changes, std::string& onto) {
+  JGraph now;
+  if (!parseJunction(onto, now) || serializeJunction(now) != onto) return false;
+  const uint32_t next = now.next;
+  JCarry n;
+  for (const JChange* c : changes) carryGraph(c->from, c->to, now, true, n);
+  if (n.made > 0 || now.next != next) onto = serializeJunction(now);
   return true;
 }
 

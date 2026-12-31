@@ -10,6 +10,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include "../core/ClampSafe.h"
 
 namespace gl::fsref {
 
@@ -49,7 +50,7 @@ struct Biquad {
   double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
   // RBJ cookbook low / high pass.
   void set(bool hp, double f, double q, double sr) {
-    double w = 2 * kPi * std::clamp(f, 1.0, sr * 0.49) / sr, c = std::cos(w), al = std::sin(w) / (2 * q), a0 = 1 + al;
+    double w = 2 * kPi * gl::clampSafe(f, 1.0, sr * 0.49) / sr, c = std::cos(w), al = std::sin(w) / (2 * q), a0 = 1 + al;
     if (hp) b0 = (1 + c) / 2 / a0, b1 = -(1 + c) / a0;
     else b0 = (1 - c) / 2 / a0, b1 = (1 - c) / a0;
     b2 = b0, a1 = -2 * c / a0, a2 = (1 - al) / a0;

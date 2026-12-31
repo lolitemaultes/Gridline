@@ -214,6 +214,7 @@ const std::vector<ScreenKey>& screenKeys() {
       {"view.commandPalette", N_("The command palette: find and run any command, window or plugin by name")},
       {"edit.rename", N_("Rename the pattern, instrument or mixer track")},
       {"help.shortcuts", N_("Every shortcut")},
+      {"help.context", N_("Help for the element under the pointer")},  // K-482 H5
       // K-256: the workspaces (Ctrl+Alt+Shift+1 .. 9 in this set)
       {"view.workspace1", N_("Workspace 1")}, {"view.workspace2", N_("Workspace 2")}, {"view.workspace3", N_("Workspace 3")},
       {"view.workspace4", N_("Workspace 4")}, {"view.workspace5", N_("Workspace 5")}, {"view.workspace6", N_("Workspace 6")},

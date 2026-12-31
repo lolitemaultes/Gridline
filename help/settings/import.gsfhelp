@@ -1,0 +1,39 @@
+--- topic
+id: settings/import/flData
+kind: setting
+title: FL data folder
+summary: The factory data folder that FL projects take samples from; empty finds it.
+keywords: [import, fl, samples]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/import/urlAutoUpdate
+kind: setting
+title: Keep yt-dlp and FFmpeg up to date
+summary: Updates the tools Import from URL uses, at most once a day.
+keywords: [import, url, update]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/import/urlLastUpdateCheck
+kind: setting
+title: Last tools check
+summary: When the tools Import from URL uses were last checked.
+keywords: [import, url]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/import/urlPlacement
+kind: setting
+title: Import from URL places
+summary: Import from URL makes a clip on a new track at the playhead, or only adds the file.
+keywords: [import, url, clip]
+tags: [settings]
+status: draft
+---

@@ -12,6 +12,7 @@
 #include <vector>
 #include "PluginIcons.h"
 #include "CollabUi.h"
+#include "../core/EffectSlots.h"
 #include "../core/I18n.h"
 #include "../core/PluginBrand.h"
 #include "../core/InstrumentGuide.h"
@@ -26,6 +27,7 @@
 #include "Theme.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../packs/modulation/modulation_ui.h"
 
 namespace gl::browserui {
 
@@ -190,19 +192,18 @@ void addPlugin(App& a, const PluginInfo& p) {
   }
   if (p.kind == PluginKind::NoteFx) {
     ObjectId ch = a.settingsChannel != kNoId ? a.settingsChannel : a.selChannel;
-    if (ch != kNoId && a.doc.addNoteFx(ch, p.type)) a.settingsChannel = ch;
+    if (ch != kNoId && packs::modulation::addNoteFxTo(a, ch, p.type)) a.settingsChannel = ch, a.channelTab = 1;  // K-630: where it shows
     return;
   }
   const Song& s = a.doc.song();
   ObjectId mid = a.selMixer != kNoId ? a.selMixer : (s.mixer.size() > 1 ? s.mixer[1].id : kNoId);
   if (const MixerTrack* t = s.mixerTrack(mid)) {
-    for (int k = 0; k < kEffectSlots; ++k)
-      if (t->slots[static_cast<size_t>(k)].plugin.empty()) {
-        a.doc.setSlotPlugin(t->id, k, p.type);
-        a.fxEditor = {t->id, k};
-        a.selMixer = t->id;
-        return;
-      }
+    if (const int k = fxslots::firstFree(*t, true); k >= 0) {  // K-525: a full track grows (up to 50)
+      a.doc.setSlotPlugin(t->id, k, p.type);
+      a.fxEditor = {t->id, k};
+      a.selMixer = t->id;
+      return;
+    }
     a.notify("No free effect slot on " + mixerTrackName(s, static_cast<size_t>(s.mixerIndex(t->id))), true);
   }
 }
@@ -270,7 +271,7 @@ void tile(App& a, const PluginInfo& p, bool fav, ImVec2 pos) {
   }
   const ImVec2 b(pos.x + kTileW, pos.y + kTileH);
   const uint32_t rc = categoryRole(p.category, static_cast<int>(p.kind));
-  dl->AddRectFilled(pos, b, hov ? P.surface700 : P.surface800, theme::kRadiusLg);
+  dl->AddRectFilled(pos, b, hov ? P.surface700 : P.surface800, theme::radiusLg());
   // Image: editor thumbnail or the category glyph on a tinted panel.
   const ImVec2 i0(pos.x + 4, pos.y + 4), i1(b.x - 4, pos.y + kThumbH);
   ImVec2 tsz;
@@ -281,8 +282,8 @@ void tile(App& a, const PluginInfo& p, bool fav, ImVec2 pos) {
     float u1 = 1, v1 = 1;
     if (tsz.x / tsz.y > bw / bh) u1 = (bw / bh) / (tsz.x / tsz.y);
     else v1 = (tsz.x / tsz.y) / (bw / bh);
-    dl->AddImageRounded(tex, i0, i1, ImVec2((1 - u1) * 0.5f, 0), ImVec2((1 + u1) * 0.5f, v1), IM_COL32_WHITE, theme::kRadius);
-    if (!hov) dl->AddRectFilled(i0, i1, theme::withAlpha(P.surface950, 0.12f), theme::kRadius);
+    dl->AddImageRounded(tex, i0, i1, ImVec2((1 - u1) * 0.5f, 0), ImVec2((1 + u1) * 0.5f, v1), IM_COL32_WHITE, theme::radius());
+    if (!hov) dl->AddRectFilled(i0, i1, theme::withAlpha(P.surface950, 0.12f), theme::radius());
     // K-450: a built-in plugin's own icon at the thumbnail's top-left corner (installed plugins
     // carry their format badge there).
     if (ui::hasPluginIcon(p.type)) {
@@ -302,7 +303,7 @@ void tile(App& a, const PluginInfo& p, bool fav, ImVec2 pos) {
       drawCategoryGlyph(dl, p.category, static_cast<int>(p.kind), ic, 62, theme::litRole(rc, hov ? 1.0f : 0.85f));
     }
   }
-  dl->AddRect(i0, i1, theme::withAlpha(P.line, 0.8f), theme::kRadius);
+  dl->AddRect(i0, i1, theme::withAlpha(P.line, 0.8f), theme::radius());
   // Kind / format badge (top-left).
   {
     std::string badge;
@@ -338,14 +339,14 @@ void tile(App& a, const PluginInfo& p, bool fav, ImVec2 pos) {
   theme::textEllipsis(dl, a.fontBold, theme::kFontCaption + 1, ImVec2(pos.x + 8, pos.y + kThumbH + 6), kTileW - 16, P.text, p.name.c_str());
   dl->AddRectFilled(ImVec2(pos.x + 8, pos.y + kThumbH + 25), ImVec2(pos.x + 11, pos.y + kThumbH + 31), theme::rgb(rc));
   theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption - 1, ImVec2(pos.x + 15, pos.y + kThumbH + 21), kTileW - 24, P.textFaint,
-                      p.category.c_str());
-  if (hov) dl->AddRect(pos, b, P.hot, theme::kRadiusLg, 0, 1.5f);
+                      i18n::tr(p.category.c_str()));
+  if (hov) dl->AddRect(pos, b, P.hot, theme::radiusLg(), 0, 1.5f);
   // GitHub #73: an instrument shows its line from the instrument guide (its engine, what it is good for).
   const std::string guideLine = hov && p.kind == PluginKind::Generator ? guide::shortLine(p.type) : std::string();
   if (hov)
     ui::Hint(p.name + " \xC2\xB7 " +
              (!guideLine.empty() ? guideLine + " \xC2\xB7 " : pluginTagline(p.type).empty() ? std::string() : pluginTagline(p.type) + " \xC2\xB7 ") +
-             p.category + "   (click: " +
+             std::string(i18n::tr(p.category.c_str())) + "   (click: " +
              (p.kind == PluginKind::Generator ? "new channel" : p.kind == PluginKind::Effect ? "insert on the selected mixer track" : "add to the selected channel") +
              " \xC2\xB7 drag onto the rack, a mixer strip / slot or the playlist \xC2\xB7 Shift+click keeps the picker open)");
   if (clicked) {
@@ -570,7 +571,7 @@ void drawPluginPicker(App& a) {
         lastKind = static_cast<int>(g.kind);
         ImGui::Dummy(ImVec2(0, 6));
         ImGui::SetCursorPosX(16);
-        ui::Label(g.kind == PluginKind::Generator ? "INSTRUMENTS" : g.kind == PluginKind::Effect ? "EFFECTS" : "NOTE EFFECTS");
+        ui::Label(g.kind == PluginKind::Generator ? i18n::tr("INSTRUMENTS") : g.kind == PluginKind::Effect ? i18n::tr("EFFECTS") : i18n::tr("NOTE EFFECTS"));
         ImGui::Dummy(ImVec2(0, 2));
       }
       ImVec2 q = ImGui::GetCursorScreenPos();
@@ -579,10 +580,10 @@ void drawPluginPicker(App& a) {
       const bool hov = ImGui::IsItemHovered();
       ImGui::PopID();
       ImDrawList* rl = ImGui::GetWindowDrawList();
-      if (hov) rl->AddRectFilled(q, ImVec2(q.x + railW - 9, q.y + 24), P.surface800, theme::kRadiusSm);
+      if (hov) rl->AddRectFilled(q, ImVec2(q.x + railW - 9, q.y + 24), P.surface800, theme::radiusSm());
       const ImU32 rc = theme::litRole(categoryRole(g.title, static_cast<int>(g.kind)));
       drawCategoryGlyph(rl, g.title, static_cast<int>(g.kind), ImVec2(q.x + 24, q.y + 12), 14, rc);
-      theme::textEllipsis(rl, a.fontRegular, theme::kFontCaption + 1, ImVec2(q.x + 40, q.y + 5), railW - 80, hov ? P.text : P.textDim, g.title.c_str());
+      theme::textEllipsis(rl, a.fontRegular, theme::kFontCaption + 1, ImVec2(q.x + 40, q.y + 5), railW - 80, hov ? P.text : P.textDim, i18n::tr(g.title.c_str()));
       std::string n = std::to_string(g.items.size());
       float nw = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, n.c_str()).x;
       rl->AddText(a.fontMono, theme::kFontLabel, ImVec2(q.x + railW - 18 - nw, q.y + 6), P.textFaint, n.c_str());
@@ -606,12 +607,12 @@ void drawPluginPicker(App& a) {
       }
       const ImU32 rc = theme::litRole(categoryRole(g.title, static_cast<int>(g.kind)));
       gl->AddRectFilled(ImVec2(h.x, h.y + 4), ImVec2(h.x + 3, h.y + 18), rc);
-      std::string title = g.title;
-      for (char& c : title) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-      const char* kindTxt = g.kind == PluginKind::Generator ? "  \xC2\xB7  INSTRUMENTS" : g.kind == PluginKind::Effect ? "  \xC2\xB7  EFFECTS" : "  \xC2\xB7  NOTE EFFECTS";
+      std::string title = i18n::tr(g.title.c_str());
+      title = i18n::upper(title);
+      const std::string kindTxt = std::string("  \xC2\xB7  ") + (g.kind == PluginKind::Generator ? i18n::tr("INSTRUMENTS") : g.kind == PluginKind::Effect ? i18n::tr("EFFECTS") : i18n::tr("NOTE EFFECTS"));
       gl->AddText(a.fontMonoBold ? a.fontMonoBold : a.fontMono, theme::kFontLabel + 1, ImVec2(h.x + 10, h.y + 4), P.text, title.c_str());
       float tw = (a.fontMonoBold ? a.fontMonoBold : a.fontMono)->CalcTextSizeA(theme::kFontLabel + 1, 1e9f, 0, title.c_str()).x;
-      gl->AddText(a.fontMono, theme::kFontLabel, ImVec2(h.x + 10 + tw, h.y + 5), P.textFaint, kindTxt);
+      gl->AddText(a.fontMono, theme::kFontLabel, ImVec2(h.x + 10 + tw, h.y + 5), P.textFaint, kindTxt.c_str());
       gl->AddLine(ImVec2(h.x, h.y + 24), ImVec2(h.x + avail, h.y + 24), P.line);
       ImGui::Dummy(ImVec2(avail, 32));
       ImVec2 start = ImGui::GetCursorScreenPos();

@@ -1,0 +1,731 @@
+--- topic
+id: plugin[gl.vocoder]
+kind: window
+title: Cipher
+summary: A vocoder that puts a voice's shape onto a carrier: a sidechain or a built-in chord.
+keywords: [vocoder, voice, carrier, robot]
+tags: [plugins, effects]
+status: draft
+---
+The voice can come from the input or the sidechain, and Freeze holds the current voice shape. The Legacy model splits the sound into 4 to 128 bands. There are Legacy and Reference models, and each one keeps its own settings.
+
+--- topic
+id: plugin[gl.vocoder]/params/vocoderModel
+kind: pluginParam
+param: 31
+title: Vocoder model
+summary: Legacy or Reference (the default); each keeps its own settings.
+keywords: [model, engine]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/listen
+kind: pluginParam
+param: 21
+title: Listen
+summary: Hear the vocoded sound, or the modulator or carrier on its own.
+keywords: [listen, monitor]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/wet
+kind: pluginParam
+param: 19
+title: Wet
+summary: The level of the vocoded sound, up to +18 dB.
+keywords: [wet, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/modulator
+kind: pluginParam
+param: 17
+title: Modulator pass-through
+summary: Lets some of the dry modulator through; at the bottom it is off.
+keywords: [modulator, pass-through]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/carrier[#param:18]
+kind: pluginParam
+param: 18
+title: Carrier pass-through
+summary: Lets some of the dry carrier through; at the bottom it is off.
+keywords: [carrier, pass-through]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/modulator[#param:30]
+kind: pluginParam
+param: 30
+title: Modulator source
+summary: Whether the modulator (the voice) comes from the input or the sidechain.
+keywords: [modulator, sidechain, routing]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/formant
+kind: pluginParam
+param: 4
+title: Formant
+summary: Shifts the voice's formants by up to 12 semitones.
+keywords: [formant, pitch]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/hold
+kind: pluginParam
+param: 9
+title: Freeze
+summary: Holds the current voice shape so the carrier keeps it.
+keywords: [freeze, hold]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/carrierNote
+kind: pluginParam
+param: 12
+title: Carrier note
+summary: The root note of the built-in carrier's chord.
+keywords: [carrier, note, root]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference model it plays only when no keys are held.
+
+--- topic
+id: plugin[gl.vocoder]/params/chord
+kind: pluginParam
+param: 13
+title: Chord
+summary: The chord the built-in carrier plays on its root.
+keywords: [carrier, chord]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/bands
+kind: pluginParam
+param: 0
+title: Bands
+summary: How many bands the Legacy vocoder splits the sound into, 4 to 128.
+keywords: [bands]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/bandAndAttackRange
+kind: pluginParam
+param: 64
+title: Band and attack range
+summary: Narrow or wide ranges for the low band, high band and attack.
+keywords: [range]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/lowBand
+kind: pluginParam
+param: 1
+title: Low band
+summary: The lowest band's frequency, with the narrow range.
+keywords: [band, low]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/highBand
+kind: pluginParam
+param: 2
+title: High band
+summary: The highest band's frequency, with the narrow range.
+keywords: [band, high]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/lowBandWide
+kind: pluginParam
+param: 65
+title: Low band (wide)
+summary: The lowest band's frequency, with the wide range.
+keywords: [band, low]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/highBandWide
+kind: pluginParam
+param: 66
+title: High band (wide)
+summary: The highest band's frequency, with the wide range.
+keywords: [band, high]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/spacing
+kind: pluginParam
+param: 3
+title: Spacing
+summary: How the bands are spread: evenly in octaves, linear, or denser at the bottom.
+keywords: [bands, spacing]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/bandwidth
+kind: pluginParam
+param: 5
+title: Band width
+summary: How wide each band is, against the gap between bands.
+keywords: [bands, width]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/slope
+kind: pluginParam
+param: 6
+title: Slope
+summary: How steep the bands are: one, two or three filter stages.
+keywords: [bands, slope]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/attack
+kind: pluginParam
+param: 7
+title: Attack
+summary: How fast the bands follow the voice getting louder, with the narrow range.
+keywords: [attack, follower]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/attackWide
+kind: pluginParam
+param: 67
+title: Attack (wide)
+summary: How fast the bands follow the voice getting louder, with the wide range.
+keywords: [attack, follower]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/release
+kind: pluginParam
+param: 8
+title: Release
+summary: How fast the bands follow the voice getting quieter.
+keywords: [release, follower]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/invertBands
+kind: pluginParam
+param: 10
+title: Invert bands
+summary: Maps the voice's low bands onto the carrier's high ones and back.
+keywords: [invert, bands]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/carrier
+kind: pluginParam
+param: 11
+title: Carrier
+summary: What the voice shapes: the input, or a built-in saw, pulse, noise or saw with noise.
+keywords: [carrier, source]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/flatten
+kind: pluginParam
+param: 14
+title: Flatten
+summary: Evens out the carrier so every band speaks clearly.
+keywords: [flatten, whiten]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/sibilance
+kind: pluginParam
+param: 15
+title: Sibilance
+summary: Lets the voice's s and t sounds through.
+keywords: [sibilance, consonants]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/bandSpread
+kind: pluginParam
+param: 16
+title: Band spread
+summary: Sends alternate bands left and right.
+keywords: [spread, stereo]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/swapInputs
+kind: pluginParam
+param: 20
+title: Swap inputs
+summary: Swaps which input side is the voice and which is the carrier.
+keywords: [swap, routing]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only, with the input as both sources.
+
+--- topic
+id: plugin[gl.vocoder]/params/contour{n}
+kind: pluginParam
+param: 22
+title: Contour {n}
+summary: Raises or lowers the bands around point {n}, from low to high.
+keywords: [contour, eq]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only. Drag the points on the band graph.
+
+--- topic
+id: plugin[gl.vocoder]/params/bandCount
+kind: pluginParam
+param: 32
+title: Band count
+summary: How many bands the Reference vocoder uses, 5 to 100.
+keywords: [bands]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/filterOrder
+kind: pluginParam
+param: 33
+title: Filter order
+summary: How many filters make up each band, 1 to 4.
+keywords: [order, filter]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/filterFlatness
+kind: pluginParam
+param: 34
+title: Filter flatness
+summary: How flat each band's top is.
+keywords: [flatness, filter]
+tags: [plugins, effects]
+status: draft
+---
+It needs a filter order above 1.
+
+--- topic
+id: plugin[gl.vocoder]/params/bandWidth
+kind: pluginParam
+param: 35
+title: Band width
+summary: How wide each band is.
+keywords: [bands, width]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/modulatorWidth
+kind: pluginParam
+param: 36
+title: Modulator width
+summary: How wide the voice's analysis bands are.
+keywords: [width, modulator]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vocoder]/params/holdTime
+kind: pluginParam
+param: 37
+title: Hold time
+summary: How long each band holds the voice's peak, up to 250 ms.
+keywords: [hold, follower]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/attackTime
+kind: pluginParam
+param: 38
+title: Attack time
+summary: How fast the bands follow the voice getting louder.
+keywords: [attack, follower]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/attackCurve
+kind: pluginParam
+param: 39
+title: Attack curve
+summary: Bends how the bands rise.
+keywords: [attack, curve]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/releaseTime
+kind: pluginParam
+param: 40
+title: Release time
+summary: How fast the bands follow the voice getting quieter.
+keywords: [release, follower]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/releaseCurve
+kind: pluginParam
+param: 41
+title: Release curve
+summary: Bends how the bands fall.
+keywords: [release, curve]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/holdMode
+kind: pluginParam
+param: 42
+title: Hold mode
+summary: Whether the bands follow the voice's peaks or its average level.
+keywords: [peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/minimumTimes
+kind: pluginParam
+param: 43
+title: Minimum times
+summary: Keeps the low bands' times long enough to avoid buzzing.
+keywords: [minimum, times]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/modulatorHighPass
+kind: pluginParam
+param: 44
+title: Modulator high-pass
+summary: Thins the modulator pass-through; at the bottom it is off.
+keywords: [high-pass, modulator]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/carrierLowPass
+kind: pluginParam
+param: 45
+title: Carrier low-pass
+summary: Darkens the carrier pass-through; at the top it is off.
+keywords: [low-pass, carrier]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/noiseHighPass
+kind: pluginParam
+param: 46
+title: Noise high-pass
+summary: Thins the noise added to the carrier; at the bottom it is off.
+keywords: [high-pass, noise]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/carrierNoise
+kind: pluginParam
+param: 47
+title: Carrier noise
+summary: Adds noise to the carrier so consonants come through.
+keywords: [noise, carrier]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/enhance
+kind: pluginParam
+param: 48
+title: Enhance
+summary: Compresses and brightens the vocoded sound.
+keywords: [enhance, exciter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/unison
+kind: pluginParam
+param: 49
+title: Unison
+summary: How many shifted copies of the voice analysis play, 1 to 5.
+keywords: [unison]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/unisonShift
+kind: pluginParam
+param: 50
+title: Unison shift
+summary: How far the unison copies are shifted, up to an octave.
+keywords: [unison, shift]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/unisonPan
+kind: pluginParam
+param: 51
+title: Unison pan
+summary: How far the unison copies spread left and right.
+keywords: [unison, pan]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/contourToModulator
+kind: pluginParam
+param: 52
+title: Contour to modulator
+summary: Lets the contour shape the modulator pass-through.
+keywords: [contour, modulator]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/contourToNoise
+kind: pluginParam
+param: 53
+title: Contour to noise
+summary: Lets the contour shape the carrier noise.
+keywords: [contour, noise]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/contourFromCarrier
+kind: pluginParam
+param: 54
+title: Contour from carrier
+summary: Makes the contour follow the carrier instead of the voice.
+keywords: [contour, carrier]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/contourFromConsonants
+kind: pluginParam
+param: 55
+title: Contour from consonants
+summary: Makes the contour follow the voice's consonants.
+keywords: [contour, consonants]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/subtractNoiseFloor
+kind: pluginParam
+param: 56
+title: Subtract noise floor
+summary: Subtracts each band's noise floor instead of gating below it.
+keywords: [noise floor, denoise]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/carrierSource
+kind: pluginParam
+param: 57
+title: Carrier source
+summary: What the voice shapes: the built-in synth, the input or the sidechain.
+keywords: [carrier, source]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/lREncoding
+kind: pluginParam
+param: 58
+title: L-R encoding
+summary: The input's left side is the voice and its right side the carrier.
+keywords: [routing, left, right]
+tags: [plugins, effects]
+status: draft
+---
+It overrides both source settings.
+
+--- topic
+id: plugin[gl.vocoder]/params/carrierTone
+kind: pluginParam
+param: 59
+title: Carrier tone
+summary: The built-in carrier's sound: saws, pulses, strings, organ, buzz or noise.
+keywords: [carrier, tone]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/carrierVoices
+kind: pluginParam
+param: 60
+title: Carrier voices
+summary: How many detuned voices the built-in carrier plays per key.
+keywords: [carrier, voices]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/carrierDetune
+kind: pluginParam
+param: 61
+title: Carrier detune
+summary: How far the carrier's voices are detuned, up to 50 cents.
+keywords: [carrier, detune]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/carrierMidiPort
+kind: pluginParam
+param: 62
+title: Carrier MIDI port
+summary: The MIDI port whose notes play the built-in carrier, or held keys.
+keywords: [carrier, midi]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/editorCurve
+kind: pluginParam
+param: 63
+title: Editor curve
+summary: Which per-band curve the editor shows.
+keywords: [curve, editor]
+tags: [plugins, effects]
+status: draft
+---
+It does not change the sound.
+
+--- topic
+id: plugin[gl.vocoder]/params/latencyLaw
+kind: pluginParam
+param: 68
+title: Latency law
+summary: How the vocoder's delay is padded and reported, for imported projects.
+keywords: [latency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vocoder]/params/enhancerLaw
+kind: pluginParam
+param: 69
+title: Enhancer law
+summary: How enhance is read with an imported enhancer program.
+keywords: [enhancer, law]
+tags: [plugins, effects]
+status: draft
+---
+It has no effect otherwise.

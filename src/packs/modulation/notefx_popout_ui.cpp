@@ -1,6 +1,6 @@
-// Gridline — "modulation" pack: the note processors that open in their own window (Note Sequencer, Note
-// Script): the same editor as on the channel's Misc page, scaled to the window. The pop-out button sits on the
-// processor's row in the Note FX list; the window follows the processor while it is moved in the chain and
+// Gridline — "modulation" pack: a note effect's own window: the same editor as on the channel's Misc page, scaled to
+// the window (never under its own size, but for the two that always had a window). Opened from the effect's menu, or
+// from "Open settings" where a page has no room for the editor (notefx_chain_ui.cpp); the window follows the processor while it is moved in the chain and
 // closes when the processor is removed. Which windows are open is per-person view state.
 #include <algorithm>
 #include <cstdio>
@@ -38,6 +38,12 @@ bool stretches(const std::string& type) { return type == "gl.notesq"; }
 float designHeight(const std::string& type) {
   if (type == "gl.notesq") return 470.0f;
   if (type == "gl.notescript") return 640.0f;
+  if (type == "gl.arp") return 488.0f;  // K-630: as high as each editor draws itself at 600 px
+  if (type == "gl.chord") return 552.0f;
+  if (type == "gl.velscale") return 456.0f;
+  if (type == "gl.keymap") return 466.0f;
+  if (type == "gl.split") return 384.0f;
+  if (type == "gl.colormap") return 596.0f;
   return 480.0f;
 }
 
@@ -45,8 +51,6 @@ float designHeight(const std::string& type) {
 
 bool noteFxDrawingPopout() { return gDrawingPopout; }
 float noteFxPopoutExtraH() { return gDrawingPopout ? gPopoutExtraH : 0.0f; }
-
-bool noteFxPopsOut(const std::string& type) { return type == "gl.notesq" || type == "gl.notescript"; }
 
 bool noteFxWindowOpen(ObjectId channel, int index) {
   for (const auto& w : windows())
@@ -66,15 +70,36 @@ void toggleNoteFxWindow(App& a, ObjectId channel, int index) {
   v.push_back({channel, index, c->noteFx[static_cast<size_t>(index)].type, true});
 }
 
-void noteFxMoved(ObjectId channel, int from, int to) {
+void openNoteFxWindow(App& a, ObjectId channel, int index) {
   for (auto& w : windows())
-    if (w.channel == channel) {
-      if (w.index == from) w.index = to;
-      else if (w.index == to) w.index = from;
+    if (w.channel == channel && w.index == index) {
+      w.focus = true;
+      return;
     }
+  toggleNoteFxWindow(a, channel, index);
+}
+
+void noteFxMoved(ObjectId channel, int from, int to) {
+  for (auto& w : windows()) {
+    if (w.channel != channel) continue;
+    if (w.index == from) w.index = to;
+    else if (from < w.index && w.index <= to) --w.index;
+    else if (to <= w.index && w.index < from) ++w.index;
+  }
+}
+void noteFxInserted(ObjectId channel, int at) {
+  for (auto& w : windows())
+    if (w.channel == channel && w.index >= at) ++w.index;
+}
+void noteFxRemoved(ObjectId channel, int at) {
+  auto& v = windows();
+  v.erase(std::remove_if(v.begin(), v.end(), [&](const PopWin& w) { return w.channel == channel && w.index == at; }), v.end());
+  for (auto& w : v)
+    if (w.channel == channel && w.index > at) --w.index;
 }
 
 void drawNoteFxWindows(App& a) {
+  drawNoteFxDevRows(a);
   auto& v = windows();
   for (size_t i = 0; i < v.size();) {
     PopWin& w = v[i];
@@ -96,8 +121,29 @@ void drawNoteFxWindows(App& a) {
     char title[256];
     std::snprintf(title, sizeof title, "%s  \xC2\xB7  %s###nfxpop%u_%d", info ? i18n::tr(info->name.c_str()) : w.type.c_str(), c->name.c_str(),
                   static_cast<unsigned>(w.channel), w.index);
-    ImGui::SetNextWindowSize(ImVec2(dw * 1.06f, dw * 1.06f * h / dw + 48.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(420.0f, stretches(w.type) ? 320.0f : 200.0f), ImVec2(FLT_MAX, FLT_MAX));
+    // K-488: the Note Script window: its first size fits the app's window, placed near its top left (at 200 % in a
+    // small app window it ran off the bottom and cut its status line), and its editor never shrinks under 70 % (at
+    // 420 px wide its code and labels were 5 px tall), as far as the app's window allows.
+    const bool script = w.type == "gl.notescript";
+    const bool whole = !script && !stretches(w.type);  // (these open and stay at their own size or larger)
+    const ImGuiStyle& sty = ImGui::GetStyle();
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float chromeW = 2.0f * sty.WindowPadding.x, chromeH = ImGui::GetFrameHeight() + 2.0f * sty.WindowPadding.y;
+    const float roomScale = std::min((vp->WorkSize.x - 40.0f - chromeW) / dw, (vp->WorkSize.y - 40.0f - chromeH) / h);
+    const float firstScale = script ? std::clamp(roomScale, 0.5f, 1.0f) : 1.0f;
+    const float first1 = std::clamp(roomScale, 0.5f, 1.0f);
+    if (script) {
+      ImGui::SetNextWindowSize(ImVec2(dw * firstScale + chromeW, h * firstScale + chromeH), ImGuiCond_FirstUseEver);
+      ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 20.0f, vp->WorkPos.y + 20.0f), ImGuiCond_FirstUseEver);
+    } else if (whole) {  // K-630
+      ImGui::SetNextWindowSize(ImVec2(dw * first1 + chromeW, h * first1 + chromeH), ImGuiCond_FirstUseEver);
+      ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    } else {
+      ImGui::SetNextWindowSize(ImVec2(dw * 1.06f, dw * 1.06f * h / dw + 48.0f), ImGuiCond_FirstUseEver);
+    }
+    const float minScale = script ? std::clamp(roomScale, 0.0f, 0.7f) : whole ? first1 : 0.0f;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(std::max(420.0f, dw * minScale + chromeW), std::max(stretches(w.type) ? 320.0f : 200.0f, h * minScale + chromeH)),
+                                        ImVec2(FLT_MAX, FLT_MAX));
     if (gDevSize.x > 0) ImGui::SetNextWindowSize(gDevSize, ImGuiCond_Always);
     if (w.focus) ImGui::SetNextWindowFocus(), w.focus = false;
     bool open = true;
@@ -126,7 +172,7 @@ void drawNoteFxWindows(App& a) {
 // Dev: "notefxpop <channel index> <processor index>" opens or closes the window; "notefxpop list" prints them;
 // "notefxpop size W H" sizes the open windows.
 bool noteFxDevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args) {
-  if (scriptDevCommand(a, cmd, args)) return true;
+  if (scriptDevCommand(a, cmd, args) || noteFxChainDevCommand(a, cmd, args)) return true;
   if (cmd != "notefxpop") return false;
   if (!args.empty() && args[0] == "list") {
     std::printf("notefxpop open %zu\n", windows().size());

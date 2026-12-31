@@ -26,8 +26,9 @@ void toggle(App& a);
 // Each frame, before the windows: keeps App::showStage and the setting in step, opens the mixer
 // when the Stage is asked for elsewhere (View menu, palette, keys).
 void sync(App& a);
-// The Mix | Stage switch (both toolbars).
-void viewSwitch(App& a);
+// The Mix | Stage switch (both toolbars): words and icons, or only the icons where the toolbar is too narrow for the words,
+// the same in both views. `keep`: the room the caller needs behind the switch, up to the toolbar's right end.
+void viewSwitch(App& a, float keep);
 // The Stage's toolbar and body inside the mixer window (instead of the strips).
 void drawBody(App& a);
 // Dev check ("stage" in --dev-input): every token, group, the selection and undo position, to stdout.
@@ -46,6 +47,9 @@ void playlistClipItems(App& a, ObjectId clip);
 void playlistTrackItems(App& a, int track);
 void playlistMarkerItems(App& a, int marker);
 void playlistRangeItems(App& a, Tick start, Tick end);
+// K-480 S6a: shows the Stage and selects these mixer tracks on it (the room holding them), as the playlist's
+// "Show on Stage" does (the mixer's position puck menu).
+void showTracks(App& a, const std::vector<ObjectId>& ids);
 // K-224: the room the Stage shows (core/StageRoomOps.h index; the Mix view's room filter follows it).
 int currentRoom(App& a);
 // K-224: a room template on the room shown, or a new room from it (shown, its name being edited).

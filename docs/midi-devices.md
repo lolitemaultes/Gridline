@@ -54,9 +54,9 @@ with the controller's last position as a dot that moves while you turn it. Click
   (to match hardware with fixed settings);
 - **Exponential** and **S curve**, with a bend you set with a slider or by dragging the picture up
   and down;
-- **Drawn**, a curve you draw with points, as on the LFO board (line, smooth or step between them).
+- **Drawn**, a curve you draw with points, as on the Modulation board (line, smooth or step between them).
 
-The same curve picture and choices are on every macro target and every target in the LFO board's
+The same curve picture and choices are on every macro target and every target in the Modulation board's
 inspector. Each target has its own curve, saved with the project, and a change is one undo step.
 Projects from earlier versions open and play as before.
 
@@ -67,7 +67,7 @@ its pick up or scale takeover afresh.
 ### Tempo, swing, master pitch and accents
 
 The tempo, the song's swing, the master pitch and the swing's accents can be linked like any
-other control. Linked to a controller plugin, a macro or the LFO board, they move while the song
+other control. Linked to a controller plugin, a macro or the Modulation board, they move while the song
 plays, and their readouts follow in every layout.
 
 A link is tied to the input port it came from (**Input port** in the dialog; choose **Any device**
@@ -176,6 +176,33 @@ at **None**, and projects made before it open with every channel set to None.
   channel or several, the link that closes the circle is left out and the listening channel's
   **MIDI input** says so.
 - A frozen channel keeps the notes a MIDI Out channel sent it in its render.
+
+## MIDI controllers to a channel's instrument
+
+A channel can send MIDI controllers, such as **Modulation (CC 1)** and **Expression (CC 11)**, straight to
+its own instrument. Many sample libraries take their dynamics from them.
+
+- In the piano roll, open the lane menu under the notes, choose **MIDI controllers** and pick one. More are
+  under **Other**, where **CC number** takes any other number (Enter or **Add**). It opens as an automation
+  lane of the pattern, drawn and edited like any other
+  ([Automation](automation.md#the-automation-lane-in-the-piano-roll)).
+- A controller is sent when its value changes, and again when playback starts, jumps or loops, or when the
+  plugin loads again. It always comes before the notes at the same place. Without a lane, an automation clip or a link that moves it,
+  nothing is sent.
+- In a song, the value stays where the last lane left it until the next one begins, as with all pattern
+  automation. While playback is stopped, and in a pattern without the lane in pattern mode, the controller
+  rests: modulation at 0, expression at full. A controller that came with a MIDI file rests at its first value.
+- A lane on a layer channel reaches the channels it plays. A channel's own lane for the same controller
+  comes first.
+- The lanes stay when you change the channel's instrument. On a MIDI Out channel they go out on its port.
+- **Remove lane from rack** also takes the controller out of the channel, once no other pattern, clip or
+  link uses it.
+- The sustain pedal (CC 64) is the channel's **Sustain pedal**. Bank select, data entry, RPN / NRPN,
+  channel mode messages and CC 33 to 63 (the fine halves of 14-bit controllers) are not offered.
+- A VST3 plugin gets the controllers it assigns to its parameters. Other formats get the MIDI message.
+- **MIDI files:** tick **Modulation and expression (CC 1, CC 11) as pattern automation** in the MIDI
+  import window. MIDI export writes every controller lane. CC 7 and CC 10 are the channel's own volume and
+  pan there when those have lanes.
 
 ## Hardware Insert
 

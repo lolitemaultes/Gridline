@@ -9,6 +9,7 @@
 #include "../core/I18n.h"
 #include "../core/Platform.h"
 #include "../core/Project.h"
+#include "../core/HistoryTimeline.h"
 #include "../core/ProjectInterop.h"
 #include "../core/SafeFs.h"
 
@@ -55,6 +56,20 @@ bool exportPlainProject(const Song& song, const std::string& srcFolder, const st
     }
     p = it->second;
   });
+  if (!inPlace)  // K-566: checkpoints name the session's files as "Audio/<hash>": the copy brings those too
+    for (const HistoryCheckpoint& cp : copy.historyCheckpoints) {
+      Song then;
+      if (!history::decodeCheckpointSong(cp, then)) continue;
+      forEachRef(then, [&](std::string& p, bool) {
+        const fs::path rel = fs::path(p);
+        if (isFullPath(p) || rel.parent_path() != fs::path("Audio")) return;
+        std::error_code e2;
+        fs::create_directories(dst / "Audio", e2);
+        for (const std::string& m : bundleMembers((src / rel).string()))
+          if (const fs::path name = fs::path(m).filename(); !fs::exists(dst / "Audio" / name, e2)) fs::copy_file(src / "Audio" / name, dst / "Audio" / name, e2);
+        if (!fs::exists(dst / rel, e2)) fs::copy_file(src / rel, dst / rel, e2);
+      });
+    }
   if (!ok) {
     if (err) *err = i18n::tr("Some audio files could not be copied.");
     return false;

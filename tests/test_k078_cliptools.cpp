@@ -14,6 +14,7 @@
 //    lengthens the clip by its tail;
 //  * Clean up (denoise) runs on a noisy clip and leaves the source alone;
 //  * a stopped run changes nothing;
+//  * K-559: a clip as a file for another program: the part it plays, as heard, the source untouched;
 //  * collaboration: the edit reaches the other side as one edit with the new file, undo too.
 #include <cmath>
 #include <filesystem>
@@ -124,6 +125,38 @@ ed::ToolParams tool(ed::ToolKind k) {
   ed::ToolParams p;
   p.kind = k;
   return p;
+}
+
+void testClipFile() {
+  const std::string src = writeWav("filed", rampAudio()), was = bytes(src), dir = gDir + "/Rendered";
+  Song s = song();
+  const ObjectId ch = addChannel(s, src);
+  const ObjectId whole = addClip(s, ch, 0, ticks(2), 0), part = addClip(s, ch, ticks(4), ticks(1), 1, 0.5), back = addClip(s, ch, ticks(8), ticks(1), 2, 0.5);
+  s.clip(back)->reverse = true;
+  ct::Target t;
+  bool made = true;
+  expect(ct::target(s, whole, t) && ct::clipFilePath(t, dir) == src && ct::writeClipFile(t, src, &made) && !made, "a clip of the whole file: that file");
+  expect(ct::target(s, part, t), "a trimmed clip");
+  const std::string p = ct::clipFilePath(t, dir);
+  expect(p != src && !fs::exists(p) && fs::path(p).parent_path() == dir, "its file has a name before it is written");
+  expect(ct::writeClipFile(t, p, &made) && made && fs::exists(p) && !fs::exists(p + ".part"), "written");
+  const ed::Audio a = load(p), full = load(src);
+  expect(a.rate == kRate && std::llabs(a.frames() - 44100) < 2, "it is as long as the clip");
+  bool same = a.frames() > 0;
+  for (int64_t i = 0; i < a.frames(); ++i) same = same && a.L[static_cast<size_t>(i)] == full.L[static_cast<size_t>(i + 22050)] && a.R[static_cast<size_t>(i)] == full.R[static_cast<size_t>(i + 22050)];
+  expect(same, "... and holds its samples");
+  expect(ct::writeClipFile(t, p, &made) && !made, "asked again: the file there is used");
+  expect(ct::target(s, back, t), "a reversed clip");
+  const std::string q = ct::clipFilePath(t, dir);
+  expect(q != p && ct::writeClipFile(t, q, &made), "a file of its own");
+  const ed::Audio b = load(q);
+  same = b.frames() > 0;
+  for (int64_t i = 0; i < b.frames(); ++i) same = same && b.L[static_cast<size_t>(i)] == full.L[static_cast<size_t>(t.b - 1 - i)];
+  expect(same, "... that plays backwards");
+  expect(bytes(src) == was, "the source is as it was");
+  t.file = gDir + "/gone.wav";
+  std::string why;
+  expect(!ct::writeClipFile(t, dir + "/none.wav", &made, &why) && !why.empty() && !fs::exists(dir + "/none.wav"), "a source that is gone: no file, and why");
 }
 
 void testAlone() {
@@ -430,6 +463,7 @@ int main() {
   testLength();
   testDenoise();
   testStopped();
+  testClipFile();
   testCollab();
   return finish();
 }

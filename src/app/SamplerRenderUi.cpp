@@ -149,7 +149,7 @@ void finish(App& a) {
   if (id) a.selectChannel(id);
   if (R.jobLibrary) savePreset(presetRoot(a.configDir()), r.state, "Rendered/" + safePresetName(R.jobName), "Rendered sampled instrument");
   char b[512];
-  std::snprintf(b, sizeof b, i18n::tr("%d samples rendered to %s"), static_cast<int>(r.takes.size()), r.dir.c_str());
+  std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(r.takes.size()), "%d sample rendered to %s", "%d samples rendered to %s", r.dir).c_str());
   a.notify(b);
   R.open = false;
 }
@@ -189,6 +189,7 @@ void window(App& a) {
   ui::BeginDialogBody("##j59renderbody");
   ImGui::BeginDisabled(busy);
   const float w = 520;
+  ui::HoldContentWidth(w);
   {
     const PluginInfo* info = findPlugin(ch->plugin.type);
     formLabel("Source");
@@ -210,11 +211,14 @@ void window(App& a) {
     ui::Segmented("notesmode", modes, R.selection.empty() ? 1 : 2, &R.notesMode, 120);
     if (R.selection.empty()) {
       ImGui::SameLine();
+      ImGui::AlignTextToFramePadding();  // on the button's text line
       ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("or select notes in the piano roll"));
     }
     if (R.notesMode == 0) {
       auto noteField = [&](const char* id, int* v) {
-        ImGui::SetNextItemWidth(90);
+        // K-677: room for "127" with the padding on both sides, and the two step buttons
+        const ImGuiStyle& sty = ImGui::GetStyle();
+        ImGui::SetNextItemWidth(std::ceil(ImGui::CalcTextSize("000").x) + 2.0f * sty.FramePadding.x + 2.0f * (ImGui::GetFrameHeight() + sty.ItemInnerSpacing.x));
         ImGui::InputInt(id, v, 1, 12);
         *v = std::clamp(*v, 0, 127);
         ui::FocusRing();
@@ -229,13 +233,13 @@ void window(App& a) {
       noteField("##hi", &R.o.noteHi);
       formLabel("Sample every");
       ImGui::SetNextItemWidth(200);
-      ImGui::SliderInt("##step", &R.o.step, 1, 12, i18n::tr("%d semitones"));
+      ImGui::SliderInt("##step", &R.o.step, 1, 12, i18n::pluralForm(R.o.step, "%d semitone", "%d semitones"));
       ui::Hint("Notes in between play the nearest sample, transposed");
     } else {
-      formLabel("Notes");
+      formLabel(C_("musical notes", "Notes"));
       std::string list;
       for (size_t k = 0; k < R.selection.size(); ++k) list += (k ? " " : "") + sampled::noteLabel(R.selection[k]);
-      ui::TextFit(list.c_str(), w - 160, P.text);
+      ui::TextFit(list.c_str(), ImGui::GetContentRegionAvail().x, P.text);
     }
   }
   ui::EndSection();
@@ -260,7 +264,7 @@ void window(App& a) {
     const int notes = static_cast<int>(sampled::sampledNotes(o).size());
     const int takes = notes * std::clamp(o.velocityLayers, 1, 8) * std::clamp(o.roundRobins, 1, 4);
     formLabel("Total");
-    ImGui::TextColored(theme::vec(P.textDim), i18n::tr("%d notes, %d samples, %.0f s of audio"), notes, takes, takes * (o.noteSeconds + o.tailSeconds));
+    ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::pluralf(notes, "%d note, %s, %.0f s of audio", "%d notes, %s, %.0f s of audio", notes, i18n::plural(takes, "%d sample", "%d samples").c_str(), takes * (o.noteSeconds + o.tailSeconds)).c_str());
   }
   ui::EndSection();
   ui::BeginSection("PROCESSING", w);
@@ -278,10 +282,10 @@ void window(App& a) {
     ui::Hint("Held notes loop while the key is down, then play their recorded release");
     formLabel("Format");
     static const char* const rates[] = {"44.1 kHz", "48 kHz", "96 kHz"};
-    ui::Segmented("rate", rates, 3, &R.rate, 76);
+    ui::Segmented("rate", rates, 3, &R.rate, 72);
     ImGui::SameLine();
     static const char* const bits[] = {"16-bit", "24-bit"};
-    ui::Segmented("bits", bits, 2, &R.bits, 64);
+    ui::Segmented("bits", bits, 2, &R.bits, 60);
   }
   ui::EndSection();
   ui::BeginSection("OUTPUT", w);
@@ -292,7 +296,7 @@ void window(App& a) {
     ui::FocusRing();
     formLabel("Folder");
     const std::string parent = outputParent(a);
-    ui::TextFit(sampled::freshFolder(parent, R.name[0] ? R.name : "Sampled").c_str(), w - 160, P.textDim);
+    ui::PathFit(sampled::freshFolder(parent, R.name[0] ? R.name : "Sampled").c_str(), ImGui::GetContentRegionAvail().x, P.textDim);
     formLabel("Instrument");
     int rep = R.replace ? 1 : 0;
     static const char* const repl[] = {i18n::N_("New channel"), i18n::N_("Replace this channel's")};

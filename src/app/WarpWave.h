@@ -40,6 +40,7 @@ void glyph(ImDrawList* dl, ImVec2 c, float size, ImU32 col);
 // The warp-mode toggle: the glyph and `label` ("Warp", "Flex"), lit teal while on. `height` 0: the frame height.
 // The mode's name in the current layout: "Flex" in Smooth (its own word for it), else "Warp".
 const char* modeWord();
+float modeButtonWidth(const char* label, float height);
 bool modeButton(const char* id, bool on, const char* label = nullptr, float height = 0.0f, const char* hint = nullptr);
 // The "W 6" badge of a clip or sample with markers, drawn at `pos` (top-left); returns its width.
 float badge(ImDrawList* dl, ImVec2 pos, int count, float height = 16.0f);
@@ -80,6 +81,8 @@ struct MenuOpts {
   double gridStep = 0;     // quantize grid (warped seconds; 0: the loop's beats)
 };
 bool sampleMenu(App& a, SampleWarp& w, const Sample* smp, const MenuOpts& o);
+// The same rows for the channel's own sample, its change stored (one undo step).
+void channelMenu(App& a, ObjectId channel, const std::shared_ptr<const Sample>& smp);
 
 // The sample instruments' warp on their waveform well (sampler, Kerf, pads; K-248): the teal Warp
 // button at the well's top right, the markers on the waveform (edited while warp mode is on: one
@@ -94,8 +97,10 @@ struct WellOpts {
   std::function<float(double)> xOf;
   std::function<double(float)> wOf;
   float laneH = 0;              // > 0: the markers live in a lane this tall at the well's bottom (Kerf)
-  float buttonRight = 44;       // the mode button's gap from the well's right edge
+  float buttonRight = 4;        // the mode button's gap from the well's right edge (4: as over it)
 };
+// The strip at a well's top the mode button takes in a well `wellH` tall: what is drawn under it starts below (K-593).
+float buttonStrip(float wellH);
 bool sampleWell(App& a, ObjectId channel, const char* id, ImVec2 p0, ImVec2 p1, const std::shared_ptr<const Sample>& smp, ImU32 ink,
                 const WellOpts& o = {});
 // The sample the well shows: warped while the warp plays, else `smp`.

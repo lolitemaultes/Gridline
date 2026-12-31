@@ -44,6 +44,8 @@ DEMO="$OUT/demo.gridline"
 [ -f "$OUT/Beat.wav" ] || "$BUILD/gridline" render "$SONG" -o "$OUT/Beat.wav" --scope pattern:1 --loops 2 --tail cut >/dev/null 2>&1
 [ -f "$OUT/Showcase.wav" ] || "$BUILD/gridline" render "$SONG" -o "$OUT/Showcase.wav" >/dev/null 2>&1
 [ -f "$OUT/Gridline Drop.wav" ] || "$BUILD/gridline" render "$DEMO" -o "$OUT/Gridline Drop.wav" --scope range:65-96 >/dev/null 2>&1
+# A sung phrase for Scribe's picture (the voice the Scribe tests sing; needs the test programs built).
+[ -f "$OUT/Voice.wav" ] || { [ -x "$BUILD/gridline_test_scribe_link" ] && "$BUILD/gridline_test_scribe_link" --write-voice "$OUT/Voice.wav" 8 0 >/dev/null 2>&1; } || true
 
 want() { [ -z "$ONLY" ] || case " $ONLY " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 ONLY="$*"
@@ -95,6 +97,39 @@ EXTRA="20 move 328 775
 40 move 1590 990"
 shotw autoedit "" "$SONG" --hide rack --show autoedit $S --frames 90
 EXTRA=
+# Capture's options, opened by a right-click on its button: two made-up inputs, 16 eighths played at 92 BPM on the first.
+if want capture; then
+  mkdir -p "$OUT/capture/gridline"
+  cp "$OUT/config/gridline/browser-folders.txt" "$OUT/capture/gridline/"
+  printf '%s\n' '{"format": "gridline-settings", "values": {"ui.layoutChosen": true}}' > "$OUT/capture/gridline/settings.json"
+  printf '%s\n' '{"inputs": [{"name": "Keys", "enabled": 1, "port": 0, "controller": "", "notes": 1}, {"name": "Pads", "enabled": 1, "port": 0, "controller": "", "notes": 1}]}' > "$OUT/capture/gridline/midi.json"
+  EXTRA='4 waitfor midi-settled 5
+5 toasts clear
+6 midifake in add "Keys"
+6 midifake in add "Pads"
+7 waitfor "midi-open:Keys|Pads" 10
+10 midifake later 2304 "Pads" 0x90 67 90
+10 midifake later 2424 "Pads" 0x80 67 0'
+  i=0
+  while [ $i -lt 16 ]; do
+    on=$((1000 + i * 326))
+    v=$((110 - i % 2 * 50))
+    EXTRA="$EXTRA
+10 midifake later $on \"Keys\" 0x90 60 $v
+10 midifake later $((on + 120)) \"Keys\" 0x80 60 0"
+    i=$((i + 1))
+  done
+  EXTRA="$EXTRA
+14 waitfor never 7.5
+18 sdlat capture
+20 sdldown 1
+21 sdlup 1
+30 capture settle"
+  WINFRAME=40
+  shotw capture "GRIDLINE_CONFIG_HOME=$OUT/capture GRIDLINE_TEST_MIDI=fake" "$SONG" --hide rack --no-update-check --no-ui-sounds --size 1440x900 --scale 2 --frames 44
+  unset WINFRAME
+  EXTRA=
+fi
 if want picker && [ ! -d "$OUT/config/gridline/thumbs" ]; then  # editor previews for the picker
   (cd "$G" && "$APP" --hidden --make-thumbs --size 1440x900 --frames 100000 --screenshot "$OUT/thumbs.ppm" >/dev/null 2>&1) || true
   rm -f "$OUT/thumbs.ppm"
@@ -119,10 +154,11 @@ for t in eq hall amprack; do
   shotw "ed_$t" "" "$SONG" --hide rack --plugin "gl.$t" --preset 2 --size 1440x900 --scale 2 --frames 60
 done
 
+# (PLATTER_FRAMES: fewer frames where drawing is slow, or the records run to their end.)
 # Platter with a track on each deck (the showcase song on A, the demo song's drop on B),
 # both playing, hot cues set.
 export GRIDLINE_PLATTER_DEMO="$OUT/Showcase.wav" GRIDLINE_PLATTER_DEMO_B="$OUT/Gridline Drop.wav"
-shotw platter "GRIDLINE_PLATTER_PROFILE=none GRIDLINE_PLATTER_PLAY=AB GRIDLINE_PLATTER_HOTS=1" "$SONG" --hide rack --plugin gl.platter $S --frames 600
+shotw platter "GRIDLINE_PLATTER_PROFILE=none GRIDLINE_PLATTER_PLAY=AB GRIDLINE_PLATTER_HOTS=1" "$SONG" --hide rack --plugin gl.platter $S --frames ${PLATTER_FRAMES:-600}
 unset GRIDLINE_PLATTER_DEMO GRIDLINE_PLATTER_DEMO_B
 
 # The welcome screen with a few recent projects (Gridline's own songs and templates, the
@@ -154,46 +190,55 @@ shot collabview "" --show launcher-collab-demo $S --frames 240
 
 # The plugin manager over a plugin cache that holds only Gridline's own builds (the
 # in-tree test plugins in VST3, CLAP, VST2 and LV2, Gridline as a plugin, the Gridline
-# Suite), copied into the plug-in folders of the shots' own home folder (macOS layout).
-PLUG="$HOME/Library/Audio/Plug-Ins"
+# Suite), copied into the plug-in folders of the shots' own home folder (the system's own places).
+if [ "$(uname)" = Darwin ]; then
+  PLUG="$HOME/Library/Audio/Plug-Ins"; P3="$PLUG/VST3" PC="$PLUG/CLAP" P2="$PLUG/VST" PL="$PLUG/LV2"
+else
+  P3="$HOME/.vst3" PC="$HOME/.clap" P2="$HOME/.vst" PL="$HOME/.lv2"
+fi
 if want plugins; then
-  rm -rf "$OUT/scan" "$PLUG" && mkdir -p "$OUT/scan" "$PLUG/VST3" "$PLUG/CLAP" "$PLUG/VST" "$PLUG/LV2"
-  for e in "CLAP test-clap/GridlineTest.clap" "VST3 test-vst3/GridlineTest.vst3" "VST test-vst2/GridlineTestVst2.vst" \
+  rm -rf "$OUT/scan" "$P3" "$PC" "$P2" "$PL" && mkdir -p "$OUT/scan" "$P3" "$PC" "$P2" "$PL"
+  for e in "CLAP test-clap/GridlineTest.clap" "VST3 test-vst3/GridlineTest.vst3" "VST test-vst2/GridlineTestVst2.vst" "VST test-vst2/GridlineTestVst2.so" \
            "LV2 test-lv2/GridlineTest.lv2" "CLAP plugins/Gridline.clap" "VST3 plugins/Gridline.vst3" \
            "CLAP plugins/Gridline Suite.clap" "VST3 plugins/Gridline Suite.vst3" \
            "CLAP plugins/Gridline Suite Mini.clap" "VST3 plugins/Gridline Suite Mini.vst3"; do
-    [ -e "$BUILD/${e#* }" ] && cp -R "$BUILD/${e#* }" "$PLUG/${e%% *}/"
+    case "$e" in VST3*) to=$P3 ;; CLAP*) to=$PC ;; LV2*) to=$PL ;; *) to=$P2 ;; esac
+    if [ -e "$BUILD/${e#* }" ]; then cp -R "$BUILD/${e#* }" "$to/"; fi
   done
   n=0
-  for d in "$PLUG"/*/*; do
-    case "$d" in */VST3/*) f=vst3 ;; */CLAP/*) f=clap ;; */VST/*) f=vst2 ;; */LV2/*) f=lv2 ;; esac
+  for d in "$P3"/* "$PC"/* "$P2"/* "$PL"/*; do
+    [ -e "$d" ] || continue
+    case "$d" in "$P3"/*) f=vst3 ;; "$PC"/*) f=clap ;; "$P2"/*) f=vst2 ;; "$PL"/*) f=lv2 ;; esac
     n=$((n + 1))
     "$BUILD/gridline" --scan-plugin "$f" "$d" --out "$OUT/scan/$n.json" >/dev/null 2>&1 || true
   done
   "$PY" "$G/tools/readme_scan_cache.py" "$OUT/scan" "$OUT/config/gridline/plugin-cache.json"
 fi
+# The window's right edge is pulled out first, so that every name fits.
+EXTRA="20 move 1359 500
+22 down 0
+26 move 1450 500
+30 move 1585 500
+34 up 0
+40 move 1590 990"
+WINFRAME=80
 shotw plugins "GRIDLINE_HIDE_PLUGINS= GRIDLINE_NO_SUITE_INSTALL=1" "$SONG" --hide rack --show plugins $S --frames 120
-if want plugins; then rm -rf "$OUT/config/gridline/plugin-cache.json" "$PLUG"; fi
+EXTRA=
+unset WINFRAME
+if want plugins; then rm -rf "$OUT/config/gridline/plugin-cache.json" "$P3" "$PC" "$P2" "$PL"; fi
 
 # Seltmann with two bars of the showcase song's beat chopped, the sequence lane under the waveform.
 export GRIDLINE_SELTMANN_DEMO="$OUT/Beat.wav"
 shotw seltmann "" "$SONG" --hide rack --plugin gl.seltmann $S --frames 400
 unset GRIDLINE_SELTMANN_DEMO
 
-# The four layouts playing the demo song at bar 67, full window (docs/images/layouts/). Clips opens on
-# its clip grid: its view button (top right) shows the arrangement, and its browser opens; Smooth opens
-# its mixer in the lower pane. The pointer rests on an empty spot.
+# The two layouts playing the demo song at bar 67, full window (docs/images/layouts/).
+# The pointer rests on an empty spot.
 GROUP=layouts
-for l in studio:studio live:clips logic:smooth tracker:tracker; do
-  EXTRA="5 seekbeat 264 seek
-40 move 1560 640"
-  pane=""
-  [ "${l%%:*}" = logic ] && pane="--pane mixer"
-  [ "${l%%:*}" = live ] && pane="--pane browser" && EXTRA="10 sdlat clipsviewtoggle
-12 sdldown 0
-14 sdlup 0
-$EXTRA"
-  shotw "layout_${l#*:}" "" "$DEMO" --layout "${l%%:*}" --hide rack $pane --play $S --frames 330
+EXTRA="5 seekbeat 264 seek
+40 move 1200 990"
+for l in studio tracker; do
+  shotw "layout_$l" "" "$DEMO" --layout "$l" --hide rack --play $S --frames 330
 done
 EXTRA=
 
@@ -201,7 +246,7 @@ GROUP=inst
 # Every instrument page picture (docs/images/instruments/): the plugin's window with its header,
 # cropped by the window's own rectangle. Sample players get two bars of the beat.
 SAMPLED=" sampler slicer granular grainscan scratch splinescratch tracker multisampler waveprogram "
-for t in plasma seltmann platter tideline chater edison terrace synth analog twinva sawswarm dcosynth warmsynth \
+for t in plasma seltmann platter tideline chater edison scribe terrace synth analog twinva sawswarm dcosynth warmsynth \
          pocketsynth hexsynth acid stepbass wavetable gms matrixfm fm fmduo additive harmor spectramorph alloy \
          imagesynth pixeltone string twinstring plucker pluck fingerbass keys samplekeys sampler multisampler \
          patchplayer waveprogram slicer granular grainscan scratch splinescratch tracker pads drumkit membranepad \
@@ -216,11 +261,25 @@ for t in plasma seltmann platter tideline chater edison terrace synth analog twi
              export GRIDLINE_PLATTER_DEMO="$OUT/Showcase.wav" GRIDLINE_PLATTER_DEMO_B="$OUT/Gridline Drop.wav" ;;
     seltmann) export GRIDLINE_SELTMANN_DEMO="$OUT/Beat.wav" ;;
     edison) envs="GRIDLINE_EDISON_DEMO=1" ;;
+    scribe)  # the sung phrase read, a long note with vibrato selected (the Inspector shows it); the new channel's id is the song's next id
+      [ -f "$OUT/Voice.wav" ] || continue
+      set -- "$@" --plugin-data "$OUT/Voice.wav"
+      sid=$("$PY" -c "import json, sys; print(json.load(open(sys.argv[1]))['nextId'])" "$SONG")
+      WINFRAME=80
+      EXTRA="8 toasts clear
+14 waitfor scribe-plugin-seeded:$sid 120
+18 scribe preview off
+20 scribe fit
+42 atitem \"scribe note 10\"
+44 down 0
+46 up 0
+70 move 10 1090" ;;
   esac
   frames=60
-  case $t in platter|seltmann|edison) frames=400 ;; esac
+  case $t in platter) frames=${PLATTER_FRAMES:-400} ;; seltmann|edison) frames=400 ;; scribe) frames=120 ;; esac
   shotw "inst_$t" "$envs" "$@" --size 1600x1100 --scale 2 --frames $frames
-  unset GL_PLASMA_PRESET GRIDLINE_PLATTER_DEMO GRIDLINE_PLATTER_DEMO_B GRIDLINE_SELTMANN_DEMO
+  unset GL_PLASMA_PRESET GRIDLINE_PLATTER_DEMO GRIDLINE_PLATTER_DEMO_B GRIDLINE_SELTMANN_DEMO WINFRAME
+  EXTRA=
 done
 GROUP=
 
@@ -229,60 +288,66 @@ GROUP=
 GROUP=release
 RDEMO="$HOME/Projects/Gridline.gridline"
 mkdir -p "$HOME/Projects" && cp "$DEMO" "$RDEMO"
-# A built-in plugin under the one-row header: Parametric EQ on the Kick track, playing.
+# The Score: the showcase song's lead as written music, playing.
+EXTRA="4 typing off
+5 layout open Score
+10 move 1590 990
+60 toasts clear"
+shotw r_score "" "$SONG" --hide rack --edit 4 8 --play $S --frames 200
+# Surround: the Stage as a circle in 5.1, the showcase song with its tracks placed round the listener, playing.
+RSONG="$OUT/surround.gridline"
+"$PY" -c "import json, sys
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+at = {'Kick': (0, 0), 'Clap': (-14, 0.42), 'Snare': (14, 0.42), 'Hat': (-48, 0.55), 'Open hat': (48, 0.55), 'Bass': (0, 0.55), 'Chords': (-84, 0.3),
+      'Lead': (32, 0.05), 'Perc': (84, 0.3), 'Arp': (-128, 0.6), 'Pad': (128, 0.6), 'Texture': (180, 0.8)}
+for m in d['mixer']:
+    if m['name'] in at:
+        m['az'], m['depth'] = at[m['name']]
+d['stage'] = {'depthStrength': 0.5, 'roomKind': 'none'}
+d['mixer'][0]['volume'] = 0.6  # the speakers of 5.1 stay under full level
+json.dump(d, open(sys.argv[2], 'w', encoding='utf-8'))" "$SONG" "$RSONG"
+EXTRA="4 surround 5.1
+20 move 900 431
+22 down 0
+24 up 0
+30 move 1590 990
+60 toasts clear"
+shotw r_surround "" "$RSONG" --layout studio --hide rack --show mixer --show stage --play $S --frames 200
+# Furrow on the showcase song's Master, playing.
+FSONG="$OUT/furrow.gridline"
+"$PY" -c "import json, sys
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+s = d['mixer'][0]['slots']
+s += [{'enabled': True, 'mix': 1, 'plugin': {'type': '', 'params': []}} for _ in range(10 - len(s))]
+s[9] = {'enabled': True, 'mix': 1, 'plugin': {'type': 'gl.furrow', 'params': []}}
+json.dump(d, open(sys.argv[2], 'w', encoding='utf-8'))" "$SONG" "$FSONG"
+EXTRA="10 move 1590 990
+60 toasts clear"
+shotw r_furrow "" "$FSONG" --hide rack --fx 0 9 --preset 2 --play $S --frames 300
+# The Mixer with the demo song playing.
 EXTRA="5 seekbeat 264 seek
-10 move 1590 990"
-shotw r_header "" "$RDEMO" --layout studio --hide rack --fx 1 0 --play $S --frames 200
-# The chord lane: a progression in A minor typed from bar 61, a chord's inspector open, playing.
-CH="Am F C G Am F C G Am F C G Am F C G Am F C G Am F C G"
-EXTRA="10 harmonytype \"$CH\" 61
-11 harmonykey 9 2 61
-20 seekbeat 264 seek
-150 atchord 9
-152 down 0
-154 up 0
-160 move 1590 990"
-shotw r_chords "" "$RDEMO" --layout studio --hide rack --play $S --frames 200
-# Pads in Studio (browser and mixer closed): a clip grid made from the song, the first scene playing,
-# the third waiting. (The points are the "Make a clip grid" button and the scene buttons.)
-EXTRA="20 move 673 453
-22 down 0
-24 up 0
-50 move 1145 188
-52 down 0
-54 up 0
-300 move 1145 276
-302 down 0
-304 up 0
-310 move 1590 990"
-shotw r_pads "" "$RDEMO" --layout studio --hide rack --hide browser --hide mixer --pane pads $S --frames 330
-# Note Script on a Hi-hat channel: its editor popped out, the "Chord from key" example loaded.
-EXTRA="20 move 800 783
-22 down 0
-24 up 0
-30 move 438 158
-32 down 0
-34 up 0
-38 atitem \"Chord from key\"
-40 down 0
-42 up 0
-46 move 10 890"
-shotw r_notescript "" "$SONG" --hide rack --plugin gl.notescript --size 1440x900 --scale 2 --frames 70
-# The Export audio window.
-EXTRA="10 move 1590 990"
-shotw r_export "" "$RDEMO" --layout studio --hide rack --show export $S --frames 60
-# Autox's Needle view with a sung phrase, on a mixer track named Vocal.
-EXTRA="2 mcp call edit_mixer_track {'mixer':1,'name':'Vocal'}
-10 move 1590 990"
-shotw r_autox "GRIDLINE_AUTOX_VIEW=needle GRIDLINE_AUTOX_PREVIEW=1" "$SONG" --hide rack --plugin gl.autox $S --frames 90
-# Braid in Studio's Device chain: the Kick channel, Parametric EQ split onto a parallel path, Limiter open.
+10 move 1590 10
+60 toasts clear"
+shotw r_mixer "" "$RDEMO" --layout studio --hide rack --hide browser --show mixer --play $S --frames 200
+# Studio's Device chain with the channel's instrument and effects.
 EXTRA="5 palette open
 7 palette run menu:View/Panels/Device chain
 9 palette close
-20 parts braid on
-30 parts braid split s0 copy
-50 parts braid open s1
-62 move 1590 990"
-shotw r_braid "" "$RDEMO" --layout studio --hide rack --play $S --frames 150
+12 seekbeat 264 seek
+14 move 640 228
+16 down 0
+18 move 500 360
+20 move 280 440
+22 up 0
+26 move 939 687
+28 down 0
+30 move 1200 690
+32 move 1672 690
+34 up 0
+40 move 1690 990
+60 toasts clear"
+WINFRAME=80
+shotw r_chain "" "$RDEMO" --layout studio --hide rack --play --size 1700x1000 --scale 2 --frames 200
+unset WINFRAME
 EXTRA=
 GROUP=

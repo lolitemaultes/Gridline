@@ -12,8 +12,11 @@
 #include "App.h"
 #include "DialogLayout.h"
 #include "J31Ui.h"
+#include "ClipGridView.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "GsfLive.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::meterui {
 
@@ -144,12 +147,13 @@ bool lane(App& a, ImDrawList* dl, const MeterMap& map, ImVec2 p0, ImVec2 p1, flo
     if (hover >= 0) {
       const Item& it = items[static_cast<size_t>(hover)];
       const MeterMap::Bbt b = map.toBbt(it.pos);
+      const int64_t ob = livelook::arrangementOrigin(a) > 0 ? map.barIndex(livelook::arrangementOrigin(a)) : 0;  // K-489: bars from the song's start
       char buf[160];
       if (it.index < 0)
         std::snprintf(buf, sizeof buf, i18n::tr("Meter %s at the song start: click to edit, right-click for more"), label(it.num, it.den).c_str());
       else
         std::snprintf(buf, sizeof buf, i18n::tr("Meter %s from bar %lld: click to edit, drag to move, right-click for more"),
-                      label(it.num, it.den).c_str(), static_cast<long long>(b.bar + 1));
+                      label(it.num, it.den).c_str(), static_cast<long long>(b.bar - ob + 1));
       a.setHint(buf);
       ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     } else if (shortHover > 0) {
@@ -157,8 +161,10 @@ bool lane(App& a, ImDrawList* dl, const MeterMap& map, ImVec2 p0, ImVec2 p1, flo
       const Tick b0 = map.barStartAt(segs[static_cast<size_t>(shortHover)].start - 1);
       const long long beats = static_cast<long long>((segs[static_cast<size_t>(shortHover)].start - b0 + g.beat - 1) / g.beat);
       char buf[128];
-      std::snprintf(buf, sizeof buf, i18n::tr("Short bar %lld: %lld of %d beats (a meter change inside the bar)"),
-                    static_cast<long long>(map.barIndex(b0) + 1), beats, g.num);
+      std::snprintf(buf, sizeof buf, "%s",
+                    i18n::pluralf(g.num, "Short bar %lld: %lld of %d beat (a meter change inside the bar)", "Short bar %lld: %lld of %d beats (a meter change inside the bar)",
+                                  static_cast<long long>(map.barIndex(b0) + 1 - (livelook::arrangementOrigin(a) > 0 ? map.barIndex(livelook::arrangementOrigin(a)) : 0)),
+                                  beats, g.num).c_str());
       a.setHint(buf);
     } else {
       a.setHint(i18n::tr("Meter lane: double-click to add a meter change at that bar"));
@@ -206,7 +212,7 @@ bool lane(App& a, ImDrawList* dl, const MeterMap& map, ImVec2 p0, ImVec2 p1, flo
     if (ImGui::MenuItem(i18n::tr("Edit meter..."))) openEditor(a, menuIndex);
     if (!base) {
       const Marker& mk = s.markers[static_cast<size_t>(menuIndex)];
-      if (ImGui::BeginMenu(i18n::tr("Meter"))) {
+      if (ImGui::BeginMenu(i18n::tr(C_("time signature", "Meter")))) {
         for (const auto& c : kCommon)
           if (ImGui::MenuItem(label(c[0], c[1]).c_str(), nullptr, mk.timeSigNum == c[0] && mk.timeSigDen == c[1]))
             meter::set(a.doc, menuIndex, c[0], c[1]);
@@ -241,7 +247,7 @@ void drawEditor(App& a) {
   if (ed.place) {
     const ImVec2 vp = ImGui::GetMainViewport()->WorkPos, vs = ImGui::GetMainViewport()->WorkSize;
     const ImVec2 want(330, 0);
-    ImVec2 pos(std::clamp(ed.at.x - 40.0f, vp.x + 8, vp.x + vs.x - want.x - 8), std::clamp(ed.at.y + 14.0f, vp.y + 8, vp.y + vs.y - 300));
+    ImVec2 pos(gl::clampSafe(ed.at.x - 40.0f, vp.x + 8, vp.x + vs.x - want.x - 8), gl::clampSafe(ed.at.y + 14.0f, vp.y + 8, vp.y + vs.y - 300));
     ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
     ed.place = false;
   }
@@ -360,18 +366,16 @@ void drawEditor(App& a) {
 void patternMeterMenu(App& a, ObjectId pattern, bool submenu) {
   const Song& s = a.doc.song();
   const Pattern* p = s.pattern(pattern);
-  if (submenu ? !ImGui::BeginMenu(i18n::tr("Meter"), p != nullptr) : p == nullptr) return;
+  if (submenu ? !ImGui::BeginMenu(i18n::tr(C_("time signature", "Meter")), p != nullptr) : p == nullptr) return;
   if (!p) {  // K-106 cp25: a menu walker (the command palette) opens the disabled submenu too: no pattern, nothing in it
     if (submenu) ImGui::EndMenu();
     return;
   }
   char songLabel[64];
   std::snprintf(songLabel, sizeof songLabel, i18n::tr("Song (%s)"), label(s.timeSigNum, s.timeSigDen).c_str());
-  if (ImGui::MenuItem(songLabel, nullptr, !p->ownMeter())) meter::setPatternMeter(a.doc, pattern, 0, 0);
+  const bool songHit = ImGui::MenuItem(songLabel, nullptr, !p->ownMeter()); gsf::live::item("songMeter"); if (songHit) meter::setPatternMeter(a.doc, pattern, 0, 0);  // K-482 H1: follows the song's meter
   ImGui::Separator();
-  for (const auto& c : kCommon)
-    if (ImGui::MenuItem(label(c[0], c[1]).c_str(), nullptr, p->ownMeter() && p->meterNum == c[0] && p->meterDen == c[1]))
-      meter::setPatternMeter(a.doc, pattern, c[0], c[1]);
+  for (const auto& c : kCommon) { const bool hit = ImGui::MenuItem(label(c[0], c[1]).c_str(), nullptr, p->ownMeter() && p->meterNum == c[0] && p->meterDen == c[1]); gsf::live::item(("timeSignature[#option:" + std::to_string(c[0]) + "-" + std::to_string(c[1]) + "]").c_str()); if (hit) meter::setPatternMeter(a.doc, pattern, c[0], c[1]); }  // K-482 H1: timeSignature[#option:4-4]
   ImGui::Separator();
   ImGui::TextDisabled("%s", i18n::tr("Its bars stay, so its length follows the meter"));
   if (submenu) ImGui::EndMenu();

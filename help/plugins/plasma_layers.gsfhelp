@@ -1,0 +1,3256 @@
+--- topic
+id: plugin[gl.plasma]
+kind: window
+title: Plasma
+summary: A hybrid synth with three layers of wavetables, samples, grains or resynthesis.
+keywords: [wavetable, synth, layers, hybrid]
+tags: [plugins, instruments]
+status: draft
+---
+Each layer has a unison stack and two morphs. Under the layers there is a Root wave and a Texture source of noise or a sound file, followed by two filters, a modulation matrix, an arpeggiator and effect slots with two sends. It can also open in place of a missing third-party synth, keeping that plugin's saved state.
+
+--- topic
+id: plugin[gl.plasma]/params/aEnable
+kind: pluginParam
+param: 68
+title: Layer 1 on
+summary: Turns layer 1 on.
+keywords: [layer, on, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aType
+kind: pluginParam
+param: 69
+title: Layer 1 type
+summary: What layer 1 plays: a wavetable, a multisample, a sample, grains or spectral resynthesis.
+keywords: [layer, type, wavetable, sample, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aTable
+kind: pluginParam
+param: 70
+title: Layer 1 table
+summary: The wavetable layer 1 plays.
+keywords: [wavetable, table, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Load or edit a table with the buttons beside it.
+
+--- topic
+id: plugin[gl.plasma]/params/aLevel
+kind: pluginParam
+param: 71
+title: Layer 1 level
+summary: How loud layer 1 is.
+keywords: [level, layer, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aPan
+kind: pluginParam
+param: 72
+title: Layer 1 pan
+summary: Places layer 1 left or right.
+keywords: [pan, layer, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aOctave
+kind: pluginParam
+param: 73
+title: Layer 1 octave
+summary: Shifts layer 1 by whole octaves, up to four either way.
+keywords: [octave, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aSemi
+kind: pluginParam
+param: 74
+title: Layer 1 semitones
+summary: Shifts layer 1 by up to ±12 semitones.
+keywords: [semitone, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+With pitch steps set to Steps, it counts steps of the scale.
+
+--- topic
+id: plugin[gl.plasma]/params/aFine
+kind: pluginParam
+param: 75
+title: Layer 1 fine
+summary: Tunes layer 1 by up to ±100 cents.
+keywords: [fine, cents, tune, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aCoarsePitch
+kind: pluginParam
+param: 76
+title: Layer 1 offset
+summary: Shifts layer 1 smoothly by up to ±64 semitones.
+keywords: [offset, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aRatio
+kind: pluginParam
+param: 77
+title: Layer 1 ratio
+summary: Layer 1's frequency as a multiple, when pitch steps is Ratio or Harmonics.
+keywords: [ratio, frequency, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Harmonics rounds it to whole multiples or fractions.
+
+--- topic
+id: plugin[gl.plasma]/params/aHzOffset
+kind: pluginParam
+param: 78
+title: Layer 1 shift in Hz
+summary: Adds up to ±1000 Hz to layer 1's frequency, for inharmonic sounds.
+keywords: [shift, frequency, hz, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aPitchTrack
+kind: pluginParam
+param: 79
+title: Layer 1 follows keys
+summary: Makes layer 1 follow the note; off, it stays at middle C plus its offsets.
+keywords: [key, tracking, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aPitchMode
+kind: pluginParam
+param: 80
+title: Layer 1 pitch steps
+summary: How layer 1's tuning counts: semitones, scale steps, harmonics or ratio.
+keywords: [pitch, mode, harmonics, ratio, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aWtPos
+kind: pluginParam
+param: 81
+title: Layer 1 position
+summary: Where in its wavetable layer 1 plays: scans through the waves.
+keywords: [position, wavetable, scan, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the wave picture or the table map. Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/aPhase
+kind: pluginParam
+param: 82
+title: Layer 1 start phase
+summary: Where in its cycle layer 1 starts each note.
+keywords: [phase, start, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/aRandPhase
+kind: pluginParam
+param: 83
+title: Layer 1 phase scatter
+summary: Starts layer 1 at a random point of its cycle each note.
+keywords: [phase, random, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable and spectral.
+
+--- topic
+id: plugin[gl.plasma]/params/aPhaseMemory
+kind: pluginParam
+param: 84
+title: Layer 1 phase memory
+summary: Whether layer 1 restarts its phase each note or carries on from the last.
+keywords: [phase, memory, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSmoothInterp
+kind: pluginParam
+param: 85
+title: Layer 1 frame glide
+summary: Blends smoothly between the waves of layer 1's table instead of stepping.
+keywords: [interpolation, frames, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/aUnison
+kind: pluginParam
+param: 86
+title: Layer 1 unison
+summary: How many copies of layer 1 play together, 1 to 16.
+keywords: [unison, voices, thick, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aUniStack
+kind: pluginParam
+param: 87
+title: Layer 1 order
+summary: Adds octave or fifth copies to layer 1's unison stack.
+keywords: [unison, stack, octave, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aUniDetune
+kind: pluginParam
+param: 88
+title: Layer 1 detune
+summary: How far layer 1's unison copies are detuned.
+keywords: [detune, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aUniBlend
+kind: pluginParam
+param: 89
+title: Layer 1 outer level
+summary: How loud the outer unison copies are against the centre.
+keywords: [blend, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aUniWidth
+kind: pluginParam
+param: 90
+title: Layer 1 width
+summary: How far layer 1's unison copies spread across the stereo field.
+keywords: [width, unison, stereo, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aUniSpan
+kind: pluginParam
+param: 91
+title: Layer 1 tilt
+summary: Tilts layer 1's detune towards higher or lower copies.
+keywords: [tilt, detune, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aUniRange
+kind: pluginParam
+param: 92
+title: Layer 1 range
+summary: The most layer 1's unison copies are detuned, up to 48 semitones.
+keywords: [range, detune, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aUniRotate
+kind: pluginParam
+param: 93
+title: Layer 1 order turn
+summary: Rotates the order of layer 1's unison copies.
+keywords: [rotate, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aUniRandStart
+kind: pluginParam
+param: 94
+title: Layer 1 start scatter
+summary: Starts each unison copy at a random point of the sample.
+keywords: [random, start, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/aUniWtPos
+kind: pluginParam
+param: 95
+title: Layer 1 position spread
+summary: Spreads the wavetable position across layer 1's unison copies.
+keywords: [spread, position, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/aUniWarp
+kind: pluginParam
+param: 96
+title: Layer 1 stack spread 1
+summary: Spreads the first morph's amount across layer 1's unison copies.
+keywords: [spread, morph, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/aUniWarp2
+kind: pluginParam
+param: 97
+title: Layer 1 stack spread 2
+summary: Spreads the second morph's amount across layer 1's unison copies.
+keywords: [spread, morph, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/aDetuneMode
+kind: pluginParam
+param: 98
+title: Layer 1 spread
+summary: How layer 1's detune is spread: linear, super, exponential, inverse or random.
+keywords: [detune, spread, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aWarpMode
+kind: pluginParam
+param: 99
+title: Layer 1 morph 1
+summary: The first way layer 1's sound is reshaped: sync, bend, filter, distortion, FM and more.
+keywords: [morph, warp, fm, distortion, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+The list shows only the morphs layer 1's type can use.
+
+--- topic
+id: plugin[gl.plasma]/params/aWarp
+kind: pluginParam
+param: 100
+title: Layer 1 morph 1 amount
+summary: How strongly the first morph acts.
+keywords: [morph, amount, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aWarpVar
+kind: pluginParam
+param: 101
+title: Layer 1 morph 1 var
+summary: A second setting some morphs use, such as sync fade or distortion bias.
+keywords: [morph, var, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aWarp2Mode
+kind: pluginParam
+param: 102
+title: Layer 1 morph 2
+summary: The second way layer 1's sound is reshaped.
+keywords: [morph, warp, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aWarp2
+kind: pluginParam
+param: 103
+title: Layer 1 morph 2 amount
+summary: How strongly the second morph acts.
+keywords: [morph, amount, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aWarp2Var
+kind: pluginParam
+param: 104
+title: Layer 1 morph 2 var
+summary: A second setting some morphs use.
+keywords: [morph, var, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aStart
+kind: pluginParam
+param: 105
+title: Layer 1 start
+summary: Where in the sample layer 1 starts.
+keywords: [start, region, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/aEnd
+kind: pluginParam
+param: 106
+title: Layer 1 end
+summary: Where in the sample layer 1 ends.
+keywords: [end, region, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/aReverse
+kind: pluginParam
+param: 107
+title: Layer 1 reverse
+summary: Plays layer 1's sample backwards.
+keywords: [reverse, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/aScanRate
+kind: pluginParam
+param: 108
+title: Layer 1 speed
+summary: How fast layer 1 plays or scans through its sample; negative is backwards.
+keywords: [speed, scan, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aScanSync
+kind: pluginParam
+param: 109
+title: Layer 1 tempo sync
+summary: Plays layer 1's start-to-end region once per division of the song tempo.
+keywords: [sync, tempo, scan, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Needs a loaded sample.
+
+--- topic
+id: plugin[gl.plasma]/params/aScanDivision
+kind: pluginParam
+param: 110
+title: Layer 1 division
+summary: How long one pass of the region is, when synced.
+keywords: [division, sync, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aScanKeyTrack
+kind: pluginParam
+param: 111
+title: Layer 1 scan follows keys
+summary: Makes the scan faster for higher notes.
+keywords: [key, scan, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aPosition
+kind: pluginParam
+param: 112
+title: Layer 1 grain position
+summary: Where in the sample layer 1's grains are read from.
+keywords: [position, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+For spectral, where the scan starts.
+
+--- topic
+id: plugin[gl.plasma]/params/aLoopStart
+kind: pluginParam
+param: 113
+title: Layer 1 loop start
+summary: Where layer 1's loop begins.
+keywords: [loop, start, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/aLoopEnd
+kind: pluginParam
+param: 114
+title: Layer 1 loop end
+summary: Where layer 1's loop ends.
+keywords: [loop, end, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/aLoopXFade
+kind: pluginParam
+param: 115
+title: Layer 1 loop crossfade
+summary: Smooths the loop's seam.
+keywords: [loop, crossfade, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample only, forward loops.
+
+--- topic
+id: plugin[gl.plasma]/params/aLoopMode
+kind: pluginParam
+param: 116
+title: Layer 1 loop mode
+summary: One shot, forward, reverse, ping-pong, or tailed (loops while held, then plays out).
+keywords: [loop, mode, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/aRelativeLoop
+kind: pluginParam
+param: 117
+title: Layer 1 loop follows start
+summary: Sets the loop points inside the start-to-end region instead of the whole file.
+keywords: [loop, relative, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aSlice
+kind: pluginParam
+param: 118
+title: Layer 1 slice
+summary: Which marked slice of the sample layer 1 plays.
+keywords: [slice, sample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample only, when the sample has slice markers.
+
+--- topic
+id: plugin[gl.plasma]/params/aSlicePlay
+kind: pluginParam
+param: 119
+title: Layer 1 slice play
+summary: Plays the slice to the next marker or to the end.
+keywords: [slice, sample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample only.
+
+--- topic
+id: plugin[gl.plasma]/params/aDensity
+kind: pluginParam
+param: 120
+title: Layer 1 density
+summary: How many grains start per second, or per tempo division.
+keywords: [density, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aGrainLength
+kind: pluginParam
+param: 121
+title: Layer 1 grain length
+summary: How long each grain is.
+keywords: [length, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aGrainReverse
+kind: pluginParam
+param: 122
+title: Layer 1 grain reverse
+summary: The chance a grain plays backwards.
+keywords: [reverse, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aWindowShape
+kind: pluginParam
+param: 123
+title: Layer 1 window
+summary: The fade shape of each grain.
+keywords: [window, shape, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aWindowSkew
+kind: pluginParam
+param: 124
+title: Layer 1 window tilt
+summary: Moves the peak of each grain's fade earlier or later.
+keywords: [window, tilt, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aWindowAmount
+kind: pluginParam
+param: 125
+title: Layer 1 window edge
+summary: How sharp the grain window's edges are.
+keywords: [window, edge, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aRandOffset
+kind: pluginParam
+param: 126
+title: Layer 1 scatter position
+summary: Scatters where each grain is read from.
+keywords: [random, position, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aRandDirection
+kind: pluginParam
+param: 127
+title: Layer 1 scatter direction
+summary: The chance each grain plays backwards at random.
+keywords: [random, direction, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aRandPitch
+kind: pluginParam
+param: 128
+title: Layer 1 scatter pitch
+summary: Detunes each grain at random, up to ±12 semitones.
+keywords: [random, pitch, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aRandLength
+kind: pluginParam
+param: 129
+title: Layer 1 scatter length
+summary: Makes each grain a random length.
+keywords: [random, length, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aRandPan
+kind: pluginParam
+param: 130
+title: Layer 1 scatter pan
+summary: Places each grain at a random spot in the stereo field.
+keywords: [random, pan, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aRandGain
+kind: pluginParam
+param: 131
+title: Layer 1 scatter level
+summary: Makes each grain a random level.
+keywords: [random, level, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aRandWindow
+kind: pluginParam
+param: 132
+title: Layer 1 scatter window
+summary: Varies each grain's fade shape at random.
+keywords: [random, window, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aRandSkew
+kind: pluginParam
+param: 133
+title: Layer 1 scatter tilt
+summary: Varies each grain's window tilt at random.
+keywords: [random, tilt, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aRandWarp
+kind: pluginParam
+param: 134
+title: Layer 1 scatter morph 1
+summary: Varies the first morph's amount for each grain.
+keywords: [random, morph, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aRandWarp2
+kind: pluginParam
+param: 135
+title: Layer 1 scatter morph 2
+summary: Varies the second morph's amount for each grain.
+keywords: [random, morph, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aDensityMode
+kind: pluginParam
+param: 136
+title: Layer 1 density by
+summary: Sets the density freely, by tempo, or by grains per grain length.
+keywords: [density, mode, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aLengthMode
+kind: pluginParam
+param: 137
+title: Layer 1 length by
+summary: Sets the grain length freely, by tempo, or as a share of the sample.
+keywords: [length, mode, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aMaxGrains
+kind: pluginParam
+param: 138
+title: Layer 1 most grains
+summary: The most grains that can play at once, 1 to 64.
+keywords: [grains, limit, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aUnisonTrigger
+kind: pluginParam
+param: 139
+title: Layer 1 stack start
+summary: When each unison grain stream starts: together, evenly, exponentially or at random.
+keywords: [unison, trigger, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSpectralCut
+kind: pluginParam
+param: 140
+title: Layer 1 shift
+summary: Moves the spectral band up or down.
+keywords: [spectral, shift, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSpectralMix
+kind: pluginParam
+param: 141
+title: Layer 1 band mix
+summary: Blends the band-filtered partials with all of them.
+keywords: [spectral, mix, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSpectralLow
+kind: pluginParam
+param: 142
+title: Layer 1 band low
+summary: The lowest frequency the spectral band keeps.
+keywords: [spectral, band, low, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSpectralHigh
+kind: pluginParam
+param: 143
+title: Layer 1 band high
+summary: The highest frequency the spectral band keeps.
+keywords: [spectral, band, high, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/aPhaseLock
+kind: pluginParam
+param: 144
+title: Layer 1 phase lock
+summary: Keeps the partials in step with the lowest one.
+keywords: [spectral, phase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/aKeepTransients
+kind: pluginParam
+param: 145
+title: Layer 1 transients
+summary: Keeps the attacks of the analysed sound crisp.
+keywords: [spectral, transients, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/aTimbre
+kind: pluginParam
+param: 146
+title: Layer 1 timbre
+summary: Plays the multisample's zones from higher or lower keys, for a brighter or darker tone.
+keywords: [timbre, zones, multisample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/aVelTrack
+kind: pluginParam
+param: 147
+title: Layer 1 velocity
+summary: How much velocity changes the multisample's level.
+keywords: [velocity, multisample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSampleEnv
+kind: pluginParam
+param: 148
+title: Layer 1 own envelope
+summary: Gives layer 1 an envelope of its own.
+keywords: [envelope, sample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSampleEnvDelay
+kind: pluginParam
+param: 149
+title: Layer 1 envelope wait
+summary: How long layer 1's own envelope waits before it starts.
+keywords: [envelope, delay, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSampleEnvAttack
+kind: pluginParam
+param: 150
+title: Layer 1 envelope attack
+summary: How long layer 1's own envelope takes to rise.
+keywords: [envelope, attack, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSampleEnvHold
+kind: pluginParam
+param: 151
+title: Layer 1 envelope hold
+summary: How long layer 1's own envelope holds at the top.
+keywords: [envelope, hold, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSampleEnvDecay
+kind: pluginParam
+param: 152
+title: Layer 1 envelope decay
+summary: How long layer 1's own envelope takes to fall to its sustain.
+keywords: [envelope, decay, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSampleEnvSustain
+kind: pluginParam
+param: 153
+title: Layer 1 envelope sustain
+summary: The level layer 1's own envelope holds while the key is down.
+keywords: [envelope, sustain, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/aSampleEnvRelease
+kind: pluginParam
+param: 154
+title: Layer 1 envelope release
+summary: How long layer 1's own envelope fades after release.
+keywords: [envelope, release, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/aKeyMin
+kind: pluginParam
+param: 155
+title: Layer 1 lowest key
+summary: The lowest key that plays layer 1.
+keywords: [key range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aKeyMax
+kind: pluginParam
+param: 156
+title: Layer 1 highest key
+summary: The highest key that plays layer 1.
+keywords: [key range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aVelMin
+kind: pluginParam
+param: 157
+title: Layer 1 lowest velocity
+summary: The softest velocity that plays layer 1.
+keywords: [velocity range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aVelMax
+kind: pluginParam
+param: 158
+title: Layer 1 highest velocity
+summary: The hardest velocity that plays layer 1.
+keywords: [velocity range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aKeyFold
+kind: pluginParam
+param: 159
+title: Layer 1 fold keys in
+summary: Moves keys outside layer 1's range into it by octaves.
+keywords: [key range, fold, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aZoneWarpSource
+kind: pluginParam
+param: 160
+title: Layer 1 keep feeding
+summary: Keeps layer 1 running silently outside its range, so it can still modulate the others.
+keywords: [zone, modulation, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bEnable
+kind: pluginParam
+param: 161
+title: Layer 2 on
+summary: Turns layer 2 on.
+keywords: [layer, on, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bType
+kind: pluginParam
+param: 162
+title: Layer 2 type
+summary: What layer 2 plays: a wavetable, a multisample, a sample, grains or spectral resynthesis.
+keywords: [layer, type, wavetable, sample, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bTable
+kind: pluginParam
+param: 163
+title: Layer 2 table
+summary: The wavetable layer 2 plays.
+keywords: [wavetable, table, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Load or edit a table with the buttons beside it.
+
+--- topic
+id: plugin[gl.plasma]/params/bLevel
+kind: pluginParam
+param: 164
+title: Layer 2 level
+summary: How loud layer 2 is.
+keywords: [level, layer, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bPan
+kind: pluginParam
+param: 165
+title: Layer 2 pan
+summary: Places layer 2 left or right.
+keywords: [pan, layer, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bOctave
+kind: pluginParam
+param: 166
+title: Layer 2 octave
+summary: Shifts layer 2 by whole octaves, up to four either way.
+keywords: [octave, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bSemi
+kind: pluginParam
+param: 167
+title: Layer 2 semitones
+summary: Shifts layer 2 by up to ±12 semitones.
+keywords: [semitone, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+With pitch steps set to Steps, it counts steps of the scale.
+
+--- topic
+id: plugin[gl.plasma]/params/bFine
+kind: pluginParam
+param: 168
+title: Layer 2 fine
+summary: Tunes layer 2 by up to ±100 cents.
+keywords: [fine, cents, tune, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bCoarsePitch
+kind: pluginParam
+param: 169
+title: Layer 2 offset
+summary: Shifts layer 2 smoothly by up to ±64 semitones.
+keywords: [offset, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bRatio
+kind: pluginParam
+param: 170
+title: Layer 2 ratio
+summary: Layer 2's frequency as a multiple, when pitch steps is Ratio or Harmonics.
+keywords: [ratio, frequency, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Harmonics rounds it to whole multiples or fractions.
+
+--- topic
+id: plugin[gl.plasma]/params/bHzOffset
+kind: pluginParam
+param: 171
+title: Layer 2 shift in Hz
+summary: Adds up to ±1000 Hz to layer 2's frequency, for inharmonic sounds.
+keywords: [shift, frequency, hz, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bPitchTrack
+kind: pluginParam
+param: 172
+title: Layer 2 follows keys
+summary: Makes layer 2 follow the note; off, it stays at middle C plus its offsets.
+keywords: [key, tracking, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bPitchMode
+kind: pluginParam
+param: 173
+title: Layer 2 pitch steps
+summary: How layer 2's tuning counts: semitones, scale steps, harmonics or ratio.
+keywords: [pitch, mode, harmonics, ratio, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bWtPos
+kind: pluginParam
+param: 174
+title: Layer 2 position
+summary: Where in its wavetable layer 2 plays: scans through the waves.
+keywords: [position, wavetable, scan, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the wave picture or the table map. Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/bPhase
+kind: pluginParam
+param: 175
+title: Layer 2 start phase
+summary: Where in its cycle layer 2 starts each note.
+keywords: [phase, start, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/bRandPhase
+kind: pluginParam
+param: 176
+title: Layer 2 phase scatter
+summary: Starts layer 2 at a random point of its cycle each note.
+keywords: [phase, random, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable and spectral.
+
+--- topic
+id: plugin[gl.plasma]/params/bPhaseMemory
+kind: pluginParam
+param: 177
+title: Layer 2 phase memory
+summary: Whether layer 2 restarts its phase each note or carries on from the last.
+keywords: [phase, memory, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSmoothInterp
+kind: pluginParam
+param: 178
+title: Layer 2 frame glide
+summary: Blends smoothly between the waves of layer 2's table instead of stepping.
+keywords: [interpolation, frames, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/bUnison
+kind: pluginParam
+param: 179
+title: Layer 2 unison
+summary: How many copies of layer 2 play together, 1 to 16.
+keywords: [unison, voices, thick, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bUniStack
+kind: pluginParam
+param: 180
+title: Layer 2 order
+summary: Adds octave or fifth copies to layer 2's unison stack.
+keywords: [unison, stack, octave, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bUniDetune
+kind: pluginParam
+param: 181
+title: Layer 2 detune
+summary: How far layer 2's unison copies are detuned.
+keywords: [detune, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bUniBlend
+kind: pluginParam
+param: 182
+title: Layer 2 outer level
+summary: How loud the outer unison copies are against the centre.
+keywords: [blend, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bUniWidth
+kind: pluginParam
+param: 183
+title: Layer 2 width
+summary: How far layer 2's unison copies spread across the stereo field.
+keywords: [width, unison, stereo, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bUniSpan
+kind: pluginParam
+param: 184
+title: Layer 2 tilt
+summary: Tilts layer 2's detune towards higher or lower copies.
+keywords: [tilt, detune, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bUniRange
+kind: pluginParam
+param: 185
+title: Layer 2 range
+summary: The most layer 2's unison copies are detuned, up to 48 semitones.
+keywords: [range, detune, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bUniRotate
+kind: pluginParam
+param: 186
+title: Layer 2 order turn
+summary: Rotates the order of layer 2's unison copies.
+keywords: [rotate, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bUniRandStart
+kind: pluginParam
+param: 187
+title: Layer 2 start scatter
+summary: Starts each unison copy at a random point of the sample.
+keywords: [random, start, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/bUniWtPos
+kind: pluginParam
+param: 188
+title: Layer 2 position spread
+summary: Spreads the wavetable position across layer 2's unison copies.
+keywords: [spread, position, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/bUniWarp
+kind: pluginParam
+param: 189
+title: Layer 2 stack spread 1
+summary: Spreads the first morph's amount across layer 2's unison copies.
+keywords: [spread, morph, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/bUniWarp2
+kind: pluginParam
+param: 190
+title: Layer 2 stack spread 2
+summary: Spreads the second morph's amount across layer 2's unison copies.
+keywords: [spread, morph, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/bDetuneMode
+kind: pluginParam
+param: 191
+title: Layer 2 spread
+summary: How layer 2's detune is spread: linear, super, exponential, inverse or random.
+keywords: [detune, spread, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bWarpMode
+kind: pluginParam
+param: 192
+title: Layer 2 morph 1
+summary: The first way layer 2's sound is reshaped: sync, bend, filter, distortion, FM and more.
+keywords: [morph, warp, fm, distortion, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+The list shows only the morphs layer 2's type can use.
+
+--- topic
+id: plugin[gl.plasma]/params/bWarp
+kind: pluginParam
+param: 193
+title: Layer 2 morph 1 amount
+summary: How strongly the first morph acts.
+keywords: [morph, amount, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bWarpVar
+kind: pluginParam
+param: 194
+title: Layer 2 morph 1 var
+summary: A second setting some morphs use, such as sync fade or distortion bias.
+keywords: [morph, var, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bWarp2Mode
+kind: pluginParam
+param: 195
+title: Layer 2 morph 2
+summary: The second way layer 2's sound is reshaped.
+keywords: [morph, warp, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bWarp2
+kind: pluginParam
+param: 196
+title: Layer 2 morph 2 amount
+summary: How strongly the second morph acts.
+keywords: [morph, amount, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bWarp2Var
+kind: pluginParam
+param: 197
+title: Layer 2 morph 2 var
+summary: A second setting some morphs use.
+keywords: [morph, var, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bStart
+kind: pluginParam
+param: 198
+title: Layer 2 start
+summary: Where in the sample layer 2 starts.
+keywords: [start, region, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/bEnd
+kind: pluginParam
+param: 199
+title: Layer 2 end
+summary: Where in the sample layer 2 ends.
+keywords: [end, region, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/bReverse
+kind: pluginParam
+param: 200
+title: Layer 2 reverse
+summary: Plays layer 2's sample backwards.
+keywords: [reverse, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/bScanRate
+kind: pluginParam
+param: 201
+title: Layer 2 speed
+summary: How fast layer 2 plays or scans through its sample; negative is backwards.
+keywords: [speed, scan, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bScanSync
+kind: pluginParam
+param: 202
+title: Layer 2 tempo sync
+summary: Plays layer 2's start-to-end region once per division of the song tempo.
+keywords: [sync, tempo, scan, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Needs a loaded sample.
+
+--- topic
+id: plugin[gl.plasma]/params/bScanDivision
+kind: pluginParam
+param: 203
+title: Layer 2 division
+summary: How long one pass of the region is, when synced.
+keywords: [division, sync, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bScanKeyTrack
+kind: pluginParam
+param: 204
+title: Layer 2 scan follows keys
+summary: Makes the scan faster for higher notes.
+keywords: [key, scan, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bPosition
+kind: pluginParam
+param: 205
+title: Layer 2 grain position
+summary: Where in the sample layer 2's grains are read from.
+keywords: [position, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+For spectral, where the scan starts.
+
+--- topic
+id: plugin[gl.plasma]/params/bLoopStart
+kind: pluginParam
+param: 206
+title: Layer 2 loop start
+summary: Where layer 2's loop begins.
+keywords: [loop, start, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/bLoopEnd
+kind: pluginParam
+param: 207
+title: Layer 2 loop end
+summary: Where layer 2's loop ends.
+keywords: [loop, end, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/bLoopXFade
+kind: pluginParam
+param: 208
+title: Layer 2 loop crossfade
+summary: Smooths the loop's seam.
+keywords: [loop, crossfade, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample only, forward loops.
+
+--- topic
+id: plugin[gl.plasma]/params/bLoopMode
+kind: pluginParam
+param: 209
+title: Layer 2 loop mode
+summary: One shot, forward, reverse, ping-pong, or tailed (loops while held, then plays out).
+keywords: [loop, mode, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/bRelativeLoop
+kind: pluginParam
+param: 210
+title: Layer 2 loop follows start
+summary: Sets the loop points inside the start-to-end region instead of the whole file.
+keywords: [loop, relative, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bSlice
+kind: pluginParam
+param: 211
+title: Layer 2 slice
+summary: Which marked slice of the sample layer 2 plays.
+keywords: [slice, sample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample only, when the sample has slice markers.
+
+--- topic
+id: plugin[gl.plasma]/params/bSlicePlay
+kind: pluginParam
+param: 212
+title: Layer 2 slice play
+summary: Plays the slice to the next marker or to the end.
+keywords: [slice, sample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample only.
+
+--- topic
+id: plugin[gl.plasma]/params/bDensity
+kind: pluginParam
+param: 213
+title: Layer 2 density
+summary: How many grains start per second, or per tempo division.
+keywords: [density, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bGrainLength
+kind: pluginParam
+param: 214
+title: Layer 2 grain length
+summary: How long each grain is.
+keywords: [length, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bGrainReverse
+kind: pluginParam
+param: 215
+title: Layer 2 grain reverse
+summary: The chance a grain plays backwards.
+keywords: [reverse, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bWindowShape
+kind: pluginParam
+param: 216
+title: Layer 2 window
+summary: The fade shape of each grain.
+keywords: [window, shape, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bWindowSkew
+kind: pluginParam
+param: 217
+title: Layer 2 window tilt
+summary: Moves the peak of each grain's fade earlier or later.
+keywords: [window, tilt, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bWindowAmount
+kind: pluginParam
+param: 218
+title: Layer 2 window edge
+summary: How sharp the grain window's edges are.
+keywords: [window, edge, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bRandOffset
+kind: pluginParam
+param: 219
+title: Layer 2 scatter position
+summary: Scatters where each grain is read from.
+keywords: [random, position, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bRandDirection
+kind: pluginParam
+param: 220
+title: Layer 2 scatter direction
+summary: The chance each grain plays backwards at random.
+keywords: [random, direction, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bRandPitch
+kind: pluginParam
+param: 221
+title: Layer 2 scatter pitch
+summary: Detunes each grain at random, up to ±12 semitones.
+keywords: [random, pitch, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bRandLength
+kind: pluginParam
+param: 222
+title: Layer 2 scatter length
+summary: Makes each grain a random length.
+keywords: [random, length, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bRandPan
+kind: pluginParam
+param: 223
+title: Layer 2 scatter pan
+summary: Places each grain at a random spot in the stereo field.
+keywords: [random, pan, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bRandGain
+kind: pluginParam
+param: 224
+title: Layer 2 scatter level
+summary: Makes each grain a random level.
+keywords: [random, level, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bRandWindow
+kind: pluginParam
+param: 225
+title: Layer 2 scatter window
+summary: Varies each grain's fade shape at random.
+keywords: [random, window, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bRandSkew
+kind: pluginParam
+param: 226
+title: Layer 2 scatter tilt
+summary: Varies each grain's window tilt at random.
+keywords: [random, tilt, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bRandWarp
+kind: pluginParam
+param: 227
+title: Layer 2 scatter morph 1
+summary: Varies the first morph's amount for each grain.
+keywords: [random, morph, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bRandWarp2
+kind: pluginParam
+param: 228
+title: Layer 2 scatter morph 2
+summary: Varies the second morph's amount for each grain.
+keywords: [random, morph, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bDensityMode
+kind: pluginParam
+param: 229
+title: Layer 2 density by
+summary: Sets the density freely, by tempo, or by grains per grain length.
+keywords: [density, mode, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bLengthMode
+kind: pluginParam
+param: 230
+title: Layer 2 length by
+summary: Sets the grain length freely, by tempo, or as a share of the sample.
+keywords: [length, mode, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bMaxGrains
+kind: pluginParam
+param: 231
+title: Layer 2 most grains
+summary: The most grains that can play at once, 1 to 64.
+keywords: [grains, limit, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bUnisonTrigger
+kind: pluginParam
+param: 232
+title: Layer 2 stack start
+summary: When each unison grain stream starts: together, evenly, exponentially or at random.
+keywords: [unison, trigger, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSpectralCut
+kind: pluginParam
+param: 233
+title: Layer 2 shift
+summary: Moves the spectral band up or down.
+keywords: [spectral, shift, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSpectralMix
+kind: pluginParam
+param: 234
+title: Layer 2 band mix
+summary: Blends the band-filtered partials with all of them.
+keywords: [spectral, mix, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSpectralLow
+kind: pluginParam
+param: 235
+title: Layer 2 band low
+summary: The lowest frequency the spectral band keeps.
+keywords: [spectral, band, low, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSpectralHigh
+kind: pluginParam
+param: 236
+title: Layer 2 band high
+summary: The highest frequency the spectral band keeps.
+keywords: [spectral, band, high, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/bPhaseLock
+kind: pluginParam
+param: 237
+title: Layer 2 phase lock
+summary: Keeps the partials in step with the lowest one.
+keywords: [spectral, phase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/bKeepTransients
+kind: pluginParam
+param: 238
+title: Layer 2 transients
+summary: Keeps the attacks of the analysed sound crisp.
+keywords: [spectral, transients, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/bTimbre
+kind: pluginParam
+param: 239
+title: Layer 2 timbre
+summary: Plays the multisample's zones from higher or lower keys, for a brighter or darker tone.
+keywords: [timbre, zones, multisample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/bVelTrack
+kind: pluginParam
+param: 240
+title: Layer 2 velocity
+summary: How much velocity changes the multisample's level.
+keywords: [velocity, multisample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSampleEnv
+kind: pluginParam
+param: 241
+title: Layer 2 own envelope
+summary: Gives layer 2 an envelope of its own.
+keywords: [envelope, sample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSampleEnvDelay
+kind: pluginParam
+param: 242
+title: Layer 2 envelope wait
+summary: How long layer 2's own envelope waits before it starts.
+keywords: [envelope, delay, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSampleEnvAttack
+kind: pluginParam
+param: 243
+title: Layer 2 envelope attack
+summary: How long layer 2's own envelope takes to rise.
+keywords: [envelope, attack, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSampleEnvHold
+kind: pluginParam
+param: 244
+title: Layer 2 envelope hold
+summary: How long layer 2's own envelope holds at the top.
+keywords: [envelope, hold, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSampleEnvDecay
+kind: pluginParam
+param: 245
+title: Layer 2 envelope decay
+summary: How long layer 2's own envelope takes to fall to its sustain.
+keywords: [envelope, decay, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSampleEnvSustain
+kind: pluginParam
+param: 246
+title: Layer 2 envelope sustain
+summary: The level layer 2's own envelope holds while the key is down.
+keywords: [envelope, sustain, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/bSampleEnvRelease
+kind: pluginParam
+param: 247
+title: Layer 2 envelope release
+summary: How long layer 2's own envelope fades after release.
+keywords: [envelope, release, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/bKeyMin
+kind: pluginParam
+param: 248
+title: Layer 2 lowest key
+summary: The lowest key that plays layer 2.
+keywords: [key range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bKeyMax
+kind: pluginParam
+param: 249
+title: Layer 2 highest key
+summary: The highest key that plays layer 2.
+keywords: [key range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bVelMin
+kind: pluginParam
+param: 250
+title: Layer 2 lowest velocity
+summary: The softest velocity that plays layer 2.
+keywords: [velocity range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bVelMax
+kind: pluginParam
+param: 251
+title: Layer 2 highest velocity
+summary: The hardest velocity that plays layer 2.
+keywords: [velocity range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bKeyFold
+kind: pluginParam
+param: 252
+title: Layer 2 fold keys in
+summary: Moves keys outside layer 2's range into it by octaves.
+keywords: [key range, fold, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bZoneWarpSource
+kind: pluginParam
+param: 253
+title: Layer 2 keep feeding
+summary: Keeps layer 2 running silently outside its range, so it can still modulate the others.
+keywords: [zone, modulation, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cEnable
+kind: pluginParam
+param: 254
+title: Layer 3 on
+summary: Turns layer 3 on.
+keywords: [layer, on, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cType
+kind: pluginParam
+param: 255
+title: Layer 3 type
+summary: What layer 3 plays: a wavetable, a multisample, a sample, grains or spectral resynthesis.
+keywords: [layer, type, wavetable, sample, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cTable
+kind: pluginParam
+param: 256
+title: Layer 3 table
+summary: The wavetable layer 3 plays.
+keywords: [wavetable, table, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Load or edit a table with the buttons beside it.
+
+--- topic
+id: plugin[gl.plasma]/params/cLevel
+kind: pluginParam
+param: 257
+title: Layer 3 level
+summary: How loud layer 3 is.
+keywords: [level, layer, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cPan
+kind: pluginParam
+param: 258
+title: Layer 3 pan
+summary: Places layer 3 left or right.
+keywords: [pan, layer, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cOctave
+kind: pluginParam
+param: 259
+title: Layer 3 octave
+summary: Shifts layer 3 by whole octaves, up to four either way.
+keywords: [octave, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cSemi
+kind: pluginParam
+param: 260
+title: Layer 3 semitones
+summary: Shifts layer 3 by up to ±12 semitones.
+keywords: [semitone, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+With pitch steps set to Steps, it counts steps of the scale.
+
+--- topic
+id: plugin[gl.plasma]/params/cFine
+kind: pluginParam
+param: 261
+title: Layer 3 fine
+summary: Tunes layer 3 by up to ±100 cents.
+keywords: [fine, cents, tune, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cCoarsePitch
+kind: pluginParam
+param: 262
+title: Layer 3 offset
+summary: Shifts layer 3 smoothly by up to ±64 semitones.
+keywords: [offset, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cRatio
+kind: pluginParam
+param: 263
+title: Layer 3 ratio
+summary: Layer 3's frequency as a multiple, when pitch steps is Ratio or Harmonics.
+keywords: [ratio, frequency, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Harmonics rounds it to whole multiples or fractions.
+
+--- topic
+id: plugin[gl.plasma]/params/cHzOffset
+kind: pluginParam
+param: 264
+title: Layer 3 shift in Hz
+summary: Adds up to ±1000 Hz to layer 3's frequency, for inharmonic sounds.
+keywords: [shift, frequency, hz, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cPitchTrack
+kind: pluginParam
+param: 265
+title: Layer 3 follows keys
+summary: Makes layer 3 follow the note; off, it stays at middle C plus its offsets.
+keywords: [key, tracking, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cPitchMode
+kind: pluginParam
+param: 266
+title: Layer 3 pitch steps
+summary: How layer 3's tuning counts: semitones, scale steps, harmonics or ratio.
+keywords: [pitch, mode, harmonics, ratio, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cWtPos
+kind: pluginParam
+param: 267
+title: Layer 3 position
+summary: Where in its wavetable layer 3 plays: scans through the waves.
+keywords: [position, wavetable, scan, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the wave picture or the table map. Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/cPhase
+kind: pluginParam
+param: 268
+title: Layer 3 start phase
+summary: Where in its cycle layer 3 starts each note.
+keywords: [phase, start, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/cRandPhase
+kind: pluginParam
+param: 269
+title: Layer 3 phase scatter
+summary: Starts layer 3 at a random point of its cycle each note.
+keywords: [phase, random, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable and spectral.
+
+--- topic
+id: plugin[gl.plasma]/params/cPhaseMemory
+kind: pluginParam
+param: 270
+title: Layer 3 phase memory
+summary: Whether layer 3 restarts its phase each note or carries on from the last.
+keywords: [phase, memory, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSmoothInterp
+kind: pluginParam
+param: 271
+title: Layer 3 frame glide
+summary: Blends smoothly between the waves of layer 3's table instead of stepping.
+keywords: [interpolation, frames, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/cUnison
+kind: pluginParam
+param: 272
+title: Layer 3 unison
+summary: How many copies of layer 3 play together, 1 to 16.
+keywords: [unison, voices, thick, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cUniStack
+kind: pluginParam
+param: 273
+title: Layer 3 order
+summary: Adds octave or fifth copies to layer 3's unison stack.
+keywords: [unison, stack, octave, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cUniDetune
+kind: pluginParam
+param: 274
+title: Layer 3 detune
+summary: How far layer 3's unison copies are detuned.
+keywords: [detune, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cUniBlend
+kind: pluginParam
+param: 275
+title: Layer 3 outer level
+summary: How loud the outer unison copies are against the centre.
+keywords: [blend, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cUniWidth
+kind: pluginParam
+param: 276
+title: Layer 3 width
+summary: How far layer 3's unison copies spread across the stereo field.
+keywords: [width, unison, stereo, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cUniSpan
+kind: pluginParam
+param: 277
+title: Layer 3 tilt
+summary: Tilts layer 3's detune towards higher or lower copies.
+keywords: [tilt, detune, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cUniRange
+kind: pluginParam
+param: 278
+title: Layer 3 range
+summary: The most layer 3's unison copies are detuned, up to 48 semitones.
+keywords: [range, detune, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cUniRotate
+kind: pluginParam
+param: 279
+title: Layer 3 order turn
+summary: Rotates the order of layer 3's unison copies.
+keywords: [rotate, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cUniRandStart
+kind: pluginParam
+param: 280
+title: Layer 3 start scatter
+summary: Starts each unison copy at a random point of the sample.
+keywords: [random, start, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/cUniWtPos
+kind: pluginParam
+param: 281
+title: Layer 3 position spread
+summary: Spreads the wavetable position across layer 3's unison copies.
+keywords: [spread, position, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/cUniWarp
+kind: pluginParam
+param: 282
+title: Layer 3 stack spread 1
+summary: Spreads the first morph's amount across layer 3's unison copies.
+keywords: [spread, morph, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/cUniWarp2
+kind: pluginParam
+param: 283
+title: Layer 3 stack spread 2
+summary: Spreads the second morph's amount across layer 3's unison copies.
+keywords: [spread, morph, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Wavetable only.
+
+--- topic
+id: plugin[gl.plasma]/params/cDetuneMode
+kind: pluginParam
+param: 284
+title: Layer 3 spread
+summary: How layer 3's detune is spread: linear, super, exponential, inverse or random.
+keywords: [detune, spread, unison, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cWarpMode
+kind: pluginParam
+param: 285
+title: Layer 3 morph 1
+summary: The first way layer 3's sound is reshaped: sync, bend, filter, distortion, FM and more.
+keywords: [morph, warp, fm, distortion, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+The list shows only the morphs layer 3's type can use.
+
+--- topic
+id: plugin[gl.plasma]/params/cWarp
+kind: pluginParam
+param: 286
+title: Layer 3 morph 1 amount
+summary: How strongly the first morph acts.
+keywords: [morph, amount, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cWarpVar
+kind: pluginParam
+param: 287
+title: Layer 3 morph 1 var
+summary: A second setting some morphs use, such as sync fade or distortion bias.
+keywords: [morph, var, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cWarp2Mode
+kind: pluginParam
+param: 288
+title: Layer 3 morph 2
+summary: The second way layer 3's sound is reshaped.
+keywords: [morph, warp, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cWarp2
+kind: pluginParam
+param: 289
+title: Layer 3 morph 2 amount
+summary: How strongly the second morph acts.
+keywords: [morph, amount, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cWarp2Var
+kind: pluginParam
+param: 290
+title: Layer 3 morph 2 var
+summary: A second setting some morphs use.
+keywords: [morph, var, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cStart
+kind: pluginParam
+param: 291
+title: Layer 3 start
+summary: Where in the sample layer 3 starts.
+keywords: [start, region, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/cEnd
+kind: pluginParam
+param: 292
+title: Layer 3 end
+summary: Where in the sample layer 3 ends.
+keywords: [end, region, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/cReverse
+kind: pluginParam
+param: 293
+title: Layer 3 reverse
+summary: Plays layer 3's sample backwards.
+keywords: [reverse, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/cScanRate
+kind: pluginParam
+param: 294
+title: Layer 3 speed
+summary: How fast layer 3 plays or scans through its sample; negative is backwards.
+keywords: [speed, scan, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cScanSync
+kind: pluginParam
+param: 295
+title: Layer 3 tempo sync
+summary: Plays layer 3's start-to-end region once per division of the song tempo.
+keywords: [sync, tempo, scan, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Needs a loaded sample.
+
+--- topic
+id: plugin[gl.plasma]/params/cScanDivision
+kind: pluginParam
+param: 296
+title: Layer 3 division
+summary: How long one pass of the region is, when synced.
+keywords: [division, sync, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cScanKeyTrack
+kind: pluginParam
+param: 297
+title: Layer 3 scan follows keys
+summary: Makes the scan faster for higher notes.
+keywords: [key, scan, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cPosition
+kind: pluginParam
+param: 298
+title: Layer 3 grain position
+summary: Where in the sample layer 3's grains are read from.
+keywords: [position, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+For spectral, where the scan starts.
+
+--- topic
+id: plugin[gl.plasma]/params/cLoopStart
+kind: pluginParam
+param: 299
+title: Layer 3 loop start
+summary: Where layer 3's loop begins.
+keywords: [loop, start, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/cLoopEnd
+kind: pluginParam
+param: 300
+title: Layer 3 loop end
+summary: Where layer 3's loop ends.
+keywords: [loop, end, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/cLoopXFade
+kind: pluginParam
+param: 301
+title: Layer 3 loop crossfade
+summary: Smooths the loop's seam.
+keywords: [loop, crossfade, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample only, forward loops.
+
+--- topic
+id: plugin[gl.plasma]/params/cLoopMode
+kind: pluginParam
+param: 302
+title: Layer 3 loop mode
+summary: One shot, forward, reverse, ping-pong, or tailed (loops while held, then plays out).
+keywords: [loop, mode, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains (with the imported grain law), sample and spectral; classic grains ignore it.
+
+--- topic
+id: plugin[gl.plasma]/params/cRelativeLoop
+kind: pluginParam
+param: 303
+title: Layer 3 loop follows start
+summary: Sets the loop points inside the start-to-end region instead of the whole file.
+keywords: [loop, relative, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cSlice
+kind: pluginParam
+param: 304
+title: Layer 3 slice
+summary: Which marked slice of the sample layer 3 plays.
+keywords: [slice, sample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample only, when the sample has slice markers.
+
+--- topic
+id: plugin[gl.plasma]/params/cSlicePlay
+kind: pluginParam
+param: 305
+title: Layer 3 slice play
+summary: Plays the slice to the next marker or to the end.
+keywords: [slice, sample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample only.
+
+--- topic
+id: plugin[gl.plasma]/params/cDensity
+kind: pluginParam
+param: 306
+title: Layer 3 density
+summary: How many grains start per second, or per tempo division.
+keywords: [density, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cGrainLength
+kind: pluginParam
+param: 307
+title: Layer 3 grain length
+summary: How long each grain is.
+keywords: [length, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cGrainReverse
+kind: pluginParam
+param: 308
+title: Layer 3 grain reverse
+summary: The chance a grain plays backwards.
+keywords: [reverse, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cWindowShape
+kind: pluginParam
+param: 309
+title: Layer 3 window
+summary: The fade shape of each grain.
+keywords: [window, shape, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cWindowSkew
+kind: pluginParam
+param: 310
+title: Layer 3 window tilt
+summary: Moves the peak of each grain's fade earlier or later.
+keywords: [window, tilt, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cWindowAmount
+kind: pluginParam
+param: 311
+title: Layer 3 window edge
+summary: How sharp the grain window's edges are.
+keywords: [window, edge, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cRandOffset
+kind: pluginParam
+param: 312
+title: Layer 3 scatter position
+summary: Scatters where each grain is read from.
+keywords: [random, position, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cRandDirection
+kind: pluginParam
+param: 313
+title: Layer 3 scatter direction
+summary: The chance each grain plays backwards at random.
+keywords: [random, direction, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cRandPitch
+kind: pluginParam
+param: 314
+title: Layer 3 scatter pitch
+summary: Detunes each grain at random, up to ±12 semitones.
+keywords: [random, pitch, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cRandLength
+kind: pluginParam
+param: 315
+title: Layer 3 scatter length
+summary: Makes each grain a random length.
+keywords: [random, length, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cRandPan
+kind: pluginParam
+param: 316
+title: Layer 3 scatter pan
+summary: Places each grain at a random spot in the stereo field.
+keywords: [random, pan, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cRandGain
+kind: pluginParam
+param: 317
+title: Layer 3 scatter level
+summary: Makes each grain a random level.
+keywords: [random, level, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cRandWindow
+kind: pluginParam
+param: 318
+title: Layer 3 scatter window
+summary: Varies each grain's fade shape at random.
+keywords: [random, window, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cRandSkew
+kind: pluginParam
+param: 319
+title: Layer 3 scatter tilt
+summary: Varies each grain's window tilt at random.
+keywords: [random, tilt, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cRandWarp
+kind: pluginParam
+param: 320
+title: Layer 3 scatter morph 1
+summary: Varies the first morph's amount for each grain.
+keywords: [random, morph, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cRandWarp2
+kind: pluginParam
+param: 321
+title: Layer 3 scatter morph 2
+summary: Varies the second morph's amount for each grain.
+keywords: [random, morph, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cDensityMode
+kind: pluginParam
+param: 322
+title: Layer 3 density by
+summary: Sets the density freely, by tempo, or by grains per grain length.
+keywords: [density, mode, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cLengthMode
+kind: pluginParam
+param: 323
+title: Layer 3 length by
+summary: Sets the grain length freely, by tempo, or as a share of the sample.
+keywords: [length, mode, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cMaxGrains
+kind: pluginParam
+param: 324
+title: Layer 3 most grains
+summary: The most grains that can play at once, 1 to 64.
+keywords: [grains, limit, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cUnisonTrigger
+kind: pluginParam
+param: 325
+title: Layer 3 stack start
+summary: When each unison grain stream starts: together, evenly, exponentially or at random.
+keywords: [unison, trigger, grains, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Grains only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSpectralCut
+kind: pluginParam
+param: 326
+title: Layer 3 shift
+summary: Moves the spectral band up or down.
+keywords: [spectral, shift, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSpectralMix
+kind: pluginParam
+param: 327
+title: Layer 3 band mix
+summary: Blends the band-filtered partials with all of them.
+keywords: [spectral, mix, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSpectralLow
+kind: pluginParam
+param: 328
+title: Layer 3 band low
+summary: The lowest frequency the spectral band keeps.
+keywords: [spectral, band, low, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSpectralHigh
+kind: pluginParam
+param: 329
+title: Layer 3 band high
+summary: The highest frequency the spectral band keeps.
+keywords: [spectral, band, high, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/cPhaseLock
+kind: pluginParam
+param: 330
+title: Layer 3 phase lock
+summary: Keeps the partials in step with the lowest one.
+keywords: [spectral, phase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/cKeepTransients
+kind: pluginParam
+param: 331
+title: Layer 3 transients
+summary: Keeps the attacks of the analysed sound crisp.
+keywords: [spectral, transients, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Spectral only.
+
+--- topic
+id: plugin[gl.plasma]/params/cTimbre
+kind: pluginParam
+param: 332
+title: Layer 3 timbre
+summary: Plays the multisample's zones from higher or lower keys, for a brighter or darker tone.
+keywords: [timbre, zones, multisample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/cVelTrack
+kind: pluginParam
+param: 333
+title: Layer 3 velocity
+summary: How much velocity changes the multisample's level.
+keywords: [velocity, multisample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSampleEnv
+kind: pluginParam
+param: 334
+title: Layer 3 own envelope
+summary: Gives layer 3 an envelope of its own.
+keywords: [envelope, sample, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSampleEnvDelay
+kind: pluginParam
+param: 335
+title: Layer 3 envelope wait
+summary: How long layer 3's own envelope waits before it starts.
+keywords: [envelope, delay, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSampleEnvAttack
+kind: pluginParam
+param: 336
+title: Layer 3 envelope attack
+summary: How long layer 3's own envelope takes to rise.
+keywords: [envelope, attack, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSampleEnvHold
+kind: pluginParam
+param: 337
+title: Layer 3 envelope hold
+summary: How long layer 3's own envelope holds at the top.
+keywords: [envelope, hold, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSampleEnvDecay
+kind: pluginParam
+param: 338
+title: Layer 3 envelope decay
+summary: How long layer 3's own envelope takes to fall to its sustain.
+keywords: [envelope, decay, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSampleEnvSustain
+kind: pluginParam
+param: 339
+title: Layer 3 envelope sustain
+summary: The level layer 3's own envelope holds while the key is down.
+keywords: [envelope, sustain, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/cSampleEnvRelease
+kind: pluginParam
+param: 340
+title: Layer 3 envelope release
+summary: How long layer 3's own envelope fades after release.
+keywords: [envelope, release, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Sample and multisample only.
+
+--- topic
+id: plugin[gl.plasma]/params/cKeyMin
+kind: pluginParam
+param: 341
+title: Layer 3 lowest key
+summary: The lowest key that plays layer 3.
+keywords: [key range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cKeyMax
+kind: pluginParam
+param: 342
+title: Layer 3 highest key
+summary: The highest key that plays layer 3.
+keywords: [key range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cVelMin
+kind: pluginParam
+param: 343
+title: Layer 3 lowest velocity
+summary: The softest velocity that plays layer 3.
+keywords: [velocity range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cVelMax
+kind: pluginParam
+param: 344
+title: Layer 3 highest velocity
+summary: The hardest velocity that plays layer 3.
+keywords: [velocity range, zone, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cKeyFold
+kind: pluginParam
+param: 345
+title: Layer 3 fold keys in
+summary: Moves keys outside layer 3's range into it by octaves.
+keywords: [key range, fold, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cZoneWarpSource
+kind: pluginParam
+param: 346
+title: Layer 3 keep feeding
+summary: Keeps layer 3 running silently outside its range, so it can still modulate the others.
+keywords: [zone, modulation, plasma]
+tags: [plugins, instruments]
+status: draft
+---

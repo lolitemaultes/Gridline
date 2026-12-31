@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "Theme.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::scrollbarui {
 
@@ -76,13 +77,21 @@ float thumbScroll(const Drag& d, const Layout& L, ImVec2 m) {
 double endZoom(const Drag& d, ImVec2 m, float minThumb, float maxLen) {
   if (!d.zooming()) return d.z0;
   const float end = (d.vertical ? m.y : m.x) - d.grab;
-  const float len = std::clamp(d.part == Part::HighEnd ? end - d.fixed : d.fixed - end, minThumb, std::max(minThumb, maxLen));
+  const float len = gl::clampSafe(d.part == Part::HighEnd ? end - d.fixed : d.fixed - end, minThumb, std::max(minThumb, maxLen));
   return d.z0 * static_cast<double>(d.len0) / static_cast<double>(len);
 }
 
-void draw(ImDrawList* dl, const Layout& L, bool hot, Part lit) {
+ImU32 thumbFace(bool hot) {
   const auto& P = pal();
-  const ImU32 rail = P.dark ? P.well : P.surface950, thumb = hot ? P.surface600 : P.surface700;
+  if (P.dark) return hot ? P.surface600 : P.surface700;
+  return ImGui::GetColorU32(hot ? ImGuiCol_ScrollbarGrabHovered : ImGuiCol_ScrollbarGrab);
+}
+
+ImU32 markInk(ImU32 col) { return pal().dark ? col : theme::mix(col | IM_COL32_A_MASK, pal().text | IM_COL32_A_MASK, 0.5f); }
+
+void draw(ImDrawList* dl, const Layout& L, bool hot, Part lit, bool strong) {
+  const auto& P = pal();
+  const ImU32 rail = P.dark ? P.well : P.surface950, thumb = strong ? (hot ? theme::mix(P.lineStrong, P.text, 0.25f) : P.lineStrong) : thumbFace(hot);
   const ImU32 grip = P.dark ? P.textFaint : P.textDim;
   if (L.vertical) {
     dl->AddRectFilled(L.p0, ImVec2(L.p1.x + 2, L.p1.y), rail);

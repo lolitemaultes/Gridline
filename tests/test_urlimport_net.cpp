@@ -61,7 +61,18 @@ int main() {
   const update::Target target = update::currentTarget();
   if (mt::ytdlpAsset(target).empty() || mt::mediaToolsAsset("0", target).empty())
     return skip("no ready-made yt-dlp and ffmpeg for " + target.os + " " + target.arch);
-  const mt::Net net{http::fetcher(), http::downloader()};
+  // GitHub's own hiccups (HTTP 500 to 504, seen on a CI run) pass: ask again, up to five times, before it counts as a fault.
+  const auto ask = http::fetcher();
+  const mt::Net net{[ask](const std::string& url) {
+                      update::HttpResult r = ask(url);
+                      for (int again = 0; again < 5 && r.status >= 500; ++again) {
+                        std::printf("GitHub answers HTTP %d, asking again\n", static_cast<int>(r.status));
+                        std::this_thread::sleep_for(std::chrono::seconds(20));
+                        r = ask(url);
+                      }
+                      return r;
+                    },
+                    http::downloader()};
   const update::HttpResult probe = net.fetch(mt::kYtdlpLatest);
   if (probe.offline || probe.status == 0) return skip("no network");
   if (probe.status == 403 || probe.status == 429) return skip("GitHub is limiting requests");

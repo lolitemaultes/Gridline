@@ -10,6 +10,7 @@
 #include "../../core/I18n.h"
 #include "../spacefx/hb2_row.h"
 #include "../spacefx/k401fx_ui.h"
+#include "../synths/synths_dusk_ui.h"
 #include "metal_widgets.h"
 
 namespace gl::packs::models::metal {
@@ -177,9 +178,9 @@ void drawGrainScan(App& a, const PluginTarget& t, float width) {
     auto cx = [&](int i) { return k401fx::cellX(x + 4, w - 8, i, 5); };
     k401fx::cellToggle(a, t, cv, GsLoop, cx(0), r1 + ky, 72, "Loop", col);
     k401fx::cellToggle(a, t, cv, GsTempoLock, cx(1), r1 + ky, 72, "Tempo", col);
-    k401fx::knob(a, t, cv, GsStart, cx(2), r1 + ky, "Start", col, 78, [](double v) { return pctOf(v, 4096.0); });
+    k401fx::knob(a, t, cv, GsStart, cx(2), r1 + ky, C_("start position", "Start"), col, 78, [](double v) { return pctOf(v, 4096.0); });
     k401fx::cellToggle(a, t, cv, GsHoldOn, cx(3), r1 + ky, 72, "Freeze", col);
-    k401fx::comboCell(a, t, cv, GsTrigger, cx(4), r1 + ky, 76, "Key to");
+    k401fx::comboCell(a, t, cv, GsTrigger, cx(4), r1 + ky, 70, "Key to");  // K-544: a group gap (8 px+) from the Freeze switch
   }
 
   // ---- Effects (y 352..444) and Transients
@@ -187,7 +188,7 @@ void drawGrainScan(App& a, const PluginTarget& t, float width) {
     k401fx::section(cv, 12, r2, kSplit - 12, 92, "EFFECTS", col);
     const float x0 = 16, w = kSplit - 20;
     auto cx = [&](int i) { return k401fx::cellX(x0, w, i, 5); };
-    k401fx::knob(a, t, cv, GsStereo, cx(0), r2 + ky, "Pan", col, 78, [](double v) { return pctOf(v, 64.0); });
+    k401fx::knob(a, t, cv, GsStereo, cx(0), r2 + ky, i18n::N_("Stereo"), col, 78, [](double v) { return pctOf(v, 64.0); });
     k401fx::knob(a, t, cv, GsFxDepth, cx(1), r2 + ky, "Depth", col, 78, [](double v) { return pctOf(v, 384.0); });
     k401fx::knob(a, t, cv, GsFxSpeed, cx(2), r2 + ky, "Speed", col, 78, [](double v) { return pctOf(v - 4.0, 196.0); });
     k401fx::knob(a, t, cv, GsRandom, cx(3), r2 + ky, "Random", col, 78, [](double v) { return pctOf(v, 256.0); });
@@ -199,7 +200,13 @@ void drawGrainScan(App& a, const PluginTarget& t, float width) {
     k401fx::knob(a, t, cv, GsTransHold, k401fx::cellX(x + 4, w - 8, 0, 5), r2 + ky, "Hold", col, 78, [](double v) { return pctOf(v, 500.0); });
     static const char* const kSrc[3] = {"Auto", "Slices", "Markers"};
     const float sx0 = k401fx::cellX(x + 4, w - 8, 1, 5) - 39, sx1 = x + w - 12;
-    dusk::segSwitch(a, t, cv, GsTransSource, sx0, r2 + ky + k401fx::kKnob * 0.5f - 11, sx1 - sx0, 22, kSrc, 3, 10.5f);
+    // K-535: kept for FL projects. Transients are always found automatically (Gridline samples carry no slices
+    // or markers), so the switch draws in grey: it still switches and stores its value.
+    const char* const kSrcTr[3] = {i18n::tr(kSrc[0]), i18n::tr(kSrc[1]), i18n::tr(kSrc[2])};
+    const float sy = r2 + ky + k401fx::kKnob * 0.5f - 11;
+    synths::duskx::segSwitchTone(a, t, cv, GsTransSource, sx0, sy, sx1 - sx0, 22, kSrcTr, 3, C.textFaint, 10.5f);
+    if (ImGui::IsMouseHoveringRect(cv.p(sx0, sy), cv.p(sx1, sy + 22)))
+      a.setHint(i18n::tr("Kept for FL projects: transients are always found automatically, so this switch does not change the sound"));
     ImGui::PushFont(nullptr, cv.font(9.8f));
     const char* lbl = i18n::tr("Transient source");
     const float lw = ::gl::ui::TextSizeExact(lbl).x;
@@ -212,7 +219,11 @@ void drawGrainScan(App& a, const PluginTarget& t, float width) {
     k401fx::section(cv, 12, r3, kW - 24, 92, "VOLUME ENVELOPE", col);
     const float x0 = 16, w = kW - 32;
     auto cx = [&](int i) { return k401fx::cellX(x0, w, i, 7); };
-    k401fx::cellToggle(a, t, cv, GsEnvOn, cx(0), r3 + ky, 84, "On", col);
+    {  // K-542: the envelope's own on/off is the section's power switch, centred in its knob cell on the knob row's line
+      dusk::OnOffOpts o;
+      o.accent = col, o.name = "Envelope";
+      dusk::onOff(a, t, cv, GsEnvOn, cx(0) - 11, r3 + ky + k401fx::kKnob * 0.5f - 11, 22, 22, "", o);
+    }
     k401fx::knob(a, t, cv, GsEnvAttack, cx(1), r3 + ky, "Attack", col, 100, secs);
     k401fx::knob(a, t, cv, GsEnvHold, cx(2), r3 + ky, "Hold", col, 100, secs);
     k401fx::knob(a, t, cv, GsEnvDecay, cx(3), r3 + ky, "Decay", col, 100, secs);

@@ -82,6 +82,10 @@ struct AudioFileOptions {
 bool writeAudioFile(const std::string& path, const AudioBuffer& buf, int sampleRate, const AudioFileOptions& o,
                     std::string* err = nullptr);
 
+// K-480 S7: what a format can carry: WAV and FLAC take every channel; the lossy formats (MP3, Ogg, AAC,
+// Opus) get a 6- or 8-channel bed (engine/Spatial.h order) folded to stereo (ITU-R BS.775). Other buffers pass.
+AudioBuffer foldForFormat(const AudioBuffer& buf, ExportFormat f);
+
 // External encoders: the program used for a format ("" = none found).
 std::string encoderFor(ExportFormat f);
 // One line for the UI: "ffmpeg (/usr/local/bin/ffmpeg)" or "not installed: …".

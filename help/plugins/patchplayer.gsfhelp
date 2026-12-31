@@ -1,0 +1,477 @@
+--- topic
+id: plugin[gl.patchplayer]
+kind: window
+title: Patch Player
+summary: Plays one patch from a SoundFont file, as the file describes it.
+keywords: [soundfont, sf2, sampler, patch]
+tags: [plugins, instruments]
+status: draft
+---
+Bank and Patch pick the sound, and program and bank changes switch it during playback. Envelope, filter, vibrato and glide settings adjust the patch, and the built-in reverb and chorus act only on patches that send to them.
+
+--- topic
+id: plugin[gl.patchplayer]/params/bank
+kind: pluginParam
+param: 0
+title: Bank
+summary: The SoundFont bank to play, or the one chosen in the editor.
+keywords: [bank, soundfont, sf2]
+tags: [plugins, instruments]
+status: draft
+---
+MIDI bank select changes it too. If the file lacks the bank, the nearest preset plays.
+
+--- topic
+id: plugin[gl.patchplayer]/params/patch
+kind: pluginParam
+param: 1
+title: Patch
+summary: The SoundFont preset to play, or the one chosen in the editor.
+keywords: [patch, preset, soundfont]
+tags: [plugins, instruments]
+status: draft
+---
+MIDI program changes switch it too.
+
+--- topic
+id: plugin[gl.patchplayer]/params/volume
+kind: pluginParam
+param: 2
+title: Volume
+summary: The output level; at the bottom it is silent.
+keywords: [volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/pan
+kind: pluginParam
+param: 3
+title: Pan
+summary: Moves the patch left or right.
+keywords: [pan]
+tags: [plugins, instruments]
+status: draft
+---
+For stereo samples it acts as a balance.
+
+--- topic
+id: plugin[gl.patchplayer]/params/transpose
+kind: pluginParam
+param: 6
+title: Transpose
+summary: Shifts the patch by up to 48 semitones.
+keywords: [transpose, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/fine
+kind: pluginParam
+param: 7
+title: Fine
+summary: Fine-tunes the patch by up to 100 cents.
+keywords: [fine, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/bendRange
+kind: pluginParam
+param: 8
+title: Bend range
+summary: How far the pitch wheel bends, up to 24 semitones.
+keywords: [pitch bend, range]
+tags: [plugins, instruments]
+status: draft
+---
+A pitch-bend range message from MIDI overrides it.
+
+--- topic
+id: plugin[gl.patchplayer]/params/glide
+kind: pluginParam
+param: 9
+title: Glide
+summary: How long a note slides from the last one, up to 2 seconds.
+keywords: [glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+Only in mono, between overlapping notes.
+
+--- topic
+id: plugin[gl.patchplayer]/params/polyphony
+kind: pluginParam
+param: 10
+title: Polyphony
+summary: How many voices can sound at once, up to 128.
+keywords: [polyphony, voices]
+tags: [plugins, instruments]
+status: draft
+---
+A layered note uses several voices.
+
+--- topic
+id: plugin[gl.patchplayer]/params/voices
+kind: pluginParam
+param: 11
+title: Voices
+summary: Poly plays chords; mono plays one note at a time.
+keywords: [poly, mono]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/velocity
+kind: pluginParam
+param: 12
+title: Velocity
+summary: How note velocity is read: normal, softer, harder, or always full.
+keywords: [velocity, curve]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/cutoff
+kind: pluginParam
+param: 13
+title: Cutoff
+summary: Opens or closes the patch's own filter.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+It offsets the filter the SoundFont sets.
+
+--- topic
+id: plugin[gl.patchplayer]/params/resonance
+kind: pluginParam
+param: 14
+title: Resonance
+summary: Raises or lowers the patch's own filter resonance.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/keyTrack
+kind: pluginParam
+param: 15
+title: Key tracking
+summary: Makes the patch's filter follow the notes played, around middle C.
+keywords: [key tracking, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/envelope
+kind: pluginParam
+param: 16
+title: Envelope
+summary: Use the patch's envelope as it is, scale its times, or replace it.
+keywords: [envelope, mode]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/attackScale
+kind: pluginParam
+param: 17
+title: Attack scale
+summary: Stretches or shortens the patch's attack.
+keywords: [envelope, scale]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the envelope set to scale.
+
+--- topic
+id: plugin[gl.patchplayer]/params/decayScale
+kind: pluginParam
+param: 18
+title: Decay scale
+summary: Stretches or shortens the patch's decay.
+keywords: [envelope, scale]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the envelope set to scale.
+
+--- topic
+id: plugin[gl.patchplayer]/params/sustainScale
+kind: pluginParam
+param: 19
+title: Sustain scale
+summary: Raises or lowers the patch's sustain level.
+keywords: [envelope, scale]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the envelope set to scale.
+
+--- topic
+id: plugin[gl.patchplayer]/params/releaseScale
+kind: pluginParam
+param: 20
+title: Release scale
+summary: Stretches or shortens the patch's release.
+keywords: [envelope, scale]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the envelope set to scale.
+
+--- topic
+id: plugin[gl.patchplayer]/params/attack
+kind: pluginParam
+param: 21
+title: Attack
+summary: How long each note takes to fade in.
+keywords: [envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the envelope set to replace.
+
+--- topic
+id: plugin[gl.patchplayer]/params/decay
+kind: pluginParam
+param: 22
+title: Decay
+summary: How long each note takes to fall to its sustain level.
+keywords: [envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the envelope set to replace.
+
+--- topic
+id: plugin[gl.patchplayer]/params/sustain
+kind: pluginParam
+param: 23
+title: Sustain
+summary: The level a held note settles at.
+keywords: [envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the envelope set to replace.
+
+--- topic
+id: plugin[gl.patchplayer]/params/release
+kind: pluginParam
+param: 24
+title: Release
+summary: How long a note fades after the key is let go.
+keywords: [envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the envelope set to replace.
+
+--- topic
+id: plugin[gl.patchplayer]/params/vibrato
+kind: pluginParam
+param: 25
+title: Vibrato
+summary: Use the patch's own vibrato or the player's.
+keywords: [vibrato, mode]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/vibratoDepth
+kind: pluginParam
+param: 26
+title: Vibrato depth
+summary: How deep the player's vibrato is, up to 200 cents.
+keywords: [vibrato, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the player's own vibrato.
+
+--- topic
+id: plugin[gl.patchplayer]/params/vibratoRate
+kind: pluginParam
+param: 27
+title: Vibrato rate
+summary: How fast the player's vibrato runs.
+keywords: [vibrato, rate]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the player's own vibrato.
+
+--- topic
+id: plugin[gl.patchplayer]/params/vibratoDelay
+kind: pluginParam
+param: 28
+title: Vibrato delay
+summary: How long the player's vibrato waits after a note starts.
+keywords: [vibrato, delay]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the player's own vibrato.
+
+--- topic
+id: plugin[gl.patchplayer]/params/modWheel
+kind: pluginParam
+param: 29
+title: Mod wheel
+summary: How much vibrato the mod wheel adds, up to 200 cents.
+keywords: [mod wheel, vibrato]
+tags: [plugins, instruments]
+status: draft
+---
+It replaces the amount the patch sets.
+
+--- topic
+id: plugin[gl.patchplayer]/params/reverbOn
+kind: pluginParam
+param: 30
+title: Reverb on
+summary: Turns the reverb and its send on.
+keywords: [reverb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/reverbRoute
+kind: pluginParam
+param: 31
+title: Reverb route
+summary: Use the built-in reverb, or send to the mixer.
+keywords: [reverb, route]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/reverb
+kind: pluginParam
+param: 4
+title: Reverb send
+summary: How much is sent to the mixer's reverb.
+keywords: [reverb, send]
+tags: [plugins, instruments]
+status: draft
+---
+Only when routed to the mixer.
+
+--- topic
+id: plugin[gl.patchplayer]/params/reverbAmount
+kind: pluginParam
+param: 32
+title: Reverb amount
+summary: How loud the built-in reverb is; 100% as the patch sets it.
+keywords: [reverb, amount]
+tags: [plugins, instruments]
+status: draft
+---
+Built-in reverb only.
+
+--- topic
+id: plugin[gl.patchplayer]/params/reverbRoom
+kind: pluginParam
+param: 33
+title: Reverb room
+summary: How large the built-in reverb is.
+keywords: [reverb, room]
+tags: [plugins, instruments]
+status: draft
+---
+Built-in reverb only.
+
+--- topic
+id: plugin[gl.patchplayer]/params/reverbTone
+kind: pluginParam
+param: 39
+title: Reverb tone
+summary: How bright the built-in reverb is.
+keywords: [reverb, tone]
+tags: [plugins, instruments]
+status: draft
+---
+Built-in reverb only.
+
+--- topic
+id: plugin[gl.patchplayer]/params/chorusOn
+kind: pluginParam
+param: 34
+title: Chorus on
+summary: Turns the chorus and its send on.
+keywords: [chorus]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/chorusRoute
+kind: pluginParam
+param: 35
+title: Chorus route
+summary: Use the built-in chorus, or send to the mixer.
+keywords: [chorus, route]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patchplayer]/params/chorus
+kind: pluginParam
+param: 5
+title: Chorus send
+summary: How much is sent to the mixer's chorus.
+keywords: [chorus, send]
+tags: [plugins, instruments]
+status: draft
+---
+Only when routed to the mixer.
+
+--- topic
+id: plugin[gl.patchplayer]/params/chorusAmount
+kind: pluginParam
+param: 36
+title: Chorus amount
+summary: How loud the built-in chorus is; 100% as the patch sets it.
+keywords: [chorus, amount]
+tags: [plugins, instruments]
+status: draft
+---
+Built-in chorus only.
+
+--- topic
+id: plugin[gl.patchplayer]/params/chorusRate
+kind: pluginParam
+param: 37
+title: Chorus rate
+summary: How fast the built-in chorus sways.
+keywords: [chorus, rate]
+tags: [plugins, instruments]
+status: draft
+---
+Built-in chorus only.
+
+--- topic
+id: plugin[gl.patchplayer]/params/chorusDepth
+kind: pluginParam
+param: 38
+title: Chorus depth
+summary: How far the built-in chorus sways.
+keywords: [chorus, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Built-in chorus only.

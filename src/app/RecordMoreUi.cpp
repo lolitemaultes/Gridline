@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include "ClipLockUi.h"
 #include "../core/I18n.h"
 #include "../engine/ArmedRing.h"
 #include "../engine/AudioRecord.h"
@@ -12,13 +13,15 @@
 #include "AudioRecordUi.h"
 #include "DevSignal.h"
 #include "LayoutPresets.h"
-#include "LiveLook.h"
+#include "ClipGridView.h"
+#include "TransportShared.h"
 #include "DialogLayout.h"
 #include "SettingsPages.h"
 #include "RecordCard.h"
 #include "RecordLook.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::recmore {
 
@@ -246,12 +249,14 @@ int recoverAudio(App& a) {
   }
   TakeCommitOptions o = commitOptions(a);
   TakeCommitResult r;
+  const Document::PastLocks whole(a.doc);  // K-581
   a.doc.editSong("Recover audio", [&](Song& x) { r = commitTakes(x, takes, o); });
   if (!r.error.empty()) a.notify("Recover: " + r.error, true);
   if (!r.clips.empty()) {
     a.playlist.selected.clear();
     a.playlist.selected.insert(r.clips.begin(), r.clips.end());
-    a.notify(std::string(i18n::tr("Recovered the last pass: ")) + std::to_string(r.clips.size()) + (r.clips.size() == 1 ? " audio clip" : " audio clips"));
+    a.notify(i18n::plural(static_cast<long>(r.clips.size()), "Recovered the last pass: %d audio clip", "Recovered the last pass: %d audio clips"));
+    cliplockui::placedElsewhere(a, r.clips, r.lockedFrom);
   }
   return static_cast<int>(r.clips.size());
 }
@@ -283,7 +288,7 @@ void openLatencyCheck(App& a) {
   State& S = st();
   S.open = true;
   if (S.phase != 1) S.phase = 0;
-  S.channel = std::clamp(static_cast<int>(a.settings.getNumber("audio.loopbackInput")), 0, std::max(0, a.engine.inputChannels() - 1));
+  S.channel = gl::clampSafe(static_cast<int>(a.settings.getNumber("audio.loopbackInput")), 0, std::max(0, a.engine.inputChannels() - 1));
 }
 
 bool latencyCheckOpen() { return st().open; }
@@ -349,7 +354,7 @@ void draw(App& a) {
       reclook::rlValue(i18n::tr("No input device: choose one in Settings > Audio"), P.textFaint);
     } else {
       static const char* kIn[] = {"In 1", "In 2", "In 3", "In 4", "In 5", "In 6", "In 7", "In 8"};
-      int ch = std::clamp(S.channel, 0, inputs - 1);
+      int ch = gl::clampSafe(S.channel, 0, inputs - 1);
       ImGui::BeginDisabled(S.phase == 1);
       if (reclook::rlChoice(a, "##lbin", kIn, std::min(inputs, 8), &ch, reclook::kShortW)) S.channel = ch;
       ImGui::EndDisabled();
@@ -369,7 +374,7 @@ void draw(App& a) {
         ImGui::PushFont(a.fontMonoBold, theme::kFontLcd);
         ImGui::TextUnformatted(msText(S.sum.frames, sr).c_str());
         ImGui::PopFont();
-        ImGui::TextColored(theme::vec(P.textDim), i18n::tr("%d of %d measurements agree"), S.sum.agree, S.sum.total);
+        ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::pluralf(S.sum.total, "%d of %d measurement agrees", "%d of %d measurements agree", S.sum.agree, S.sum.total).c_str());
         if (S.inverted) ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("The input comes back with its polarity turned over."));
         ImGui::EndGroup();
       } else if (S.level < 1e-4f) {
@@ -450,7 +455,7 @@ void advancedMenuItems(App& a) {
   if (ImGui::BeginMenu(i18n::tr("Capture while armed"))) {
     const int cur = static_cast<int>(std::lround(captureSeconds(a)));
     static const int kS[] = {0, 30, 60, 120};
-    static const char* kN[] = {"Off", "30 seconds", "1 minute", "2 minutes"};
+    static const char* kN[] = {"Off", "30 seconds", i18n::N_("1 minute"), "2 minutes"};
     for (int i = 0; i < 4; ++i) {
       if (ImGui::MenuItem(i18n::tr(kN[i]), nullptr, cur == kS[i], !a.audioRecSession)) a.settings.set("record.captureSeconds", kS[i]);
     }

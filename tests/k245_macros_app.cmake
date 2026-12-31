@@ -1,5 +1,5 @@
 # Gridline - K-245: macro knobs in the real app (hidden, isolated config and HOME, SDL's dummy audio).
-#   1. in each of the four layouts, a channel's window opens on its Misc page with the macro panel,
+#   1. in Studio and Tracker, a channel's window opens on its Misc page with the macro panel,
 #      a link made as the menu makes it shows under the knob, and the panel fits its window;
 #   2. an effect window shows the track's macro strip, open by itself once a macro is in use;
 #   3. dragging a macro knob with the real mouse moves it (one change), the link stays.
@@ -58,8 +58,8 @@ function(panel p n)
   set(${p}_text "${r}" PARENT_SCOPE)
 endfunction()
 
-# ---- 1. the Misc page in every layout
-foreach(lay studio live logic tracker)
+# ---- 1. the Misc page in Studio and Tracker
+foreach(lay studio tracker)
   run(misc_${lay} 50 "4 macros open 0\n6 macros link c 0 100 0\n40 macros\n48 quit discard\n" --layout ${lay})
   string(FIND "${out}" "linked 1" pos)
   check("${lay}: a plugin control links to the channel's macro" pos GREATER -1)

@@ -1,5 +1,7 @@
 // Gridline — mixer track operations (J-12). See MixerOps.h.
 #include "MixerOps.h"
+#include "SurroundOps.h"
+#include "EffectSlots.h"
 #include "TrackOrder.h"
 #include <algorithm>
 #include <cctype>
@@ -16,6 +18,8 @@
 #include "Project.h"
 #include "StageRoomOps.h"
 #include "TrackIconSet.h"
+#include "ClampSafe.h"
+#include "../packs/modulation/braid.h"
 
 namespace gl::mixops {
 
@@ -62,7 +66,7 @@ Rgb lerpRgb(Rgb a, Rgb b, double t) {
 bool slotParamOf(ObjectId owner, uint32_t index, ObjectId track, int& slot) {
   if (owner != track || index < kSlotBase) return false;
   slot = static_cast<int>((index - kSlotBase) / kSlotStride);
-  return slot < kEffectSlots;
+  return fxslots::validSlot(slot);
 }
 
 }  // namespace
@@ -298,10 +302,12 @@ ObjectId ensureStageRoom(Document& d, const std::vector<ObjectId>& tracks, const
     }
     const std::string name = roomops::spaceTrackName(d.song(), room);
     const ObjectId rid = roomops::roomIdAt(d.song(), room);
-    d.editMixerTrack(sp, label, [&name, rid](MixerTrack& m) {
+    const bool surr = d.song().surround.on();
+    d.editMixerTrack(sp, label, [&name, rid, surr](MixerTrack& m) {
       m.name = name;
       m.color = 0x5E7A8C;
       m.room = rid;
+      if (surr) surround::placeSpaceTrack(m);  // K-480: the room's tail behind the listener, all round
     });
     if (d.setSlotPlugin(sp, 0, "gl.reverb")) {
       d.setParam(slotParam(sp, 0, pp::RvbDry), 0.0, false);
@@ -583,13 +589,15 @@ bool setGroup(Document& d, const std::vector<ObjectId>& tracks, const std::strin
     if (std::find(tracks.begin(), tracks.end(), id) == tracks.end())
       if (const MixerTrack* m = d.song().mixerTrack(id)) link = m->groupLink;
   bool folded = false;  // GitHub #58: and its folded state
+  bool armTogether = false;  // K-358 R2: and Arm together
   for (ObjectId id : members)
     if (std::find(tracks.begin(), tracks.end(), id) == tracks.end())
-      if (const MixerTrack* m = d.song().mixerTrack(id)) folded = folded || m->groupFolded;
-  return editEach(d, tracks, group.empty() ? "ungroup mixer tracks" : "group mixer tracks", [&group, link, folded](MixerTrack& m) {
+      if (const MixerTrack* m = d.song().mixerTrack(id)) folded = folded || m->groupFolded, armTogether = armTogether || m->groupArm;
+  return editEach(d, tracks, group.empty() ? "ungroup mixer tracks" : "group mixer tracks", [&group, link, folded, armTogether](MixerTrack& m) {
     m.group = group;
     m.groupLink = !group.empty() && link;
     m.groupFolded = !group.empty() && folded;
+    m.groupArm = !group.empty() && armTogether;
   });
 }
 
@@ -599,6 +607,7 @@ bool createGroup(Document& d, const std::vector<ObjectId>& tracks, const std::st
     m.group = group;
     m.groupLink = linked;
     m.groupFolded = false;  // GitHub #58: a new group starts open
+    m.groupArm = false;     // K-358 R2: and arms its tracks one by one
   });
 }
 
@@ -686,8 +695,8 @@ std::vector<ObjectId> insertTracks(Document& d, int index, int count) {
   if (s.mixer.empty() || count < 1) return out;
   count = std::min(count, kMaxMixerInserts + 1 - static_cast<int>(s.mixer.size()));
   if (count < 1) return out;
-  index = std::clamp(index, 1, static_cast<int>(s.mixer.size()));
-  d.editSong(count == 1 ? "insert mixer track" : "insert mixer tracks", [&](Song& x) {
+  index = gl::clampSafe(index, 1, static_cast<int>(s.mixer.size()));
+  d.editSong(count == 1 ? "insert mixer track" : "insert mixer tracks", [&](Song& x) {  // count-ok: an undo label (English data, kept in the history)
     for (int k = 0; k < count; ++k) {
       MixerTrack t;
       t.id = x.allocateId();
@@ -713,35 +722,74 @@ int growTo(Document& d, int inserts) {
 
 int stepSlot(Document& d, ObjectId track, int slot, int steps) {
   const MixerTrack* t = d.song().mixerTrack(track);
-  if (!t || slot < 0 || slot >= kEffectSlots || t->slots[static_cast<size_t>(slot)].plugin.empty()) return slot;
-  const int to = std::clamp(slot + steps, 0, kEffectSlots - 1);
+  if (!t || slot < 0 || static_cast<size_t>(slot) >= t->slots.size() || t->slots[static_cast<size_t>(slot)].plugin.empty()) return slot;
+  const int to = gl::clampSafe(slot + steps, 0, static_cast<int>(t->slots.size()) - 1);  // K-525: within the track's list
   if (to == slot) return slot;
   d.endGesture();  // each wheel notch is its own undo step
   return d.moveSlot(track, slot, to) ? to : slot;
+}
+
+int stepEffect(Document& d, ObjectId track, int slot, int steps) {
+  const MixerTrack* t = d.song().mixerTrack(track);
+  if (!t || steps == 0 || slot < 0 || static_cast<size_t>(slot) >= t->slots.size() || t->slots[static_cast<size_t>(slot)].plugin.empty())
+    return slot;
+  // the effect whose place it takes: `steps` effects on, or the last one there is
+  const int n = static_cast<int>(t->slots.size()), dir = steps > 0 ? 1 : -1;
+  int to = slot;
+  for (int k = slot + dir, left = std::abs(steps); k >= 0 && k < n && left > 0; k += dir)
+    if (!t->slots[static_cast<size_t>(k)].plugin.empty()) to = k, --left;
+  if (to == slot) return slot;
+  d.endGesture();  // each wheel notch is its own undo step
+  // (moveSlot takes the effect out and puts it in at `to`: it lands just past the effect it passed)
+  return d.moveSlot(track, slot, to) ? to : slot;
+}
+
+bool replaceChain(Document& d, ObjectId track, const char* label, const std::function<void(MixerTrack&)>& fn) {
+  const MixerTrack* cur = d.song().mixerTrack(track);
+  if (!cur) return false;
+  const MixerTrack before = *cur;
+  MixerTrack after = before;
+  fn(after);
+  d.beginGroup(label);
+  for (int k = 0; k < static_cast<int>(before.slots.size()); ++k) {  // K-525: a shorter list drops the rest
+    const size_t q = static_cast<size_t>(k);
+    if (before.slots[q].plugin.type != (q < after.slots.size() ? after.slots[q].plugin.type : std::string())) d.dropSmartControls(track, k, label);
+  }
+  const bool ok = d.editMixerTrack(track, label, [&](MixerTrack& t) {
+    fn(t);
+    braid::dropReplaced(before, t);  // K-641
+  });
+  d.endGroup();
+  return ok;
 }
 
 bool moveSlotTo(Document& d, ObjectId fromTrack, int fromSlot, ObjectId toTrack, int toSlot, bool copy) {
   const Song& s = d.song();
   const MixerTrack* src = s.mixerTrack(fromTrack);
   const MixerTrack* dst = s.mixerTrack(toTrack);
-  if (!src || !dst || fromSlot < 0 || toSlot < 0 || fromSlot >= kEffectSlots || toSlot >= kEffectSlots) return false;
+  if (!src || !dst || fromSlot < 0 || static_cast<size_t>(fromSlot) >= src->slots.size() || !fxslots::validSlot(toSlot)) return false;
   if (src->slots[static_cast<size_t>(fromSlot)].plugin.empty()) return false;
   if (fromTrack == toTrack && !copy) return fromSlot != toSlot && d.moveSlot(fromTrack, fromSlot, toSlot);
-  // Target: free slot, or shift the slots from toSlot down when the last one is free.
-  const bool shift = !dst->slots[static_cast<size_t>(toSlot)].plugin.empty();
-  if (shift && !dst->slots.back().plugin.empty()) return false;
+  // Target: free slot, or shift the slots from toSlot down (K-525: the list grows by one for it, up to 50).
+  const bool shift = static_cast<size_t>(toSlot) < dst->slots.size() && !dst->slots[static_cast<size_t>(toSlot)].plugin.empty();
+  if (shift && fxslots::lastFilled(*dst) >= kMaxEffectSlots - 1) return false;
   if (fromTrack == toTrack && shift) return false;  // copying onto a taken slot of the same track
   d.editSong(copy ? "copy effect" : "move effect", [&](Song& x) {
     MixerTrack* a = x.mixerTrack(fromTrack);
     MixerTrack* b = x.mixerTrack(toTrack);
+    if (a != b) braid::recordsAcrossTracks(*a, fromSlot, *b, toSlot, shift, copy);  // K-641
     EffectSlot moved = a->slots[static_cast<size_t>(fromSlot)];
     if (!copy) a->slots[static_cast<size_t>(fromSlot)] = EffectSlot{};
     if (shift) {
+      if (!b->slots.back().plugin.empty()) b->slots.emplace_back();  // K-525: room for the last effect
       b->slots.pop_back();
       b->slots.insert(b->slots.begin() + toSlot, moved);
     } else {
+      fxslots::reach(*b, toSlot);
       b->slots[static_cast<size_t>(toSlot)] = moved;
     }
+    fxslots::normalize(*a);
+    fxslots::normalize(*b);
     // Parameter references follow: shifted slots of the target track, and
     // (when moving) the moved effect itself.
     auto remap = [&](ObjectId& owner, uint32_t& index) {
@@ -765,6 +813,21 @@ bool moveSlotTo(Document& d, ObjectId fromTrack, int fromSlot, ObjectId toTrack,
     }
     for (auto& l : x.links) remap(l.owner, l.index);
     for (auto& au : x.automations) remap(au.owner, au.index);
+    // K-641: pattern automation and the rack's lanes too. Both have one lane per parameter: one that an effect
+    // removed earlier left on the slot the moved one takes gives way to the moved one's.
+    auto follow = [&](auto& lanes) {
+      std::set<uint32_t> coming;  // the parameters the moved effect has a lane for, as numbered in its new slot
+      int sl = 0;
+      if (!copy)
+        for (const auto& l : lanes)
+          if (slotParamOf(l.owner, l.index, fromTrack, sl) && sl == fromSlot)
+            coming.insert(kSlotBase + static_cast<uint32_t>(toSlot) * kSlotStride + (l.index - kSlotBase) % kSlotStride);
+      if (!shift && !coming.empty())
+        lanes.erase(std::remove_if(lanes.begin(), lanes.end(), [&](const auto& l) { return l.owner == toTrack && coming.count(l.index) > 0; }), lanes.end());
+      for (auto& l : lanes) remap(l.owner, l.index);
+    };
+    for (auto& p : x.patterns) follow(p.automation);
+    follow(x.rackAutoLanes);
     // K-112D D7 (R13-01): Smart Control mappings follow their plugin too. One whose effect leaves its
     // strip (moved to another track) is dropped: the strip's screen control goes back to the pane's
     // pick, and never drives what now sits in the old slot.
@@ -795,6 +858,7 @@ std::string trackStateText(const MixerTrack& t) {
   j.object.erase("hidden");  // GitHub #58: how the mixer shows the strip belongs to the project
   j.object.erase("narrow");
   j.object.erase("groupFolded");
+  j.object.erase("groupArm");  // K-358 R2: a group setting
   j.object.erase("armed");
   j.object.erase("roomId");  // K-224: a track's Stage room belongs to the project, not to the sound
   j.object["format"] = Json::makeString(kTrackStateTag);
@@ -824,13 +888,17 @@ bool applyTrackState(Document& d, ObjectId track, const std::string& text, std::
   loaded.hidden = cur->hidden;  // GitHub #58
   loaded.narrow = cur->narrow;
   loaded.groupFolded = cur->groupFolded;
+  loaded.groupArm = cur->groupArm;  // K-358 R2
   loaded.armed = cur->armed;
   loaded.recordSafe = cur->recordSafe;  // K-123
   loaded.room = cur->room;  // K-224: loading a sound never moves the track to another room
   d.beginGroup("load mixer track state");
-  for (int k = 0; k < kEffectSlots; ++k)  // links into the replaced effects no longer apply
-    if (cur->slots[static_cast<size_t>(k)].plugin.type != loaded.slots[static_cast<size_t>(k)].plugin.type)
-      d.setSlotPlugin(track, k, "");
+  for (size_t k = 0; k < cur->slots.size(); ++k) {  // links into the replaced effects no longer apply
+    const std::string& now = cur->slots[k].plugin.type;
+    if (!now.empty() && (k >= loaded.slots.size() || now != loaded.slots[k].plugin.type)) d.setSlotPlugin(track, static_cast<int>(k), "");
+    cur = d.song().mixerTrack(track);  // (the edit may have shortened the list)
+    if (!cur) break;
+  }
   bool ok = d.editMixerTrack(track, "load mixer track state", [&](MixerTrack& m) { m = loaded; });
   d.endGroup();
   return ok;
@@ -857,6 +925,7 @@ Song stemSong(const Song& s, ObjectId track) {
   Song x = s;
   const ObjectId master = x.masterId();
   if (track == master || !x.mixerTrack(track)) return x;
+  x.video = SongVideo{};  // K-94: the video's sound goes straight to the Master, it is on no track
   // Everything that feeds `track` (by sends, sidechains or send effects).
   std::set<ObjectId> feeds{track};
   bool grew = true;
@@ -878,7 +947,7 @@ Song stemSong(const Song& s, ObjectId track) {
     m.solo = false;
     if (m.id == master) {  // neutral master: unity, no effects, no EQ
       MixerTrack def;
-      m.slots.assign(kEffectSlots, EffectSlot{});
+      m.slots.assign(kDefaultEffectSlots, EffectSlot{});
       m.volume = def.volume, m.pan = def.pan, m.stereoSep = def.stereoSep, m.depth = def.depth, m.focus = def.focus;
       m.muted = false, m.invertPolarity = false, m.swapLR = false, m.disabled = false, m.latencyOffset = 0;
       m.eqGain = def.eqGain;
@@ -927,6 +996,64 @@ std::vector<StemJob> stemJobs(const Song& s, const std::vector<ObjectId>& tracks
     out.push_back(std::move(j));
   }
   return out;
+}
+
+// ------------------------------------------------------- K-358 R2: record groups ----
+bool setGroupArm(Document& d, const std::string& group, bool on) {
+  if (group.empty()) return false;
+  return editEach(d, groupMembers(d.song(), group), on ? "arm the group together" : "arm the group's tracks one by one",
+                  [on](MixerTrack& m) { m.groupArm = on; });
+}
+
+bool groupArmed(const Song& s, const std::string& group) {
+  if (group.empty()) return false;
+  for (const auto& m : s.mixer)
+    if (m.group == group && m.groupArm) return true;
+  return false;
+}
+
+ArmState groupArmState(const Song& s, const std::string& group) {
+  int n = 0, armed = 0;
+  for (const auto& m : s.mixer)
+    if (!group.empty() && m.group == group && (m.armed || !m.recordSafe)) ++n, armed += m.armed ? 1 : 0;  // (a safe track cannot arm)
+  return armed == 0 ? ArmState::None : armed == n ? ArmState::All : ArmState::Some;
+}
+
+ArmResult armTracks(Document& d, ObjectId track, bool on, bool stereoInput) {
+  ArmResult r;
+  const Song& s = d.song();
+  const MixerTrack* t = s.mixerTrack(track);
+  if (!t || track == s.masterId()) return r;
+  std::vector<ObjectId> targets;
+  if (t->groupArm && !t->group.empty())
+    targets = groupMembers(s, t->group);
+  else
+    targets = {track};
+  std::vector<ObjectId> edit;
+  for (ObjectId id : targets) {
+    const MixerTrack* m = s.mixerTrack(id);
+    if (!m) continue;
+    if (on && m->recordSafe) {
+      r.skipped.push_back(id);
+      continue;
+    }
+    edit.push_back(id);
+  }
+  const char* label = targets.size() > 1 ? (on ? "arm group for recording" : "disarm group") : (on ? "arm track for recording" : "disarm track");
+  r.changed = editEach(d, edit, label, [on, stereoInput](MixerTrack& m) {
+    m.armed = on;
+    if (on && m.input < 0) {  // no input yet: the first input (a pair when there is one)
+      m.input = 0;
+      m.inputStereo = stereoInput;
+    }
+  });
+  return r;
+}
+
+ArmResult toggleGroupArm(Document& d, const std::string& group, bool stereoInput) {
+  const std::vector<ObjectId> members = groupMembers(d.song(), group);
+  if (members.empty()) return {};
+  return armTracks(d, members.front(), groupArmState(d.song(), group) != ArmState::All, stereoInput);
 }
 
 }  // namespace gl::mixops

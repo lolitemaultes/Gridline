@@ -2,6 +2,7 @@
 // Message formats from Novation's Launchpad Pro [MK3] Programmer's Reference Guide; the page design is
 // Gridline's own (see docs/controllers/launchpad-pro-mk3.md).
 #include "LaunchpadProMk3.h"
+#include "../ClampSafe.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -373,8 +374,8 @@ void Controller::arrow(int dx, int dy) {
   switch (page_) {
     case Page::Session:
     case Page::Device:
-      col0_ = std::clamp(col0_ + dx * s, 0, std::max(0, m_.sessionCols() - 8));
-      row0_ = std::clamp(row0_ + dy * s, 0, std::max(0, m_.sessionRows() - 8));
+      col0_ = gl::clampSafe(col0_ + dx * s, 0, std::max(0, m_.sessionCols() - 8));
+      row0_ = gl::clampSafe(row0_ + dy * s, 0, std::max(0, m_.sessionRows() - 8));
       break;
     case Page::Keys:
       if (dy) octave_ = std::clamp(octave_ - dy, 0, 9);
@@ -388,14 +389,14 @@ void Controller::arrow(int dx, int dy) {
       break;
     case Page::Steps: {
       const int count = m_.steps().count;
-      if (dx) step0_ = std::clamp(step0_ + dx * 32, 0, std::max(0, (count - 1) / 32 * 32));
-      if (dy) chan0_ = std::clamp(chan0_ + dy * 8, 0, std::max(0, (m_.channelCount() - 1) / 8 * 8));
+      if (dx) step0_ = gl::clampSafe(step0_ + dx * 32, 0, std::max(0, (count - 1) / 32 * 32));
+      if (dy) chan0_ = gl::clampSafe(chan0_ + dy * 8, 0, std::max(0, (m_.channelCount() - 1) / 8 * 8));
       break;
     }
     case Page::Faders: {
       const int n = m_.faderCount(bank_);
-      if (m_.fadersFollowSession()) col0_ = std::clamp(col0_ + dx * s, 0, std::max(0, n - 8));
-      else fad0_ = std::clamp(fad0_ + dx * s, 0, std::max(0, n - 8));
+      if (m_.fadersFollowSession()) col0_ = gl::clampSafe(col0_ + dx * s, 0, std::max(0, n - 8));
+      else fad0_ = gl::clampSafe(fad0_ + dx * s, 0, std::max(0, n - 8));
       break;
     }
   }

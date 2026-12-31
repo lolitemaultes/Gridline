@@ -3,12 +3,14 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include "../../app/ModRing.h"
 #include "../../core/I18n.h"
 #include "../../core/PluginParams.h"
 #include "../models/b21_ui.h"
 #include "../synths/hdr_parts.h"
 #include "modulation.h"
 #include "modulation_editors.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation {
 
@@ -47,7 +49,7 @@ std::string sideNow(const PluginState& s, int side, double pitch, bool gate, dou
   const double ofs = p(side ? CvRightOfs : CvLeftOfs, 0);
   const bool bip = p(side ? CvRightBipolar : CvLeftBipolar, 0) >= 0.5f;
   const double offV = bip ? ofs * vMax : (ofs * 0.5 + 0.5) * vMax * (ofs != 0 ? 1.0 : 0.0);
-  return voltsText(std::clamp(v * p(side ? CvRightScale : CvLeftScale, 1) + offV, vMin, vMax));
+  return voltsText(gl::clampSafe(v * p(side ? CvRightScale : CvLeftScale, 1) + offV, vMin, vMax));
 }
 
 // B2: On and its status on the plugin header row; drawn alone (a device chain card) they stay in its title band.
@@ -135,7 +137,7 @@ void cvOutEditorB(App& a, const PluginTarget& t, float width) {
       auto cx = [&](int i) { return ix + cell * (static_cast<float>(i) + 0.5f); };
       lg::knob(a, t, cv, side ? CvRightOfs : CvLeftOfs, cx(0), kr, 36, "Offset", cell, col, [](double v) { return b21::fmt("%+.2f", v); });
       lg::knob(a, t, cv, side ? CvRightScale : CvLeftScale, cx(1), kr, 36, "Scale", cell, col, [](double v) { return b21::fmt("%.0f%%", v * 100.0); });
-      lg::knob(a, t, cv, side ? CvRightTrim : CvLeftTrim, cx(2), kr, 36, "Trim", cell, col, [](double v) { return b21::fmt("%+.1f mV", v); });
+      lg::knob(a, t, cv, side ? CvRightTrim : CvLeftTrim, cx(2), kr, 36, C_("input gain", "Trim"), cell, col, [](double v) { return b21::fmt("%+.1f mV", v); });
       lg::knob(a, t, cv, side ? CvRightFine : CvLeftFine, cx(3), kr, 36, "Fine", cell, col, [](double v) { return b21::fmt("%+.1f%%", v); });
       const bool isValue = static_cast<int>(sp->params[static_cast<size_t>(side ? CvRightSrc : CvLeftSrc)] + 0.5f) == CvsValue;
       lg::valueBar(a, t, cv, side ? CvRightValue : CvLeftValue, ix, y + h - kIn - lg::kCtl, iw, lg::kCtl,
@@ -174,7 +176,13 @@ void cvOutEditorB(App& a, const PluginTarget& t, float width) {
     dusk::readout(cv, nix, y + 36, niw, lg::kCtl, i18n::tr("Pitch"), voltsText(pv).c_str(), 0, 0, false, fam);
     dusk::readout(cv, nix, y + 36 + 30, niw, lg::kCtl, i18n::tr("Gate"), voltsText(gv).c_str(), 0, 0, false, C.text);
     dusk::readout(cv, nix, y + 36 + 60, niw, lg::kCtl, i18n::tr("Vel"), voltsText(vv).c_str(), 0, 0, false, C.text);
-    b21::hintOver(a, cv, nix, y + 36, niw, 86, "The pitch, gate and velocity voltages of the notes playing now (before offset and scale)");
+    b21::hintOver(a, cv, nix, y + 36, niw, 86, "The pitch, gate and velocity voltages of the notes playing now (before offset and scale; drag one onto a control to modulate it)");
+    {  // K-476 M1: each readout is its output's drag source
+      const int slot = t.isChannel() ? -1 : t.slot;
+      const char* const names[3] = {"Pitch", "Gate", "Velocity"};
+      for (int k = 0; k < 3; ++k)
+        modring::sourceItem(mod::controllerSource(t.owner, slot, k), names[k], cv.p(nix, y + 36 + 30.0f * k), cv.p(nix + niw, y + 36 + 30.0f * k + lg::kCtl));
+    }
   }
   dusk::end(cv);
   ImGui::PopID();

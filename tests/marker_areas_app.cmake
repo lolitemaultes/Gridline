@@ -1,7 +1,6 @@
 # Gridline: Export marker areas in the real app (hidden, isolated config and HOME, dummy audio
-# driver). For each layout (Studio, Clips, Smooth, Tracker) on a song with three markers:
-#   - the menu tree has the item (File > Export > Marker areas..., in Clips File > Other imports
-#     and exports > Export marker areas...);
+# driver). In Studio and the Tracker, on a song with three markers:
+#   - the menu tree has the item (File > Export > Marker areas...);
 #   - the item's dialog opens in marker area mode and lists the three areas (drawn rows), ticked;
 # and in Studio an export writes one WAV per area while the project stays unchanged (no undo step).
 #   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -P marker_areas_app.cmake
@@ -17,7 +16,7 @@ string(JSON song SET "${song}" markers
        "[{\"pos\": 0, \"name\": \"Opening\"}, {\"pos\": 1536, \"name\": \"Second song\"}, {\"pos\": 3840, \"name\": \"Finale\"}]")
 
 set(names "Opening" "Second song" "Finale")
-foreach(L studio live logic tracker)
+foreach(L studio tracker)
   set(cfg "${OUT}/cfg_${L}")
   file(MAKE_DIRECTORY "${cfg}/gridline" "${cfg}/home")
   file(WRITE "${cfg}/gridline/settings.json"
@@ -37,11 +36,7 @@ foreach(L studio live logic tracker)
   if(NOT rc EQUAL 0)
     message(FATAL_ERROR "FAIL: ${L}: gridline-app failed (${rc}): ${err}")
   endif()
-  if(L STREQUAL "live")
-    set(row "File > Other imports and exports > Export marker areas...")
-  else()
-    set(row "File > Export > Marker areas...")
-  endif()
+  set(row "File > Export > Marker areas...")
   string(FIND "${out}" "${row}" at)
   if(at LESS 0)
     message(FATAL_ERROR "FAIL: ${L}: no menu row '${row}' (see ${OUT}/${L}.log)")

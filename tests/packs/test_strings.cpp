@@ -140,9 +140,12 @@ void testCatalog() {
   expect(ts && ts->params.size() == static_cast<size_t>(TsParamCount), "Twin String registered with 115 parameters (tag layout + engine)");
   expect(pk && pk->params.size() == static_cast<size_t>(PkCount), "Plucker registered with 5 parameters");
   expect(sb && sb->params.size() == static_cast<size_t>(SbCount), "Step Bass registered");
-  expect(ts && ts->presets.size() >= 2 && ts->presets.size() <= 6, "Twin String has 2-6 factory presets");
-  expect(pk && pk->presets.size() >= 2 && pk->presets.size() <= 6, "Plucker has 2-6 factory presets");
-  expect(sb && sb->presets.size() >= 2 && sb->presets.size() <= 6, "Step Bass has 2-6 factory presets");
+  constexpr size_t kTwinStringPresets = 48;  // K-481 batch 7 (target 48)
+  expect(ts && ts->presets.size() == kTwinStringPresets, "Twin String has 48 factory presets (K-481 batch 7)");
+  constexpr size_t kPluckerPresets = 24;  // K-481 batch 21 (plan target 24; 10 since batch 9)
+  expect(pk && pk->presets.size() == kPluckerPresets, "Plucker has 24 factory presets (K-481 batch 21)");
+  constexpr size_t kStepBassPresets = 32;  // K-481 batch 8 (target 32)
+  expect(sb && sb->presets.size() == kStepBassPresets, "Step Bass has 32 factory presets (K-481 batch 8)");
   // Every factory preset renders finite sound.
   for (const char* type : {"gl.twinstring", "gl.plucker"}) {
     const PluginInfo* info = findPlugin(type);

@@ -1,0 +1,31 @@
+# Gridline - K-598: the hue test on every plugin editor and the pages its clicks open (tools/colour_rule.py).
+#   cmake -DAPP=<gridline-app> -DPY=<python3> -DSRC=<source dir> -DOUT=<dir> -DTHEME=dark|light -DSHARD=i/n -P k598_colour_rule_app.cmake
+cmake_minimum_required(VERSION 3.16)
+file(REMOVE_RECURSE "${OUT}")
+file(MAKE_DIRECTORY "${OUT}/cfg/home" "${OUT}/cfg/gridline")
+file(WRITE "${OUT}/cfg/gridline/settings.json" "{\"format\":\"gridline-settings\",\"values\":{\"ui.layoutChosen\":true,\"ui.layout\":\"studio\",\"suite.install\":\"yes\",\"theme.mode\":\"${THEME}\"}}\n")
+set(ENV{SDL_AUDIODRIVER} "dummy")
+set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
+set(ENV{GRIDLINE_HIDE_PLUGINS} "all")
+set(ENV{GRIDLINE_AUDIT_NOMARK} "1")
+set(ENV{GRIDLINE_AUDIT_ONE_WIDTH} "1")
+set(ENV{GRIDLINE_AUDIT_SHARD} "${SHARD}")
+set(ENV{GRIDLINE_COLOUR_LOG} "${OUT}/log.tsv")
+set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/cfg")
+set(ENV{HOME} "${OUT}/cfg/home")
+configure_file("${SRC}/assets/demo/Gridline.gridline.json" "${OUT}/fixture.gridline.json" COPYONLY)
+execute_process(COMMAND "${APP}" "${OUT}/fixture.gridline.json" --hidden --no-ui-sounds --size 2600x1700 --frames 600000 --screenshot "${OUT}/last.ppm"
+                        --hide playlist --hide browser --hide piano --hide mixer --hide rack --layout-audit "${OUT}" --binding-crawl
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 1700)
+file(WRITE "${OUT}/run.out" "${out}\n${err}")
+file(REMOVE "${OUT}/last.ppm")
+if(NOT EXISTS "${OUT}/log.tsv")
+  message(FATAL_ERROR "no colour log (exit ${rc}); see ${OUT}/run.out")
+endif()
+# (the exit code is the layout audit's own; that has its own test)
+execute_process(COMMAND "${PY}" "${SRC}/tools/colour_rule.py" "${SRC}" --todo "${SRC}/tests/colour_todo.tsv" --expect "${THEME}" "${SHARD}" "${OUT}/log.tsv"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+message(STATUS "${out}${err}")
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "an editor breaks the colour rule (docs/design/plugin-ui-guideline.md, section C)")
+endif()

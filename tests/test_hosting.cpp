@@ -445,7 +445,7 @@ void testMultiOutRender() {
   o.blockSize = 256;
   AudioBuffer silent = renderSong(d.song(), o);
   expect(silent.peak() < 1e-6f, "main output on a muted track: silence");
-  d.editChannel(ch, "route", [&](Channel& c) { c.auxOuts = {t2}; });
+  d.editChannel(ch, "route", [&](Channel& c) { c.auxOuts.assign(1, t2); });
   AudioBuffer out = renderSong(d.song(), o);
   std::vector<float> left(out.plane(0), out.plane(0) + out.frames);
   const size_t a = 2000, b = 2000 + 11025;
@@ -640,6 +640,59 @@ void testSandbox() {
     expect(std::fabs(x[100] - in[84]) < 1e-6f, why);
   }
   host::setRunInSandbox(kClapGain, false);
+  host::setRunInSandbox(kClapSynth, false);
+}
+
+// K-685 (GitHub #109): a plugin that crashed and loads again gets its channel's MIDI controllers at once, though their
+// lane does not move any more: CC 20 is the test plugin's level.
+void testSandboxControllers() {
+  host::setRunInSandbox(kClapSynth, true);
+  Document d(makeEmptySong());
+  const ObjectId ch = d.addChannel("strings", kClapSynth), pat = d.song().patterns[0].id;
+  d.editChannel(ch, "cc", [](Channel& c) { ensureChannelCc(c, 20, 127); });
+  d.editPattern(pat, "cc", [&](Pattern& p) {
+    AutoPoint low;
+    low.pos = 0, low.value = 0.2f, low.shape = AutoShape::Hold;
+    setPatternLane(p, ch, channelCcParam(ch, 20).index, {low});
+  });
+  d.addNote(pat, ch, {0, 48, 69, 100});
+  d.addNote(pat, ch, {280, 48, 69, 100});
+  ProgramBuilder b;
+  b.setSampleRate(48000);
+  AudioEngine eng(48000);
+  auto prog = b.build(d.song());
+  eng.setProgram(prog);
+  eng.setMode(PlayMode::Pattern);
+  eng.setPattern(pat);
+  eng.setLooping(false);
+  auto run = [&](int frames) {
+    std::vector<float> L(256), R(256);
+    float p = 0;
+    for (int i = 0; i < frames; i += 256) {
+      eng.process(L.data(), R.data(), 256);
+      p = std::max(p, peak(L));
+      std::this_thread::sleep_for(std::chrono::microseconds(500));  // (the plugin's process answers in real time)
+    }
+    return p;
+  };
+  auto rt = b.channelRuntime(ch);
+  host::HostedInstance* hi = rt && rt->gen ? host::hostedInstance(rt->gen.get()) : nullptr;
+  expect(hi && hi->sandboxed(), ("controllers: the plugin runs in its own process " + host::lastError()).c_str());
+  if (!hi) return;
+  eng.play();
+  const float before = run(20480);
+  rt->gen->noteOn(99, 1.0, 1.0f, 0);  // key 1: the test plugin aborts
+  run(2048);
+  expect(waitFor([&] { return hi->crashed(); }, 5.0), "controllers: the plugin crashed");
+  hi->requestReload();
+  eng.setProgram(b.build(d.song()));
+  auto again = b.channelRuntime(ch);
+  host::HostedInstance* fresh = again && again->gen ? host::hostedInstance(again->gen.get()) : nullptr;
+  expect(fresh && again != rt && !fresh->crashed(), "controllers: it loads again");
+  const float after = run(51200);
+  expect(before > 0.02f && std::fabs(after - before) < 0.05f * before,
+         ("controllers: the plugin plays at the lane's level after it loads again (" + std::to_string(before) + ", " + std::to_string(after) + ")").c_str());
+  rt.reset(), again.reset();
   host::setRunInSandbox(kClapSynth, false);
 }
 
@@ -1425,6 +1478,10 @@ void testMidiOutHostedListener() {
   const auto secs = [](const Song& s, Tick t) { return static_cast<double>(t) / s.ppq * 60.0 / s.tempo; };
   {
     Document ref(makeEmptySong()), d(makeEmptySong());
+    // (K-546 fix 4b: 70 BPM, so the two bars between the notes, 6.9 s, outlast a hosted instrument's
+    // 4 s hold while playing)
+    ref.setParam(songParam(SongParam::Tempo), 70.0, false);
+    d.setParam(songParam(SongParam::Tempo), 70.0, false);
     const Tick bar = ref.song().barTicks();
     const ObjectId r = ref.addChannel("synth", kClapSynth), rp = ref.song().patterns[0].id;
     const ObjectId out = d.addChannel("out", "gl.midiout"), l = d.addChannel("synth", kClapSynth), pat = d.song().patterns[0].id;
@@ -1443,6 +1500,7 @@ void testMidiOutHostedListener() {
   }
   {  // the pedal: down at tick 2, a short key press at tick 4, up at two bars
     Document d(makeEmptySong());
+    d.setParam(songParam(SongParam::Tempo), 70.0, false);  // (K-546 fix 4b: the 2-bar gap, 6.9 s, outlasts the 4 s hold)
     const Tick bar = d.song().barTicks();
     const ObjectId out = d.addChannel("out", "gl.midiout"), l = d.addChannel("synth", kClapSynth), pat = d.song().patterns[0].id;
     d.editChannel(l, "port", [](Channel& c) { c.midiInPort = 0; });
@@ -1863,6 +1921,25 @@ void testLostPlugin() {
 #endif
 }
 
+// A bridge whose other process went unnoticed throws at the first call of the instance's end.
+void testLostWhileClosing() {
+#if !defined(_WIN32)
+  for (const std::string& type : {kClapSynth, kVst2Synth, kVst3Synth}) {
+    auto g = createGenerator(type);
+    PluginState st = defaultPluginState(type);
+    g->prepareHost(st, 48000);
+    std::vector<float> L, R;
+    g->noteOn(1, 69.0, 1.0f, 0);
+    runGen(*g, st, L, R, 2048, 512);
+    expect(peak(L) > 0.01f && !host::hostedInstance(g.get())->crashed(), "lost while closing: it sounds before");
+    ::setenv("GRIDLINE_TEST_THROW_ON_CLOSE", "1", 1);
+    g.reset();
+    ::unsetenv("GRIDLINE_TEST_THROW_ON_CLOSE");
+    expect(true, "lost while closing: no abort");
+  }
+#endif
+}
+
 // K-37: a bridged plugin's interface closes on a helper thread, however long it takes.
 void testBridgedClose() {
   struct FakeEditor final : host::Editor {
@@ -1927,6 +2004,7 @@ void testSandboxEmbeddedInterface() {
 #if !defined(_WIN32)
   ::setenv("GRIDLINE_TEST_PLAIN_GUI", "1", 1);
   ::setenv("GRIDLINE_DEV_SANDBOX_EMBED", "1", 1);
+  ::setenv("GRIDLINE_SANDBOX_DEV_KEYS", "1", 1);
   host::setRunInSandbox(kClapSynth, true);
   auto g = createGenerator(kClapSynth);
   PluginState st = defaultPluginState(kClapSynth);
@@ -1957,6 +2035,29 @@ void testSandboxEmbeddedInterface() {
         e->idle();
       }
       expect(e->isOpen() && !hi->crashed(), "sandbox interface: open and alive");
+#if !defined(__APPLE__)
+      {  // K-558: the plugin's process knows whether the typing keyboard is on (its Z is typed every 40 polls)
+        auto typed = [&](bool on) {
+          host::setTypingKeysOn(on);
+          int downs = 0, ups = 0;
+          host::KeyEvent k;
+          for (int i = 0; i < 130; ++i) {
+            hi->pumpUi(u);
+            e->idle();
+            if (i >= 45)  // (the first press may have come before the switch arrived)
+              while (e->popKey(k)) (k.down ? downs : ups) += k.code == 6 ? 1 : 0;
+            else
+              while (e->popKey(k)) {}
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          }
+          return downs == ups ? downs : -1;
+        };
+        const int off = typed(false), on = typed(true), again = typed(false);
+        char why[200];
+        std::snprintf(why, sizeof why, "sandbox interface: the typing keyboard's Z reaches Gridline while it is on (%d), not before (%d) or after (%d)", on, off, again);
+        expect(off == 0 && on >= 1 && again == 0, why);
+      }
+#endif
       e.reset();
       auto again = b->createEditor();
       expect(again && again->attach(parent), "sandbox interface: closes and opens again");
@@ -1972,6 +2073,7 @@ void testSandboxEmbeddedInterface() {
   host::setRunInSandbox(kClapSynth, false);
   ::unsetenv("GRIDLINE_TEST_PLAIN_GUI");
   ::unsetenv("GRIDLINE_DEV_SANDBOX_EMBED");
+  ::unsetenv("GRIDLINE_SANDBOX_DEV_KEYS");
 #endif
 }
 
@@ -2055,6 +2157,82 @@ void testJunctionWarmUpSkipsHosted() {
     e.process(L.data(), R.data(), 256);
   }
   expect(cp->transports > before, "K-59: the installed plugin inside runs on the audio path");
+}
+
+// K-701: a Junction that gets smaller (an installed plugin taken out, or its adding undone) lets go of the plugin on the
+// audio thread too. The plugin is deleted at the next change, and the engine asks every block what the Junction holds.
+void testJunctionLetsGo() {
+  host::setChildExecutable(GRIDLINE_CLI_EXE);
+  namespace md = packs::modulation;
+  using Modules = std::vector<std::pair<uint32_t, char>>;  // number and kind: p an installed plugin, b a built-in
+  struct Case {
+    const char* what;
+    std::vector<Modules> steps;
+  };
+  const std::vector<Case> cases = {
+      {"the last module's adding undone and redone", {{{16, 'p'}}, {{16, 'p'}, {17, 'p'}}, {{16, 'p'}}, {{16, 'p'}, {17, 'p'}}, {{16, 'p'}}, {{16, 'p'}}}},
+      {"the last module deleted", {{{16, 'p'}, {17, 'b'}, {18, 'p'}}, {{16, 'p'}, {17, 'b'}}, {{17, 'b'}}, {{17, 'b'}}}},
+      {"a module from the middle deleted", {{{16, 'p'}, {17, 'p'}, {18, 'p'}}, {{16, 'p'}, {18, 'p'}}, {{18, 'p'}}, {{18, 'p'}, {19, 'p'}}}},
+      {"all modules deleted", {{{16, 'p'}, {17, 'p'}, {18, 'p'}}, {}, {}, {{19, 'p'}}}},
+      {"the last installed plugin replaced by a built-in", {{{16, 'b'}, {17, 'p'}}, {{16, 'b'}, {17, 'b'}}, {{16, 'b'}, {17, 'b'}}, {{16, 'b'}}}},
+  };
+  for (const bool sandbox : {false, true})
+    for (const bool instrument : {true, false}) {
+      const std::string plugin = instrument ? kClapSynth : kClapGain, host = instrument ? "gl.patcher" : "gl.patcherfx";
+      host::setRunInSandbox(plugin, sandbox);
+      const auto graphOf = [&](const Modules& modules, int& plugins) {
+        md::JGraph g;
+        for (const auto& [id, kind] : modules) {
+          md::JNode n;
+          n.id = id;
+          n.plugin = defaultPluginState(kind == 'p' ? plugin : instrument ? "gl.synth" : "gl.filter");
+          plugins += kind == 'p' ? 1 : 0;
+          g.nodes.push_back(n);
+          md::JLink in, out;
+          in.kind = instrument ? md::JKind::Notes : md::JKind::Audio;
+          in.src = md::kJInputs, in.dst = id;
+          out.src = id, out.dst = md::kJOutputs;
+          g.links.push_back(in), g.links.push_back(out);
+          g.next = std::max(g.next, id + 1);
+        }
+        return md::serializeJunction(g);
+      };
+      for (const Case& c : cases) {
+        if (sandbox && &c != &cases[0] && &c != &cases[2]) continue;  // (a process each: two of them are enough)
+        PluginState st = defaultPluginState(host);
+        std::unique_ptr<Generator> gen = instrument ? createGenerator(st.type) : nullptr;
+        std::unique_ptr<Effect> fx = instrument ? nullptr : createEffect(st.type);
+        const md::JRuntime* rt = instrument ? md::junctionRuntime(gen.get()) : md::junctionRuntime(fx.get());
+        ChannelAux aux;
+        std::vector<float> L(512), R(512);
+        ProcessContext ctx = ctx48();
+        std::string got, want;
+        for (int round = 0; round < 6 && rt; ++round) {  // stopped and playing, and after each edit another way to stop
+          ctx.playing = round % 2 == 1;
+          for (const Modules& m : c.steps) {
+            int plugins = 0;
+            st.data = graphOf(m, plugins);
+            ChannelAux next;
+            if (gen) gen->prepareHost(st, 48000);
+            else fx->prepareHost(st, 48000);
+            packs::prepareAux(st, next);
+            aux = next;
+            for (int k = 0; k < 2; ++k) {
+              if (gen) gen->process(st, aux, ctx, L.data(), R.data(), 512);
+              else fx->processAux(st, aux, ctx, L.data(), R.data(), 512);
+            }
+            want += std::to_string(plugins), got += std::to_string(rt->hostedHeld());
+            if (got != want) break;  // (what is left points at a deleted plugin: not to be asked)
+            if (gen) (void)gen->ownPlayback(), round / 2 == 0 ? gen->stopOwnPlayback() : round / 2 == 1 ? gen->allNotesOff(0) : gen->kill();
+            else (void)fx->ownPlayback(), round / 2 == 2 ? fx->reset() : fx->stopSound();
+          }
+          if (got != want) break;
+        }
+        expect(rt && got == want, (std::string("Junction ") + (instrument ? "on a channel" : "in a mixer slot") + (sandbox ? ", plugins in their own process: " : ": ") + c.what +
+                                   " lets go of the installed plugins (held " + got + ", there " + want + ")").c_str());
+      }
+      host::setRunInSandbox(plugin, false);
+    }
 }
 
 void testJunctionHosted() {
@@ -2479,6 +2657,21 @@ void testPluginWindowLayout() {
          "control bar: the route button takes the preset box's room only when the row is tight");
   expect(!L::layoutBar(L::kMinWindowW).visible[L::kBarCpu] && L::layoutBar(L::oneRowBarWidth()).visible[L::kBarCpu],
          "control bar: the readout is dropped first when narrow");
+  {  // K-476: the readout's load line begins and ends inside the box's rounded corners, at every load
+    const float r = L::kBarBoxRound, x0 = 211, x1 = 315;
+    bool inside = true, grows = true;
+    float last = x0;
+    for (float load : {-1.0f, 0.0f, 0.001f, 0.5f, 1.0f, 3.0f}) {
+      const L::LoadLine l = L::loadLine(x0, x1, load);
+      inside = inside && l.x0 >= x0 + r && l.x1 <= x1 - r && l.x1 >= l.x0;
+      grows = grows && l.x1 >= last;
+      last = l.x1;
+    }
+    expect(inside, "control bar: the load line never lies over the readout's rounded corners");
+    expect(grows && L::loadLine(x0, x1, 0).x1 == L::loadLine(x0, x1, 0).x0 && std::fabs(L::loadLine(x0, x1, 1).x1 - (x1 - r)) < 0.01f &&
+               std::fabs(L::loadLine(x0, x1, 0.5f).x1 - (x0 + x1) / 2) < 0.01f,
+           "control bar: the load line is empty at 0 %, half at 50 % and full at 100 %");
+  }
 
   // The user drags a resizable plugin's window: the plugin size asked for
   // gives back that window size.
@@ -2769,12 +2962,14 @@ int main() {
   testHelpers();
   testClap();
   testJunctionHosted();
+  testJunctionLetsGo();
   testJunctionWarmUpSkipsHosted();
   testVst2();
   testVst3Extras();
   testMultiOutRender();
   testAu();
   testSandbox();
+  testSandboxControllers();
   testWrapper();
   testTransport();
   testMeterChangeSplit();
@@ -2796,6 +2991,7 @@ int main() {
   testClapSlides();
   testClapExpression();
   testLostPlugin();
+  testLostWhileClosing();
   testBridgedClose();
   testSandboxEmbeddedInterface();
   testPresetsAndBypass();

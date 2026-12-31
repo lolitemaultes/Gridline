@@ -24,29 +24,25 @@ class Settings;
 
 namespace gl::layout {
 
-// K-112: Tracker is the fourth layout (choosable since 2026-11-16, a Preview like Clips and Smooth).
-// The chooser, View > Window layout and the settings list the kPresetCount presets; per-layout
-// tables (homes, regions, styles, key sets) cover kLayoutCount.
-enum class Preset : int { Studio = 0, Live = 1, Logic = 2, Tracker = 3, Count = 4 };
-constexpr int kPresetCount = 4;  // the layouts a person can choose
+// K-112: Tracker is the second layout (choosable since 2026-11-16). K-534: Clips ("live") and Smooth
+// ("logic") are not in 0.8.0; their saved ids read as Studio. The chooser, View > Window layout and the
+// settings list the kPresetCount presets; per-layout tables (homes, regions, styles, key sets) cover kLayoutCount.
+enum class Preset : int { Studio = 0, Tracker = 1, Count = 2 };
+constexpr int kPresetCount = 2;  // the layouts a person can choose
 constexpr int kLayoutCount = static_cast<int>(Preset::Count);
 
-// Stable id stored in the settings: "studio", "live", "logic", "tracker".
+// Stable id stored in the settings: "studio", "tracker".
 const char* id(Preset p);
-// Unknown or empty text = Studio. The working names of the research notes
-// ("performance", "tracks") are read as Live and Logic.
+// Unknown or empty text = Studio; so are the retired layouts' ids (see retiredId).
 Preset fromId(const std::string& text);
 // The name shown in the interface. The ONE place the display names live
 // (they are not final yet), every menu, page and card reads them here.
 const char* displayName(Preset p);
 // One line describing the arrangement (chooser cards and settings).
 const char* blurb(Preset p);
-// Clips and Smooth are still being finished: the interface marks them with a small Beta tag
-// (ui::BetaBadge) wherever a layout is chosen or shown, so people know they can try them.
-// Local interface only: nothing about it is saved in a project or sent to collaborators.
-bool isBeta(Preset p);
-const char* betaTag();   // "Beta" (i18n::N_ marked)
-const char* betaHint();  // the badge's tooltip (i18n::N_ marked)
+// The Beta tag's text and tooltip (ui::BetaBadge; i18n::N_ marked). K-534: no layout carries it now.
+const char* betaTag();   // "Beta"
+const char* betaHint();  // the badge's tooltip
 // K-112: whether the layout may be shown: every preset (Tracker too, since 2026-11-16).
 bool available(Preset p, const Settings& s);
 // K-112: whether ui.layoutDev counts: only in a development build (GRIDLINE_DEV_LAYOUTS); a release
@@ -56,6 +52,13 @@ bool devSetting(const Settings& s);
 void setDevRun(bool on);
 // The layout to show for the settings: ui.layout when available, else Studio.
 Preset shown(const Settings& s);
+// K-534: Clips and Smooth are not in 0.8.0 (they are being rebuilt). Every way in (the saved
+// setting, --layout, --switch-layout, MCP) lands in Studio; the project data and the layouts' own
+// settings stay as they are. There is no way back to them in this version (tests/k534_switch_gone.py
+// guards that). Whether the text names a retired layout ("live", "logic", "clips", "smooth", "performance", "tracks").
+bool retiredId(const std::string& text);
+// The note the card, the --layout warning and the docs share (English; i18n::N_ marked).
+const char* retiredNote();
 
 // ImGui layout file of the preset inside the config folder.
 std::string iniFileName(Preset p);
@@ -73,8 +76,8 @@ struct Linked {
 Linked linkedFromSettings(const Settings& s);
 
 Preset current(const Settings& s);      // ui.layout
-Preset keyProfile(const Settings& s);   // keys.profile
-Preset menuStyle(const Settings& s);    // ui.menuStyle
+Preset keyProfile(const Settings& s);   // keys.profile (K-534: a Clips/Smooth set: the layout's own)
+Preset menuStyle(const Settings& s);    // ui.menuStyle (K-534: a Clips/Smooth style: the layout's own)
 
 // Sets ui.layout to `p` and, for each ticked item, the matching shortcut
 // set and menu style. No theme or colour setting is touched. The ticks are
@@ -84,27 +87,5 @@ void choose(Settings& s, Preset p, const Linked& linked);
 // Gridline (unknown values -> "studio"; working names -> their preset).
 // Returns true when something changed.
 bool normalize(Settings& s);
-
-// ---- geometry (dock space of w x h logical pixels, origin 0,0) ----
-
-// Live: bottom panel across the full width, browser left of the rest,
-// the main view (playlist / live pads) over the mixer.
-struct LiveLayout {
-  workspace::Rect area, browser, main, mixer, bottom;
-  float bottomFrac = 0;   // split of the root (Down)
-  float browserFrac = 0;  // split of the top part (Left)
-  float mixerFrac = 0;    // split of the rest (Down)
-};
-LiveLayout liveLayout(float w, float h);
-
-// Logic: browser left, a right column, and the centre column split into the
-// playlist over one bottom pane shared by the mixer and the editors.
-struct LogicLayout {
-  workspace::Rect area, browser, main, bottom, right;
-  float browserFrac = 0;  // split of the root (Left)
-  float rightFrac = 0;    // split of the rest (Right)
-  float bottomFrac = 0;   // split of the centre (Down)
-};
-LogicLayout logicLayout(float w, float h);
 
 }  // namespace gl::layout

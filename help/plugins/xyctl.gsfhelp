@@ -1,0 +1,125 @@
+--- topic
+id: plugin[gl.xyctl]
+kind: window
+title: X-Y Pad
+summary: A pad whose X and Y positions are sent as two modulation outputs.
+keywords: [pad, xy, controller, modulation]
+tags: [plugins, controls]
+status: draft
+---
+Each axis has its own minimum, maximum and tension, and the Y axis can be inverted. Smoothing sets how gently the outputs follow.
+
+--- topic
+id: plugin[gl.xyctl]/params/x
+kind: pluginParam
+param: 0
+title: X position
+summary: Where the hand is on the pad's X axis.
+keywords: [pad, position]
+tags: [plugins, effects]
+status: draft
+---
+Drag the hand on the pad. Link the output to other controls.
+
+--- topic
+id: plugin[gl.xyctl]/params/xMin
+kind: pluginParam
+param: 2
+title: X min
+summary: The X output with the hand at the low end.
+keywords: [minimum, range]
+tags: [plugins, effects]
+status: draft
+---
+Set it above max to turn the axis around.
+
+--- topic
+id: plugin[gl.xyctl]/params/xMax
+kind: pluginParam
+param: 3
+title: X max
+summary: The X output with the hand at the high end.
+keywords: [maximum, range]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.xyctl]/params/xTension
+kind: pluginParam
+param: 4
+title: X tension
+summary: Bends the X output: positive starts slowly, negative starts fast.
+keywords: [tension, curve]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.xyctl]/params/y
+kind: pluginParam
+param: 1
+title: Y position
+summary: Where the hand is on the pad's Y axis.
+keywords: [pad, position]
+tags: [plugins, effects]
+status: draft
+---
+Drag the hand on the pad. Link the output to other controls.
+
+--- topic
+id: plugin[gl.xyctl]/params/yMin
+kind: pluginParam
+param: 5
+title: Y min
+summary: The Y output with the hand at the low end.
+keywords: [minimum, range]
+tags: [plugins, effects]
+status: draft
+---
+Set it above max to turn the axis around.
+
+--- topic
+id: plugin[gl.xyctl]/params/yMax
+kind: pluginParam
+param: 6
+title: Y max
+summary: The Y output with the hand at the high end.
+keywords: [maximum, range]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.xyctl]/params/yTension
+kind: pluginParam
+param: 7
+title: Y tension
+summary: Bends the Y output: positive starts slowly, negative starts fast.
+keywords: [tension, curve]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.xyctl]/params/smoothing
+kind: pluginParam
+param: 8
+title: Smoothing
+summary: How gently the outputs follow the hand.
+keywords: [smoothing, glide]
+tags: [plugins, effects]
+status: draft
+---
+Longer is smoother but slower.
+
+--- topic
+id: plugin[gl.xyctl]/params/invertY
+kind: pluginParam
+param: 9
+title: Invert Y
+summary: Turns the Y axis upside down.
+keywords: [invert, y]
+tags: [plugins, effects]
+status: draft
+---

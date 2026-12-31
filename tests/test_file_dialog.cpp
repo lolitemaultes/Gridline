@@ -174,6 +174,21 @@ int main() {
     sortEntries(e, SortKey::Kind, false);
     expect(names(e) == std::vector<std::string>{"Alpha", "zeta", "take 2.wav", "Take 10.wav", "beat.mid", "Song.gridline"}, "by kind (Audio, MIDI, Project)");
     expect(naturalLess("a2", "a10") && !naturalLess("a10", "a2") && naturalLess("a", "a1") && naturalLess("A", "a"), "natural order");
+    // K-851: letters typed in the list
+    std::vector<Entry> l;
+    for (const char* n : {"1 Kick", "10 Hat", "11 Snare", "Mix", "Sketch", "song", "SSL bus", "A\xCC\x88pfel", "\xC3\x84rger", "\xD0\x96\xD1\x83\xD0\xBA", "\xFFs"}) l.push_back(file(n, 1, 1));
+    const auto run = [&](int from, const char* typed, size_t bytes) {  // typed one character of `bytes` after another, within the second
+      std::vector<int> out;
+      const std::string all = typed;
+      for (size_t k = bytes; k <= all.size(); k += bytes) out.push_back(from = typedRow(l, from, all.substr(0, k)));
+      return out;
+    };
+    using Rows = std::vector<int>;
+    expect(run(-1, "ssss", 1) == Rows{4, 5, 6, 4} && typedRow(l, 5, "s") == 6 && typedRow(l, 3, "s") == 4, "one letter goes on to the next name with it, and round");
+    expect(typedRow(l, 5, "ssl") == 6 && typedRow(l, 4, "so") == 5 && typedRow(l, 4, "sz") == -1 && typedRow(l, 3, "m") == 3 && typedRow(l, 3, "q") == -1, "a word goes to the first name that starts so");
+    expect(run(-1, "111", 1) == Rows{0, 2, 0} && typedRow(l, 0, "1") == 1, "11 is a number where a name starts with it");
+    expect(run(-1, "\xC3\xA4\xC3\x84", 2) == Rows{7, 8} && typedRow(l, -1, "\xD0\xB6\xD1\x83") == 9, "accents, composed or not, and Cyrillic, in either case");
+    expect(typedRow({}, -1, "s") == -1 && typedRow(l, -1, "") == -1 && typedRow(l, 99, "m") == 3, "an empty list, nothing typed, a choice that is gone");
     expect(kindOf("x.gridlinez", false) == FileKind::Project && kindOf("x.FLP", false) == FileKind::Project && kindOf("x.WAV", false) == FileKind::Audio &&
                kindOf("x.mid", false) == FileKind::Midi && kindOf("x.fst", false) == FileKind::Preset && kindOf("x.txt", false) == FileKind::Other &&
                kindOf("x.wav", true) == FileKind::Folder,

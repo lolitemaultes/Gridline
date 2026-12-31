@@ -33,6 +33,7 @@
 #include "hex_laws.h"
 #include "hex_rt.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -494,7 +495,7 @@ class HexSynthGen final : public Generator {
     for (int b = 0; b < kEqBands; ++b) eq[b] = static_cast<float>(law::eqDb(e(HxEqBand + b)));
     post_.setEq(e(HxEqOn) != 0.f, eq);
     for (int s = 0; s < 2; ++s) {
-      post_.slot[s].setType(std::clamp(static_cast<int>(std::lround(x_[HxFxType + s])), 0, FxKinds - 1));
+      post_.slot[s].setType(gl::clampSafe(static_cast<int>(std::lround(x_[HxFxType + s])), 0, FxKinds - 1));
       post_.slot[s].setEnabled(e(HxFxOn + s) != 0.f);
       post_.slot[s].setParams(e_, s);
     }
@@ -524,7 +525,9 @@ class HexSynthGen final : public Generator {
     seqRootKey_ = low;
     // Chord detection (later rules override earlier ones; within a rule the
     // highest matching root wins).
-    int type = 0, root = 0;
+    // K-535: with no chord found (one key, or keys that make none) the root is the lowest key's own
+    // note; it was C, so a single held key played the sequence from C.
+    int type = 0, root = low >= 0 ? low % 12 : 0;
     auto has = [&](int i, int d) { return pc[(i + d) % 12]; };
     struct Rule {
       int a, b, c, t;
@@ -670,7 +673,7 @@ class HexSynthGen final : public Generator {
       for (int j = 0; j < v.uni; ++j) {
         double f = F * v.ratio[j] * mult + shift;
         if (j == 0) f0 = f;
-        f = std::clamp(f, 0.0, 0.49 * sr_);
+        f = gl::clampSafe(f, 0.0, 0.49 * sr_);
         o.incTarget[j] = static_cast<uint32_t>(f * 4294967295.0 / sr_);
         if (v.first) {
           o.c[j].inc = o.incTarget[j];

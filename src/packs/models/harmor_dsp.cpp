@@ -13,6 +13,7 @@
 #include "harmor.h"
 #include "models_rt.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models {
 
@@ -110,7 +111,8 @@ void prepImage(const ImageData& im, PartPrep& p) {
   if (src.gain.empty() && !src.source.empty()) {
     static std::map<std::string, ImageData> cache;
     std::lock_guard<std::mutex> lk(audioMutex());
-    auto it = cache.find(src.source);
+    const std::string key = sampleCache().readingKey(src.source);
+    auto it = cache.find(key);
     if (it != cache.end()) {
       src = it->second;
     } else {
@@ -125,7 +127,7 @@ void prepImage(const ImageData& im, PartPrep& p) {
         imageFromPicture(src.source, 128, out);
       }
       if (cache.size() > 64) cache.clear();
-      cache[src.source] = out;
+      cache[key] = out;
       src = out;
     }
   }
@@ -149,8 +151,13 @@ struct PartCfg {
   float phase = 0.5f, phaseRand = 0, timbreMix = 0, sub[3] = {0, 0, 0}, protect = 0, clip = 1, fxMix = 0, vol = 1, envVol = 1, autoGain = 0;
   int blend = 0, clipMode = 0, uni = 1, uniType = 0, phType = 0, phScale = 0, fType[2] = {4, 17}, rType[2] = {0, 0}, imgLoop = 1;
   bool velAtt = false, velAttLen = false, velRel = false, prismMul = false, uniAlt = false, portaLog = true;
+  bool subBelow = false, portaVar = false;  // K-535: sub mode Below, glide variable
+  float blurLo = 0.5f, blurHi = 0.5f;       // K-535: harmonic blur weights below / above (0.5 = equal)
   float trem = 0, tremHz = 4, tremGap = 0.5f, blurMix = 1, tAtt = 0, tDec = 0, hBlur = 1, prism = 0;
   float hzMix = 0, hzWidth = 0.5f, hzStrength = 0, hzShift = -1;
+  int hzShiftStep = -1, hzGap = 0, hzGapStep = -1;
+  int imgFreqMode = 0;      // K-535: 0 octaves, 1 Hz, 2 wide Hz, 3 unison (semitones)
+  float imgFreqScale = 1;   // K-535: scales the image's frequency plane (1 = as read)  // K-535: harmonizer steps (defaults: octave copies, constant shift)
   float uniPan = 1, uniPitch = 11, uniPhase = 0.5f, freqRatio = 1, detRatio = 1, pitchArt = 1200, vib = 0, vibHz = 5.66f, porta = 0.08f,
         portaLimit = 1200;
   float cut[2] = {1, 1}, width[2] = {0.5f, 0.5f}, key[2] = {0, 0}, env[2] = {1, 1}, res[2] = {0, 0}, resWidth[2] = {0.5f, 0.5f},
@@ -162,20 +169,24 @@ struct PartCfg {
     auto I = [&](int f, int d) { return prmi(s, pf(p, f), d); };
     on = I(PfEnabled, p == 0 ? 1 : 0) != 0;
     phase = P(PfPhase, 0.5f), phaseRand = P(PfPhaseRand, 0), timbreMix = P(PfTimbreMix, 0), blend = I(PfBlend, 0);
-    sub[0] = P(PfSub1, 0), sub[1] = P(PfSub3, 0), sub[2] = P(PfSub4, 0);
+    sub[0] = P(PfSub1, 0), sub[1] = P(PfSub3, 0), sub[2] = P(PfSub4, 0), subBelow = I(PfSubMode, 0) == 1;
     protect = P(PfProtect, 0), clip = P(PfClip, 1), clipMode = I(PfClipMode, 0), fxMix = P(PfFxMix, 0);
     vol = P(PfVolume, 1), envVol = P(PfEnvVolume, 1), autoGain = P(PfAutoGain, 0);
     velAtt = I(PfVelAttTime, 0) != 0, velAttLen = I(PfVelAttLen, 0) != 0, velRel = I(PfVelRelLen, 0) != 0;
     trem = P(PfTremolo, 0), tremHz = P(PfTremHz, 4), tremGap = P(PfTremGap, 0.5f);
     blurMix = P(PfBlurMix, 1), tAtt = P(PfTBlurAtt, 0), tDec = P(PfTBlurDec, 0), hBlur = P(PfHBlur, 1);
+    blurLo = P(PfHBlurLo, 0.5f), blurHi = P(PfHBlurHi, 0.5f);
     prism = P(PfPrism, 0), prismMul = I(PfPrismMul, 0) != 0;
     hzMix = P(PfHzMix, 0), hzWidth = P(PfHzWidth, 0.5f), hzStrength = P(PfHzStrength, 0), hzShift = P(PfHzShift, -1);
+    hzShiftStep = static_cast<int>(std::lround(P(PfHzShiftStep, -1))), hzGap = static_cast<int>(std::lround(P(PfHzGap, 0)));
+    hzGapStep = static_cast<int>(std::lround(P(PfHzGapStep, -1)));
     uni = std::clamp(I(PfUniOrder, 1), 1, kMaxUni), uniType = I(PfUniType, 0), uniAlt = I(PfUniAlt, 0) != 0;
     uniPan = P(PfUniPan, 1), uniPitch = P(PfUniPitch, 11), uniPhase = P(PfUniPhase, 0.5f);
     freqRatio = P(PfFreqMul, 1) / std::max(1.0f, P(PfFreqDiv, 1));
     detRatio = P(PfDetMul, 1) / std::max(1.0f, P(PfDetDiv, 1));
     pitchArt = P(PfPitchArt, 1200), vib = P(PfVibrato, 0), vibHz = P(PfVibHz, 5.66f);
     porta = P(PfPortaTime, 0.08f), portaLimit = P(PfPortaLimit, 1200), portaLog = I(PfPortaLog, 1) != 0;
+    portaVar = I(PfPortaVar, 0) != 0;
     for (int k = 0; k < 2; ++k) {
       auto F = [&](int f, float d) { return prmf(s, flt(p, k, f), d); };
       fType[k] = std::clamp(static_cast<int>(std::lround(F(PfF1Type, k == 0 ? 4.f : 17.f))), 0, kFltShapes - 1);
@@ -188,6 +199,7 @@ struct PartCfg {
     phMotion = P(PfPhMotion, 3), phKey = P(PfPhKey, 0), phScale = I(PfPhScale, 0);
     imgMix = P(PfImgGainMix, 1), imgScale = P(PfImgGainScale, 0.5f), imgTime = P(PfImgTime, 0), imgLoop = I(PfImgLoop, 1);
     imgSpeed = P(PfImgSpeed, 1) * std::pow(2.0f, P(PfImgSpeedOct, 0));
+    imgFreqMode = std::clamp(I(PfImgFreqMode, 0), 0, 3), imgFreqScale = P(PfImgFreqScale, 1);
     predelay = P(PfPredelay, 0), relMul = P(PfRelMul, 1);
   }
 };
@@ -231,6 +243,9 @@ class HarmorGen final : public Generator {
     bool done = false;
     int stride = kHarm, uni = 1;  // oscillators per unison copy, copies
     float panL[kMaxUni] = {}, panR[kMaxUni] = {}, trem = 0;
+    float velA = 1, velD = 1, velR = 1;  // K-535: velocity scales of the envelope attack, decay and release times
+    double wait = 0;                     // K-535: predelay left before the part starts (s)
+    float dry = 0;                       // K-535: FX / dry: the share that skips the effects (0 = all through them)
   };
   struct Voice {
     bool on = false, held = false;
@@ -243,6 +258,7 @@ class HarmorGen final : public Generator {
     bool released = false;
     PartVoice part[kParts];
     VoiceExpr vx;  // K-193: the note's own pressure and timbre response
+    float dsl = 0, dsr = 0;  // K-535: the dry share's own shelf state (FX / dry; the same gains as vx)
   };
 
   void configure(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx) override {
@@ -256,6 +272,9 @@ class HarmorGen final : public Generator {
     }
     modX_ = prmf(s, GmModX, 0.5f), modY_ = prmf(s, GmModY, 0.5f), modZ_ = prmf(s, GmModZ, 0.5f);
     legato_ = prmi(s, GmLegato, 0) != 0, porta_ = prmi(s, GmPorta, 0) != 0, velPorta_ = prmi(s, GmVelPorta, 0) != 0;
+    legatoLimit_ = prmf(s, GmLegatoLimit, 0), lfoAmt_ = prmf(s, GmLfoAmt, 1), eqMix_ = prmf(s, FxEqMix, 1);
+    strumMode_ = std::clamp(prmi(s, GmStrumMode, 0), 0, 3), strumTime_ = std::max(0.0f, prmf(s, GmStrumTime, 0));
+    strumTension_ = std::clamp(prmf(s, GmStrumTension, 0), -1.0f, 1.0f);
     partMix_ = prmf(s, GmPartMix, 0.5f), volume_ = prmf(s, GmVolume, 1), post_ = prmf(s, GmPostVolume, 1);
     velVol_ = prmi(s, GmVelVol, 1) != 0, pitch_ = prmf(s, GmPitch, 0) / 100.0f, mono_ = prmi(s, GmMono, 0);
     maxVoices_ = std::clamp(prmi(s, GmVoices, 12), 1, kVoices);
@@ -268,6 +287,14 @@ class HarmorGen final : public Generator {
     fx_.setDirect(sr_, chorus, delay, prmf(s, FxDlTime, 1.5f) * 60.0 / tempo_, prmf(s, FxDlFeedback, 0.3f), reverb,
                   std::clamp(prmf(s, FxRvDecay, 3.9f) / 9.0f + 0.3f * prmf(s, FxRvRoom, 0.4f), 0.0f, 1.0f));
     fx_.setKinds(0, prmi(s, FxDlMode, 1), 0, tempo_);
+    // K-535: chorus cross (the right voice's sweep phase, cycles; -0.25 = the quarter cycle it always used) and spread
+    // (wet width); delay offset (right echo time), pan, low / high cut (off at their ends) and damping.
+    fx_.setChorusStereo(-prmf(s, FxChCross, -0.25f), prmf(s, FxChSpread, 1.0f));
+    fx_.setDelayStereo(prmf(s, FxDlOffset, 0.0f), prmf(s, FxDlPan, 0.0f));
+    {
+      const float lc = prmf(s, FxDlLowCut, 16.0f), hc = prmf(s, FxDlHighCut, 20000.0f);
+      fx_.setDelayTone(lc > 16.5f ? lc : 0.0, hc < 19999.0f ? hc : 0.0, prmi(s, FxDlDamp, 0) != 0);
+    }
     // J-92: chorus speed / depth / delay were never read (neutral at their defaults 0.75 / 0.5 / 0.0625).
     fx_.scaleChorus(static_cast<float>(std::exp2((prmf(s, FxChSpeed, 0.75f) - 0.75f) * 4.0f)), prmf(s, FxChDepth, 0.5f) / 0.5f,
                     (prmf(s, FxChDelay, 0.0625f) + 0.0625f) / 0.125f);
@@ -286,7 +313,53 @@ class HarmorGen final : public Generator {
   }
 
   // ---- notes
+  // K-535: strum. With a Strum time, notes that start together wait for the next control tick, where they are put
+  // in the mode's order and started one after another (startNote); without one they start at once, as before.
   void onNoteOn(uint32_t id, double pitch, float vel) override {
+    if (strumTime_ > 0 && nIn_ < kStrumMax) {
+      incoming_[nIn_++] = Strummed{id, pitch, vel, 0.0, false};
+      return;
+    }
+    startNote(id, pitch, vel);
+  }
+  void strumTick() {
+    if (nIn_ > 0) {
+      int order[kStrumMax];
+      for (int i = 0; i < nIn_; ++i) order[i] = i;
+      const bool up = strumMode_ == 0 || (strumMode_ == 2 && strumUp_);
+      if (strumMode_ == 3) {  // random: a hash of each note and the chord count
+        float key[kStrumMax];
+        for (int i = 0; i < nIn_; ++i) key[i] = hash(static_cast<uint32_t>(strumCount_) * 7919u + 3u, incoming_[i].id * 977u + 1u);
+        std::sort(order, order + nIn_, [&](int a, int b) { return key[a] < key[b]; });
+      } else {
+        std::stable_sort(order, order + nIn_, [&](int a, int b) {
+          return up ? incoming_[a].pitch < incoming_[b].pitch : incoming_[a].pitch > incoming_[b].pitch;
+        });
+      }
+      if (strumMode_ == 2) strumUp_ = !strumUp_;
+      ++strumCount_;
+      const double span = strumTime_ * 0.5, ex = std::exp2(2.0 * strumTension_);
+      for (int r = 0; r < nIn_ && nPend_ < kStrumMax; ++r) {
+        Strummed e = incoming_[order[r]];
+        const double f = nIn_ > 1 ? static_cast<double>(r) / (nIn_ - 1) : 0.0;
+        e.wait = span * (1.0 - std::pow(1.0 - f, ex));  // tension: > 0 bunches the later notes, < 0 the early ones
+        pending_[nPend_++] = e;
+      }
+      nIn_ = 0;
+    }
+    for (int i = 0; i < nPend_;) {
+      Strummed& e = pending_[i];
+      if (e.wait > 1e-9) {
+        e.wait -= kCtl / sr_;
+        ++i;
+        continue;
+      }
+      startNote(e.id, e.pitch, e.vel);
+      if (e.off) onNoteOff(e.id);  // released before its turn: it still sounds, briefly
+      pending_[i] = pending_[--nPend_];
+    }
+  }
+  void startNote(uint32_t id, double pitch, float vel) {
     const double prev = lastNote_;
     lastNote_ = pitch;
     ++held_;
@@ -294,7 +367,7 @@ class HarmorGen final : public Generator {
       for (int i = 0; i < kVoices; ++i) {
         Voice& v = voices_[i];
         if (v.on && v.held) {
-          if (legato_) {
+          if (legato_ && (legatoLimit_ <= 0 || std::fabs(pitch - v.note) * 100.0 <= legatoLimit_)) {  // K-535: limit
             v.host.stop();  // K-144
             startGlide(v, v.cur, pitch, vel);
             v.note = pitch;
@@ -353,6 +426,7 @@ class HarmorGen final : public Generator {
     const PartCfg& c = cfg_[0];
     double len = c.porta * (velPorta_ ? 1.5 - vel : 1.0);
     if (std::fabs(to - from) * 100 > c.portaLimit && c.portaLimit < 1199) from = to - std::copysign(c.portaLimit / 100.0, to - from);
+    if (c.portaVar) len *= std::max(0.25, std::fabs(to - from) / 12.0);  // K-535: an octave takes the set time
     v.from = from;
     v.cur = from;
     v.glideLen = len;
@@ -364,6 +438,11 @@ class HarmorGen final : public Generator {
     const PartPrep& pp = prep_->part[p];
     pv.done = !c.on;
     pv.gate = 1;
+    // K-535: a hard note shortens the attack and decay and lengthens the release (soft: the other way), when the
+    // part's velocity switches are on; predelay holds the part back.
+    const float vf = std::exp2(1.0f - 2.0f * std::clamp(v.vel, 0.0f, 1.0f));
+    pv.velA = c.velAtt ? vf : 1.0f, pv.velD = c.velAttLen ? vf : 1.0f, pv.velR = c.velRel ? 1.0f / vf : 1.0f;
+    pv.wait = c.predelay;
     pv.imgPos = c.imgTime * std::max(0, pp.cols - 1);
     for (int a = 0; a < kArts; ++a) {
       const ArtPrep& ap = pp.arts[static_cast<size_t>(a)];
@@ -386,6 +465,8 @@ class HarmorGen final : public Generator {
       Osc& o = pv.osc[k];
       o = Osc{};
       double ph = c.phase + (pp.sh[ShPhase][static_cast<size_t>(k % kHarm)] - 0.5);
+      // K-535: unison phase spreads the copies' start phases (0.5 = all at the part's phase, as before).
+      if (c.uni > 1 && c.uniPhase != 0.5f) ph += (c.uniPhase - 0.5) * (k / (kHarm / c.uni)) / c.uni;
       if (c.phaseRand != 0) ph += std::fabs(c.phaseRand) * hash(v.serial * 977u + static_cast<uint32_t>(p), static_cast<uint32_t>(k));
       o.ph = static_cast<uint32_t>((ph - std::floor(ph)) * 4294967296.0);
     }
@@ -410,14 +491,21 @@ class HarmorGen final : public Generator {
     }
   }
   void onNoteOff(uint32_t id) override {
+    for (int i = 0; i < nIn_; ++i)  // K-535: a strummed note waiting for its turn
+      if (incoming_[i].id == id) incoming_[i].off = true;
+    for (int i = 0; i < nPend_; ++i)
+      if (pending_[i].id == id) pending_[i].off = true;
     for (int i = 0; i < kVoices; ++i)
       if (voices_[i].on && voices_[i].held && voices_[i].id == id) release(voices_[i]);
   }
   void onAllOff() override {
+    for (int i = 0; i < nIn_; ++i) incoming_[i].off = true;
+    for (int i = 0; i < nPend_; ++i) pending_[i].off = true;
     for (int i = 0; i < kVoices; ++i)
       if (voices_[i].on) release(voices_[i]);
   }
   void onKill() override {
+    nIn_ = nPend_ = 0;  // K-535: strummed notes not started yet
     for (int i = 0; i < kVoices; ++i) voices_[i].on = false;
     held_ = 0;
     fx_.reset();
@@ -434,7 +522,9 @@ class HarmorGen final : public Generator {
     float e = ap.bip ? 0.5f : 1.0f;
     if (ap.envOn) {
       const bool beforeDecay = ap.susX < 0 || st.x < ap.susX;
-      const double scale = v.released && !beforeDecay ? std::max(0.01f, ap.rel) : st.x < ap.susX * 0.5 ? std::max(0.01f, ap.att) : std::max(0.01f, ap.dec);
+      const double scale = v.released && !beforeDecay ? std::max(0.01f, ap.rel * pv.velR)
+                           : st.x < ap.susX * 0.5    ? std::max(0.01f, ap.att * pv.velA)
+                                                     : std::max(0.01f, ap.dec * pv.velD);
       double nx = st.x + dt * tScale / scale;
       if (!v.released && ap.susX >= 0 && nx >= ap.susX) {
         if (ap.loopX >= 0 && ap.loopX < ap.susX) nx = ap.loopX + std::fmod(nx - ap.susX, std::max(1e-6, ap.susX - ap.loopX));
@@ -461,6 +551,10 @@ class HarmorGen final : public Generator {
       if (!ap.lfoGlobal) ph += hz * dt;
       ph -= std::floor(ph);
       l = static_cast<float>(curveAt(ap.lfo, ph * ap.lfoLen));
+      if (lfoAmt_ != 1.0f) {  // K-535: LFO amount scales every LFO's depth
+        const float n = ap.bip ? 0.5f : 1.0f;
+        l = n + (l - n) * lfoAmt_;
+      }
     }
     float val;
     if (ap.bip) {
@@ -506,6 +600,12 @@ class HarmorGen final : public Generator {
     for (int p = 0; p < kParts; ++p) {
       PartVoice& pv = v.part[p];
       if (pv.done) continue;
+      if (pv.wait > 0) {  // K-535: predelay: the part stays silent and still until it runs out
+        pv.wait -= dt;
+        anyOn = true;
+        if (pv.wait > 0 || fresh) continue;
+        pv.wait = 0;
+      }
       partControl(v, p, dt, fresh);
       if (volumeDone(v, pv, prep_->part[p])) pv.done = true;
       anyOn = anyOn || !pv.done;
@@ -524,7 +624,9 @@ class HarmorGen final : public Generator {
     const float aFMix = A(ArFMix), aPluck = A(ArPluck), aPhMix = A(ArPhMix), aPhW = A(ArPhWidth), aPhO = A(ArPhOfs);
     const float aHzMix = A(ArHzMix), aHzW = A(ArHzWidth), aClip = A(ArClip), aBlur = A(ArBlur), aPrism = A(ArPrism);
     const float aPitch = A(ArPitch), aVib = A(ArVibrato), aUni = A(ArUniPitch), aImgT = A(ArImgTime), aImgS = A(ArImgSpeed);
-    (void)A(ArFxMix);
+    // K-535: FX / dry: left of the middle, part of the part skips distortion, effects and compressor (the articulator
+    // moves the knob); the middle and right send it all through them, as before.
+    pv.dry = std::clamp(-(c.fxMix + (A(ArFxMix) - 0.5f) * 2.0f), 0.0f, 1.0f);
     // Pitch.
     const double vibC = c.vib * aVib * std::sin(kTwoPi * c.vibHz * v.t);
     const double cents = (aPitch - 0.5) * 2.0 * c.pitchArt + vibC + pitch_ * 100.0;
@@ -545,7 +647,7 @@ class HarmorGen final : public Generator {
           const double per = 2.0 * (pp.cols - 1);
           pos = std::fmod(std::fmod(pos, per) + per, per);
           if (pos > pp.cols - 1) pos = per - pos;
-        } else pos = std::clamp(pos, 0.0, pp.cols - 1.0);
+        } else pos = gl::clampSafe(pos, 0.0, pp.cols - 1.0);
       } else {
         pos = 0;
       }
@@ -597,7 +699,11 @@ class HarmorGen final : public Generator {
       }
       if (imgCol >= 0 && !pp.freq.empty() && static_cast<int>(i) < pp.rows) {
         const int c0 = static_cast<int>(imgCol);
-        r *= std::pow(2.0, pp.freq[static_cast<size_t>(c0 * pp.rows) + i] * 0.5);
+        const double fv = pp.freq[static_cast<size_t>(c0 * pp.rows) + i] * 0.5;  // octaves, as read
+        if (c.imgFreqMode == 0 && c.imgFreqScale == 1.0f) r *= std::pow(2.0, fv);  // the defaults: as before
+        else if (c.imgFreqMode == 0) r *= std::pow(2.0, fv * c.imgFreqScale);     // K-535: scaled octaves
+        else if (c.imgFreqMode == 3) r *= std::pow(2.0, fv * c.imgFreqScale / 12.0);  // unison: semitones
+        else r += fv * c.imgFreqScale * (c.imgFreqMode == 1 ? 100.0 : 1000.0) / std::max(1.0, f0);  // Hz / wide Hz
       }
       ratio[i] = std::max(0.01, r);
       // Local EQ.
@@ -612,8 +718,18 @@ class HarmorGen final : public Generator {
         for (int k = 0; k < K; ++k) {
           float s = 0;
           int n = 0;
-          for (int j = std::max(0, k - rad); j <= std::min(K - 1, k + rad); ++j) s += tmp[j], ++n;
           const float m = pp.sh[ShMaskBlur][static_cast<size_t>(k)] * c.blurMix;
+          if (c.blurLo != 0.5f || c.blurHi != 0.5f) {  // K-535: lower / upper neighbours weighted (0.5 each = equal)
+            const float wl = 2.0f * c.blurLo, wh = 2.0f * c.blurHi;
+            float ws = 0;
+            for (int j = std::max(0, k - rad); j <= std::min(K - 1, k + rad); ++j) {
+              const float w = j < k ? wl : j > k ? wh : 1.0f;
+              s += w * tmp[j], ws += w;
+            }
+            lvl[k] = tmp[k] + (s / std::max(1e-6f, ws) - tmp[k]) * m;
+            continue;
+          }
+          for (int j = std::max(0, k - rad); j <= std::min(K - 1, k + rad); ++j) s += tmp[j], ++n;
           lvl[k] = tmp[k] + (s / n - tmp[k]) * m;
         }
       }
@@ -706,9 +822,14 @@ class HarmorGen final : public Generator {
         if (r <= 0) break;
         const double g = std::min(1.0, r * r * r * strength) * hzMix * hzMix;
         sum += g;
-        const int step = 1 << cpy;
+        // K-535: copy n sits 2^e(n) up, e(n) = n (1 + gap) + (gap step + 1) n (n - 1) / 2 octaves, and its shift
+        // grows by shift step + 1 per copy; the defaults give 2^n and a constant shift, as before.
+        const long e = static_cast<long>(cpy) * (1 + c.hzGap) + static_cast<long>(c.hzGapStep + 1) * cpy * (cpy - 1) / 2;
+        if (e < 0 || e > 20) continue;
+        const long step = 1L << e;
+        const long shift = std::lround(c.hzShift) + static_cast<long>(c.hzShiftStep + 1) * (cpy - 1);
         for (int src = 1; src <= K; ++src) {
-          const long t = static_cast<long>(src) * step + static_cast<long>(std::lround(c.hzShift)) + 1;
+          const long t = static_cast<long>(src) * step + shift + 1;
           if (t < 1 || t > K) break;
           lvl[t - 1] += static_cast<float>(g * tmp[src - 1] * pp.sh[ShMaskHarm][static_cast<size_t>(t - 1)]);
         }
@@ -737,7 +858,8 @@ class HarmorGen final : public Generator {
     // Global EQ and auto-gain.
     double e = 0;
     for (int k = 0; k < K; ++k) {
-      lvl[k] *= sq(eqAt(pp.globalEq, f0 * ratio[k]) / 0.25f);
+      const float eg = sq(eqAt(pp.globalEq, f0 * ratio[k]) / 0.25f);
+      lvl[k] *= eqMix_ != 1.0f ? 1.0f + (eg - 1.0f) * eqMix_ : eg;  // K-535: EQ curve mix
       e += static_cast<double>(lvl[k]) * lvl[k];
     }
     if (c.autoGain > 0 && e > 1e-12) {
@@ -777,16 +899,17 @@ class HarmorGen final : public Generator {
     }
     // Half-step partials and self-oscillation.
     static const double kSubR[3] = {0.5, 1.5, 2.5};
+    static const double kSubBelow[3] = {1.0 / 2.0, 1.0 / 3.0, 1.0 / 4.0};  // K-535: sub mode Below
     for (int i = 0; i < 3; ++i) {
       Osc& s = pv.sub[i];
-      s.inc = phaseInc(f0 * kSubR[i], sr_);
+      s.inc = phaseInc(f0 * (c.subBelow ? kSubBelow[i] : kSubR[i]), sr_);
       const float t = c.sub[i] * (K > 0 ? pre[0] : 0.0f) * norm;
       s.damp = (t - s.amp) / kCtl;
     }
     {
       Osc& s = pv.sub[3];
       const double rc = cutHz[0] * std::pow(2.0, c.resOfs[0] / 1200.0);
-      s.inc = phaseInc(std::clamp(rc, 20.0, nyq), sr_);
+      s.inc = phaseInc(gl::clampSafe(rc, 20.0, nyq), sr_);
       const float t = c.osc[0] > 0 && c.fType[0] != 17 ? c.osc[0] * 2.0f * norm : 0.0f;
       s.damp = (t - s.amp) / kCtl;
     }
@@ -800,16 +923,18 @@ class HarmorGen final : public Generator {
     return t[static_cast<size_t>(i)] + (t[static_cast<size_t>(i + 1)] - t[static_cast<size_t>(i)]) * f;
   }
 
-  void renderVoices(float* bl, float* br, int n) {
+  void renderVoices(float* bl, float* br, float* dl, float* dr, int n) {
     const SineTable& st = sineTable();
     for (int i = 0; i < kVoices; ++i) {
       Voice& v = voices_[i];
       if (!v.on) continue;
       // K-193: a note with its own response renders into its own buffer first; the others add
       // straight into the mix as before (bit-exact).
-      float vl[kCtl] = {}, vr[kCtl] = {};
+      float vl[kCtl] = {}, vr[kCtl] = {}, vdl[kCtl] = {}, vdr[kCtl] = {};
       float* ol = v.vx.on ? vl : bl;
       float* orr = v.vx.on ? vr : br;
+      float* odl = v.vx.on ? vdl : dl;  // K-535: the dry bus (FX / dry)
+      float* odr = v.vx.on ? vdr : dr;
       for (int p = 0; p < kParts; ++p) {
         PartVoice& pv = v.part[p];
         if (pv.done) continue;
@@ -843,18 +968,39 @@ class HarmorGen final : public Generator {
               if (std::fabs(s.amp) < 1e-9f) s.amp = 0;
             }
           const float tr = pv.trem, gl = pv.panL[u] * (1 - tr * std::min(1.0f, cfg_[p].tremGap * 2)), gr = pv.panR[u] * (1 - tr);
-          for (int j = 0; j < n; ++j) {
-            ol[j] += mono[j] * gl;
-            orr[j] += mono[j] * gr;
+          if (pv.dry > 0) {  // K-535: FX / dry splits the part between the effects and the dry bus
+            const float w = 1.0f - pv.dry, d = pv.dry;
+            for (int j = 0; j < n; ++j) {
+              ol[j] += mono[j] * gl * w, orr[j] += mono[j] * gr * w;
+              odl[j] += mono[j] * gl * d, odr[j] += mono[j] * gr * d;
+            }
+          } else {
+            for (int j = 0; j < n; ++j) {
+              ol[j] += mono[j] * gl;
+              orr[j] += mono[j] * gr;
+            }
           }
         }
       }
-      if (v.vx.on)  // K-193
+      if (v.vx.on) {  // K-193
+        // K-535: the dry share takes the same response: a copy that steps the same gains, with its own (linear)
+        // shelf state, so wet and dry add up as one would.
+        VoiceExpr dx = v.vx;
+        dx.sl = v.dsl, dx.sr = v.dsr;
+        bool anyDry = false;
+        for (int j = 0; j < n && !anyDry; ++j) anyDry = vdl[j] != 0 || vdr[j] != 0;
         for (int j = 0; j < n; ++j) {
           v.vx.apply(vl[j], vr[j]);
           bl[j] += vl[j];
           br[j] += vr[j];
+          if (anyDry) {
+            dx.apply(vdl[j], vdr[j]);
+            dl[j] += vdl[j];
+            dr[j] += vdr[j];
+          }
         }
+        if (anyDry) v.dsl = dx.sl, v.dsr = dx.sr;
+      }
     }
   }
 
@@ -915,6 +1061,7 @@ class HarmorGen final : public Generator {
     int pos = 0;
     while (pos < n) {
       if (ctr_ == 0) {
+        if (nIn_ > 0 || nPend_ > 0) strumTick();  // K-535
         for (int a = 0; a < kArts; ++a) {
           const ArtPrep& ap = prep_->part[0].arts[static_cast<size_t>(a)];
           if (ap.lfoOn && ap.lfoGlobal) globalLfo_[a] += ap.lfoSpeed * (ap.lfoTempo ? tempo_ / 60.0 : 1.0) * kCtl / sr_;
@@ -924,8 +1071,8 @@ class HarmorGen final : public Generator {
         ctr_ = kCtl;
       }
       const int len = std::min(ctr_, n - pos);
-      float bl[kCtl] = {}, br[kCtl] = {};
-      renderVoices(bl, br, len);
+      float bl[kCtl] = {}, br[kCtl] = {}, dl[kCtl] = {}, dr[kCtl] = {};
+      renderVoices(bl, br, dl, dr, len);
       for (int j = 0; j < len; ++j) bl[j] *= volume_, br[j] *= volume_;
       distort(bl, br, len);
       fx_.process(bl, br, len);
@@ -934,6 +1081,8 @@ class HarmorGen final : public Generator {
         L[pos + j] += bl[j] * post_;
         R[pos + j] += br[j] * post_;
       }
+      for (int j = 0; j < len; ++j)  // K-535: the parts' dry shares (FX / dry), past distortion, effects and compressor
+        if (dl[j] != 0 || dr[j] != 0) L[pos + j] += dl[j] * volume_ * post_, R[pos + j] += dr[j] * volume_ * post_;
       ctr_ -= len;
       pos += len;
     }
@@ -947,6 +1096,20 @@ class HarmorGen final : public Generator {
   double sr_ = 44100, tempo_ = 120, lastNote_ = -1, globalLfo_[kArts] = {};
   float modX_ = 0.5f, modY_ = 0.5f, modZ_ = 0.5f, partMix_ = 0.5f, volume_ = 1, post_ = 1, pitch_ = 0;
   bool legato_ = false, porta_ = false, velPorta_ = false, velVol_ = true;
+  float legatoLimit_ = 0, lfoAmt_ = 1, eqMix_ = 1;  // K-535
+  // K-535: strum (mode 0 up, 1 down, 2 alternate, 3 random; time 0..1 = 0..0.5 s; tension -1..1).
+  struct Strummed {
+    uint32_t id;
+    double pitch;
+    float vel;
+    double wait;
+    bool off;
+  };
+  static constexpr int kStrumMax = 32;
+  Strummed incoming_[kStrumMax] = {}, pending_[kStrumMax] = {};
+  int nIn_ = 0, nPend_ = 0, strumMode_ = 0, strumCount_ = 0;
+  float strumTime_ = 0, strumTension_ = 0;
+  bool strumUp_ = true;
   int mono_ = 0, maxVoices_ = kVoices, ctr_ = 0, held_ = 0;
   int distType_ = 0, compType_ = 0, distTail_ = 0;
   float distDrive_ = 0.5f, distAsym_ = 0, distOut_ = 1, distMix_ = 0, comp_ = 0.5f, toneA_ = 1, tone_[2] = {0, 0};

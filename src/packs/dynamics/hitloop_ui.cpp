@@ -76,29 +76,32 @@ void editorHitLoop(App& a, const PluginTarget& t, float width) {
     }
     const auto pw = dusk::well(cv, kM + kIn, y + kIn, kW - 2 * kM - 2 * kIn, h - 2 * kIn);
     const ImVec2 p0 = pw.first, p1 = pw.second;
+    // The words have room of their own: the names a line at the top, the dB numbers a column at the right (the levels ran
+    // through both while a loud sound played).
+    const float gx1 = p1.x - cv.d(38.0f);
     cv.dl->PushClipRect(p0, p1, true);
-    auto Y = [&](float db) { return p1.y - cv.d(3.0f) - (std::clamp(db, -60.0f, 0.0f) + 60.0f) / 60.0f * (p1.y - p0.y - cv.d(8.0f)); };
-    for (int db = -48; db < 0; db += 12) cv.dl->AddLine(ImVec2(p0.x, Y(static_cast<float>(db))), ImVec2(p1.x, Y(static_cast<float>(db))), C.gridSub, 1.0f);
-    const float w = p1.x - p0.x;
+    auto Y = [&](float db) { return p1.y - cv.d(3.0f) - (std::clamp(db, -60.0f, 0.0f) + 60.0f) / 60.0f * (p1.y - p0.y - cv.d(23.0f)); };
+    for (int db = -48; db < 0; db += 12) cv.dl->AddLine(ImVec2(p0.x, Y(static_cast<float>(db))), ImVec2(gx1, Y(static_cast<float>(db))), C.gridSub, 1.0f);
+    const float w = gx1 - p0.x;
     const int cols = std::min(ui::History::N, static_cast<int>(w / cv.d(1.5f)));
     const float dx = w / static_cast<float>(std::max(1, cols));
     for (int i = 0; i < cols; ++i) {
-      const float x = p1.x - static_cast<float>(i + 1) * dx;
-      cv.dl->AddRectFilled(ImVec2(x, Y(hs.at(0, i))), ImVec2(x + dx + 0.5f, p1.y), theme::withAlpha(C.textDim, 0.28f));
+      const float x = gx1 - static_cast<float>(i + 1) * dx;
+      cv.dl->AddRectFilled(ImVec2(x, Y(hs.at(0, i))), ImVec2(std::min(x + dx + 0.5f, gx1), p1.y), theme::withAlpha(C.textDim, 0.28f));
     }
     ImVec2 prev;
     for (int i = 0; i < cols; ++i) {
-      const ImVec2 q(p1.x - static_cast<float>(i) * dx, Y(hs.at(1, i)));
+      const ImVec2 q(gx1 - static_cast<float>(i) * dx, Y(hs.at(1, i)));
       if (i) cv.dl->AddLine(prev, q, fam, cv.d(1.6f));
       prev = q;
     }
     cv.dl->PopClipRect();
     b21::axisText(cv, ImVec2(p0.x + cv.d(8.0f), p0.y + cv.d(5.0f)), i18n::tr("Input"), -1);
-    ImGui::PushFont(app().fontMono, cv.font(lg::kFCap));
+    ImGui::PushFont(app().fontMono, cv.font(9.0f));
     const float iw = ImGui::CalcTextSize(i18n::tr("Input")).x;
     cv.dl->AddText(ImVec2(p0.x + cv.d(20.0f) + iw, p0.y + cv.d(5.0f)), fam, i18n::tr("Output"));
     ImGui::PopFont();
-    for (int db = -48; db < 0; db += 24) b21::axisText(cv, ImVec2(p1.x - cv.d(6.0f), Y(static_cast<float>(db)) - cv.d(13.0f)), b21::fmt("%.0f dB", db).c_str(), 1);
+    for (int db = -48; db < 0; db += 24) b21::axisText(cv, ImVec2(p1.x - cv.d(6.0f), Y(static_cast<float>(db)) - cv.d(4.5f)), b21::fmt("%.0f dB", db).c_str(), 1);
     b21::hintOver(a, cv, kM + kIn, y + kIn, kW - 2 * kM - 2 * kIn, h - 2 * kIn, "Input level (grey) and the output with the loops over the last seconds");
   }
 
@@ -128,8 +131,9 @@ void editorHitLoop(App& a, const PluginTarget& t, float width) {
     knob(HlMinLength, cx(xLp, 0), r1, "Length", loopCol, [](double v) { return b21::secText(engineValue(HlMinLength, v)); });
     knob(HlRatio, cx(xLp, 1), r1, "A / B", loopCol, [](double v) { return b21::fmt("1 : %.2f", static_cast<double>(engineValue(HlRatio, v))); });
     knob(HlBounce, cx(xLp, 2), r1, "Bounce", loopCol, [](double v) { return signedPct(HlBounce, v); });
-    b21::comboCell(a, t, cv, HlTempoLength, cx(xLp, 0), r2, kCell, "Tempo length", kKnob);
-    b21::comboCell(a, t, cv, HlTempoTrigger, cx(xLp, 1), r2, kCell, "Trigger", kKnob);
+    // K-544 (batch 4): the fields as wide as the switch cell beside them (cell less 8), so neighbours sit 8 px apart
+    b21::comboCell(a, t, cv, HlTempoLength, cx(xLp, 0), r2, kCell - 4, "Tempo length", kKnob);
+    b21::comboCell(a, t, cv, HlTempoTrigger, cx(xLp, 1), r2, kCell - 4, "Trigger", kKnob);
     b21::toggleCell(a, t, cv, HlFreeze, cx(xLp, 2), r2, kCell, "Hold", loopCol, "Hold loops", kKnob);
   }
   {  // Variation
@@ -156,16 +160,16 @@ void editorHitLoop(App& a, const PluginTarget& t, float width) {
     const float y = y0 + ch + kG, h = kH - kM - y, by = y + (h - lg::kCtl) * 0.5f;
     lg::card(cv, "strip", kM, y, kW - 2 * kM, h);
     float x = kM + kIn;
-    lg::toggle(a, t, cv, HlBypass, x, by, 96, lg::kCtl, "Bypass", C.danger);
-    x += 96 + 8;
-    lg::momentaryButton(a, t, cv, HlFlush, x, by, 104, lg::kCtl, "Clear loops", fam, "empties both loops now", "clear");
-    x += 104 + 16;
+    lg::toggle(a, t, cv, HlBypass, x, by, 122, lg::kCtl, "Bypass", C.danger);  // K-542: the name beside the full pair, whole
+    x += 122 + 8;
+    lg::momentaryButton(a, t, cv, HlFlush, x, by, 88, lg::kCtl, "Clear loops", fam, "empties both loops now", "clear");
+    x += 88 + 16;
     lg::text(cv, nullptr, lg::kFLabel, x, by + 6, C.textDim, i18n::tr("Retrigger"));
     x += 64;
     lg::momentaryButton(a, t, cv, HlUpdateA, x, by, 48, lg::kCtl, "A", loopCol, "captures loop A again at the next hit", "retrig A");
-    lg::momentaryButton(a, t, cv, HlUpdateB, x + 52, by, 48, lg::kCtl, "B", loopCol, "captures loop B again at the next hit", "retrig B");
-    lg::momentaryButton(a, t, cv, HlUpdateAB, x + 104, by, 56, lg::kCtl, "A + B", loopCol, "captures both loops again at the next hit", "retrig AB");
-    x += 160 + 16;
+    lg::momentaryButton(a, t, cv, HlUpdateB, x + 56, by, 48, lg::kCtl, "B", loopCol, "captures loop B again at the next hit", "retrig B");  // K-544: 8 px
+    lg::momentaryButton(a, t, cv, HlUpdateAB, x + 112, by, 56, lg::kCtl, "A + B", loopCol, "captures both loops again at the next hit", "retrig AB");
+    x += 168 + 16;
     const float fw = (kW - kM - kIn - x - 8) * 0.5f;
     lg::routeField(a, t, cv, HlSendTo, x, by, fw, lg::kCtl, "Loops to", [](int v) { return v <= 0 ? std::string("off") : b21::fmt("route %.0f", v); }, 0, 17,
                  "the loops alone to this route of the track");

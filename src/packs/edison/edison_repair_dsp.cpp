@@ -9,6 +9,7 @@
 #include "../../engine/Dsp.h"
 #include "../../engine/TimeStretch.h"
 #include "edison_internal.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -107,8 +108,8 @@ void writeBack(Audio& a, Range r, int64_t x0, const std::vector<float>& yL, cons
 // ------------------------------------------------------------------ reverb time
 DecayEstimate estimateDecay(const Audio& a, Range r, Progress* p) {
   DecayEstimate e;
-  r.a = std::clamp<int64_t>(r.a, 0, a.frames());
-  r.b = std::clamp<int64_t>(r.b, r.a, a.frames());
+  r.a = gl::clampSafe<int64_t>(r.a, 0, a.frames());
+  r.b = gl::clampSafe<int64_t>(r.b, r.a, a.frames());
   const int fft = frameSize(a.rate), hop = fft / 4;
   if (r.len() < fft * 4) return e;
   const double hopSec = hop / a.rate;
@@ -421,8 +422,8 @@ bool solveMissing(std::vector<double>& xw, const std::vector<int64_t>& miss, con
 
 ClipScan findClipping(const Audio& a, Range r, bool autoLevel, double clipDb) {
   ClipScan sc;
-  r.a = std::clamp<int64_t>(r.a, 0, a.frames());
-  r.b = std::clamp<int64_t>(r.b, r.a, a.frames());
+  r.a = gl::clampSafe<int64_t>(r.a, 0, a.frames());
+  r.b = gl::clampSafe<int64_t>(r.b, r.a, a.frames());
   const int nch = a.channels == 1 ? 1 : 2;
   for (int ch = 0; ch < nch; ++ch)
     for (int64_t i = r.a; i < r.b; ++i) sc.peakPos = std::max<double>(sc.peakPos, a.ch(ch)[i]), sc.peakNeg = std::min<double>(sc.peakNeg, a.ch(ch)[i]);
@@ -597,7 +598,7 @@ bool denoiseChannel(const float* x, int64_t n, double rate, int fft, const Denoi
       int cnt = 0;
       for (int q = static_cast<int>(std::ceil(lo)); q <= static_cast<int>(std::floor(hi)); ++q, ++cnt) acc += static_cast<double>(s.profile.mag[static_cast<size_t>(q)]) * s.profile.mag[static_cast<size_t>(q)];
       if (cnt == 0) {  // finer than the profile: interpolate
-        const double fq = std::clamp(hz * P / pr, 0.0, pb - 1.0);
+        const double fq = gl::clampSafe(hz * P / pr, 0.0, pb - 1.0);
         const int q0 = static_cast<int>(fq), q1 = std::min(pb - 1, q0 + 1);
         const double m = s.profile.mag[static_cast<size_t>(q0)] * (1 - (fq - q0)) + s.profile.mag[static_cast<size_t>(q1)] * (fq - q0);
         acc = m * m, cnt = 1;
@@ -656,7 +657,7 @@ bool denoiseChannel(const float* x, int64_t n, double rate, int fft, const Denoi
         for (int u = 0; u < U; ++u) m = std::min(m, sub[static_cast<size_t>(u)][static_cast<size_t>(b)]);
         m = std::min(m, curMin[static_cast<size_t>(b)]);
         const double t = m < 1e29 ? m * 1.9 : ps[static_cast<size_t>(b)];  // the minimum's bias
-        lam[static_cast<size_t>(b)] = haveProf ? std::clamp(t, prof[static_cast<size_t>(b)] * 0.25, prof[static_cast<size_t>(b)] * 4.0 + 1e-24) : t;
+        lam[static_cast<size_t>(b)] = haveProf ? gl::clampSafe(t, prof[static_cast<size_t>(b)] * 0.25, prof[static_cast<size_t>(b)] * 4.0 + 1e-24) : t;
       }
       // Broadband noise has a smooth spectrum: a narrow peak in the estimate is a held note, not
       // noise, so the estimate stays within 3 dB of the median of its neighbourhood.
@@ -685,7 +686,7 @@ bool denoiseChannel(const float* x, int64_t n, double rate, int fft, const Denoi
       xi = std::max(xi, ximin);
       const double v = xi / (1 + xi) * gam;
       double G = xi / (1 + xi) * std::exp(0.5 * expint1(v));
-      G = std::clamp(G, gmin, 1.0);
+      G = gl::clampSafe(G, gmin, 1.0);
       g[bi] = G;
       prevA2[bi] = G * G * y2;
     }
@@ -719,7 +720,7 @@ std::vector<float> transientWeight(const Audio& a, int64_t x0, int64_t n, int64_
     e[static_cast<size_t>(i + 1)] = e[static_cast<size_t>(i)] + v * v;
   }
   auto mean = [&](int64_t f0, int64_t f1) {
-    f0 = std::clamp<int64_t>(f0, 0, n), f1 = std::clamp<int64_t>(f1, 0, n);
+    f0 = gl::clampSafe<int64_t>(f0, 0, n), f1 = gl::clampSafe<int64_t>(f1, 0, n);
     return f1 > f0 ? (e[static_cast<size_t>(f1)] - e[static_cast<size_t>(f0)]) / static_cast<double>(f1 - f0) : 0.0;
   };
   const double rel = std::exp(-1.0 / (a.rate * 0.04));
@@ -793,7 +794,7 @@ std::vector<Range> clicksOf(const float* x, int64_t n, Range r, double rate, con
       return out;
     }
     report(p, p0 + (p1 - p0) * static_cast<double>(b0 - r.a) / static_cast<double>(std::max<int64_t>(1, r.len())));
-    const int64_t w0 = std::clamp<int64_t>(b0 - (B - H) / 2, 0, std::max<int64_t>(0, n - B));
+    const int64_t w0 = gl::clampSafe<int64_t>(b0 - (B - H) / 2, 0, std::max<int64_t>(0, n - B));
     if (n < B) break;
     for (int i = 0; i < B; ++i) blk[static_cast<size_t>(i)] = x[w0 + i];
     const std::vector<double> a = arCoeffs(blk, P);
@@ -836,7 +837,7 @@ std::vector<Range> clicksOf(const float* x, int64_t n, Range r, double rate, con
   auto skip = [&](int64_t i) { return i >= r.a && i < r.b && nearBad[static_cast<size_t>(i - r.a)]; };
   // Energy of x over [f0, f1) (clamped), for telling a click from the start of a new sound.
   auto power = [&](int64_t f0, int64_t f1, bool slope) {
-    f0 = std::clamp<int64_t>(f0, 1, n), f1 = std::clamp<int64_t>(f1, 1, n);
+    f0 = gl::clampSafe<int64_t>(f0, 1, n), f1 = gl::clampSafe<int64_t>(f1, 1, n);
     double e = 0;
     int64_t cnt = 0;
     for (int64_t i = f0; i < f1; ++i) {
@@ -875,7 +876,7 @@ std::vector<Range> clicksOf(const float* x, int64_t n, Range r, double rate, con
     // A click stands out of its surroundings; inside a noisy sound (a hat, a snare, breath)
     // the residual is as large all around.
     double pk = 0;
-    for (int64_t q = a0; q < a1; ++q) pk = std::max(pk, static_cast<double>(res[static_cast<size_t>(std::clamp<int64_t>(q, r.a, r.b - 1) - r.a)]));
+    for (int64_t q = a0; q < a1; ++q) pk = std::max(pk, static_cast<double>(res[static_cast<size_t>(gl::clampSafe<int64_t>(q, r.a, r.b - 1) - r.a)]));
     const double lvl = std::max(1.0, around(a0, a1));
     const bool alone = pk >= 0.6 * K * lvl;
     // (A very strong one is a click wherever it is.)
@@ -927,8 +928,8 @@ void rebuild(float* x, int64_t n, const std::vector<Range>& found) {
 }  // namespace
 
 std::vector<Range> findClicks(const Audio& a, Range r, const DeclickSettings& s, Progress* p) {
-  r.a = std::clamp<int64_t>(r.a, 0, a.frames());
-  r.b = std::clamp<int64_t>(r.b, r.a, a.frames());
+  r.a = gl::clampSafe<int64_t>(r.a, 0, a.frames());
+  r.b = gl::clampSafe<int64_t>(r.b, r.a, a.frames());
   std::vector<Range> all;
   const int nch = a.channels == 1 ? 1 : 2;
   for (int ch = 0; ch < nch; ++ch) {
@@ -1068,7 +1069,7 @@ std::vector<int64_t> loopHits(const Audio& a, Range r, double sensitivity) {
     e2[static_cast<size_t>(i + 1)] = e2[static_cast<size_t>(i)] + d * d;
   }
   auto sum = [&](const std::vector<double>& e, int64_t f0, int64_t f1) {
-    f0 = std::clamp<int64_t>(f0, 0, n), f1 = std::clamp<int64_t>(f1, 0, n);
+    f0 = gl::clampSafe<int64_t>(f0, 0, n), f1 = gl::clampSafe<int64_t>(f1, 0, n);
     return e[static_cast<size_t>(f1)] - e[static_cast<size_t>(f0)];
   };
   const int64_t W = std::max<int64_t>(16, static_cast<int64_t>(a.rate * 0.005));
@@ -1121,8 +1122,8 @@ std::vector<int64_t> loopHits(const Audio& a, Range r, double sensitivity) {
 
 LoopTempo analyseLoop(const Audio& a, Range r, double sensitivity, int beatsPerBar) {
   LoopTempo t;
-  r.a = std::clamp<int64_t>(r.a, 0, a.frames());
-  r.b = std::clamp<int64_t>(r.b, r.a, a.frames());
+  r.a = gl::clampSafe<int64_t>(r.a, 0, a.frames());
+  r.b = gl::clampSafe<int64_t>(r.b, r.a, a.frames());
   if (r.len() < 2048 || a.rate <= 0) return t;
   t.hits = loopHits(a, r, sensitivity);
   const double sec = static_cast<double>(r.len()) / a.rate;

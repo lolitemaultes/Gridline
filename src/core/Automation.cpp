@@ -1,5 +1,6 @@
 #include "Automation.h"
 
+#include "I18n.h"
 #include <set>
 #include "ClipLoop.h"
 #include <functional>
@@ -137,19 +138,19 @@ int insertAutoPoint(AutomationClip& a, const AutoPoint& p) {
 
 const char* autoShapeName(AutoShape s) {
   switch (s) {
-    case AutoShape::Curve: return "Curve";
-    case AutoShape::SCurve: return "S-curve";
-    case AutoShape::Hold: return "Hold";
-    case AutoShape::Stairs: return "Stairs";
-    case AutoShape::Smooth: return "Smooth";
-    case AutoShape::Pulse: return "Pulse";
-    case AutoShape::Wave: return "Wave";
-    case AutoShape::Curve2: return "Curve 2";
-    case AutoShape::Curve3: return "Curve 3";
-    case AutoShape::SCurve2: return "S-curve 2";
-    case AutoShape::SCurve3: return "S-curve 3";
-    case AutoShape::HalfSine: return "Half sine";
-    case AutoShape::SmoothStairs: return "Smooth stairs";
+    case AutoShape::Curve: return i18n::N_("Curve");
+    case AutoShape::SCurve: return i18n::N_("S-curve");
+    case AutoShape::Hold: return i18n::N_("Hold");
+    case AutoShape::Stairs: return i18n::N_("Stairs");
+    case AutoShape::Smooth: return C_("curve shape", "Smooth");
+    case AutoShape::Pulse: return i18n::N_("Pulse");
+    case AutoShape::Wave: return i18n::N_("Wave");
+    case AutoShape::Curve2: return i18n::N_("Curve 2");
+    case AutoShape::Curve3: return i18n::N_("Curve 3");
+    case AutoShape::SCurve2: return i18n::N_("S-curve 2");
+    case AutoShape::SCurve3: return i18n::N_("S-curve 3");
+    case AutoShape::HalfSine: return i18n::N_("Half sine");
+    case AutoShape::SmoothStairs: return i18n::N_("Smooth stairs");
     default: return "?";
   }
 }
@@ -161,22 +162,63 @@ double AutomationLane::valueAt(double tick) const {
   double rel = it == inst.begin() ? 0.0 : std::min(tick, static_cast<double>(in.end)) - static_cast<double>(in.start);
   const AutomationClip& c = *in.clip;
   double v = automationValue(c, static_cast<double>(in.offset) + rel);
+  if (circular) {  // K-480: unwrapped points: back onto the circle (1.0 and 0.0 are the same place)
+    const double n = c.min + v * (c.max - c.min);
+    return std::isfinite(n) ? n - std::floor(n) : 0.0;
+  }
   return std::clamp(c.min + v * (c.max - c.min), 0.0, 1.0);
 }
 
-namespace {
-bool flatBetween(const std::vector<AutoPoint>& pts, double a, double b) {
-  auto next = std::upper_bound(pts.begin(), pts.end(), a, [](double v, const AutoPoint& q) { return v < q.at(); });
+// True when the curve holds one value from a to b (valueAt's rules: up to the first point its own value counts,
+// from a jump's tick on the last point there).
+static bool flatBetween(const std::vector<AutoPoint>& pts, double a, double b) {
+  if (b <= pts.front().at()) return true;
+  auto next = a <= pts.front().at() ? pts.begin() : std::upper_bound(pts.begin(), pts.end(), a, [](double v, const AutoPoint& q) { return v < q.at(); });
   const double v = next == pts.begin() ? next->exact() : (next - 1)->exact();
   double reached = next == pts.begin() ? -std::numeric_limits<double>::infinity() : (next - 1)->at();
   for (; next != pts.end(); ++next) {
-    if (next->at() > b) return reached >= b || next == pts.begin() || next->exact() == v || next->shape == AutoShape::Hold;
+    if (next->at() > b) return reached >= b || next->exact() == v || next->shape == AutoShape::Hold;
     if (next->exact() != v) return false;
     reached = next->at();
   }
   return true;
 }
-}  // namespace
+
+// K-480: a parameter whose range is a full circle (its ends are the same place).
+static bool circularParam(const Song& song, ObjectId owner, uint32_t index) {
+  return index == static_cast<uint32_t>(MixerParam::Azimuth) && song.mixerTrack(owner) != nullptr;
+}
+
+// K-480: shifts each point by whole turns so that it lies within half a turn of the one before: the
+// curve between two points then takes the shorter way round (170 -> -170 degrees moves 20 degrees).
+static void unwrapTurns(AutomationClip& k) {
+  const double r = static_cast<double>(k.max) - static_cast<double>(k.min);
+  if (!(std::fabs(r) > 1e-9)) return;
+  const double turn = 1.0 / std::fabs(r);  // one full circle in clip values
+  for (size_t i = 1; i < k.points.size(); ++i) {
+    const double prev = k.points[i - 1].exact(), cur = k.points[i].exact();
+    const double shift = -turn * std::round((cur - prev) / turn);
+    if (shift == 0.0) continue;
+    const double e = cur + shift;
+    k.points[i].value = static_cast<float>(e);
+    k.points[i].fine = e - static_cast<double>(k.points[i].value);
+  }
+}
+
+void takeShortArcs(const Song& song, AutomationLane& lane) {
+  if (lane.circular || !circularParam(song, lane.owner, lane.index)) return;
+  lane.circular = true;
+  std::map<const AutomationClip*, std::shared_ptr<const AutomationClip>> arcs;  // one copy per curve
+  for (auto& in : lane.inst) {
+    auto& arc = arcs[in.clip.get()];
+    if (!arc) {
+      AutomationClip k = *in.clip;
+      unwrapTurns(k);
+      arc = std::make_shared<const AutomationClip>(std::move(k));
+    }
+    in.clip = arc;
+  }
+}
 
 bool AutomationLane::constantBetween(double a, double b) const {
   if (inst.empty()) return true;  // valueAt is 0 everywhere
@@ -194,7 +236,7 @@ bool AutomationLane::constantBetween(double a, double b) const {
   if (a >= e) return true;  // past the clip's end: its end value
   if (c.loop > 0) return false;
   const double off = static_cast<double>(in.offset);
-  const double xa = off + a - s, xb = off + std::min(b, e) - s;  // content positions (valueAt clamps at the end)
+  const double xa = off + (a - s), xb = off + (std::min(b, e) - s);  // content positions, worked out as valueAt does (it clamps at the end)
   return flatBetween(c.points, xa, xb);
 }
 
@@ -296,6 +338,7 @@ std::vector<AutomationLane> automationLanes(const Song& song) {
     for (size_t i = 0; i < l.inst.size(); ++i)
       if (l.inst[i].end > l.inst[i].start || i + 1 == l.inst.size()) keep.push_back(l.inst[i]);
     l.inst = std::move(keep);
+    takeShortArcs(song, l);  // K-480
     out.push_back(std::move(l));
   }
   return out;

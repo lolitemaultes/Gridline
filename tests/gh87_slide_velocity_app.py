@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # Gridline - slide notes glide velocity (GitHub #87), in the real app (hidden, an isolated config folder and
-# HOME, SDL's dummy audio driver, a fixed frame time), in every layout (Studio, Clips, Smooth, Tracker), at
+# HOME, SDL's dummy audio driver, a fixed frame time), in Studio and Tracker, at
 # 1x and 2x:
 #   - a 0% note and slide notes on it (fade in, fade out) and a softer slide on another note are written
 #     through the app's own tools; the piano roll keeps the 0% note at 0;
 #   - the piano roll draws the fades: its picture with "Slides glide velocity" on differs from the one with
 #     it off, in the dark and the light theme, and the frames are saved for a person to look at;
-#   - "Slides glide velocity" is in the piano roll's tools (Slide and portamento) in every layout: in the
-#     system menu bar in Smooth and Tracker, where choosing it turns the song setting off (one undo step)
-#     and Undo turns it on again; in Studio's Tools > Piano roll tools and the piano roll's own Tools menu
-#     (Clips: the note editor's), read from the menu tree. Elsewhere the setting is switched as a
+#   - "Slides glide velocity" is in the piano roll's tools (Slide and portamento) in both layouts: in the
+#     system menu bar in Tracker, where choosing it turns the song setting off (one undo step)
+#     and Undo turns it on again; in Studio's Tools > Piano roll tools and the piano roll's own Tools menu,
+#     read from the menu tree. Elsewhere the setting is switched as a
 #     collaborator or the assistant would (patch), with the same undo.
 #   python3 gh87_slide_velocity_app.py <gridline-app> <song> <out dir>
 import json
@@ -115,7 +115,7 @@ SETUP = ["4 typing off", "5 toasts clear", "8 mcp call set_notes " + NOTES, "9 m
 def run(layout, scale):  # (shot paths quoted: the folder may hold spaces)
     tag = "%s_%dx" % (layout, scale)
     shot = lambda name: os.path.join(OUT, "%s_%s.ppm" % (tag, name))
-    # Where the item is: the system menu bar (filled in every layout on macOS; Studio and Clips keep the
+    # Where the item is: the system menu bar (filled in every layout on macOS; Studio keeps the
     # piano roll tools in the piano roll's own menu), else the piano roll's own Tools menu.
     probe = app_run(tag + "_menu", layout, scale, SETUP + ["60 sysmenu dump", "64 quit discard"], ("--system-menu", "--menu", "piano"))
     path = menu_path(probe)
@@ -123,7 +123,7 @@ def run(layout, scale):  # (shot paths quoted: the folder may hold spaces)
     ok("Tools > Slide and portamento > " + ITEM in tree, "%s: %s is in the piano roll's Tools menu, under Slide and portamento" % (tag, ITEM))
     # (Linux has a system menu bar only where the desktop runs a global menu host; the test display has
     # none, and the in-window row stays by design. The item is then reached through the Tools menu.)
-    if layout in ("logic", "tracker") and sys.platform == "darwin":
+    if layout == "tracker" and sys.platform == "darwin":
         ok(path is not None and path.endswith("Slide and portamento/" + ITEM), "%s: %s is in the system menu bar (%s)" % (tag, ITEM, path))
     choose = ("sysmenu choose " + path) if path else OFF
     for theme in ("dark", "light"):
@@ -153,7 +153,7 @@ def run(layout, scale):  # (shot paths quoted: the folder may hold spaces)
            (t, d, len(still) if still is not None else -1))
 
 
-for layout in ("studio", "live", "logic", "tracker"):
+for layout in ("studio", "tracker"):
     for scale in (1, 2):
         run(layout, scale)
 print("%d passed, %d failed" % (passed, len(failures)))

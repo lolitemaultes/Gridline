@@ -8,6 +8,7 @@
 #include "../../src/core/PluginInfo.h"
 #include "../../src/core/flp/FlpEncode.h"
 #include "../../src/engine/ChannelIns.h"
+#include "../../src/engine/Dsp.h"
 #include "../../src/engine/Generators.h"
 #include "../../src/packs/Packs.h"
 #include "../../src/packs/models/drums.h"
@@ -114,6 +115,8 @@ int main() {
     double ph = 0;
     float amp = 1;
     bool ok = true;
+    dsp::DcBlock dc;  // K-481: the per-voice 5 Hz DC blocker (user 12-12)
+    dc.setFreq(sr, 5.0);
     for (int t = 0; t < 4000; ++t) {
       ph += (f1 + (f0 - f1) * std::pow(fk, static_cast<double>(t))) / sr;
       ph -= std::floor(ph);
@@ -121,6 +124,7 @@ int main() {
       x += 0.5 * (x >= 0 ? 1.0 : -1.0) * std::exp(-t / (0.002 * sr));
       x *= amp;
       amp *= ampK;
+      x = dc.process(x);
       if (std::fabs(static_cast<float>(x) * 0.8f * vel - o.L[static_cast<size_t>(t)]) > 1e-5f) ok = false;
     }
     expect(ok, "old state: same samples as the first engine");

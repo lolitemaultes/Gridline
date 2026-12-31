@@ -28,6 +28,7 @@
 #include "../../core/I18n.h"
 #include "../../core/TrackerGrid.h"
 #include "seltmann_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::seltmann::tracker {
 
@@ -130,7 +131,7 @@ uint64_t dragKey(sui::Ed& e, int field, int item) {
 // ---- the model edits the screens make (each one undo step through Seltmann's model) ----
 void regionField(App& a, const PluginTarget& t, sui::Ed& e, int field, double v, uint64_t mk) {
   if (e.m.slices.empty()) return;
-  const int k = std::clamp(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
+  const int k = gl::clampSafe(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
   Model nm = e.m;
   Slice& s = nm.slices[static_cast<size_t>(k)];
   switch (field) {
@@ -174,7 +175,7 @@ void stepField(App& a, const PluginTarget& t, sui::Ed& e, int field, double v, u
     case 9: {  // plays: -1 rest, else a region
       const int r = static_cast<int>(std::lround(v));
       if (r < 0) s.src = kRest, s.slot = false;
-      else s.src = std::clamp(r, 0, std::max(0, nSl - 1)), s.slot = false;
+      else s.src = gl::clampSafe(r, 0, std::max(0, nSl - 1)), s.slot = false;
       break;
     }
     case 10: {  // its length in units (1 + ties); own lengths step by the unit
@@ -241,7 +242,7 @@ void reverseScope(App& a, const PluginTarget& t, sui::Ed& e, bool step) {
     const int i = curStep(e);
     if (i >= 0) stepField(a, t, e, 7, e.m.pattern.steps[static_cast<size_t>(i)].reverse ? 0 : 1, 0);
   } else if (!e.m.slices.empty()) {
-    const int k = std::clamp(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
+    const int k = gl::clampSafe(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
     regionField(a, t, e, 7, e.m.slices[static_cast<size_t>(k)].reverse ? 0 : 1, 0);
   }
 }
@@ -251,7 +252,7 @@ void gridEdit(App& a, const PluginTarget& t, sui::Ed& e, Model nm, const char* l
   sui::commit(a, t, e, nm, label, mk);
 }
 double bar1Frame(const Model& m) {
-  return m.grid.beats.empty() ? 0.0 : m.grid.beats[static_cast<size_t>(std::clamp(m.grid.bar1, 0, static_cast<int>(m.grid.beats.size()) - 1))];
+  return m.grid.beats.empty() ? 0.0 : m.grid.beats[static_cast<size_t>(gl::clampSafe(m.grid.bar1, 0, static_cast<int>(m.grid.beats.size()) - 1))];
 }
 void setTempo(App& a, const PluginTarget& t, sui::Ed& e, double bpm) {
   if (!(bpm >= 30 && bpm <= 300) || e.m.grid.beats.empty()) return;
@@ -272,7 +273,7 @@ void tapTempoNow(App& a, const PluginTarget& t, sui::Ed& e) {
 void bar1Here(App& a, const PluginTarget& t, sui::Ed& e) {
   if (e.m.slices.empty() || e.m.grid.beats.empty()) return;
   Model nm = e.m;
-  gridMoveDownbeat(nm.grid, static_cast<double>(nm.slices[static_cast<size_t>(std::clamp(e.selSlice, 0, static_cast<int>(nm.slices.size()) - 1))].start));
+  gridMoveDownbeat(nm.grid, static_cast<double>(nm.slices[static_cast<size_t>(gl::clampSafe(e.selSlice, 0, static_cast<int>(nm.slices.size()) - 1))].start));
   gridEdit(a, t, e, nm, i18n::N_("Move bar 1"));
 }
 void analyseAgain(sui::Ed& e) {
@@ -306,7 +307,7 @@ void hearRegion(App& a, const PluginTarget& t, sui::Ed& e, int k) {
 void selectRegion(App& a, const PluginTarget& t, sui::Ed& e, View& v, int k, bool hear) {
   const int n = static_cast<int>(e.m.slices.size());
   if (n == 0) return;
-  e.selSlice = std::clamp(k, 0, n - 1);
+  e.selSlice = gl::clampSafe(k, 0, n - 1);
   e.selStep = -1;
   v.stepScope = false;
   if (hear) hearRegion(a, t, e, e.selSlice);
@@ -314,7 +315,7 @@ void selectRegion(App& a, const PluginTarget& t, sui::Ed& e, View& v, int k, boo
 void selectStep(App& a, const PluginTarget& t, sui::Ed& e, View& v, int i, bool hear) {
   const int n = static_cast<int>(e.m.pattern.steps.size());
   if (n == 0) return;
-  e.selStep = std::clamp(i, 0, n - 1);
+  e.selStep = gl::clampSafe(i, 0, n - 1);
   const int r = stepRegion(e.m, e.selStep);
   if (r >= 0) e.selSlice = r;
   v.stepScope = true;
@@ -659,7 +660,7 @@ void seqRows(App& a, const PluginTarget& t, sui::Ed& e, View& v, ImVec2 p0, ImVe
   const float hy = p0.y + 2;
   {
     char b[64];
-    std::snprintf(b, sizeof b, "%d %s", n, n == 1 ? i18n::tr("step") : i18n::tr("steps"));
+    std::snprintf(b, sizeof b, "%s", i18n::plural(n, "%d step", "%d steps").c_str());
     dl->AddText(a.fontRegular, std::round(fs * 0.85f), ImVec2(cReg, hy + 1), P.textFaint, "ST");
     dl->AddText(a.fontRegular, std::round(fs * 0.85f), ImVec2(cRev, hy + 1), P.textFaint, "R");
     dl->AddText(a.fontRegular, std::round(fs * 0.85f), ImVec2(cPit, hy + 1), P.textFaint, "PIT");
@@ -674,7 +675,7 @@ void seqRows(App& a, const PluginTarget& t, sui::Ed& e, View& v, ImVec2 p0, ImVe
   const int cur = e.selStep;
   if (cur >= 0 && cur < v.seqTop) v.seqTop = cur;
   if (cur >= v.seqTop + vis) v.seqTop = cur - vis + 1;
-  v.seqTop = std::clamp(v.seqTop, 0, std::max(0, n - vis));
+  v.seqTop = gl::clampSafe(v.seqTop, 0, std::max(0, n - vis));
   dl->PushClipRect(ImVec2(x0, ly0), ImVec2(x1, ly1), true);
   for (int r = 0; r < vis && v.seqTop + r < n; ++r) {
     const int i = v.seqTop + r;
@@ -713,7 +714,7 @@ void seqRows(App& a, const PluginTarget& t, sui::Ed& e, View& v, ImVec2 p0, ImVe
   const ImVec2 mp = ImGui::GetIO().MousePos;
   const int under = v.seqTop + static_cast<int>((mp.y - ly0) / rh);
   if (ImGui::IsItemHovered()) {
-    if (ImGui::GetIO().MouseWheel != 0) v.seqTop = std::clamp(v.seqTop - static_cast<int>(ImGui::GetIO().MouseWheel) * 2, 0, std::max(0, n - vis));
+    if (ImGui::GetIO().MouseWheel != 0) v.seqTop = gl::clampSafe(v.seqTop - static_cast<int>(ImGui::GetIO().MouseWheel) * 2, 0, std::max(0, n - vis));
     if (under >= 0 && under < n) ui::Hint(i18n::tr("A step of the sequence: click hears it, Up and Down move the cursor, right-click: the region menu"));
   }
   if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && under >= 0 && under < n) selectStep(a, t, e, v, under, true);
@@ -850,8 +851,8 @@ std::string facts(App& a, const PluginTarget& t, sui::Ed& e, bool wide) {
   const Model& m = e.m;
   char b[160];
   const double bars = regionBars(m);
-  std::snprintf(b, sizeof b, "   %s  \xC2\xB7  %.3g %s  \xC2\xB7  %zu %s  \xC2\xB7  %s  \xC2\xB7  %.2f BPM", i18n::tr(sui::kindLabel(m.grid.kind)), bars,
-                std::fabs(bars - 1) < 1e-9 ? i18n::tr("bar") : i18n::tr("bars"), m.slices.size(), i18n::tr("regions"), sui::chopSummaryText(m), m.grid.bpm);
+  std::snprintf(b, sizeof b, "   %s  \xC2\xB7  %.3g %s  \xC2\xB7  %s  \xC2\xB7  %s  \xC2\xB7  %.2f BPM", i18n::tr(sui::kindLabel(m.grid.kind)), bars,
+                std::fabs(bars - 1) < 1e-9 ? i18n::tr("bar") : i18n::tr("bars"), i18n::plural(static_cast<long>(m.slices.size()), "%d region", "%d regions").c_str(), sui::chopSummaryText(m), m.grid.bpm);
   s += b;
   if (wide && m.grid.key >= 0) s += std::string("  \xC2\xB7  ") + i18n::tr(sui::keyName(m.grid.key, m.grid.minor));
   LinkState ls = LinkNone;
@@ -880,7 +881,7 @@ void statusLine(App& a, ImVec2 p0, ImVec2 p1, const std::string& text, bool keys
 std::vector<Cell> valueCells(App& a, const PluginTarget& t, sui::Ed& e, View& v, float lw) {
   std::vector<Cell> out;
   if (e.m.slices.empty()) return out;
-  const int k = std::clamp(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
+  const int k = gl::clampSafe(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
   const Slice sl = e.m.slices[static_cast<size_t>(k)];
   const int si = curStep(e);
   const bool step = v.stepScope && si >= 0;
@@ -896,7 +897,7 @@ std::vector<Cell> valueCells(App& a, const PluginTarget& t, sui::Ed& e, View& v,
                     [&a, t, &e](double x) { stepField(a, t, e, 0, x, 0); }));
     add(sStepper("##svgain", "Gain", fmt("%.1f dB", s.gain), "This step's level (dB)",
                     [&a, t, &e, s, si](int d) { stepField(a, t, e, 1, s.gain + d * 0.5, dragKey(e, 1, si)); }, [&a, t, &e](double x) { stepField(a, t, e, 1, x, 0); }));
-    add(sStepper("##svstart", "Start", fmt("%.0f %%", s.offset * 100.0), "Where in its region this step starts",
+    add(sStepper("##svstart", C_("start position", "Start"), fmt("%.0f %%", s.offset * 100.0), "Where in its region this step starts",
                     [&a, t, &e, s, si](int d) { stepField(a, t, e, 4, s.offset + d * 0.01, dragKey(e, 4, si)); },
                     [&a, t, &e](double x) { stepField(a, t, e, 4, x / 100.0, 0); }));
     add(sStepper("##svlen", "Length", fmt("%.0f %%", s.length * 100.0), "How much of the step sounds",
@@ -907,7 +908,7 @@ std::vector<Cell> valueCells(App& a, const PluginTarget& t, sui::Ed& e, View& v,
     const int r = stepRegion(e.m, si);
     const int nSl = static_cast<int>(e.m.slices.size());
     add(sStepper("##svplays", "Plays", r >= 0 ? regionName(r) : std::string(i18n::tr("rest")), "The region this step plays (below A: a rest)",
-                    [&a, t, &e, r, nSl](int d) { stepField(a, t, e, 9, std::clamp(r + d, -1, nSl - 1), 0); }));
+                    [&a, t, &e, r, nSl](int d) { stepField(a, t, e, 9, gl::clampSafe(r + d, -1, nSl - 1), 0); }));
     const double unit = std::max(kMinStepBeats, e.m.pattern.unitBeats);
     const double units = s.beats > 0 ? s.beats / unit : 1.0 + s.ties;
     add(sStepper("##svunits", "Steps", fmt("%.3g", units), "How many step lengths the step lasts",
@@ -925,7 +926,7 @@ std::vector<Cell> valueCells(App& a, const PluginTarget& t, sui::Ed& e, View& v,
     add(sStepper("##svfout", "Fade out", fmt("%.0f ms", sl.fadeOut), "A fade at the region's end (ms)",
                     [&a, t, &e, sl, k](int d) { regionField(a, t, e, 3, sl.fadeOut + d * (ImGui::GetIO().KeyShift ? 10 : 1), dragKey(e, 3, k)); },
                     [&a, t, &e](double x) { regionField(a, t, e, 3, x, 0); }));
-    add(sStepper("##svstart", "Start", fmt("%.0f %%", sl.offset * 100.0), "Where the region starts to play",
+    add(sStepper("##svstart", C_("start position", "Start"), fmt("%.0f %%", sl.offset * 100.0), "Where the region starts to play",
                     [&a, t, &e, sl, k](int d) { regionField(a, t, e, 4, sl.offset + d * 0.01, dragKey(e, 4, k)); },
                     [&a, t, &e](double x) { regionField(a, t, e, 4, x / 100.0, 0); }));
     add(sStepper("##svlen", "Length", fmt("%.0f %%", sl.length * 100.0), "How much of the region plays",
@@ -961,7 +962,7 @@ void modals(App& a, const PluginTarget& t, sui::Ed& e, View& v, const LiveView& 
   const char* title = "";
   ImVec2 size(fs * 30, fs * 12);
   if (v.modal == ModalCard) {
-    static const char* const titles[] = {"", i18n::N_("Region"), i18n::N_("Step"), i18n::N_("Sound"), i18n::N_("Tempo and grid"), i18n::N_("Loops to drag out"), i18n::N_("Chop"), i18n::N_("Steps"), i18n::N_("Takes")};
+    static const char* const titles[] = {"", i18n::N_("Region"), C_("grid step", "Step"), i18n::N_("Sound"), i18n::N_("Tempo and grid"), i18n::N_("Loops to drag out"), i18n::N_("Chop"), i18n::N_("Steps"), i18n::N_("Takes")};
     title = titles[std::clamp(v.modalCard, 0, 8)];
     const ImVec2 cs = sui::cardSize(e, v.modalCard, vp->WorkSize.x - 40);
     size = ImVec2(std::min(vp->WorkSize.x - 20, cs.x + 24), std::min(vp->WorkSize.y - 20, cs.y + fs * 3 + 16));
@@ -982,7 +983,7 @@ void modals(App& a, const PluginTarget& t, sui::Ed& e, View& v, const LiveView& 
   if (v.modal == ModalCard) {
     sui::cardBody(a, t, e, v.modalCard, c0, c1);
   } else if (v.modal == ModalValues) {
-    const float lw = labelColumn(a, {"Pitch", "Gain", "Fade in", "Fade out", "Start", "Length", "Choke", "Stutter", "Plays", "Steps"});
+    const float lw = labelColumn(a, {"Pitch", "Gain", "Fade in", "Fade out", C_("start position", "Start"), "Length", "Choke", "Stutter", "Plays", "Steps"});
     std::vector<Cell> cells = valueCells(a, t, e, v, lw);
     cells.push_back(scopeRow(v, e));
     const float colW = std::floor((c1.x - c0.x - 8) / 2);
@@ -1067,7 +1068,7 @@ void runChopKey(App& a, const PluginTarget& t, sui::Ed& e, View& v, const KeyEv&
         const float d = (k.sc == SDL_SCANCODE_UP ? 1.0f : -1.0f) * (shift ? 0.1f : 1.0f);
         const int si = curStep(e);
         if (v.stepScope && si >= 0) stepField(a, t, e, 0, e.m.pattern.steps[static_cast<size_t>(si)].pitch + d, 0);
-        else regionField(a, t, e, 0, e.m.slices[static_cast<size_t>(std::clamp(e.selSlice, 0, n - 1))].pitch + d, 0);
+        else regionField(a, t, e, 0, e.m.slices[static_cast<size_t>(gl::clampSafe(e.selSlice, 0, n - 1))].pitch + d, 0);
         return;
       }
       default: return;
@@ -1103,7 +1104,7 @@ void runChopKey(App& a, const PluginTarget& t, sui::Ed& e, View& v, const KeyEv&
 
 std::vector<const Preset*> groupItems(App& a, sui::Ed& e) {
   const std::string q = gLastCh != kNoId ? viewOf(gLastCh).search : "";
-  std::vector<const Preset*> v = sui::layoutGroup(a, e, std::clamp(e.presetTab, 0, sui::layoutGroupCount() - 1), q);
+  std::vector<const Preset*> v = sui::layoutGroup(a, e, gl::clampSafe(e.presetTab, 0, sui::layoutGroupCount() - 1), q);
   if (e.presetTab == 1 && e.hasCustom) v.insert(v.begin(), &sui::customLayout());
   return v;
 }
@@ -1146,7 +1147,7 @@ void runInstKey(App& a, const PluginTarget& t, sui::Ed& e, View& v, const KeyEv&
   switch (k.sc) {
     case SDL_SCANCODE_UP:
     case SDL_SCANCODE_DOWN:
-      if (ni > 0) v.cursor = std::clamp(v.cursor + (k.sc == SDL_SCANCODE_DOWN ? 1 : -1), 0, ni - 1);
+      if (ni > 0) v.cursor = gl::clampSafe(v.cursor + (k.sc == SDL_SCANCODE_DOWN ? 1 : -1), 0, ni - 1);
       break;
     case SDL_SCANCODE_LEFT:
     case SDL_SCANCODE_RIGHT:
@@ -1219,11 +1220,11 @@ std::vector<Column> chopColumns(App& a, const PluginTarget& t, sui::Ed& e, View&
   Cell pattern = sButton("##spattern", "Pattern", "Plays the sequence on the instrument, again: stops (Shift+Enter, Alt+P)", [&a, t, &e] { sui::togglePattern(a, t, e); },
                         playing, have);
   Cell tPlay = sRadio("##stplay", "Play", "Click a region to hear it (Alt+E: the next tool)", e.tool == ToolPlay, [&e] { e.tool = ToolPlay; });
-  Cell tCut = sRadio("##stcut", "Cut", "Double-click adds a cut, drag moves one, right-click removes it", e.tool == ToolCut, [&e] { e.tool = ToolCut; });
+  Cell tCut = sRadio("##stcut", C_("slice", "Cut"), "Double-click adds a cut, drag moves one, right-click removes it", e.tool == ToolCut, [&e] { e.tool = ToolCut; });
   Cell tGrid = sRadio("##stgrid", "Grid", "Drag the bar-1 flag to move the grid, Alt+drag a bar line to stretch it", e.tool == ToolGrid, [&e] { e.tool = ToolGrid; });
   Cell split2 = sButton("##ssplit2", "Split 2", "Split the region in two (Ins)", [&a, t, &e] { sui::splitRegionUi(a, t, e, e.selSlice, 2); }, false, have);
   Cell split4 = sButton("##ssplit4", "Split 4", "Split the region in four", [&a, t, &e] { sui::splitRegionUi(a, t, e, e.selSlice, 4); }, false, have);
-  Cell join = sButton("##sjoin", "Join", "Join the region with the one before it (Backspace)", [&a, t, &e] { sui::deleteRegionUi(a, t, e, e.selSlice); }, false, have && n > 1);
+  Cell join = sButton("##sjoin", C_("join regions", "Join"), "Join the region with the one before it (Backspace)", [&a, t, &e] { sui::deleteRegionUi(a, t, e, e.selSlice); }, false, have && n > 1);
   Cell del = sButton("##sdelstep", "Delete", "Delete the step from the sequence (Del)", [&a, t, &e] { deleteStep(a, t, e); }, false,
                     have && curStep(e) >= 0 && e.m.pattern.steps.size() > 1);
   Cell dup = sButton("##sdup", "Duplicate", "Duplicate the step (the copy follows it; Alt+D)", [&a, t, &e] { duplicateStep(a, t, e); }, false, have && curStep(e) >= 0);
@@ -1234,11 +1235,11 @@ std::vector<Column> chopColumns(App& a, const PluginTarget& t, sui::Ed& e, View&
   Cell reset = sButton("##sreset", "Reset order", "Every region once, in order (A B C D ...)", [&a, t, &e] { resetOrder(a, t, e); }, false, have && !isNaturalOrder(e.m));
   Cell stepsBox = sButton("##sstepsbox", "Steps...", "The step length, add or remove a step, type the steps", [&v] { openModalCard(v, sui::CardSteps); }, false, have);
   Cell hearR = sButton("##shearregion", "Region", "Hear the region (Enter)", [&a, t, &e] { hearRegion(a, t, e, e.selSlice); }, false, have);
-  Cell hearS = sButton("##shearstep", "Step", "Hear the selected step's region", [&a, t, &e] { hearRegion(a, t, e, stepRegion(e.m, curStep(e))); }, false,
+  Cell hearS = sButton("##shearstep", C_("grid step", "Step"), "Hear the selected step's region", [&a, t, &e] { hearRegion(a, t, e, stepRegion(e.m, curStep(e))); }, false,
                       have && curStep(e) >= 0);
   const int si = curStep(e);
   const bool revOn = have && (v.stepScope && si >= 0 ? e.m.pattern.steps[static_cast<size_t>(si)].reverse
-                                                     : e.m.slices[static_cast<size_t>(std::clamp(e.selSlice, 0, n - 1))].reverse);
+                                                     : e.m.slices[static_cast<size_t>(gl::clampSafe(e.selSlice, 0, n - 1))].reverse);
   Cell rev = sButton("##sreverse", "Reverse", "Play the region (or the step) backwards (Alt+R)", [&a, t, &e, &v] { reverseScope(a, t, e, v.stepScope); }, revOn, have);
   Cell rest = sButton("##srest", "Rest", "The step becomes a rest (again: it plays the region)", [&a, t, &e] { restStep(a, t, e); }, false, have && curStep(e) >= 0);
   Cell loopDrag = sDrag("##sloopdrag", "LOOP", "Drag the sequence out as audio at the project's tempo", [&a, t, &e] { sui::dragOut(a, t, e, "pattern", "pattern"); }, have);
@@ -1455,7 +1456,7 @@ void chopScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
   }
   // ---- the well and the sequence rows
   const float wellY0 = p0.y + titleH + 1, wellY1 = p1.y - statusH - pH - 1;
-  const float seqW = e.hasModel ? std::round(std::clamp(fs * 20.0f, 180.0f, W * 0.3f)) : 0.0f;
+  const float seqW = e.hasModel ? std::round(gl::clampSafe(fs * 20.0f, 180.0f, W * 0.3f)) : 0.0f;
   const ImVec2 w0(p0.x, wellY0), w1(p1.x - (seqW > 0 ? seqW + 2 : 0), wellY1);
   // a song: the whole file above the waveform while the well has the room (More...: Whole song strip)
   const float stripH = std::round(fs * 2.4f);
@@ -1475,8 +1476,8 @@ void chopScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
   // ---- the button panel
   {
     const float y0 = wellY1 + 4;
-    const float lw = labelColumn(a, v.stepScope ? std::initializer_list<const char*>{"Pitch", "Gain", "Start", "Length", "Stutter", "Plays", "Steps"}
-                                                : std::initializer_list<const char*>{"Pitch", "Gain", "Fade in", "Fade out", "Start", "Length", "Choke"});
+    const float lw = labelColumn(a, v.stepScope ? std::initializer_list<const char*>{"Pitch", "Gain", C_("start position", "Start"), "Length", "Stutter", "Plays", "Steps"}
+                                                : std::initializer_list<const char*>{"Pitch", "Gain", "Fade in", "Fade out", C_("start position", "Start"), "Length", "Choke"});
     std::vector<Column> cols = chopColumns(a, t, e, v, rows, lw, false);
     panel(a, cols, p0.x + 4, p1.x - 4, y0, rows, rowH, "##sseltmore", moreEntries(a, t, e, v));
     notePart("panel", ImVec2(p0.x, wellY1), ImVec2(p1.x, wellY1 + pH));
@@ -1486,7 +1487,7 @@ void chopScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
     std::string text = a.hint;
     if (text.empty()) {
       if (e.hasModel && !e.m.slices.empty()) {
-        const int k = std::clamp(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
+        const int k = gl::clampSafe(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
         const Slice& s = e.m.slices[static_cast<size_t>(k)];
         char b[256];
         std::snprintf(b, sizeof b, "%s %s %.3f s  \xC2\xB7  %s %s  \xC2\xB7  %s  \xC2\xB7  %s  \xC2\xB7  %s  \xC2\xB7  %s  \xC2\xB7  %s", i18n::tr("Region"),
@@ -1523,7 +1524,7 @@ void instrumentScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
   const float W = p1.x - p0.x, H = p1.y - p0.y;
   const float titleH = std::round(fs + 8), rowH = std::round(fs + 7), statusH = std::round(fs + 6);
   const bool folded = H < fs * 17;
-  const float pianoH = std::round(folded ? std::max(fs * 2.0f, H * 0.14f) : std::clamp(H * 0.2f, fs * 3.0f, fs * 5.5f));
+  const float pianoH = std::round(folded ? std::max(fs * 2.0f, H * 0.14f) : gl::clampSafe(H * 0.2f, fs * 3.0f, fs * 5.5f));
   // ---- the title
   {
     bevelBox(dl, p0, ImVec2(p1.x, p0.y + titleH), false);
@@ -1634,7 +1635,7 @@ void instrumentScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
         double nv = val;
         if (stepSz == 0) nv = val * std::pow(2.0, dd / 12.0);  // (the cutoff: a semitone a step)
         else nv = val + dd * stepSz * (ImGui::GetIO().KeyShift ? 0.1 : 1.0);
-        setParam(a, t, v, param, std::clamp(nv, lo, hi));
+        setParam(a, t, v, param, gl::clampSafe(nv, lo, hi));
       });
       c.labelW = plw;
       steppers.push_back(std::move(c));
@@ -1649,9 +1650,9 @@ void instrumentScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
     const float rh = rowH + space::kLine;
     const int vis = std::max(1, static_cast<int>((s1.y - pad - y) / rh));
     const int nrows = static_cast<int>(rowsV.size());
-    v.soundTop = std::clamp(v.soundTop, 0, std::max(0, nrows - vis));
+    v.soundTop = gl::clampSafe(v.soundTop, 0, std::max(0, nrows - vis));
     if (ImGui::IsMouseHoveringRect(s0, s1) && ImGui::GetIO().MouseWheel != 0)
-      v.soundTop = std::clamp(v.soundTop - static_cast<int>(ImGui::GetIO().MouseWheel), 0, std::max(0, nrows - vis));
+      v.soundTop = gl::clampSafe(v.soundTop - static_cast<int>(ImGui::GetIO().MouseWheel), 0, std::max(0, nrows - vis));
     for (int r = 0; r < vis && v.soundTop + r < nrows; ++r) {
       Cell& c = rowsV[static_cast<size_t>(v.soundTop + r)];
       const float yy = y + static_cast<float>(r) * rh;
@@ -1677,7 +1678,7 @@ void instrumentScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
     {
       char b[64];
       sui::layoutGroup(a, e, 7, "");  // (loads the person's own)
-      std::snprintf(b, sizeof b, "%zu + %zu %s", factoryPresets().size(), sui::layoutGroup(a, e, 7, "").size(), i18n::tr("of yours"));
+      std::snprintf(b, sizeof b, "%zu + %zu %s", factoryPresets().size(), sui::layoutGroup(a, e, 7, "").size(), i18n::tr("of yours"));  // count-ok (no thing named)
       const float tx = l0.x + pad + boldFont(a)->CalcTextSizeA(fs, FLT_MAX, 0, i18n::tr("Layouts")).x + fs;
       const float bw2 = a.fontRegular->CalcTextSizeA(std::round(fs * 0.85f), FLT_MAX, 0, b).x;
       dl->AddText(monoFont(a), std::round(fs * 0.85f), ImVec2(tx, l0.y + 4), P.hot, b);
@@ -1717,7 +1718,7 @@ void instrumentScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
     const float bx1 = l1.x - pad, bx0 = bx1 - bw;
     const auto items = groupItems(a, e);
     const int ni = static_cast<int>(items.size());
-    v.cursor = std::clamp(v.cursor, 0, std::max(0, ni - 1));
+    v.cursor = gl::clampSafe(v.cursor, 0, std::max(0, ni - 1));
     const Preset* curP = ni > 0 ? items[static_cast<size_t>(v.cursor)] : nullptr;
     const bool custom = curP == &sui::customLayout();
     float lyTop = top;
@@ -1798,7 +1799,7 @@ void instrumentScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
     const int vis = std::max(1, static_cast<int>((q1.y - q0.y - 4) / lrh));
     if (v.cursor < v.listTop) v.listTop = v.cursor;
     if (v.cursor >= v.listTop + vis) v.listTop = v.cursor - vis + 1;
-    v.listTop = std::clamp(v.listTop, 0, std::max(0, ni - vis));
+    v.listTop = gl::clampSafe(v.listTop, 0, std::max(0, ni - vis));
     ImFont* mono = monoFont(a);
     const float nameX = q0.x + 4 + monoW(a, "00") + fs * 1.6f;
     // the names are never cut short: the letters start after the widest name shown, and give way
@@ -1836,7 +1837,7 @@ void instrumentScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
     noteCtl("##slist");
     const int under = v.listTop + static_cast<int>((ImGui::GetIO().MousePos.y - q0.y - 2) / lrh);
     if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0)
-      v.listTop = std::clamp(v.listTop - static_cast<int>(ImGui::GetIO().MouseWheel) * 2, 0, std::max(0, ni - vis));
+      v.listTop = gl::clampSafe(v.listTop - static_cast<int>(ImGui::GetIO().MouseWheel) * 2, 0, std::max(0, ni - vis));
     if (ImGui::IsItemActivated() && under >= 0 && under < ni) v.cursor = under;
     if (under >= 0 && under < ni && items[static_cast<size_t>(under)] != &sui::customLayout() && (ImGui::IsItemActive() || ImGui::IsItemHovered()))
       sui::layoutGesture(a, t, e, *items[static_cast<size_t>(under)], false, false);
@@ -1856,7 +1857,7 @@ void instrumentScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
     const float x0 = g0.x + pad, x1 = g1.x - pad;
     const float rh = rowH + space::kLine;
     const bool have = e.hasModel;
-    const float glw = std::ceil(std::max({textW(a, "Tempo"), textW(a, "Key"), textW(a, "Meter"), textW(a, "Nudge")}) + space::kGroup);
+    const float glw = std::ceil(std::max({textW(a, "Tempo"), textW(a, "Key"), textW(a, i18n::tr(C_("time signature", "Meter"))), textW(a, "Nudge")}) + space::kGroup);
     std::vector<Cell> rowsG;
     Cell tempo = sStepper("##sgtempo", "Tempo", fmt("%.2f", e.m.grid.bpm), "The tempo the analysis found (click to type; bar 1 stays)",
                              [&a, t, &e](int d) { setTempo(a, t, e, e.m.grid.bpm + d * (ImGui::GetIO().KeyShift ? 0.01 : 1.0)); },
@@ -1908,7 +1909,7 @@ void instrumentScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1, bool keys) {
       rowsG.push_back(key);
       char sure[96];
       std::snprintf(sure, sizeof sure, "%s %.0f %%  %s %.0f %%  %s %.0f %%", i18n::tr("Tempo"), g.confidence * 100, i18n::tr("Bar 1"), g.downbeatConfidence * 100,
-                    i18n::tr("Meter"), g.meterConfidence * 100);
+                    i18n::tr(C_("time signature", "Meter")), g.meterConfidence * 100);
       Cell c;
       c.kind = CCaption;
       static std::string sureText;
@@ -2070,8 +2071,8 @@ void chopPage(App& a) {
     noteCtl("##spagech");
     topY += rowH + space::kGap;
   }
-  const float libW = std::round(std::clamp(fs * 17.0f, 180.0f, W * 0.22f));
-  const float rightW = std::round(std::clamp(fs * 16.0f, 170.0f, W * 0.22f));
+  const float libW = std::round(gl::clampSafe(fs * 17.0f, 180.0f, W * 0.22f));
+  const float rightW = std::round(gl::clampSafe(fs * 16.0f, 170.0f, W * 0.22f));
   const ImVec2 lib0(p0.x, topY), lib1(p0.x + libW, p1.y);
   const ImVec2 r0(p1.x - rightW, topY), r1(p1.x, p1.y);
   const float cx0 = lib1.x + 3, cx1 = r0.x - 3;
@@ -2098,7 +2099,7 @@ void chopPage(App& a) {
     const int vis = std::max(1, static_cast<int>((q1.y - q0.y - 4) / lrh));
     const int n = static_cast<int>(rowsL.size());
     int libTop = static_cast<int>(e.libScroll);
-    libTop = std::clamp(libTop, 0, std::max(0, n - vis));
+    libTop = gl::clampSafe(libTop, 0, std::max(0, n - vis));
     ImFont* mono = monoFont(a);
     dl->PushClipRect(ImVec2(q0.x + 2, q0.y + 2), ImVec2(q1.x - sbW - 2, q1.y - 2), true);
     const std::vector<const Preset*> curItems = groupItems(a, e);
@@ -2138,7 +2139,7 @@ void chopPage(App& a) {
     ImGui::InvisibleButton("##splib", ImVec2(std::max(1.0f, q1.x - q0.x - sbW - 4), std::max(1.0f, q1.y - q0.y - 4)));
     noteCtl("##splib");
     const int under = libTop + static_cast<int>((ImGui::GetIO().MousePos.y - q0.y - 2) / lrh);
-    if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0) libTop = std::clamp(libTop - static_cast<int>(ImGui::GetIO().MouseWheel) * 2, 0, std::max(0, n - vis));
+    if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0) libTop = gl::clampSafe(libTop - static_cast<int>(ImGui::GetIO().MouseWheel) * 2, 0, std::max(0, n - vis));
     if (under >= 0 && under < n) {
       const LRow& lr = rowsL[static_cast<size_t>(under)];
       if (ImGui::IsItemActivated()) {
@@ -2265,7 +2266,7 @@ void chopPage(App& a) {
       for (const auto& l : e.m.grid.loops) {
         char it[64], lab[64];
         std::snprintf(it, sizeof it, "span:%d:%d", l.firstBeat, l.firstBeat + l.bars * bpb);
-        std::snprintf(lab, sizeof lab, "%s %d  (%d %s)", i18n::tr("Phrase at bar"), (l.firstBeat - e.m.grid.bar1) / bpb + 1, l.bars, l.bars == 1 ? i18n::tr("bar") : i18n::tr("bars"));
+        std::snprintf(lab, sizeof lab, "%s %d  (%s)", i18n::tr("Phrase at bar"), (l.firstBeat - e.m.grid.bar1) / bpb + 1, i18n::plural(l.bars, "%d bar", "%d bars").c_str());
         items.push_back({it, lab});
       }
       for (size_t i = 0; i < e.m.grid.sections.size(); ++i) {
@@ -2294,7 +2295,7 @@ void chopPage(App& a) {
   // panel, the key map
   {
     const float H = p1.y - topY;
-    const float keyH = std::round(std::clamp(H * 0.13f, fs * 2.5f, fs * 5.0f));
+    const float keyH = std::round(gl::clampSafe(H * 0.13f, fs * 2.5f, fs * 5.0f));
     const float panelH = 2 * rowH + space::kGap + 6;
     const float valuesH = 5 * rh + fs + 10;
     const float seqH = std::round(fs * 2.2f);
@@ -2320,15 +2321,15 @@ void chopPage(App& a) {
     const ImVec2 rb0(cx0, y), rb1(cx1, y + valuesH);
     bevelBox(dl, rb0, rb1, false);
     if (e.hasModel && !e.m.slices.empty()) {
-      const int k = std::clamp(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
+      const int k = gl::clampSafe(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
       const Slice& sl = e.m.slices[static_cast<size_t>(k)];
       char b[160];
-      std::snprintf(b, sizeof b, "%s %s", v.stepScope ? i18n::tr("Step") : i18n::tr("Region"), v.stepScope && curStep(e) >= 0 ? trk::hex2(curStep(e)).c_str() : regionName(k).c_str());
+      std::snprintf(b, sizeof b, "%s %s", v.stepScope ? i18n::tr(C_("grid step", "Step")) : i18n::tr("Region"), v.stepScope && curStep(e) >= 0 ? trk::hex2(curStep(e)).c_str() : regionName(k).c_str());
       dl->AddText(boldFont(a), fs, ImVec2(rb0.x + 6, rb0.y + 3), P.text, b);
       std::snprintf(b, sizeof b, "%.3f s  \xC2\xB7  %s %s", static_cast<double>(sl.end - sl.start) / std::max(1.0, e.m.srcRate), i18n::tr("key"),
                     trkNote(a, sui::baseNote(a, t) + k).c_str());
       dl->AddText(monoFont(a), std::round(fs * 0.85f), ImVec2(rb0.x + 12 + boldFont(a)->CalcTextSizeA(fs, FLT_MAX, 0, "Region XX").x, rb0.y + 4), P.hot, b);
-      const float lw = labelColumn(a, {"Pitch", "Gain", "Fade in", "Fade out", "Start", "Length", "Choke", "Stutter", "Plays", "Steps"});
+      const float lw = labelColumn(a, {"Pitch", "Gain", "Fade in", "Fade out", C_("start position", "Start"), "Length", "Choke", "Stutter", "Plays", "Steps"});
       std::vector<Cell> vals = valueCells(a, t, e, v, lw);
       const float cy = rb0.y + fs + 8;
       const float colsW = rb1.x - rb0.x - 12;
@@ -2349,7 +2350,7 @@ void chopPage(App& a) {
                sButton("##spsplit3", "Split 3", "Split the region in three", [&a, t, &e] { sui::splitRegionUi(a, t, e, e.selSlice, 3); })}),
           row({sButton("##spsplit4", "Split 4", "Split the region in four", [&a, t, &e] { sui::splitRegionUi(a, t, e, e.selSlice, 4); }),
                sButton("##spsplit8", "Split 8", "Split the region in eight", [&a, t, &e] { sui::splitRegionUi(a, t, e, e.selSlice, 8); })}),
-          row({sButton("##spjoin", "Join", "Join the region with the one before it", [&a, t, &e] { sui::deleteRegionUi(a, t, e, e.selSlice); }, false, e.m.slices.size() > 1),
+          row({sButton("##spjoin", C_("join regions", "Join"), "Join the region with the one before it", [&a, t, &e] { sui::deleteRegionUi(a, t, e, e.selSlice); }, false, e.m.slices.size() > 1),
                sButton("##spdup", "Duplicate", "Duplicate the step", [&a, t, &e] { duplicateStep(a, t, e); }, false, curStep(e) >= 0)}),
           row({sButton("##spstart", "Start here", "The sequence starts on this step", [&a, t, &e] {
                  const int s2 = curStep(e);
@@ -2438,7 +2439,7 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     const std::string w = args.size() > 3 ? args[3] : "play";
     e.tool = w == "cut" ? ToolCut : w == "grid" ? ToolGrid : ToolPlay;
   } else if (cmd == "group") {
-    e.presetTab = std::clamp(num(3, 2), 0, sui::layoutGroupCount() - 1);
+    e.presetTab = gl::clampSafe(num(3, 2), 0, sui::layoutGroupCount() - 1);
     v.cursor = 0;
   } else if (cmd == "layout" && args.size() > 3) {
     std::string name = args[3];
@@ -2480,7 +2481,7 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
                                     std::to_string(static_cast<int>(std::lround((c.p0.y + c.p1.y) * 0.5f)));
   const auto items = groupItems(a, e);
   const std::string cur = v.cursor >= 0 && v.cursor < static_cast<int>(items.size()) ? items[static_cast<size_t>(v.cursor)]->name : "";
-  const int k = std::clamp(e.selSlice, 0, std::max(0, static_cast<int>(e.m.slices.size()) - 1));
+  const int k = gl::clampSafe(e.selSlice, 0, std::max(0, static_cast<int>(e.m.slices.size()) - 1));
   const float pitch = e.m.slices.empty() ? 0.0f : e.m.slices[static_cast<size_t>(k)].pitch;
   LinkState ls = LinkNone;
   const ObjectId lp = sui::linkedPatternOf(a, t, &ls);

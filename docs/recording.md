@@ -117,6 +117,23 @@ and post-roll around the range.
 
 Set the punch range before you press Play.
 
+### Locations
+
+A **location** is a marker with a number from 1 to 99, so you can jump back to it, and a range location
+also brings its range back as the time selection, which is the punch range.
+
+- **Make one:** right-click a marker on the ruler and choose **Location number** (the first free number, or
+  any of them: a number another marker has moves to this one). **Make it a range to the next marker** turns
+  it into a range. Right-click inside a time selection for **New range location from the selection**.
+- **Store** (the command palette's "Store a location", or a key you bind) numbers the marker at the song
+  position, or adds one there; with a time selection it stores a range location over it.
+- **Recall** from the Record window's **Locations** page, the Tracker's Song page (the **Location**
+  stepper), the command palette ("Recall location 1" to 9) or a key you bind in Settings > Keys. No keys
+  are set by default. While a take records, a recall waits until the take stops.
+
+Locations are saved with the project in each arrangement. FL Studio gets them as plain markers, and a
+DAWproject export keeps the marker but not its number or range (the export report says so).
+
 ### Quick punch
 
 With **Quick punch** on (Record window > Mode and punch, or the record button's menu), you can punch
@@ -193,6 +210,25 @@ off). Turning it on disarms the track. Record safe
 is saved in the song, a safe track opens disarmed, and in a shared session record safe is the same for
 everyone.
 
+## Record groups
+
+A mixer group can arm as one: right-click a member's strip, **Group > Arm together**. Then arming or
+disarming any member arms or disarms the whole group in one undo step. Record-safe members stay off, and a
+notice names them. A collapsed group gets one arm button under its S button: full when every member is
+armed, half lit when some are. The Record window's **Inputs and monitoring** page lists the groups with the
+same switch and arm button, in both layouts. In a shared session, Arm together is the same for everyone;
+which tracks are armed stays each person's own.
+
+## Record setups
+
+A **record setup** keeps how the tracks record under a name: which are armed, and each one's input (mono or
+stereo), monitoring, record point, input trim and polarity. On the Record window's **Inputs and monitoring**
+page, **Save the current setup...** asks for a name ("Setup 1" first; saving under a used name replaces that
+setup). Each saved setup has **Recall**, **Rename...** and **Delete**. Recall is one undo step: the setup's
+tracks come back as saved and every other track disarms. A record-safe track is never armed, and a track
+deleted since is skipped; the notice names both. Setups are saved with the project. In a shared session
+they are not sent to your collaborators: they stay on your computer, like your arms and inputs.
+
 ## Loop recording and take lanes
 
 With a loop running (a song loop or a time selection) and the record button on, each pass of the loop
@@ -237,13 +273,35 @@ Each lane header has three small **rating dots** and an **S**:
   take alone from where it starts; stopping the transport ends the audition and the song position goes
   back to where it was. (Turn Record off to audition.)
 
-The **Takes** page of the Record window lists every track's takes in every layout (Clips and the
-Tracker have no lanes): each take with its range, whether it plays in the comp, its rating, and
+The **Takes** page of the Record window lists every track's takes in every layout (the
+Tracker has no lanes): each take with its range, whether it plays in the comp, its rating, and
 **Solo** and **Audition** buttons.
 
 The takes, the comp and the lanes are saved with the song exactly as they are. In a shared session
 they are part of the song: each take's audio file is shared with the others, and everyone sees and
 can change the same comp. When two people change the same part of the comp, the newest change wins.
+
+### Comp versions
+
+A take group can keep more than one comp, so you can try another without losing the one you have. **New comp
+version** keeps the comp that plays as it is and starts **Comp 2** from a copy of it; comp on with the lanes as
+usual, then switch between the versions. They are offered in three places:
+
+- the **comp chip** on the track header's lower line, after the **...** handle (Studio, when its take lanes show):
+  it names the version that plays (only its number where the header is too narrow for the name; the hint names it)
+  and opens the versions menu;
+- **Comp versions** in the take lanes' menu and in a take's clip menu (**Takes**);
+- the **Comp** row of each track on the Record window's **Takes** page (every layout, the Tracker included).
+
+The menu lists the versions (a tick on the one that plays), **New comp version**, **Rename** (a name field) and
+**Delete this version** (never the last; the takes stay). On the Takes page the versions are one row of choices,
+followed by **New**, **Rename...** and **Delete**. Each switch is one undo step. If a take was trimmed or deleted after a
+version was made, switching to it leaves those parts silent and says how many. **Next comp version** and **Previous
+comp version** are commands for the command palette (no key is set; bind them in Settings > Keys).
+
+**Remove unused takes** keeps the parts another version plays. **Flatten the comp** renders the version that plays
+and asks first when there are others, which go with it (undo brings everything back). Versions are saved with the
+song and shared in a collaboration session like the takes.
 
 ## Recording notes
 
@@ -257,8 +315,6 @@ other instruments, **arm** them: what you play goes to every armed instrument an
 - **Playlist (Studio):** an instrument track shows the same dot at the right end of its lower line when
   you hover the header, and keeps it red while armed.
 - **Tracker:** the dot sits in each track's header, before the column buttons.
-- **Smooth:** the R button of an instrument track's header arms it (the same switch).
-- **Clips** arms its MIDI tracks with their own arm buttons.
 
 Alt+click arms only that one. Arming belongs to your computer: it is not saved, and in a shared session
 everyone arms their own instruments.
@@ -272,19 +328,43 @@ record with each note; bend, pressure and program changes linked to a control re
 What you play still sounds; only the recording leaves out what is off. The choice is yours: it is kept
 in this computer's settings, so in a shared session each person has their own.
 
-### Recover what I just played
+### Capture what I just played
 
-Gridline keeps the notes you played in the last two minutes while nothing was recording. **Recording
-options > Recover what I just played** (or the Notes page of the Record window) puts the last phrase
-back as notes, one undo step:
+Gridline keeps what you play on a MIDI keyboard (or its own keys) for a while, even when nothing records, so
+the idea you played before pressing Record is not lost. **Capture what I just played** turns it into notes,
+as one undo step:
 
-- played while a pattern played, the notes go into that pattern where you heard them;
-- played while the song played, they go into a new take clip at the bar where you played them, on the
-  channel's instrument track (or a free track), just as if you had been recording;
-- played while the transport was stopped, they go into the selected pattern from its start, timed as
-  you played them.
+- played while a pattern played, the notes go into that pattern where you heard them (looping: the last pass,
+  all passes merged, or each pass as a take);
+- played while the song played, they go into a take clip at the bar where you played them, as a recording
+  would make it; when you played several channels, each gets a take of its own, side by side from the same bar;
+- played while the transport stood still, they go into the current pattern (a new "Captured" pattern when it
+  already has notes; the Tracker: from the cursor row), at the tempo you played them, which Gridline works out
+  for you. An empty project takes that tempo; otherwise the options offer **Use N BPM for the song**.
 
-In Clips the **Capture** button does the same into the clip grid.
+<img src="images/capture.png" width="431" alt="Capture's options">
+
+**Where to find it.** In Studio, the Capture button sits right after the transport (**Ctrl+Alt+R**, **Cmd+Option+R**
+on a Mac); a small dot on it means you played something new. Click it to capture the last phrase; right-click it, or
+click its arrow, for the options. It is also in **Recording options**, the Record window and the command palette, and
+a controller can trigger it. The Tracker has no key for it: give it one in Settings > Keys, or pin it to the header.
+
+**The options.** **Take**: the last phrase (back from your newest note while the pauses stay under 4 seconds), the
+last 4, 8 or 16 bars, or everything kept. **From** (with several inputs) picks one. **Passes** (looping) picks the
+last pass, all merged or one take each. **Undone recordings** (when there are some) also takes the notes of a
+recording you undid; notes a recording took are never captured again while that recording stands. **Starts on beat**
+moves bar 1 for a pickup, **Quantise starts** snaps note starts to the snap, and **Punch range only** keeps what fell
+inside the punch range.
+
+**What is kept.** The notes with their velocities, the sustain pedal, MPE and MIDI 2.0 per-note expression (bend,
+pressure, timbre), and the moves of controls linked to parameters made while the notes played (as automation, as a
+recording records them; a control moved with no notes played is not captured).
+
+**Listening and privacy.** **Listen to what I play** switches it on or off (Tools > Score logger too); **Keep for**
+sets 2 to 60 minutes (10 by default); **Forget what I played** empties it at once. What you play stays on this
+computer: it is never saved in the project, never sent to collaborators (in a shared project each person captures
+what they played), and assistants connected to Gridline see only counts. An assistant may switch listening off,
+never on.
 
 ### The record options menu
 

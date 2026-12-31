@@ -38,9 +38,16 @@ struct CanvasHost {
   pitch::link::Status status;
   // One undo step: `fn` changes the model (false: nothing to change). A non-zero mergeKey folds a drag.
   std::function<bool(const char* label, const std::function<bool(pitch::scribe::Model&)>& fn, uint64_t mergeKey)> edit;
+  // The model as the last `edit` of this frame left it: the canvas draws it this frame (swapped in once the
+  // pointer's edits are made, before the notes are drawn), so an edit never shows a frame late.
+  pitch::scribe::Model made;
+  bool hasMade = false;
   std::function<void(bool on)> setBypass;
   std::function<void(bool bends)> exportMidi;  // bends: with the sung line as pitch bend
   std::function<void()> bounce;  // the clip plays the edited take as a file (clips only; empty: no button)
+  // 0.8.0: the edited take as a file for a drag out of the header (to the playlist, a sampler, a file manager);
+  // "" when there is none. Empty: the header drags nothing.
+  std::function<std::string()> dragFile;
   // Source seconds <-> song ticks (the ruler, the playhead, the chord track).
   std::function<double(double sec)> tickOfSec;
   std::function<double(double tick)> secOfTick;
@@ -48,6 +55,24 @@ struct CanvasHost {
 
 // Draws the whole editor in `size` at the cursor.
 void drawCanvas(App& a, CanvasHost& h, ImVec2 size);
+
+// 0.8.0: the editor top's controls (the source strip of the plugin editor uses them too): one row height (kRow,
+// 24 px), the canvas's own widgets, theme roles. Captions are English (translated inside).
+namespace tb {
+constexpr float kRow = 24;
+float textW(const char* s);
+float buttonW(const char* label, int dot = 0);
+// dot: 0 none, 1 an LED (off), 2 an LED (on), 3 the record dot
+bool button(App& a, const char* id, const char* label, ImVec2 p, float w, bool on = false, const char* hint = nullptr, bool enabled = true, int dot = 0);
+bool icon(App& a, const char* id, const char* svg, ImVec2 p, bool on, const char* hint, bool enabled = true, const char* label = nullptr);
+// A field (a sunken box with its text; a chevron when it opens a menu). `lead` leaves room left of the text.
+bool field(App& a, const char* id, const char* text, ImVec2 p, float w, const char* hint, bool chevron, bool mono = false, bool enabled = true,
+           float lead = 0, const char* atName = nullptr);  // atName: the name the dev "atitem" finds it by (default: its text)
+void label(ImVec2 p, const char* text);
+void divider(ImVec2 p);
+// The next menu (BeginPopup) opens under the last item (its right edge on the item's with alignRight).
+void menuUnder(bool alignRight = false);
+}  // namespace tb
 
 // ---- dev and tests (--dev-input "scribe ...") ----
 // Lines about the open views (tool, snap, selection, notes as drawn). Returns true when `args` was a
@@ -61,5 +86,7 @@ uint64_t localSite(App& a);
 std::vector<std::string> selection(const std::string& viewKey);
 // The views drawn in the last frames (keys).
 std::vector<std::string> openViews();
+// (dev) how many times a clip's notes were read from their saved text (the per-frame cost while editing)
+int devParseCount();
 
 }  // namespace gl::packs::scribe

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <unordered_map>
 #include "App.h"
+#include "BrowserUi.h"
 #include "SmoothScrollUi.h"
 #include "Theme.h"
 
@@ -41,12 +42,16 @@ float key(App& a, ObjectId channel, int k) {
   return l ? l->key(k) : 0.0f;
 }
 
+// K-490b: an editor audit (thumb mode) shows no pad flashes: their hits come from notes the audio engine plays on
+// its own thread, so which audit frame caught one changed from run to run (and the report with it).
 float flash(App& a, ObjectId channel, int k) {
+  if (browserui::thumbMode()) return 0.0f;
   const ChannelLights* l = lights(a, channel);
   return l ? l->flash(k) : 0.0f;
 }
 
 float flashAny(App& a, ObjectId channel) {
+  if (browserui::thumbMode()) return 0.0f;  // K-490b (see flash)
   const ChannelLights* l = lights(a, channel);
   float m = 0;
   if (l)

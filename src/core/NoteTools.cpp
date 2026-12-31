@@ -1,3 +1,4 @@
+#include "ClipLock.h"
 #include "Groove.h"
 #include "NoteTools.h"
 #include "Lanes.h"
@@ -6,8 +7,11 @@
 #include "ChordTools.h"
 #include "NoteBend.h"
 #include "TrackModes.h"
+#include "ClampSafe.h"
+#include "SingWords.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <numeric>
 
@@ -174,7 +178,7 @@ std::vector<int> chordPitches(int root, int chord, int inversion) {
   if (chord < 0 || chord >= static_cast<int>(c.size())) return {clampPitch(root)};
   std::vector<int> p;
   for (int s : c[static_cast<size_t>(chord)].steps) p.push_back(root + s);
-  inversion = std::clamp(inversion, 0, static_cast<int>(p.size()) - 1);
+  inversion = gl::clampSafe(inversion, 0, static_cast<int>(p.size()) - 1);
   for (int k = 0; k < inversion; ++k) p[static_cast<size_t>(k)] += 12;
   std::sort(p.begin(), p.end());
   for (int& x : p) x = clampPitch(x);
@@ -368,6 +372,7 @@ void chopByPattern(std::vector<Note>& notes, NoteSel& sel, const ChopPattern& p,
         c.pressure = gl::bend::head(gl::bend::tail(n.pressure, static_cast<double>(c.start - n.start)), static_cast<double>(c.length));
       if (!n.timbre.empty())
         c.timbre = gl::bend::head(gl::bend::tail(n.timbre, static_cast<double>(c.start - n.start)), static_cast<double>(c.length));
+      if (k > 0) gl::singing::afterCut(c.word);  // K-603
       out.push_back(c);
       os.push_back(sel[i]);
       pos += piece;
@@ -535,7 +540,7 @@ const std::vector<FlamPreset>& flamPresets() {
 
 FlamOpts flamPresetOpts(int index, int ppq) {
   const auto& p = flamPresets();
-  FlamOpts o = p[static_cast<size_t>(std::clamp(index, 0, static_cast<int>(p.size()) - 1))].opts;
+  FlamOpts o = p[static_cast<size_t>(gl::clampSafe(index, 0, static_cast<int>(p.size()) - 1))].opts;
   o.time = std::max<Tick>(1, o.time * ppq / 48);
   return o;
 }
@@ -601,7 +606,7 @@ const std::vector<ArticulatePreset>& articulatePresets() {
 
 ArticulateOpts articulatePresetOpts(int index, int ppq) {
   const auto& p = articulatePresets();
-  ArticulateOpts o = p[static_cast<size_t>(std::clamp(index, 0, static_cast<int>(p.size()) - 1))].opts;
+  ArticulateOpts o = p[static_cast<size_t>(gl::clampSafe(index, 0, static_cast<int>(p.size()) - 1))].opts;
   o.gap = o.gap * ppq / 48;
   return o;
 }
@@ -633,6 +638,12 @@ void articulate(std::vector<Note>& notes, NoteSel& sel, const ArticulateOpts& o)
 // --------------------------------------------------------------------- lengths ----
 
 void setLengths(std::vector<Note>& notes, NoteSel& sel, const LengthOpts& o) {
+  if (o.mode == LengthOpts::Stretch) {  // K-499: starts too, around the targets' first start
+    Tick first = 0, last = 0;
+    timeSpan(notes, sel, first, last);
+    scaleTime(notes, sel, first, o.factor);
+    return;
+  }
   auto t = targets(notes, sel);
   const Tick minLen = std::max<Tick>(1, o.minLength), g = std::max<Tick>(1, o.grid);
   for (size_t i = 0; i < notes.size(); ++i) {
@@ -653,6 +664,77 @@ void setLengths(std::vector<Note>& notes, NoteSel& sel, const LengthOpts& o) {
   }
 }
 
+// ------------------------------------------------------------------ scale time ----
+
+void scaleNoteTime(Note& n, Tick pivot, double factor, Tick grid) {
+  const double f = std::clamp(factor, kScaleTimeMin, kScaleTimeMax);
+  const double p = static_cast<double>(pivot);
+  const double s0 = static_cast<double>(n.start) + static_cast<double>(n.frac);
+  const double e0 = s0 + static_cast<double>(n.length) + static_cast<double>(n.endFrac) - static_cast<double>(n.frac);
+  const double s1 = std::max(0.0, p + (s0 - p) * f);
+  const double len1 = (e0 - s0) * f;
+  Tick start = roundTick(s1), length = std::max<Tick>(1, roundTick(len1));
+  const Tick g = std::max<Tick>(1, grid);
+  if (g > 1) {
+    start = std::max<Tick>(0, roundTick(s1 / static_cast<double>(g)) * g);
+    const Tick end = roundTick((s1 + len1) / static_cast<double>(g)) * g;
+    length = std::max(g, end - start);
+  }
+  const float tf = static_cast<float>(f);
+  for (auto* line : {&n.bend, &n.pressure, &n.timbre})
+    for (BendPoint& b : *line) b.tick *= tf;
+  n.start = start;
+  n.length = length;
+  n.frac = 0, n.endFrac = 0;
+}
+
+void timeSpan(const std::vector<Note>& notes, NoteSel& sel, Tick& first, Tick& last) {
+  const auto t = targets(notes, sel);
+  bool any = false;
+  first = last = 0;
+  for (size_t i = 0; i < notes.size(); ++i) {
+    if (!t[i]) continue;
+    const Tick s = notes[i].start, e = notes[i].start + notes[i].length;
+    first = any ? std::min(first, s) : s;
+    last = any ? std::max(last, e) : e;
+    any = true;
+  }
+}
+
+void scaleTime(std::vector<Note>& notes, NoteSel& sel, Tick pivot, double factor, Tick grid) {
+  const auto t = targets(notes, sel);
+  for (size_t i = 0; i < notes.size(); ++i)
+    if (t[i]) scaleNoteTime(notes[i], pivot, factor, grid);
+  sortSel(notes, sel);
+}
+
+bool parseScaleFactor(const std::string& text, double* factor) {
+  std::string t;
+  for (char c : text)
+    if (c != ' ' && c != '\t') t += c;
+  if (!t.empty() && (t[0] == 'x' || t[0] == 'X' || t[0] == '*')) t.erase(0, 1);
+  bool pct = false;
+  if (!t.empty() && t.back() == '%') pct = true, t.pop_back();
+  if (t.empty()) return false;
+  const char* p = t.c_str();
+  char* e = nullptr;
+  double v = std::strtod(p, &e);
+  if (e == p) return false;
+  if (*e == '/' && !pct) {
+    const char* q = e + 1;
+    char* e2 = nullptr;
+    const double d = std::strtod(q, &e2);
+    if (e2 == q || d == 0) return false;
+    v /= d;
+    e = e2;
+  }
+  if (*e != '\0' || !std::isfinite(v)) return false;
+  if (pct) v /= 100.0;
+  if (v < kScaleTimeMin - 1e-9 || v > kScaleTimeMax + 1e-9) return false;
+  if (factor) *factor = v;
+  return true;
+}
+
 // -------------------------------------------------------------------- randomize ----
 
 std::vector<Note> randomNotes(const RandomOpts& o) {
@@ -660,7 +742,7 @@ std::vector<Note> randomNotes(const RandomOpts& o) {
   if (o.step <= 0 || o.span <= 0) return out;
   Rng rng(o.seed);
   const auto& sc = scales();
-  const auto& steps = sc[static_cast<size_t>(std::clamp(o.scale, 0, static_cast<int>(sc.size()) - 1))].steps;
+  const auto& steps = sc[static_cast<size_t>(gl::clampSafe(o.scale, 0, static_cast<int>(sc.size()) - 1))].steps;
   const int base = 12 * (std::clamp(o.octave, 0, 9) + 1) + ((o.root % 12) + 12) % 12;
   std::vector<int> pool;
   for (int oc = 0; oc < std::clamp(o.octaves, 1, 6); ++oc)
@@ -778,7 +860,7 @@ void limitKeys(std::vector<Note>& notes, NoteSel& sel, int lo, int hi, LimitMode
         while (n.pitch < lo && n.pitch + 12 <= 127) n.pitch += 12;
         while (n.pitch > hi && n.pitch - 12 >= 0) n.pitch -= 12;
       }
-      n.pitch = std::clamp(n.pitch, lo, hi);
+      n.pitch = gl::clampSafe(n.pitch, lo, hi);
     }
     out.push_back(n);
     os.push_back(sel[i]);
@@ -800,7 +882,7 @@ std::vector<Note> generateRiff(const RiffOpts& o) {
   if (o.step <= 0 || o.barTicks < o.step) return out;
   Rng rng(o.seed);
   const auto& sc = scales();
-  const auto& st = sc[static_cast<size_t>(std::clamp(o.scale, 0, static_cast<int>(sc.size()) - 1))].steps;
+  const auto& st = sc[static_cast<size_t>(gl::clampSafe(o.scale, 0, static_cast<int>(sc.size()) - 1))].steps;
   const int L = static_cast<int>(st.size());
   const int base = 12 * (std::clamp(o.octave, 0, 9) + 1) + ((o.root % 12) + 12) % 12;
   auto pitchOf = [&](int d) {
@@ -832,7 +914,7 @@ std::vector<Note> generateRiff(const RiffOpts& o) {
     d += move;
     if (d > range) d = range - (d - range);
     if (d < -range) d = -range + (-range - d);
-    return std::clamp(d, -range, range);
+    return gl::clampSafe(d, -range, range);
   };
   std::vector<int> onsets;
   for (int s = 0; s < steps; ++s)
@@ -989,7 +1071,7 @@ void deleteStep(StepRow& row, StepPropRow& props, int at) {
 void randomizeSteps(StepRow& row, double probability, int velLo, int velHi, uint32_t seed) {
   Rng rng(seed);
   velLo = std::clamp(velLo, 1, 127);
-  velHi = std::clamp(velHi, velLo, 127);
+  velHi = gl::clampSafe(velHi, velLo, 127);
   for (auto& v : row) {
     const bool on = rng.unit() < std::clamp(probability, 0.0, 1.0);
     const int vel = rng.range(velLo, velHi);
@@ -999,7 +1081,7 @@ void randomizeSteps(StepRow& row, double probability, int velLo, int velHi, uint
 
 void euclidSteps(StepRow& row, int hits, int length, int rotation, uint8_t velocity) {
   length = std::max(1, length);
-  hits = std::clamp(hits, 0, length);
+  hits = gl::clampSafe(hits, 0, length);
   for (size_t k = 0; k < row.size(); ++k) {
     int i = static_cast<int>(k % static_cast<size_t>(length));
     int j = ((i - rotation) % length + length) % length;
@@ -1321,7 +1403,7 @@ ObjectId sliceClip(Document& d, ObjectId clip, Tick at) {
   const Clip* c = s.clip(clip);
   if (!c || c->kind == ClipKind::Audio) return kNoId;  // audio clip slicing belongs to the audio clip tools
   const Tick len = s.clipLength(*c);
-  if (at <= c->start || at >= c->start + len) return kNoId;
+  if (at <= c->start || at >= c->start + len || !cliplock::pick(d, clip)) return kNoId;
   ObjectId out = kNoId;
   d.editSong("slice clip", [&](Song& x) {
     Clip* k = x.clip(clip);
@@ -1357,7 +1439,9 @@ bool slipClip(Document& d, ObjectId clip, Tick delta, uint64_t mergeKey) {
   return d.editClip(clip, "slip clip content", [&](Clip& k) { k.offset = std::max<Tick>(0, k.offset + delta); }, mergeKey);
 }
 
-bool muteClips(Document& d, const std::set<ObjectId>& clips, int mode) {
+bool muteClips(Document& d, const std::set<ObjectId>& all, int mode) {
+  std::set<ObjectId> clips = all;
+  if (!cliplock::pick(d, clips)) return false;  // K-581
   if (clips.empty()) return false;
   return d.editClips(mode == 0 ? "unmute clips" : mode == 1 ? "mute clips" : "toggle clip mute", [&](std::vector<Clip>& cs) {
     for (auto& c : cs)
@@ -1380,7 +1464,9 @@ ObjectId mergeTrackPatternClips(Document& d, int track) {
   return mergeClips(d, ids);
 }
 
-std::vector<ObjectId> chopClips(Document& d, const std::set<ObjectId>& clips, Tick every) {
+std::vector<ObjectId> chopClips(Document& d, const std::set<ObjectId>& all, Tick every) {
+  std::set<ObjectId> clips = all;
+  if (!cliplock::pick(d, clips)) return {};  // K-581
   std::vector<ObjectId> out;
   if (every <= 0) return out;
   std::vector<std::pair<ObjectId, std::vector<Tick>>> cuts;

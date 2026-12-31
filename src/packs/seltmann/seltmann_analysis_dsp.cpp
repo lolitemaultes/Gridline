@@ -14,6 +14,7 @@
 #include "seltmann.h"
 #include "../../core/ThreadName.h"
 #include "../../engine/TimeStretch.h"
+#include "../../core/ClampSafe.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -568,7 +569,7 @@ double cosine(const double* a, const double* b, int n) {
 // Mean of a per-frame feature over [t0, t1) frames.
 void meanOver(const std::vector<float>& f, int dims, int count, double t0, double t1, double* out) {
   for (int d = 0; d < dims; ++d) out[d] = 0;
-  int a = std::clamp(static_cast<int>(std::floor(t0)), 0, count - 1), b = std::clamp(static_cast<int>(std::ceil(t1)), a + 1, count);
+  int a = gl::clampSafe(static_cast<int>(std::floor(t0)), 0, count - 1), b = gl::clampSafe(static_cast<int>(std::ceil(t1)), a + 1, count);
   for (int t = a; t < b; ++t)
     for (int d = 0; d < dims; ++d) out[d] += f[static_cast<size_t>(t) * static_cast<size_t>(dims) + static_cast<size_t>(d)];
   for (int d = 0; d < dims; ++d) out[d] /= (b - a);
@@ -1207,7 +1208,7 @@ bool analyse(const Sample& s, Analysis& A, std::atomic<float>* progress, const s
       double peakRms = 0;
       for (float r : F.rms) peakRms = std::max(peakRms, static_cast<double>(r));
       for (int b = 0; b < nbeats && firstLoud < 0; ++b) {
-        const int i = std::clamp(static_cast<int>(std::lround(A.beats[static_cast<size_t>(b)] / (F.hop * D))) + 2, 0, std::max(0, F.count - 1));
+        const int i = gl::clampSafe(static_cast<int>(std::lround(A.beats[static_cast<size_t>(b)] / (F.hop * D))) + 2, 0, std::max(0, F.count - 1));
         if (F.rms[static_cast<size_t>(i)] > 0.1 * peakRms) firstLoud = b;
       }
     }
@@ -1279,7 +1280,7 @@ bool analyse(const Sample& s, Analysis& A, std::atomic<float>* progress, const s
     for (float r : F.rms) peakRms = std::max(peakRms, static_cast<double>(r));
     const double beatLenF = nbeats > 1 ? A.beats[1] - A.beats[0] : beatLen;
     auto rmsAt = [&](double f0, double f1) {
-      const int i0 = std::clamp(static_cast<int>(f0 / (F.hop * D)), 0, F.count - 1), i1 = std::clamp(static_cast<int>(f1 / (F.hop * D)), i0 + 1, F.count);
+      const int i0 = gl::clampSafe(static_cast<int>(f0 / (F.hop * D)), 0, F.count - 1), i1 = gl::clampSafe(static_cast<int>(f1 / (F.hop * D)), i0 + 1, F.count);
       double m = 0;
       for (int i = i0; i < i1; ++i) m = std::max(m, static_cast<double>(F.rms[static_cast<size_t>(i)]));
       return m;
@@ -1519,7 +1520,8 @@ bool analyse(const Sample& s, Analysis& A, std::atomic<float>* progress, const s
     for (int k = 0; k < 12; ++k)
       for (int mi = 0; mi < 2; ++mi) {
         double prof[12];
-        for (int d = 0; d < 12; ++d) prof[d] = (mi ? kMinor : kMajor)[((d - k) % 12 + 12) % 12];
+        const double* const shape = mi ? kMinor : kMajor;
+        for (int d = 0; d < 12; ++d) prof[d] = shape[static_cast<unsigned>(d - k + 12) % 12u];  // (d, k in 0..11)
         const double r = pearson(tot, prof, 12);
         if (r > best) second = best, best = r, bk = k, bm = mi == 1;
         else if (r > second) second = r;
@@ -1535,8 +1537,8 @@ bool analyse(const Sample& s, Analysis& A, std::atomic<float>* progress, const s
   // ---- what the material is
   {
     const double dur = static_cast<double>(A.contentEnd - A.contentStart) / sr;
-    const int t0 = std::clamp(static_cast<int>(static_cast<double>(A.contentStart) / (F.hop * D)), 0, std::max(0, n - 1));
-    const int t1 = std::clamp(static_cast<int>(static_cast<double>(A.contentEnd) / (F.hop * D)) + 1, t0, n);
+    const int t0 = gl::clampSafe(static_cast<int>(static_cast<double>(A.contentStart) / (F.hop * D)), 0, std::max(0, n - 1));
+    const int t1 = gl::clampSafe(static_cast<int>(static_cast<double>(A.contentEnd) / (F.hop * D)) + 1, t0, n);
     // onsets with the transient detector the chop uses (the normalised envelope makes any
     // texture look busy); songs are told apart by their length and need no count
     int count = 0;
@@ -1545,8 +1547,8 @@ bool analyse(const Sample& s, Analysis& A, std::atomic<float>* progress, const s
     (void)t0, (void)t1;
     A.onsetRate = dur > 0 ? count / dur : 0;
     std::vector<double> pk;
-    const int c0 = std::clamp(static_cast<int>(static_cast<double>(A.contentStart) / D / std::max(1, cHop)), 0, std::max(0, cCount - 1));
-    const int c1 = std::clamp(static_cast<int>(static_cast<double>(A.contentEnd) / D / std::max(1, cHop)) + 1, c0, cCount);
+    const int c0 = gl::clampSafe(static_cast<int>(static_cast<double>(A.contentStart) / D / std::max(1, cHop)), 0, std::max(0, cCount - 1));
+    const int c1 = gl::clampSafe(static_cast<int>(static_cast<double>(A.contentEnd) / D / std::max(1, cHop)) + 1, c0, cCount);
     for (int t = c0; t < c1; ++t) {
       double mx = 0, sum = 0;
       for (int d = 0; d < 12; ++d) {
@@ -1652,7 +1654,7 @@ bool analysisFromText(const std::string& text, Analysis& a) {
     }
   }
   a.beatsPerBar = std::clamp(a.beatsPerBar, 1, 16);
-  if (!a.beats.empty()) a.bar1 = std::clamp(a.bar1, 0, static_cast<int>(a.beats.size()) - 1);
+  if (!a.beats.empty()) a.bar1 = gl::clampSafe(a.bar1, 0, static_cast<int>(a.beats.size()) - 1);
   else a.bar1 = 0;
   return any;
 }
@@ -1678,11 +1680,11 @@ Manager& mgr() {
 }
 std::atomic<uint64_t> gJobsDone{0};  // J-190: analysisGeneration()
 
-std::string cacheKey(const std::string& path) {
+std::string cacheKey(const std::string& path, bool folded) {
   std::error_code ec;
   const auto size = fs::file_size(path, ec);
   const auto mt = fs::last_write_time(path, ec).time_since_epoch().count();
-  const std::string s = std::string(kAnalysisVersion) + "|" + path + "|" + std::to_string(ec ? 0ull : static_cast<unsigned long long>(size)) + "|" + std::to_string(static_cast<long long>(mt));
+  const std::string s = std::string(kAnalysisVersion) + "|" + path + "|" + std::to_string(ec ? 0ull : static_cast<unsigned long long>(size)) + "|" + std::to_string(static_cast<long long>(mt)) + (folded ? "|folded" : "");
   uint64_t h = 1469598103934665603ull;  // FNV-1a
   for (unsigned char c : s) h = (h ^ c) * 1099511628211ull;
   char b[32];
@@ -1692,7 +1694,7 @@ std::string cacheKey(const std::string& path) {
 
 void runJob(const JobPtr& job, std::string cacheDir) {
   job->worker = std::this_thread::get_id();
-  std::string err;
+  const SampleCache::FoldScope fold(job->folded ? std::vector<std::string>{job->path} : std::vector<std::string>{});
   SamplePtr s = sampleCache().get(job->path);
   if (!s || s->frames() == 0) {
     job->error = "Cannot decode the file";
@@ -1703,7 +1705,7 @@ void runJob(const JobPtr& job, std::string cacheDir) {
   job->progress = 0.05f;
   buildPeaks(*s, job->peaks);
   job->progress = 0.1f;
-  const std::string key = cacheDir.empty() ? std::string() : cacheKey(job->path);
+  const std::string key = cacheDir.empty() ? std::string() : cacheKey(job->path, job->folded);
   if (!key.empty()) {
     std::ifstream in(fs::path(cacheDir) / (key + ".txt"));
     if (in) {
@@ -1759,12 +1761,14 @@ void runJob(const JobPtr& job, std::string cacheDir) {
 
 JobPtr requestAnalysis(const std::string& path) {
   Manager& m = mgr();
+  const std::string key = sampleCache().readingKey(path);
   std::lock_guard<std::mutex> lk(m.mu);
-  auto it = m.jobs.find(path);
+  auto it = m.jobs.find(key);
   if (it != m.jobs.end() && it->second->state != 2) return it->second;
   auto job = std::make_shared<Job>();
   job->path = path;
-  m.jobs[path] = job;
+  job->folded = key != path;
+  m.jobs[key] = job;
   m.threads.emplace_back([job, dir = m.cacheDir] { gl::threads::setName("gl-seltmann-an");
     runJob(job, dir);
     gJobsDone.fetch_add(1, std::memory_order_acq_rel);
@@ -1775,11 +1779,11 @@ JobPtr requestAnalysis(const std::string& path) {
 void forgetAnalysis(const std::string& path) {
   Manager& m = mgr();
   std::lock_guard<std::mutex> lk(m.mu);
-  auto it = m.jobs.find(path);
-  if (it != m.jobs.end() && it->second->state != 0) m.jobs.erase(it);
+  for (auto it = m.jobs.begin(); it != m.jobs.end();)
+    it = it->second->path == path && it->second->state != 0 ? m.jobs.erase(it) : std::next(it);
   if (!m.cacheDir.empty()) {
     std::error_code ec;
-    fs::remove(fs::path(m.cacheDir) / (cacheKey(path) + ".txt"), ec);
+    for (bool folded : {false, true}) fs::remove(fs::path(m.cacheDir) / (cacheKey(path, folded) + ".txt"), ec);
   }
 }
 

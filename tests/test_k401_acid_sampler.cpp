@@ -95,10 +95,28 @@ int main() {
     for (size_t pi = 0; pi < acid->presets.size(); ++pi) {
       auto pgen = createGenerator("gl.acid");
       PluginState st = presetState(*acid, pi);
-      std::vector<float> L(1024, 0.0f), R(1024, 0.0f);
+      // K-481 batch 5: a sequencer preset plays its pattern while the transport runs; a key only transposes it
+      // (Generators2.cpp:658, onNoteOn returns while the sequencer is on). So it is heard with the transport
+      // playing, over two of its steps at 132 BPM (a pattern may start on a rest).
+      const bool seq = st.params[AcSeqOn] >= 0.5f;
+      ProcessContext pctx = ctx;
+      pctx.playing = seq;
+      const int frames = seq ? 12288 : 1024;
+      std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
       pgen->noteOn(1, 48, 0.95f, 0);
-      pgen->process(st, aux, ctx, L.data(), R.data(), 1024);
+      for (int pos = 0; pos < frames; pos += 1024) {
+        pctx.tick = pos / 48000.0 * (pctx.tempo / 60.0) * pctx.ppq;
+        pgen->process(st, aux, pctx, L.data() + pos, R.data() + pos, 1024);
+      }
       expect(finiteBuf(L) && finiteBuf(R) && rmsOf(L) > 0.01f, ("Acid Bass preset renders audible finite audio: " + acid->presets[pi].name).c_str());
+      if (seq) {  // the designed behaviour, pinned: with the transport stopped, a held key alone stays silent
+        auto qgen = createGenerator("gl.acid");
+        std::vector<float> QL(1024, 0.0f), QR(1024, 0.0f);
+        qgen->noteOn(1, 48, 0.95f, 0);
+        qgen->process(st, aux, ctx, QL.data(), QR.data(), 1024);
+        expect(finiteBuf(QL) && rmsOf(QL) == 0.0f,
+               ("Acid Bass sequencer preset is silent with the transport stopped (a key only transposes it): " + acid->presets[pi].name).c_str());
+      }
     }
 
     // Internal 16-step sequencer with slides, ties, accents, and vintage square + drive extremes.

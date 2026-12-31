@@ -51,12 +51,18 @@ Mode modeFromSettings(const Settings& s) {
   if (m == "system") return Mode::System;
   if (m == "light") return Mode::Light;
   if (m == "dark") return Mode::Dark;
+  if (m == "high-dark") return Mode::HighDark;  // K-475 A3
+  if (m == "high-light") return Mode::HighLight;
   return s.getBool("ui.darkTheme") ? Mode::Dark : Mode::Light;
 }
 
 void modeToSettings(Mode m, Settings& s) {
-  s.set("theme.mode", m == Mode::System ? "system" : m == Mode::Light ? "light" : "dark");
-  if (m != Mode::System) s.set("ui.darkTheme", m == Mode::Dark);
+  s.set("theme.mode", m == Mode::System      ? "system"
+                      : m == Mode::Light     ? "light"
+                      : m == Mode::HighDark  ? "high-dark"
+                      : m == Mode::HighLight ? "high-light"
+                                             : "dark");
+  if (m != Mode::System) s.set("ui.darkTheme", m == Mode::Dark || m == Mode::HighDark);
 }
 
 Tweaks tweaksFromSettings(const Settings& s) {
@@ -96,6 +102,22 @@ void controlStyleToSettings(ui::ControlStyle c, Settings& s) { s.set("theme.cont
 
 void resetThemeSettings(Settings& s) { tweaksToSettings(Tweaks{}, s); }
 
+bool systemPrefersHighContrast() {
+  if (const char* e = std::getenv("GRIDLINE_HIGH_CONTRAST"); e && *e) return e[0] == '1' || e[0] == 'y' || e[0] == 't';
+#if defined(_WIN32)
+  // Settings > Accessibility > Contrast themes.
+  HIGHCONTRASTW hc{};
+  hc.cbSize = sizeof hc;
+  return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;
+#elif defined(__APPLE__)
+  // System Settings > Accessibility > Display > Increase contrast.
+  return has(query("defaults read com.apple.universalaccess increaseContrast 2>/dev/null"), "1");
+#else
+  // GNOME Settings > Accessibility > High contrast.
+  return has(query("gsettings get org.gnome.desktop.a11y.interface high-contrast 2>/dev/null"), "true");
+#endif
+}
+
 bool systemPrefersDark() {
 #if defined(_WIN32)
   // Settings > Personalisation > Colours > "Choose your app mode" (absent before Windows 10 1809: light).
@@ -132,10 +154,11 @@ void applyFromSettings(const Settings& s, bool requerySystem) {
   static int systemDark = -1;  // cached desktop answer (-1 = not asked yet)
   const Mode m = modeFromSettings(s);
   if (m == Mode::System && (requerySystem || systemDark < 0)) systemDark = systemPrefersDark() ? 1 : 0;
-  const bool dark = m == Mode::System ? systemDark != 0 : m == Mode::Dark;
+  const bool dark = m == Mode::System ? systemDark != 0 : m == Mode::Dark || m == Mode::HighDark;
   const Tweaks t = tweaksFromSettings(s);
+  setHighContrastQuiet(isHigh(m));  // K-475 A3: applied once, below, with the mode and tweaks
+  ui::setControlStyle(controlStyleFromSettings(s));  // before the colours: the buttons' line depends on it (K-628)
   applyWithTweaks(dark, t);
-  ui::setControlStyle(controlStyleFromSettings(s));  // drawn from the next frame on, open plugin windows too
 }
 
 }  // namespace gl::theme

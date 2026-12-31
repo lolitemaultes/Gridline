@@ -6,7 +6,7 @@
 #      one undo step;
 #   4. the editor's keys (only those free in every key set): Right / Left, S, J, 1 to 6;
 #   5. cards: a region click opens the region card, a block click the step card, Esc closes it;
-#   6. the four layouts at 100 % and 200 %: the editor's rows fit the room it has.
+#   6. Studio and Tracker at 100 % and 200 %: the editor's rows fit the room it has.
 #   cmake -DAPP=<gridline-app> -DTESTBIN=<gridline_test_seltmann> -DOUT=<dir> -P k078_seltmann_ribbon_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -279,8 +279,8 @@ foreach(c 3 4 5 6 7)
 endforeach()
 unset(ENV{GRIDLINE_SELTMANN_CARD})
 
-# ---- 6. the four layouts, 100 % and 200 %
-foreach(lay studio live logic tracker)
+# ---- 6. Studio and Tracker, 100 % and 200 %
+foreach(lay studio tracker)
   foreach(sc 1 2)
     if(sc EQUAL 2)
       set(size 2880x1800)
@@ -299,9 +299,6 @@ foreach(lay studio live logic tracker)
     endif()
     check("${lay} at x${sc}: the editor is drawn" "" out MATCHES "seltmann: height ")
     rowsFit("${out}" "${lay} x${sc}")
-    if(lay STREQUAL "logic")
-      check("Smooth: hosted in the lower pane" "" out MATCHES "seltmann: height [a-z]+ host [1-9]")
-    endif()
   endforeach()
 endforeach()
 

@@ -8,13 +8,18 @@
 //     sixteen slots) on a grid of sixteen slot columns;
 //   the modulation column (follower, LFO to cutoff, the notes that pick the pattern), its bottom edge level
 //   with the patterns card.
+#include "app/PluginUI.h"
 #include <map>
 #include <memory>
+#include "GsfLive.h"
 #include "../core/I18n.h"
+#include "../core/KeyCaps.h"
 #include "../engine/ShaperSteps.h"
 #include "DrawSmoothUi.h"
 #include "DuskRowsUi.h"
+#include "GraphDev.h"
 #include "PluginEditorsCommon.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -78,7 +83,7 @@ int shaperCols(int steps) { return std::clamp((steps + kShaperPoints - 1) / kSha
 // The lane inside the well p .. p + sz (screen): its steps in the lane's colour, the curve as played, the
 // play position; drawing across it sets the steps (one undo step per stroke).
 void stepLane(App& a, const PluginTarget& t, const PluginState& st, const shsteps::Bank& bank, const ShaperUi& ui, int pat, ImVec2 p, ImVec2 sz,
-              float playPh, int steps, const dusk::Canvas& cv, ImU32 col) {
+              float playPh, int steps, const dusk::Canvas& cv, ImU32 col, float enginePh = -1) {
   const auto& C = cv.c;
   const int li = ui.lane;
   const bool bipolar = li == 2 && ui.mode == 0;
@@ -86,6 +91,8 @@ void stepLane(App& a, const PluginTarget& t, const PluginState& st, const shstep
   ImGui::PushID(shsteps::laneBase(li) + 200 * ui.mode);
   ImGui::SetCursorScreenPos(p);
   ImGui::InvisibleButton("##steps", sz);
+  gsf::live::item("steps");
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Steps"), i18n::plural(steps, "%d step", "%d steps"));  // K-475 A8f: the lane's bars (pointer edits)
   const int cols = shaperCols(steps);
   const float cw = sz.x / static_cast<float>(cols);
   const float mid = bipolar ? p.y + sz.y / 2 : p.y + sz.y;
@@ -150,7 +157,14 @@ void stepLane(App& a, const PluginTarget& t, const PluginState& st, const shstep
     }
     dl->AddPolyline(pts, np + 1, C.textHi, 0, cv.d(1.6f));
   }
-  if (playPh >= 0) dl->AddLine(ImVec2(p.x + playPh * sz.x, p.y), ImVec2(p.x + playPh * sz.x, p.y + sz.y), C.hot, cv.d(1.5f));
+  if (playPh >= 0) {
+    dl->AddLine(ImVec2(p.x + playPh * sz.x, p.y), ImVec2(p.x + playPh * sz.x, p.y + sz.y), C.hot, cv.d(1.5f));
+    // K-538 (--dev-input "dot shaper.play"): the playhead against where the engine reads the lane
+    const float my = p.y + sz.y * 0.5f;
+    const ImVec2 mid[2] = {ImVec2(p.x, my), ImVec2(p.x + sz.x, my)};
+    pui::devDotSet("shaper.play", ImVec2(p.x + playPh * sz.x, my), mid, 2, enginePh >= 0);
+    if (enginePh >= 0) pui::devDotWant("shaper.play", p.x + enginePh * sz.x);
+  }
   {  // J-99: fast strokes fill every step between samples; steps stay raw (each is a deliberate level).
     ImGui::SetCursorScreenPos(p);
     const ImVec2 m = ImGui::GetIO().MousePos;
@@ -199,12 +213,12 @@ void shaperPatterns(App& a, const PluginTarget& t, const PluginState& st, const 
     ImGui::PushID(k);
     char b[4];
     std::snprintf(b, sizeof b, "%d", k + 1);
-    if (duskr::button(a, cv, "##pat", slotX(k), y1, s, h, b, pat == k, true, "Show this pattern (it plays when the chain and the notes are off)"))
+    const bool patHit = duskr::button(a, cv, "##pat", slotX(k), y1, s, h, b, pat == k, true, "Show this pattern (it plays when the chain and the notes are off)"); pui::nameParamItem(t.pid(ShPattern), k); if (patHit)
       pui::setParamValue(a, t, ShPattern, k);
     ImGui::PopID();
   }
   const float aw = (slotX(15) + s - slotX(8) - 8.0f) / 3.0f;
-  if (duskr::button(a, cv, "##copy", slotX(8), y1, aw, h, i18n::tr("Copy"), false, true, i18n::tr("Copy this pattern's steps (every lane)"))) {
+  const bool copyHit = duskr::button(a, cv, "##copy", slotX(8), y1, aw, h, i18n::tr("Copy"), false, true, i18n::tr("Copy this pattern's steps (every lane)")); gsf::live::item("copyPattern"); if (copyHit) {
     auto e = shaperEdit(st, bank);
     for (int l = 0; l < shsteps::kLanes; ++l)
       for (int k = 0; k < shsteps::kSteps; ++k)
@@ -219,8 +233,7 @@ void shaperPatterns(App& a, const PluginTarget& t, const PluginState& st, const 
         e->val[pat][l][k] = ui.clipVal[l][k], e->chance[pat][l][k] = ui.clipChance[l][k], e->hits[pat][l][k] = ui.clipHits[l][k];
     commitShaper(a, t, st, *e, "paste pattern");
   }
-  if (duskr::button(a, cv, "##clear", slotX(8) + (aw + 4.0f) * 2.0f, y1, aw, h, i18n::tr("Clear"), false, true,
-                    i18n::tr("Reset this pattern's steps (every lane)"))) {
+  const bool clearHit = duskr::button(a, cv, "##clear", slotX(8) + (aw + 4.0f) * 2.0f, y1, aw, h, i18n::tr("Clear"), false, true,  i18n::tr("Reset this pattern's steps (every lane)")); gsf::live::item("clearPattern"); if (clearHit) {
     auto e = shaperEdit(st, bank);
     for (int l = 0; l < shsteps::kLanes; ++l)
       for (int k = 0; k < shsteps::kSteps; ++k) e->val[pat][l][k] = shsteps::laneDefault(l), e->chance[pat][l][k] = 100, e->hits[pat][l][k] = 1;
@@ -234,8 +247,12 @@ void shaperPatterns(App& a, const PluginTarget& t, const PluginState& st, const 
     const ImVec2 p0 = cv.p(slotX(k), y2), p1 = cv.p(slotX(k) + s, y2 + h);
     ImGui::SetCursorScreenPos(p0);
     ImGui::InvisibleButton("##slot", ImVec2(p1.x - p0.x, p1.y - p0.y));
+    gsf::live::item(("chain/slot[#slot:" + std::to_string(k + 1) + "]").c_str());  // K-482 H1
     const bool hov = ImGui::IsItemHovered();
     const int c = bank.chain[k];
+    if (a11ytree::collecting())  // K-475 A8f: a list that picks the slot's pattern (it reads the number, or "-")
+      a11ytree::node(a11y::Role::ComboBox, keycaps::fill(i18n::N_("Chain slot %s"), {std::to_string(k + 1)}),
+                     c >= 0 ? keycaps::fill(i18n::N_("Pattern %s"), {std::to_string(c + 1)}) : std::string(i18n::tr("Empty")));
     const bool playing = chainOn && k == chainAt;
     cv.dl->AddRectFilled(p0, p1, playing ? theme::withAlpha(col, 0.35f) : hov ? theme::mix(C.fieldBg, C.raisedTop, 0.35f) : C.fieldBg, cv.d(3));
     cv.dl->AddRect(p0, p1, c >= 0 ? theme::withAlpha(col, chainOn ? 0.9f : 0.5f) : C.fieldBorder, cv.d(3), 0, 1.0f);
@@ -295,7 +312,7 @@ void editorShaper(App& a, const PluginTarget& t, float width) {
     dusk::segSwitch(a, t, cv, ShBand, 22, kRowA, 120, 22, bands, 3, 9.6f);
     const duskr::Grid g{22, 120, 8, 2};
     dusk::tintKnob(a, t, cv, ShInput, g.centre(0), kRowB, kKnob, "Input", g.colW() + 8, colIn);
-    dusk::tintKnob(a, t, cv, ShBandFreq, g.centre(1), kRowB, kKnob, "Split", g.colW() + 8, colIn);
+    dusk::tintKnob(a, t, cv, ShBandFreq, g.centre(1), kRowB, kKnob, C_("crossover frequency", "Split"), g.colW() + 8, colIn);
   }
   duskr::section(cv, 160, 44, 340, 130, "FILTER", colFlt);
   {
@@ -324,11 +341,22 @@ void editorShaper(App& a, const PluginTarget& t, float width) {
   const int rate = std::clamp(ival(st, rateP), 0, kShaperRates - 1);
   const double stepB = rate == 0 ? lenB / kShaperPoints : kShaperRateBeats[rate];
   const int cols = shaperCols(steps);
-  float playPh = -1;
+  float playPh = -1, enginePh = -1;  // (K-538: the engine's own lane position, for the dev check)
   int chainAt = -1, playStep = -1;
   if (a.engine.playing()) {
     const double beat = a.engine.position() / std::max(1, a.doc.song().ppq);
-    const double at = std::fmod(beat / stepB, static_cast<double>(steps));
+    // K-538: where the lane reads: the engine's own position on a mixer insert, else the lane's clock with its Swing
+    // (shsteps::laneStep, as the engine plays it). The plain beat / step size ran ahead of a swung step and behind
+    // the next one.
+    int k = 0;
+    double fr = 0;
+    shsteps::laneStep(beat, stepB, std::clamp(static_cast<double>(val(st, swingP)), 0.0, 1.0), steps, k, fr);
+    double at = k + fr;
+    if (!t.isChannel())
+      if (auto rt = a.builder.effectRuntime(t.owner, t.slot)) {
+        const float e = rt->bands[std::clamp(ui.lane, 0, 2)].load(std::memory_order_relaxed);
+        if (e >= 0) at = gl::clampSafe(static_cast<double>(e), 0.0, static_cast<double>(steps)), enginePh = e / static_cast<float>(cols);
+      }
     playPh = static_cast<float>(at / cols);
     playStep = static_cast<int>(at);
     if (bank.chainLen > 0) chainAt = static_cast<int>(static_cast<int64_t>(std::floor(beat / lenB)) % bank.chainLen);
@@ -345,7 +373,7 @@ void editorShaper(App& a, const PluginTarget& t, float width) {
     const float tw = (g6.spanW(0, 1) - 8.0f) / 3.0f;
     for (int k = 0; k < 3; ++k) {
       ImGui::PushID(k);
-      if (duskr::button(a, cv, "##lane", g6.left(0) + (tw + 4.0f) * k, 212, tw, 24, laneNames[k], ui.lane == k, true, "The lane shown and drawn"))
+      const bool laneHit = duskr::button(a, cv, "##lane", g6.left(0) + (tw + 4.0f) * k, 212, tw, 24, laneNames[k], ui.lane == k, true, "The lane shown and drawn"); gsf::live::item(("lane[#option:" + std::to_string(k) + "]").c_str()); if (laneHit)
         ui.lane = k;
       ImGui::PopID();
     }
@@ -354,18 +382,19 @@ void editorShaper(App& a, const PluginTarget& t, float width) {
     const float mw = (g6.spanW(2, 3) - 8.0f) / 3.0f;
     for (int k = 0; k < 3; ++k) {
       ImGui::PushID(10 + k);
-      if (duskr::button(a, cv, "##mode", g6.left(2) + (mw + 4.0f) * k, 212, mw, 24, modeNames[k], ui.mode == k, true, modeHints[k])) ui.mode = k;
+      const bool modeHit = duskr::button(a, cv, "##mode", g6.left(2) + (mw + 4.0f) * k, 212, mw, 24, modeNames[k], ui.mode == k, true, modeHints[k]); gsf::live::item(("mode[#option:" + std::to_string(k) + "]").c_str()); if (modeHit) ui.mode = k;
       ImGui::PopID();
     }
-    static const char* len[5] = {"1/4", "1/2", "1 bar", "2 bars", "4 bars"};
+    // K-545: the bars in short words where the strip has no room for whole ones (the hint has the whole word)
+    static const char* const len[5] = {"1/4", "1/2", C_("short length", "1 bar"), C_("short length", "2 bars"), C_("short length", "4 bars")};
     dusk::segSwitch(a, t, cv, ShLength, g6.left(4), 212, g6.spanW(4, 5), 24, len, 5, 9.4f);
   }
   duskr::numField(a, t, cv, stepsP, g6.left(0), 244, g6.colW(), 24, "Steps", 300.0f,
                   [](double v) { return std::to_string(static_cast<int>(std::lround(v)) + 1); });
-  dusk::comboField(a, t, cv, rateP, g6.left(1), 244, g6.colW(), 24, "Step");
+  dusk::comboField(a, t, cv, rateP, g6.left(1), 244, g6.colW(), 24, C_("grid step", "Step"));
   dusk::valueBar(a, t, cv, swingP, g6.left(2), 244, g6.colW(), 24, "Swing", laneCol[ui.lane]);
   dusk::valueBar(a, t, cv, ShTension, g6.left(3), 244, g6.colW(), 24, "Curve", laneCol[ui.lane]);
-  dusk::valueBar(a, t, cv, ShSmooth, g6.left(4), 244, g6.colW(), 24, "Smooth", laneCol[ui.lane]);
+  dusk::valueBar(a, t, cv, ShSmooth, g6.left(4), 244, g6.colW(), 24, C_("smoothing", "Smooth"), laneCol[ui.lane]);
   {
     char b[32];
     const double loopB = steps * stepB;
@@ -382,7 +411,7 @@ void editorShaper(App& a, const PluginTarget& t, float width) {
     auto [w0, w1] = dusk::well(cv, 22, 294, 608, 150);
     const float in = cv.d(4.0f);
     stepLane(a, t, st, bank, ui, pat, ImVec2(w0.x + in, w0.y + in), ImVec2(w1.x - w0.x - in * 2, w1.y - w0.y - in * 2), playPh, steps, cv,
-             laneCol[ui.lane]);
+             laneCol[ui.lane], enginePh);
   }
 
   // ---- patterns (x 12..640, y 464..562): a label column and sixteen slot columns

@@ -12,6 +12,7 @@
 #include "../../engine/Effects.h"
 #include "../../engine/pitch/Kernel.h"
 #include "mini.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::mini::rt {
 
@@ -87,7 +88,7 @@ struct Ring {
   float at(size_t d) const { return b[(w - d) & mask]; }  // d >= 1: written d samples ago
   // Fractional read (cubic Hermite), d clamped to [1, size - 4].
   float read(double d) const {
-    d = std::clamp(d, 1.0, maxDelay());
+    d = gl::clampSafe(d, 1.0, maxDelay());
     size_t i = static_cast<size_t>(d);
     float f = static_cast<float>(d - static_cast<double>(i));
     float xm1 = at(i > 1 ? i - 1 : 1), x0 = at(i), x1 = at(i + 1), x2 = at(i + 2);
@@ -95,14 +96,14 @@ struct Ring {
     return ((c3 * f + c2) * f + c1) * f + x0;
   }
   float readLinear(double d) const {
-    d = std::clamp(d, 1.0, maxDelay());
+    d = gl::clampSafe(d, 1.0, maxDelay());
     size_t i = static_cast<size_t>(d);
     float f = static_cast<float>(d - static_cast<double>(i));
     return at(i) + (at(i + 1) - at(i)) * f;
   }  // J-140: band-limited read with the head moving `rate` samples per sample
   // (the shared kernel), d clamped like read().
   float band(double d, double rate, const pitch::SincTable& t) const {
-    return pitch::readBack(b.data(), mask, w, std::clamp(d, 1.0, maxDelay()), rate, t);
+    return pitch::readBack(b.data(), mask, w, gl::clampSafe(d, 1.0, maxDelay()), rate, t);
   }
 };
 

@@ -1,0 +1,519 @@
+--- topic
+id: plugin[gl.cvin]
+kind: window
+title: Voltage In
+summary: Reads control voltages from audio inputs and turns them into notes and controls.
+keywords: [cv, voltage, modular, input]
+tags: [plugins, controls]
+status: draft
+---
+The pitch and gate inputs make notes, which can be snapped to semitones or to a scale. Four CV inputs (A to D) become controller outputs. Gate threshold, trigger mode, velocity source and calibration set how the voltages are read.
+
+--- topic
+id: plugin[gl.cvin]/params/pitchInput
+kind: pluginParam
+param: 0
+title: Pitch input
+summary: Which audio interface input the pitch voltage comes from, or off.
+keywords: [cv, input, interface]
+tags: [plugins, instruments]
+status: draft
+---
+Without it, notes play at the note set for 0 V.
+
+--- topic
+id: plugin[gl.cvin]/params/pitchRange
+kind: pluginParam
+param: 1
+title: Pitch range
+summary: The voltage range the pitch input is read over.
+keywords: [cv, range, volts]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/pitchTrim
+kind: pluginParam
+param: 2
+title: Pitch trim
+summary: Adds up to 500 mV to the pitch voltage, up or down.
+keywords: [cv, trim, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/pitchFineScale
+kind: pluginParam
+param: 3
+title: Pitch fine scale
+summary: Scales the pitch voltage up or down by up to 10%.
+keywords: [cv, scale, calibrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/gateInput
+kind: pluginParam
+param: 4
+title: Gate input
+summary: Which audio interface input the gate voltage comes from, or off.
+keywords: [cv, input, interface]
+tags: [plugins, instruments]
+status: draft
+---
+Without it, no notes play.
+
+--- topic
+id: plugin[gl.cvin]/params/gateRange
+kind: pluginParam
+param: 5
+title: Gate range
+summary: The voltage range the gate input is read over.
+keywords: [cv, range, volts]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/gateTrim
+kind: pluginParam
+param: 6
+title: Gate trim
+summary: Adds up to 500 mV to the gate voltage, up or down.
+keywords: [cv, trim, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/gateFineScale
+kind: pluginParam
+param: 7
+title: Gate fine scale
+summary: Scales the gate voltage up or down by up to 10%.
+keywords: [cv, scale, calibrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvAInput
+kind: pluginParam
+param: 8
+title: CV A input
+summary: Which audio interface input the CV A voltage comes from, or off.
+keywords: [cv, input, interface]
+tags: [plugins, instruments]
+status: draft
+---
+Unassigned, it rests at 0.
+
+--- topic
+id: plugin[gl.cvin]/params/cvARange
+kind: pluginParam
+param: 9
+title: CV A range
+summary: The voltage range the CV A input is read over.
+keywords: [cv, range, volts]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvATrim
+kind: pluginParam
+param: 10
+title: CV A trim
+summary: Adds up to 500 mV to the CV A voltage, up or down.
+keywords: [cv, trim, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvAFineScale
+kind: pluginParam
+param: 11
+title: CV A fine scale
+summary: Scales the CV A voltage up or down by up to 10%.
+keywords: [cv, scale, calibrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvBInput
+kind: pluginParam
+param: 12
+title: CV B input
+summary: Which audio interface input the CV B voltage comes from, or off.
+keywords: [cv, input, interface]
+tags: [plugins, instruments]
+status: draft
+---
+Unassigned, it rests at 0.
+
+--- topic
+id: plugin[gl.cvin]/params/cvBRange
+kind: pluginParam
+param: 13
+title: CV B range
+summary: The voltage range the CV B input is read over.
+keywords: [cv, range, volts]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvBTrim
+kind: pluginParam
+param: 14
+title: CV B trim
+summary: Adds up to 500 mV to the CV B voltage, up or down.
+keywords: [cv, trim, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvBFineScale
+kind: pluginParam
+param: 15
+title: CV B fine scale
+summary: Scales the CV B voltage up or down by up to 10%.
+keywords: [cv, scale, calibrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvCInput
+kind: pluginParam
+param: 16
+title: CV C input
+summary: Which audio interface input the CV C voltage comes from, or off.
+keywords: [cv, input, interface]
+tags: [plugins, instruments]
+status: draft
+---
+Unassigned, it rests at 0.
+
+--- topic
+id: plugin[gl.cvin]/params/cvCRange
+kind: pluginParam
+param: 17
+title: CV C range
+summary: The voltage range the CV C input is read over.
+keywords: [cv, range, volts]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvCTrim
+kind: pluginParam
+param: 18
+title: CV C trim
+summary: Adds up to 500 mV to the CV C voltage, up or down.
+keywords: [cv, trim, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvCFineScale
+kind: pluginParam
+param: 19
+title: CV C fine scale
+summary: Scales the CV C voltage up or down by up to 10%.
+keywords: [cv, scale, calibrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvDInput
+kind: pluginParam
+param: 20
+title: CV D input
+summary: Which audio interface input the CV D voltage comes from, or off.
+keywords: [cv, input, interface]
+tags: [plugins, instruments]
+status: draft
+---
+Unassigned, it rests at 0.
+
+--- topic
+id: plugin[gl.cvin]/params/cvDRange
+kind: pluginParam
+param: 21
+title: CV D range
+summary: The voltage range the CV D input is read over.
+keywords: [cv, range, volts]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvDTrim
+kind: pluginParam
+param: 22
+title: CV D trim
+summary: Adds up to 500 mV to the CV D voltage, up or down.
+keywords: [cv, trim, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/cvDFineScale
+kind: pluginParam
+param: 23
+title: CV D fine scale
+summary: Scales the CV D voltage up or down by up to 10%.
+keywords: [cv, scale, calibrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/inputEnabled
+kind: pluginParam
+param: 24
+title: Input enabled
+summary: Turns the voltage input on; off, every output goes to zero.
+keywords: [input, enable]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.cvin]/params/interfaceFullScale
+kind: pluginParam
+param: 25
+title: Interface full scale
+summary: The voltage your audio interface gives at full level.
+keywords: [interface, full scale, volts]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/useCalibration
+kind: pluginParam
+param: 44
+title: Use calibration
+summary: Applies this computer's saved calibration for the interface.
+keywords: [calibration]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.cvin]/params/gateThreshold
+kind: pluginParam
+param: 26
+title: Gate threshold
+summary: The voltage at which the gate opens.
+keywords: [gate, threshold]
+tags: [plugins, instruments]
+status: draft
+---
+The clock and run inputs use it too.
+
+--- topic
+id: plugin[gl.cvin]/params/gateHysteresis
+kind: pluginParam
+param: 27
+title: Gate hysteresis
+summary: How far below the threshold the gate must fall to close.
+keywords: [gate, hysteresis]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/gateMode
+kind: pluginParam
+param: 28
+title: Gate mode
+summary: Gate holds notes while the gate is high; trigger plays a fixed-length note on each rise.
+keywords: [gate, trigger]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/triggerNoteLength
+kind: pluginParam
+param: 29
+title: Trigger note length
+summary: How long each note lasts in trigger mode.
+keywords: [trigger, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/pitchScale
+kind: pluginParam
+param: 30
+title: Pitch scale
+summary: Volts per octave: 1 or 1.2.
+keywords: [pitch, volts per octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/noteAt0V
+kind: pluginParam
+param: 31
+title: Note at 0 V
+summary: The note a pitch voltage of 0 plays.
+keywords: [pitch, note, zero]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/quantise
+kind: pluginParam
+param: 32
+title: Quantise
+summary: Snaps the pitch to semitones or to a scale, or leaves it free.
+keywords: [quantise, snap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/scale
+kind: pluginParam
+param: 33
+title: Scale
+summary: The scale the pitch snaps to.
+keywords: [scale]
+tags: [plugins, instruments]
+status: draft
+---
+Only with quantise set to scale.
+
+--- topic
+id: plugin[gl.cvin]/params/root
+kind: pluginParam
+param: 34
+title: Root
+summary: The root of the scale.
+keywords: [root, key]
+tags: [plugins, instruments]
+status: draft
+---
+Only with quantise set to scale.
+
+--- topic
+id: plugin[gl.cvin]/params/glide
+kind: pluginParam
+param: 35
+title: Glide
+summary: How long the pitch output glides between notes, up to a second.
+keywords: [glide, slew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/retriggerOnPitchChange
+kind: pluginParam
+param: 36
+title: Retrigger on pitch change
+summary: Starts a new note when the pitch steps while the gate is held.
+keywords: [retrigger, legato]
+tags: [plugins, instruments]
+status: draft
+---
+Off, the note glides instead. Gate mode only.
+
+--- topic
+id: plugin[gl.cvin]/params/velocitySource
+kind: pluginParam
+param: 37
+title: Velocity source
+summary: Where note velocity comes from: a fixed value or a CV input.
+keywords: [velocity, source]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/velocity
+kind: pluginParam
+param: 38
+title: Velocity
+summary: The fixed velocity for notes, 1 to 127.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the source set to fixed.
+
+--- topic
+id: plugin[gl.cvin]/params/cvSmoothing
+kind: pluginParam
+param: 39
+title: CV smoothing
+summary: Smooths the CV A to D outputs.
+keywords: [cv, smoothing]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/clockInput
+kind: pluginParam
+param: 40
+title: Clock input
+summary: Which input the clock comes from, or off.
+keywords: [clock, input]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/clockRate
+kind: pluginParam
+param: 41
+title: Clock rate
+summary: How many clock pulses make a quarter note.
+keywords: [clock, ppq]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvin]/params/runInput
+kind: pluginParam
+param: 42
+title: Run input
+summary: Which input tells the clock to run, or off.
+keywords: [run, input]
+tags: [plugins, instruments]
+status: draft
+---
+Without it, the clock running counts as run.
+
+--- topic
+id: plugin[gl.cvin]/params/clockFollow
+kind: pluginParam
+param: 43
+title: Clock follow
+summary: Lets the clock set the song tempo, and optionally start and stop playback.
+keywords: [clock, tempo, follow]
+tags: [plugins, instruments]
+status: draft
+---

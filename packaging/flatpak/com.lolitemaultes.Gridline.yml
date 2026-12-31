@@ -137,7 +137,7 @@ modules:
   - name: gridline
     buildsystem: simple
     build-commands:
-      - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/app -DGRIDLINE_DEV_ASSETS=OFF -DGRIDLINE_GUI_TESTS=OFF
+      - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/app -DGRIDLINE_DEV_ASSETS=OFF -DGRIDLINE_BUILD_TESTS=OFF
       - cmake --build build -j${FLATPAK_BUILDER_N_JOBS} --target gridline gridline-app
       # The programs, assets, desktop entry, icons, file type and AppStream metadata (not the
       # Gridline Suite plugins: hosts outside this sandbox could not load them).

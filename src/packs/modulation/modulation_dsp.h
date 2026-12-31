@@ -15,6 +15,9 @@ namespace gl::packs::modulation {
 
 // Bends 0..1 by tension t in -1..1 (0 = straight, > 0 slow start, < 0 fast start).
 double tensionCurve(double x, double t);
+// K-538 (UI): where gl.envctl's envelope of articulator `art` is as the engine plays it: articulator model: the point
+// its segment runs to (k) and the progress (phi, 0..1); simple model: the stage and progress. False: resting / not one.
+bool envctlPosition(const Generator* g, int art, bool& articulator, int& k, double& phi);
 // LFO shapes 0..4 (sine, triangle, square, saw, random) over a phase in cycles, 0..1.
 double lfoWave(int shape, double phase, uint64_t cycle);
 // J-68: the peak controller's tension laws as the engine applies them (legacy
@@ -41,6 +44,10 @@ std::string formatKeyValues(const std::vector<float>& v);
 // Chord generator: the chord's intervals (semitones from the played note,
 // sorted) for a state; returns the count (<= 8).
 int chordVoicing(const PluginState& s, float* notes);
+// K-477 H4: "Lane chord": the chord's pitch classes (pcMask, bit k = pitch class k) voiced from `key`: the
+// bass (`bass`, else the lowest pitch class) at or below the key, the other tones up to an octave above it,
+// then Voicing and Bass note; intervals from the key, sorted; returns the count (<= 8; 0: no chord).
+int laneChordVoicing(const PluginState& s, int key, uint16_t pcMask, int bass, float* notes);
 
 // Note script: compiles its three formulas (pitch, velocity, play) from data.
 struct NoteScriptProgram {

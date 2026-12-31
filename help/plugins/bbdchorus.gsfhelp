@@ -1,0 +1,235 @@
+--- topic
+id: plugin[gl.bbdchorus]
+kind: window
+title: Bucket Chorus
+summary: A chorus in the style of old bucket-brigade units, with three fixed modes.
+keywords: [chorus, vintage, bbd, modulation]
+tags: [plugins, effects]
+status: draft
+---
+Modes I, II and I+II are fixed settings, and Custom lets you set the delay sweep, speed, shape and stereo phase yourself. Feedback, a high pass, hiss with a noise gate, and a mix control follow.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/mode
+kind: pluginParam
+param: 0
+title: Mode
+summary: Three fixed chorus settings, I, II and I+II, or Custom.
+keywords: [mode, chorus]
+tags: [plugins, effects]
+status: draft
+---
+I and II sweep slowly; I+II is a fast shimmer. Custom unlocks the timing controls.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/time1
+kind: pluginParam
+param: 1
+title: Time 1
+summary: One end of the delay sweep.
+keywords: [time, delay, sweep]
+tags: [plugins, effects]
+status: draft
+---
+Only the Custom mode uses it.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/time2
+kind: pluginParam
+param: 2
+title: Time 2
+summary: The other end of the delay sweep.
+keywords: [time, delay, sweep]
+tags: [plugins, effects]
+status: draft
+---
+Only the Custom mode uses it.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/speed
+kind: pluginParam
+param: 3
+title: Speed
+summary: How fast the chorus sweeps; at 0 it stops.
+keywords: [speed, rate, lfo]
+tags: [plugins, effects]
+status: draft
+---
+Not used while tempo sync is on. Only the Custom mode uses it.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/tempoSync
+kind: pluginParam
+param: 4
+title: Tempo sync
+summary: Times the sweep to the song tempo.
+keywords: [tempo, sync]
+tags: [plugins, effects]
+status: draft
+---
+In Reference the sweep also follows the song position while playing. Only the Custom mode uses it.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/syncedSpeed
+kind: pluginParam
+param: 5
+title: Synced speed
+summary: How long one sweep lasts when synced, as a note value.
+keywords: [sync, speed]
+tags: [plugins, effects]
+status: draft
+---
+It needs tempo sync on. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/lfoShape
+kind: pluginParam
+param: 6
+title: LFO shape
+summary: The sweep's shape: sine or triangle.
+keywords: [lfo, shape]
+tags: [plugins, effects]
+status: draft
+---
+Only the Custom mode uses it.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/lRPhase
+kind: pluginParam
+param: 7
+title: L/R phase
+summary: How far the right side's sweep runs behind the left.
+keywords: [phase, stereo, width]
+tags: [plugins, effects]
+status: draft
+---
+In Reference only the Custom mode uses it.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/startPhase
+kind: pluginParam
+param: 8
+title: Start phase
+summary: Where the sweep starts when playback begins.
+keywords: [phase, start]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bbdchorus]/params/feedback
+kind: pluginParam
+param: 9
+title: Feedback
+summary: Feeds the chorus back into itself for a stronger sound.
+keywords: [feedback]
+tags: [plugins, effects]
+status: draft
+---
+In Reference only the Custom mode uses it.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/highPass
+kind: pluginParam
+param: 10
+title: High pass
+summary: Thins out the chorus's lows.
+keywords: [high-pass, filter]
+tags: [plugins, effects]
+status: draft
+---
+In Reference only the Custom mode uses it.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/hiss
+kind: pluginParam
+param: 11
+title: Hiss
+summary: Adds the faint background hiss of an old chorus unit; at 0 it is off.
+keywords: [hiss, noise, vintage]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bbdchorus]/params/gain
+kind: pluginParam
+param: 12
+title: Gain
+summary: Boosts or cuts the level by up to 12 dB.
+keywords: [gain, level]
+tags: [plugins, effects]
+status: draft
+---
+In Reference it changes the whole output; in Legacy only the chorus.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/monoInput
+kind: pluginParam
+param: 13
+title: Mono input
+summary: Sums the input to mono before the chorus.
+keywords: [mono, input]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bbdchorus]/params/invertWet
+kind: pluginParam
+param: 14
+title: Invert wet
+summary: Flips the chorus's polarity against the dry sound.
+keywords: [invert, polarity]
+tags: [plugins, effects]
+status: draft
+---
+In Reference only the Custom mode uses it.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/noiseGate
+kind: pluginParam
+param: 15
+title: Noise gate
+summary: Silences the hiss when the sound is quiet.
+keywords: [noise gate, hiss]
+tags: [plugins, effects]
+status: draft
+---
+In Reference it closes the whole output, dry included, when the sound falls below the hiss.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/mix
+kind: pluginParam
+param: 16
+title: Mix
+summary: How much of the chorus is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+In Reference only the Custom mode uses it.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/chorusModel
+kind: pluginParam
+param: 17
+title: Chorus model
+summary: Legacy or Reference engine.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.bbdchorus]/params/syncedPeriod
+kind: pluginParam
+param: 18
+title: Synced period
+summary: How long one sweep lasts when synced, in beats and bars.
+keywords: [sync, period]
+tags: [plugins, effects]
+status: draft
+---
+It needs tempo sync on. Only the Reference engine uses it.

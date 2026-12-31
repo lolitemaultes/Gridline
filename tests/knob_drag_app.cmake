@@ -37,7 +37,9 @@ endforeach()
 # Channel settings (misc page), the channel envelope page, the mixer, the automation clip LFO tool, a
 # plugin editor.
 sweep(chanmisc "# no setup\n" 12 "^channelsettings$" --show chanmisc)
-sweep(chanenv "# no setup\n" 12 "^channelsettings$" --show chanenv)
+# (K-522: the envelope page on cards is taller than 900 px leaves the window (it scrolls there): a taller
+# window keeps its key tracking row on screen.)
+sweep(chanenv "# no setup\n" 12 "^channelsettings$" --show chanenv --size 1440x1200)
 # (K-234: the mixer opens on the selected channel's insert track, whose column reaches below 900 px: a
 # taller window keeps its EQ knobs on screen.)
 sweep(mixer "# no setup\n" 12 "^Mixer$" --show mixer --size 1440x1200)

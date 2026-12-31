@@ -85,13 +85,6 @@ inline int draw(const Canvas& cv, const Keys& g, const char* id, const std::func
     const ImVec2 a0 = cv.p(g.keyX(k) + 0.5f, g.y), a1 = cv.p(g.keyX(k) + g.ww - 0.5f, g.y + g.h);
     cv.dl->AddRectFilled(a0, a1, c, cv.d(2), ImDrawFlags_RoundCornersBottom);
     if (!cv.c.dark) cv.dl->AddRect(a0, a1, P.line, cv.d(2), ImDrawFlags_RoundCornersBottom, 1.0f);
-    if (labels && ((k % 12) + 12) % 12 == 0 && g.ww >= 9.0f) {
-      const std::string s = "C" + std::to_string(k / 12 - 1);
-      ImGui::PushFont(app().fontMono, cv.font(9.0f));
-      const ImVec2 ts = ui::TextSizeExact(s.c_str());
-      cv.dl->AddText(ImVec2(std::round((a0.x + a1.x - ts.x) * 0.5f), a1.y - cv.d(3) - ts.y), tc ? P.keyBlack : theme::mix(P.keyWhite, P.keyBlack, 0.55f), s.c_str());
-      ImGui::PopFont();
-    }
   }
   for (int k = g.lo; k <= g.hi; ++k) {
     if (!black(k)) continue;
@@ -99,6 +92,27 @@ inline int draw(const Canvas& cv, const Keys& g, const char* id, const std::func
     ImU32 c = dim && dim(k) ? dimBlack : P.keyBlack;
     if (tc) c = theme::mix(c, tc, 0.85f);
     cv.dl->AddRectFilled(cv.p(g.keyX(k), g.y), cv.p(g.keyX(k) + g.blackW(), g.y + g.blackH()), c, cv.d(1.5f), ImDrawFlags_RoundCornersBottom);
+  }
+  // K-539: the octave labels after every key (the next key no longer paints over a label's end), and only
+  // where the label fits on its key ("C-1" on a narrow key ran onto the next one; it is left out there).
+  for (int k = g.lo; k <= g.hi && labels && g.ww >= 9.0f; ++k) {
+    if (black(k) || ((k % 12) + 12) % 12 != 0) continue;
+    const std::string s = "C" + std::to_string(k / 12 - 1);
+    const ImVec2 a0 = cv.p(g.keyX(k) + 0.5f, g.y), a1 = cv.p(g.keyX(k) + g.ww - 0.5f, g.y + g.h);
+    float fs = 9.0f;  // (a step smaller on a narrow key, so the label stays on it: down to 7)
+    for (; fs > 7.0f; fs -= 0.5f) {
+      ImGui::PushFont(app().fontMono, cv.font(fs));
+      const float tw = ui::TextSizeExact(s.c_str()).x;
+      ImGui::PopFont();
+      if (tw <= a1.x - a0.x - 1.0f) break;
+    }
+    ImGui::PushFont(app().fontMono, cv.font(fs));
+    const ImVec2 ts = ui::TextSizeExact(s.c_str());
+    if (ts.x <= a1.x - a0.x - 1.0f) {
+      const ImU32 tc = tint ? tint(k) : 0;
+      cv.dl->AddText(ImVec2(std::round((a0.x + a1.x - ts.x) * 0.5f), a1.y - cv.d(3) - ts.y), tc ? P.keyBlack : theme::mix(P.keyWhite, P.keyBlack, 0.55f), s.c_str());
+    }
+    ImGui::PopFont();
   }
   return over;
 }

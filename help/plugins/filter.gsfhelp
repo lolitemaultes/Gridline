@@ -1,0 +1,174 @@
+--- topic
+id: plugin[gl.filter]
+kind: window
+title: Filter
+summary: A multimode filter: low, band or high pass, notch, shelves and peak.
+keywords: [filter, lowpass, highpass, resonance]
+tags: [plugins, effects]
+status: draft
+---
+Cutoff, resonance and a 12 or 24 dB slope set the filter, and Mix blends in the dry sound. Multi-mode blend mixes the low, band and high pass outputs at their own levels. A Classic model has its own cutoff and resonance.
+
+--- topic
+id: plugin[gl.filter]/params/mode
+kind: pluginParam
+param: 0
+title: Mode
+summary: The filter type: low, band or high pass, notch, low shelf, peak or high shelf.
+keywords: [mode, filter, low pass, high pass, shelf]
+tags: [plugins, effects]
+status: draft
+---
+Not used while Multi-mode blend is on, nor with the Classic model.
+
+--- topic
+id: plugin[gl.filter]/params/cutoff
+kind: pluginParam
+param: 1
+title: Cutoff
+summary: The filter's frequency, from 20 Hz to 20 kHz.
+keywords: [cutoff, frequency, filter]
+tags: [plugins, effects]
+status: draft
+---
+Drag the graph sideways. The Classic model uses its own cutoff.
+
+--- topic
+id: plugin[gl.filter]/params/resonance
+kind: pluginParam
+param: 2
+title: Resonance
+summary: How much the filter emphasises the cutoff; for shelf and peak, how narrow it is.
+keywords: [resonance, q, filter]
+tags: [plugins, effects]
+status: draft
+---
+Drag the node on the graph up or down: the resonance changes so that its peak stays under the pointer, on the drawn line. Hold Shift while dragging for finer steps.
+
+--- topic
+id: plugin[gl.filter]/params/mix
+kind: pluginParam
+param: 3
+title: Mix
+summary: Blends the dry signal with the filtered one.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+Not used by the Classic model.
+
+--- topic
+id: plugin[gl.filter]/params/slope
+kind: pluginParam
+param: 4
+title: Slope
+summary: How steep the filter is: 12 or 24 dB per octave.
+keywords: [slope, steep, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.filter]/params/gain
+kind: pluginParam
+param: 5
+title: Gain
+summary: How much the shelf or peak raises or lowers, ±24 dB.
+keywords: [gain, shelf, peak, filter]
+tags: [plugins, effects]
+status: draft
+---
+Only the shelf and peak modes use it.
+
+--- topic
+id: plugin[gl.filter]/params/multiModeBlend
+kind: pluginParam
+param: 6
+title: Multi-mode blend
+summary: Mixes the low, band and high pass outputs at their own levels, instead of Mode.
+keywords: [blend, multimode, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.filter]/params/lowPassLevel
+kind: pluginParam
+param: 7
+title: Low pass level
+summary: How much of the low pass output is heard in the blend.
+keywords: [low pass, level, blend]
+tags: [plugins, effects]
+status: draft
+---
+Used by Multi-mode blend and by the Classic model.
+
+--- topic
+id: plugin[gl.filter]/params/bandPassLevel
+kind: pluginParam
+param: 8
+title: Band pass level
+summary: How much of the band pass output is heard in the blend.
+keywords: [band pass, level, blend]
+tags: [plugins, effects]
+status: draft
+---
+Used by Multi-mode blend and by the Classic model.
+
+--- topic
+id: plugin[gl.filter]/params/highPassLevel
+kind: pluginParam
+param: 9
+title: High pass level
+summary: How much of the high pass output is heard in the blend.
+keywords: [high pass, level, blend]
+tags: [plugins, effects]
+status: draft
+---
+Used by Multi-mode blend and by the Classic model.
+
+--- topic
+id: plugin[gl.filter]/params/removeDc
+kind: pluginParam
+param: 10
+title: Remove DC
+summary: Removes any offset from the filtered signal.
+keywords: [dc, offset, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.filter]/params/model
+kind: pluginParam
+param: 11
+title: Model
+summary: The filter design: Modern, or Classic with its own cutoff, resonance and blend levels.
+keywords: [model, classic, modern, filter]
+tags: [plugins, effects]
+status: draft
+---
+Classic always mixes the low, band and high pass levels; Mode and Mix do not apply to it.
+
+--- topic
+id: plugin[gl.filter]/params/cutoff[#param:12]
+kind: pluginParam
+param: 12
+title: Cutoff (classic)
+summary: The Classic model's cutoff, as a percentage.
+keywords: [cutoff, classic, filter]
+tags: [plugins, effects]
+status: draft
+---
+The frequency it gives depends on the sample rate; the editor shows it beside the knob.
+
+--- topic
+id: plugin[gl.filter]/params/resonance[#param:13]
+kind: pluginParam
+param: 13
+title: Resonance (classic)
+summary: The Classic model's resonance.
+keywords: [resonance, classic, filter]
+tags: [plugins, effects]
+status: draft
+---

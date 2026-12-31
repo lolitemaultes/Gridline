@@ -21,7 +21,8 @@
 //
 // Notes are Lua tables {time, length, pitch, velocity 0..127, pan -64..64,
 // fine (cents), release, modx, mody 0..255, color 0..15, slide, porta, muted,
-// selected}; score:get(i) returns the live table (1-based). A script without
+// selected}, plus what a note has beside them (step, bend, pressure, timbre, vib,
+// program, group, tracker, frac, endFrac: docs/scripting.md); score:get(i) returns the live table (1-based). A script without
 // `apply` does its work at the top level. Every run starts a fresh VM, and
 // math.random is seeded with score.seed, so a run is deterministic.
 #pragma once

@@ -1,0 +1,66 @@
+--- topic
+id: plugin[gl.minibands]
+kind: window
+title: Bands
+summary: A three-band tone control that boosts or cuts lows, mids and highs.
+keywords: [eq, tone, bands, bass, treble]
+tags: [plugins, effects]
+status: draft
+---
+Low, Mid and High each move up to 18 dB, and two split points set where the bands meet. The high split stays at least half again above the low split.
+
+--- topic
+id: plugin[gl.minibands]/params/low
+kind: pluginParam
+param: 0
+title: Low
+summary: Boosts or cuts the lows by up to 18 dB.
+keywords: [eq, low]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minibands]/params/mid
+kind: pluginParam
+param: 1
+title: Mid
+summary: Boosts or cuts the mids by up to 18 dB.
+keywords: [eq, mid]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minibands]/params/high
+kind: pluginParam
+param: 2
+title: High
+summary: Boosts or cuts the highs by up to 18 dB.
+keywords: [eq, high]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minibands]/params/lowSplit
+kind: pluginParam
+param: 3
+title: Low split
+summary: Where the lows end and the mids begin.
+keywords: [split, crossover]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minibands]/params/highSplit
+kind: pluginParam
+param: 4
+title: High split
+summary: Where the mids end and the highs begin.
+keywords: [split, crossover]
+tags: [plugins, effects]
+status: draft
+---
+It stays at least half again above the low split.

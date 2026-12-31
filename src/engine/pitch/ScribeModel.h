@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "../../core/HarmonySpan.h"
 #include "../../core/Json.h"
 #include "MelodicAnalysis.h"
 
@@ -31,11 +32,15 @@ struct AnalysisRef {
   std::string key;         // analysisKey(...) of the .glpitch file
   std::string hash;        // FNV-1a 64 of the file's bytes (16 hex digits)
   uint32_t version = 0;    // analyser version
+  // K-470 K1: the renderer the take is made with (CurveRender.h kRendererVersion when it was seeded); written only
+  // when not 1, so every Scribe made before 1.1 reads as renderer 1 and sounds as it did.
+  uint32_t renderer = 1;
   std::string mode = "melodic";
   double lo = 65, hi = 1100, sensitivity = 0.5;
   // K-84 phase 5: the shared analysis file, "Audio/<sha256 of its bytes>.glpitch" (in the project's Audio
   // folder, so a collaborative project sends it like audio); empty = not shared yet. Written only when set.
   std::string file;
+  Json extra;  // unknown keys, kept
 };
 
 struct CurvePoint {
@@ -81,6 +86,13 @@ struct Globals {
   float formant = 0;       // semitones, every note
   float consDb = 0, breathDb = 0;
   bool neutral() const { return pull == 0 && steady == 1 && formant == 0 && consDb == 0 && breathDb == 0; }
+  // K-477 H5: the scale from the song's key where the take starts (saved); songKey / songMask are resolved
+  // at run time (applySongKey) and never saved, so the take's own key and scale stay as they were.
+  bool fromSong = false;
+  int songKey = -1;
+  uint16_t songMask = 0;
+  int scaleKey() const { return songKey >= 0 ? songKey : key; }          // the key in use
+  uint16_t scaleMask() const { return songKey >= 0 ? songMask : mask; }  // its pitch classes from the key
 };
 
 struct Model {
@@ -105,6 +117,9 @@ void normalize(Model& m);
 double targetCentre(const Model& m, const NoteEdit& n);
 // The nearest pitch of the model's scale to `midi` (with the reference tuning).
 double nearestScalePitch(const Globals& g, double midi);
+// K-477 H5: with g.fromSong, the song's key at `tick` (the take's start; one key per take) becomes the scale
+// for snapping, Pull and Correct (g.songKey / g.songMask, run time only); else, or with no key there, clears it.
+void applySongKey(Model& m, const HarmonySpan* spans, int count, double tick);
 
 Json toJson(const Model& m);
 bool fromJson(const Json& j, Model& m, std::string* err = nullptr);

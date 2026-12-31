@@ -2,6 +2,7 @@
 #include "AudioWasapi.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -186,6 +187,14 @@ void packFromFloat(const float* inL, const float* inR, int frames, SampleFormat 
   }
 }
 
+void packInterleaved(const float* in, int frames, SampleFormat fmt, int channels, void* dst) {
+  if (!in || !dst || frames <= 0 || channels <= 0) return;
+  const auto bps = static_cast<size_t>(formatContainerBytes(fmt));
+  auto* out = static_cast<unsigned char*>(dst);
+  const size_t n = static_cast<size_t>(frames) * static_cast<size_t>(channels);
+  for (size_t i = 0; i < n; ++i, out += bps) writeSample(out, fmt, in[i]);
+}
+
 void unpackToFloat(const void* src, SampleFormat fmt, int channels, int frames, float* outL, float* outR) {
   if (!src || frames <= 0 || channels <= 0) return;
   const int bps = formatContainerBytes(fmt);
@@ -199,6 +208,16 @@ void unpackToFloat(const void* src, SampleFormat fmt, int channels, int frames, 
   }
 }
 
+ChannelMasks channelMasks(int channels) {
+  switch (channels) {
+    case 1: return {{0x4, 0}, 1};         // front centre
+    case 2: return {{0x3, 0}, 1};         // front left, front right
+    case 6: return {{0x60F, 0x3F}, 2};    // 5.1: front pair, centre, LFE, then the side pair, or the back pair
+    case 8: return {{0x63F, 0}, 1};       // 7.1: front pair, centre, LFE, back pair, side pair
+    default: return {{0, 0}, 1};          // outputs without a place of their own
+  }
+}
+
 bool negotiateFormat(const FormatRequest& req, const std::function<bool(const FormatCandidate&)>& probe, NegotiatedFormat& out) {
   if (!probe || req.channels <= 0) return false;
   static constexpr SampleFormat kOrder[] = {
@@ -209,13 +228,16 @@ bool negotiateFormat(const FormatRequest& req, const std::function<bool(const Fo
   for (int r : {48000, 44100, 96000, 88200}) {
     if (std::find(rates.begin(), rates.end(), r) == rates.end()) rates.push_back(r);
   }
+  const ChannelMasks masks = channelMasks(req.channels);
   for (int rate : rates) {
     for (SampleFormat fmt : kOrder) {
-      const FormatCandidate c{fmt, rate, req.channels};
-      if (probe(c)) {
+      for (int m = 0; m < masks.count; ++m) {
+        const FormatCandidate c{fmt, rate, req.channels, masks.mask[m]};
+        if (!probe(c)) continue;
         out.format = fmt;
         out.sampleRate = rate;
         out.channels = req.channels;
+        out.channelMask = c.channelMask;
         out.periodFrames = req.bufferFrames;
         out.exactRate = (req.sampleRate > 0 && rate == req.sampleRate);
         return true;
@@ -332,6 +354,15 @@ BackendStatus resolveFallbackStatus(bool exclusiveRequested, OpenFailure exclusi
   return st;
 }
 
+int exclusiveOutputs(bool surroundProject, int outputsSet) { return surroundProject ? std::clamp(outputsSet, 2, 32) : 2; }
+
+bool ExclusiveHost::open(const Config& cfg, RenderFn fn, void* user, OpenFailure* failOut, std::string* errOut) {
+  const int want = cfg.multi ? std::clamp(cfg.channels, 1, 32) : std::clamp(cfg.channels, 1, 2);
+  // K-585: a device that has not that many outputs, or not in this mode, opens in stereo.
+  if (want > 2 && openWith(cfg, want, fn, user, failOut, errOut)) return true;
+  return openWith(cfg, std::min(want, 2), fn, user, failOut, errOut);
+}
+
 #ifdef _WIN32
 
 namespace {
@@ -372,7 +403,7 @@ WAVEFORMATEXTENSIBLE makeWaveFormat(const FormatCandidate& c) {
   wfx.Format.nAvgBytesPerSec = static_cast<DWORD>(c.sampleRate) * wfx.Format.nBlockAlign;
   wfx.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
   wfx.Samples.wValidBitsPerSample = static_cast<WORD>(validBits);
-  wfx.dwChannelMask = (c.channels == 1) ? SPEAKER_FRONT_CENTER : (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT);
+  wfx.dwChannelMask = c.channelMask;
   wfx.SubFormat = (c.format == SampleFormat::Float32) ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : KSDATAFORMAT_SUBTYPE_PCM;
   return wfx;
 }
@@ -395,12 +426,14 @@ struct ExclusiveHost::Impl {
   std::atomic<bool> running{false};
   std::atomic<bool> lost{false};
   RenderFn fn = nullptr;
+  MultiRenderFn multi = nullptr;  // K-585: with more than two channels
   void* user = nullptr;
   SampleFormat format = SampleFormat::Float32;
   int channels = 2;
   int bufferFrames = 0;
   std::vector<float> scratchL;
   std::vector<float> scratchR;
+  std::vector<float> scratchAll;  // K-585: every channel, interleaved
 
   void releaseAll() {
     if (running.exchange(false)) {
@@ -436,13 +469,16 @@ struct ExclusiveHost::Impl {
         break;
       }
       if (FAILED(hr) || !dst) continue;
-      if (fn) {
+      if (channels > 2) {  // (opened only with `multi`)
+        multi(user, scratchAll.data(), bufferFrames, channels);
+      } else if (fn) {
         fn(user, scratchL.data(), scratchR.data(), bufferFrames);
       } else {
         std::memset(scratchL.data(), 0, static_cast<size_t>(bufferFrames) * sizeof(float));
         std::memset(scratchR.data(), 0, static_cast<size_t>(bufferFrames) * sizeof(float));
       }
-      packFromFloat(scratchL.data(), scratchR.data(), bufferFrames, format, channels, dst);
+      if (channels > 2) packInterleaved(scratchAll.data(), bufferFrames, format, channels, dst);
+      else packFromFloat(scratchL.data(), scratchR.data(), bufferFrames, format, channels, dst);
       const HRESULT rhr = render->ReleaseBuffer(static_cast<UINT32>(bufferFrames), 0);
       if (rhr == AUDCLNT_E_DEVICE_INVALIDATED) {
         lost.store(true, std::memory_order_release);
@@ -487,7 +523,7 @@ std::vector<std::string> ExclusiveHost::listOutputDevices() {
   return out;
 }
 
-bool ExclusiveHost::open(const Config& cfg, RenderFn fn, void* user, OpenFailure* failOut, std::string* errOut) {
+bool ExclusiveHost::openWith(const Config& cfg, int channels, RenderFn fn, void* user, OpenFailure* failOut, std::string* errOut) {
   close();
   auto fail = [&](OpenFailure code, const std::string& detail) {
     impl_->releaseAll();
@@ -535,7 +571,7 @@ bool ExclusiveHost::open(const Config& cfg, RenderFn fn, void* user, OpenFailure
   if (FAILED(hr)) return fail(classifyHResult(static_cast<uint32_t>(hr)), hexHResult(hr));
 
   NegotiatedFormat neg;
-  const FormatRequest req{cfg.sampleRate > 0 ? cfg.sampleRate : 48000, std::clamp(cfg.channels, 1, 2), cfg.bufferFrames};
+  const FormatRequest req{cfg.sampleRate > 0 ? cfg.sampleRate : 48000, channels, cfg.bufferFrames};
   const bool fmtOk = negotiateFormat(
       req,
       [&](const FormatCandidate& c) {
@@ -545,7 +581,7 @@ bool ExclusiveHost::open(const Config& cfg, RenderFn fn, void* user, OpenFailure
       neg);
   if (!fmtOk) return fail(OpenFailure::FormatUnsupported, std::to_string(req.sampleRate) + " Hz");
 
-  WAVEFORMATEXTENSIBLE wfx = makeWaveFormat(FormatCandidate{neg.format, neg.sampleRate, neg.channels});
+  WAVEFORMATEXTENSIBLE wfx = makeWaveFormat(FormatCandidate{neg.format, neg.sampleRate, neg.channels, neg.channelMask});
   REFERENCE_TIME periodHns = chooseExclusivePeriodHns(cfg.bufferFrames, neg.sampleRate, PeriodInfo{defPeriod, minPeriod});
   hr = impl_->client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, periodHns, periodHns, &wfx.Format, nullptr);
   if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) {
@@ -580,6 +616,7 @@ bool ExclusiveHost::open(const Config& cfg, RenderFn fn, void* user, OpenFailure
   if (FAILED(hr) || !impl_->render) return fail(classifyHResult(static_cast<uint32_t>(hr)), hexHResult(hr));
 
   impl_->fn = fn;
+  impl_->multi = cfg.multi;
   impl_->user = user;
   impl_->format = neg.format;
   impl_->channels = neg.channels;
@@ -587,6 +624,8 @@ bool ExclusiveHost::open(const Config& cfg, RenderFn fn, void* user, OpenFailure
   // Pre-allocate scratch buffers on the UI thread (zero allocations on the audio thread).
   impl_->scratchL.assign(static_cast<size_t>(actualFrames), 0.0f);
   impl_->scratchR.assign(static_cast<size_t>(actualFrames), 0.0f);
+  impl_->scratchAll.assign(neg.channels > 2 ? static_cast<size_t>(actualFrames) * static_cast<size_t>(neg.channels) : 0, 0.0f);
+  outputs_ = neg.channels;
 
   const LatencyInfo lat = computeLatency(impl_->bufferFrames, streamLatencyHns, neg.sampleRate, true, 0);
   status_ = BackendStatus{};
@@ -635,6 +674,7 @@ bool ExclusiveHost::start(std::string* errOut) {
 
 void ExclusiveHost::close() {
   if (impl_) impl_->releaseAll();
+  outputs_ = 0;
   status_ = BackendStatus{};
 }
 
@@ -644,8 +684,36 @@ bool ExclusiveHost::deviceLost() const { return impl_ && impl_->lost.load(std::m
 
 #else  // Non-Windows platforms (macOS / Linux / BSD)
 
+namespace {
+// GRIDLINE_FAKE_WASAPI=open:<n>: the outputs of the simulated device (0: none, opening fails).
+int fakeOutputs() {
+  const char* e = std::getenv("GRIDLINE_FAKE_WASAPI");
+  return e && std::strncmp(e, "open:", 5) == 0 ? std::atoi(e + 5) : 0;
+}
+}  // namespace
+
 struct ExclusiveHost::Impl {
   bool open = false;
+  std::thread thread;
+  std::atomic<bool> running{false};
+  RenderFn fn = nullptr;
+  MultiRenderFn multi = nullptr;
+  void* user = nullptr;
+  int channels = 2, frames = 256, rate = 48000;
+  std::vector<float> l, r, all;
+
+  void stop() {
+    running.store(false, std::memory_order_release);
+    if (thread.joinable()) thread.join();
+  }
+  void loop() {
+    gl::threads::setName("gl-wasapi-fake");
+    while (running.load(std::memory_order_acquire)) {
+      if (channels > 2) multi(user, all.data(), frames, channels);
+      else if (fn) fn(user, l.data(), r.data(), frames);
+      std::this_thread::sleep_for(std::chrono::microseconds(1000000LL * frames / rate));
+    }
+  }
 };
 
 ExclusiveHost::ExclusiveHost() : impl_(std::make_unique<Impl>()) {}
@@ -658,26 +726,55 @@ bool ExclusiveHost::backendAvailable() {
 
 std::vector<std::string> ExclusiveHost::listOutputDevices() { return {}; }
 
-bool ExclusiveHost::open(const Config&, RenderFn, void*, OpenFailure* failOut, std::string* errOut) {
+bool ExclusiveHost::openWith(const Config& cfg, int channels, RenderFn fn, void* user, OpenFailure* failOut, std::string* errOut) {
   close();
-  const OpenFailure code = OpenFailure::NotAvailableOnPlatform;
-  if (failOut) *failOut = code;
-  if (errOut) *errOut = describeFailure(code);
-  return false;
+  if (const int has = fakeOutputs(); channels > has) {
+    const OpenFailure code = has > 0 ? OpenFailure::FormatUnsupported : OpenFailure::NotAvailableOnPlatform;
+    if (failOut) *failOut = code;
+    if (errOut) *errOut = describeFailure(code);
+    return false;
+  }
+  impl_->open = true;
+  impl_->fn = fn, impl_->multi = cfg.multi, impl_->user = user;
+  impl_->channels = channels, impl_->rate = std::max(8000, cfg.sampleRate), impl_->frames = cfg.bufferFrames > 0 ? cfg.bufferFrames : 256;
+  const auto n = static_cast<size_t>(impl_->frames);
+  impl_->l.assign(n, 0.f), impl_->r.assign(n, 0.f), impl_->all.assign(n * static_cast<size_t>(channels), 0.f);
+  outputs_ = channels;
+  const LatencyInfo lat = computeLatency(impl_->frames, 0, impl_->rate, true, 0);
+  status_ = BackendStatus{};
+  status_.mode = ActiveMode::WasapiExclusive;
+  status_.backendName = "WASAPI Exclusive";
+  status_.deviceName = "Simulated device";
+  status_.sampleFormat = formatName(SampleFormat::Float32);
+  status_.sampleRate = impl_->rate;
+  status_.bufferFrames = impl_->frames;
+  status_.outputLatencyFrames = lat.totalOutputFrames;
+  status_.outputLatencyMs = lat.outputMs;
+  status_.roundTripLatencyMs = lat.roundTripMs;
+  status_.exclusiveRequested = status_.exclusiveActive = true;
+  if (failOut) *failOut = OpenFailure::None;
+  if (errOut) errOut->clear();
+  return true;
 }
 
 bool ExclusiveHost::start(std::string* errOut) {
-  if (errOut) *errOut = describeFailure(OpenFailure::NotAvailableOnPlatform);
-  return false;
+  if (!impl_->open) {
+    if (errOut) *errOut = describeFailure(OpenFailure::NotAvailableOnPlatform);
+    return false;
+  }
+  if (impl_->running.exchange(true)) return true;
+  impl_->thread = std::thread([this]() { impl_->loop(); });
+  return true;
 }
 
 void ExclusiveHost::close() {
-  if (impl_) impl_->open = false;
+  if (impl_) impl_->stop(), impl_->open = false;
   status_ = BackendStatus{};
+  outputs_ = 0;
 }
 
-bool ExclusiveHost::isOpen() const { return false; }
-bool ExclusiveHost::running() const { return false; }
+bool ExclusiveHost::isOpen() const { return impl_ && impl_->open; }
+bool ExclusiveHost::running() const { return impl_ && impl_->running.load(std::memory_order_acquire); }
 bool ExclusiveHost::deviceLost() const { return false; }
 
 #endif

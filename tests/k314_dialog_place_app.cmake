@@ -1,7 +1,6 @@
-# Gridline - K-314 (C-01, C-03): dialogs open where they should in every layout, on a small screen.
-#   At 1024x640, in each layout (Studio, Clips, Smooth, Tracker):
-#     - About, Project info and Undo history, where they float, open centred in the window (they
-#       opened at the top-left corner in Clips and Smooth);
+# Gridline - K-314 (C-01, C-03): dialogs open where they should in Studio and the Tracker, on a small screen.
+#   At 1024x640, in Studio and the Tracker:
+#     - About, Project info and Undo history, where they float, open centred in the window;
 #     - the Collaboration panel, docked in a side panel narrower than its form, stacks each label
 #       over its field (the form wrapped a letter or two a line in the Tracker's side panel); in the
 #       Tracker (K-106) it is a page of the header band instead.
@@ -14,7 +13,7 @@ set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
 set(W 1024)
 set(H 640)
 
-foreach(L studio live logic tracker)
+foreach(L studio tracker)
   foreach(D "About Gridline" "Project info" "Undo history" "Collaboration")
     string(REPLACE " " "_" tag "${L}_${D}")
     set(cfg "${OUT}/cfg_${tag}")
@@ -77,7 +76,7 @@ foreach(L studio live logic tracker)
       continue()
     endif()
     if(docked EQUAL 1)
-      continue()  # docked in its layout's region (Undo history in Studio, Clips and the Tracker)
+      continue()  # docked in its layout's region (Undo history in Studio and the Tracker)
     endif()
     # Centred on the window's width (the dialog anchor), and not in the top-left corner.
     math(EXPR cx "${x} + ${w} / 2")
@@ -87,12 +86,7 @@ foreach(L studio live logic tracker)
     endif()
     math(EXPR cy "${y} + ${h} / 2")
     math(EXPR dy "${cy} - ${H} / 2")
-    if(L STREQUAL "live")
-      # Clips: a dialog drops from under the bars as a sheet (c080-clips-c), centred across only.
-      if(y GREATER 120)
-        message(SEND_ERROR "FAIL: ${L} ${D}: the sheet opened at y ${y}, not under the bars")
-      endif()
-    elseif(dy LESS -80 OR dy GREATER 80)
+    if(dy LESS -80 OR dy GREATER 80)
       message(SEND_ERROR "FAIL: ${L} ${D}: opened at y ${y} (centre ${cy}), not centred on ${H}")
     endif()
   endforeach()

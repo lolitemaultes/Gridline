@@ -4,8 +4,9 @@
 // sets the tone, the loop gain the ring time (decay knob, T60). "Even decay"
 // keeps the ring time the same across the keyboard (otherwise high notes die
 // sooner, as on a real string: T60 ∝ 1 / f above A4). "Gate" cuts the note
-// shortly after the key is released; "Widen" runs a second, slightly
-// detuned loop with its own noise burst on the right channel.
+// shortly after the key is released; "Widen" plays two loops with their own
+// noise bursts, the left 7 cents flat and the right 7 cents sharp (off, both
+// sides play the first loop; the second keeps running so a switch mid-note is clean).
 #include <cmath>
 #include <cstring>
 #include "models_rt.h"
@@ -62,6 +63,7 @@ class PluckerGen final : public Generator {
     norm_ = prmf(st, PkNormalize, 1) >= 0.5f;
     gate_ = prmf(st, PkGate, 0) >= 0.5f;
     widen_ = prmf(st, PkWiden, 1) >= 0.5f;
+    level_ = std::clamp(prmf(st, PkLevel, 1), 0.0f, 2.0f);  // K-481: an older state has none (100 %)
   }
 
   void tune(Voice& v, int s) {
@@ -190,11 +192,11 @@ class PluckerGen final : public Generator {
         if (v.vx.on) {  // K-193: the note's own response (separate branch keeps other notes bit-exact)
           float l = out[0] * e, r = (widen_ ? out[1] : out[0]) * e;
           v.vx.apply(l, r);
-          L[i] += l;
-          R[i] += r;
+          L[i] += l * level_;
+          R[i] += r * level_;
         } else {
-          L[i] += out[0] * e;
-          R[i] += (widen_ ? out[1] : out[0]) * e;
+          L[i] += out[0] * e * level_;
+          R[i] += (widen_ ? out[1] : out[0]) * e * level_;
         }
         v.silent = std::fabs(out[0]) * e < 1e-5f ? v.silent + 1 : 0;
         if (v.silent > sr_ * 0.05 || v.env < 1e-4f) {  // on the voice's own clock (J-30: not at a block end)
@@ -211,6 +213,7 @@ class PluckerGen final : public Generator {
   double sr_ = 44100;
   float decay_ = 128, color_ = 0.5f;
   bool norm_ = true, gate_ = false, widen_ = true;
+  float level_ = 1.0f;
   uint64_t clock_ = 0;
 };
 

@@ -43,7 +43,8 @@ struct StepNote {
   virtual size_t approxBytes() const { return 64; }
 };
 using StepNotePtr = std::shared_ptr<StepNote>;
-enum class NoteSlot : int { Collab = 0, Ui = 1 };
+enum class NoteSlot : int { Collab = 0, Ui = 1, Capture = 2, Recording = 3 };  // K-479: Capture (what a capture step took),
+                                                                        // Recording (when a recording step heard its notes)
 
 // Generic command from two closures (apply/revert capture their own state).
 class LambdaCommand final : public Command {
@@ -180,7 +181,7 @@ class UndoStack {
   std::vector<CommandPtr> cmds_;
   std::vector<uint64_t> serials_;  // serial of the state after each command
   std::vector<int64_t> timestamps_;  // K-98: UTC seconds when each step was recorded
-  std::vector<std::array<StepNotePtr, 2>> notes_;
+  std::vector<std::array<StepNotePtr, 4>> notes_;
   std::vector<size_t> sizes_;      // approxBytes of each step (command + notes)
   size_t bytes_ = 0;
   size_t maxBytes_ = kDefaultMaxBytes;

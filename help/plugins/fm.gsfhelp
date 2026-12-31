@@ -1,0 +1,306 @@
+--- topic
+id: plugin[gl.fm]
+kind: window
+title: FM Synth
+summary: A four-operator FM synth with eight routings.
+keywords: [fm, operator, synth, algorithm]
+tags: [plugins, instruments]
+status: draft
+---
+Each operator has a ratio, level and envelope, and can be bent away from a sine, fixed in frequency or panned. Algorithm sets how the operators modulate each other, and Feedback lets operator 4 modulate itself. An LFO adds vibrato and moves the brightness.
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Ratio
+kind: pluginParam
+param: 0
+title: Operator {n} ratio
+summary: Operator {n}'s frequency as a multiple of the note, from 0.5 to 16.
+keywords: [ratio, frequency, operator, fm]
+tags: [plugins, instruments]
+status: draft
+---
+Whole numbers give harmonic tones, others bell-like ones. With Fixed frequency on it sets the frequency instead (ratio × 100 Hz).
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Fine
+kind: pluginParam
+param: 1
+title: Operator {n} fine
+summary: Tunes operator {n} by up to ±100 cents.
+keywords: [fine, tune, cents, operator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Level
+kind: pluginParam
+param: 2
+title: Operator {n} level
+summary: How loud operator {n} is; on a modulator, how strongly it modulates.
+keywords: [level, index, operator, fm]
+tags: [plugins, instruments]
+status: draft
+---
+A carrier's level is heard directly; a modulator's level is the modulation depth, so more level is a brighter sound. Click OP n on its card to mute or unmute it.
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Attack
+kind: pluginParam
+param: 3
+title: Operator {n} attack
+summary: How long operator {n}'s envelope takes to rise.
+keywords: [attack, envelope, operator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Decay
+kind: pluginParam
+param: 4
+title: Operator {n} decay
+summary: How long operator {n}'s envelope takes to fall to its sustain.
+keywords: [decay, envelope, operator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Sustain
+kind: pluginParam
+param: 5
+title: Operator {n} sustain
+summary: The level operator {n}'s envelope holds while the key is down.
+keywords: [sustain, envelope, operator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Release
+kind: pluginParam
+param: 6
+title: Operator {n} release
+summary: How long operator {n}'s envelope takes to fade after the key is released.
+keywords: [release, envelope, operator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Velocity
+kind: pluginParam
+param: 7
+title: Operator {n} velocity
+summary: How much playing harder raises operator {n}'s level.
+keywords: [velocity, dynamics, operator]
+tags: [plugins, instruments]
+status: draft
+---
+On a modulator, harder notes sound brighter.
+
+--- topic
+id: plugin[gl.fm]/params/algorithm
+kind: pluginParam
+param: 32
+title: Algorithm
+summary: How the four operators modulate each other, and which are heard (8 routings).
+keywords: [algorithm, routing, operators, fm]
+tags: [plugins, instruments]
+status: draft
+---
+Arrows show what modulates what; the operators at the end of a chain are carriers, heard directly. Operator 1 is a carrier in every algorithm.
+
+--- topic
+id: plugin[gl.fm]/params/feedback
+kind: pluginParam
+param: 33
+title: Feedback
+summary: Lets operator 4 modulate itself, from smooth towards buzzy and noisy.
+keywords: [feedback, operator 4, fm]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/voices
+kind: pluginParam
+param: 34
+title: Voices
+summary: How many notes can sound at once, 1 to 16.
+keywords: [voices, polyphony]
+tags: [plugins, instruments]
+status: draft
+---
+With 1 voice and some glide, overlapping notes slide without restarting.
+
+--- topic
+id: plugin[gl.fm]/params/volume
+kind: pluginParam
+param: 35
+title: Volume
+summary: The instrument's output level.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/octave
+kind: pluginParam
+param: 36
+title: Octave
+summary: Shifts the instrument up or down by up to three octaves.
+keywords: [octave, transpose, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/lfoRate
+kind: pluginParam
+param: 37
+title: LFO rate
+summary: How fast the LFO moves, from 0.1 to 20 Hz; it restarts with each note.
+keywords: [lfo, rate, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/vibrato
+kind: pluginParam
+param: 38
+title: Vibrato
+summary: How far the LFO moves the pitch, up to ±100 cents.
+keywords: [vibrato, lfo, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/lfoToIndex
+kind: pluginParam
+param: 39
+title: LFO to index
+summary: How much the LFO lowers the modulation depth, for a moving brightness.
+keywords: [lfo, index, brightness, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+It only lowers the depth; feedback is not affected.
+
+--- topic
+id: plugin[gl.fm]/params/glide
+kind: pluginParam
+param: 40
+title: Glide
+summary: How long the pitch slides between notes; heard with 1 voice and overlapping notes.
+keywords: [glide, portamento, slide]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/pitchEnv
+kind: pluginParam
+param: 41
+title: Pitch envelope
+summary: Bends the pitch by up to ±24 semitones, following operator 1's envelope.
+keywords: [pitch, envelope, bend]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Waveform
+kind: pluginParam
+param: 42
+title: Operator {n} waveform
+summary: Bends operator {n}'s sine towards a brighter, sharper wave.
+keywords: [waveform, shape, operator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/op{n}FixedFreq
+kind: pluginParam
+param: 43
+title: Operator {n} fixed frequency
+summary: Makes operator {n} ignore the note: its ratio sets a fixed frequency.
+keywords: [fixed, frequency, operator]
+tags: [plugins, instruments]
+status: draft
+---
+The frequency is ratio × 100 Hz (50 Hz to 1.6 kHz), plus Offset; octave, vibrato and pitch envelope do not move it.
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Offset
+kind: pluginParam
+param: 44
+title: Operator {n} offset
+summary: Adds up to ±100 Hz to operator {n}'s frequency, for beating or inharmonic tones.
+keywords: [offset, frequency, detune, operator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Thru
+kind: pluginParam
+param: 45
+title: Operator {n} thru
+summary: Also sends a modulator straight to the output, so it is heard as well.
+keywords: [thru, output, operator]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing on a carrier, so operator 1's is always disabled.
+
+--- topic
+id: plugin[gl.fm]/params/op{n}Pan
+kind: pluginParam
+param: 46
+title: Operator {n} pan
+summary: Places operator {n}'s output left or right.
+keywords: [pan, operator, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fm]/params/op{n}StartPhase
+kind: pluginParam
+param: 47
+title: Operator {n} start phase
+summary: Where in its cycle operator {n} starts each note.
+keywords: [phase, start, operator]
+tags: [plugins, instruments]
+status: draft
+---
+Applies when a voice starts from silence.
+
+--- topic
+id: plugin[gl.fm]/params/op{n}KeyScaling
+kind: pluginParam
+param: 48
+title: Operator {n} key scaling
+summary: Makes operator {n} louder or softer towards high notes, up to 6 dB per octave.
+keywords: [key scaling, level, operator]
+tags: [plugins, instruments]
+status: draft
+---
+Centred on middle C; negative values make high notes softer.
+
+--- topic
+id: plugin[gl.fm]/params/op{n}InitialLevel
+kind: pluginParam
+param: 49
+title: Operator {n} initial level
+summary: The level operator {n}'s envelope starts from; the attack rises from there.
+keywords: [initial, level, envelope, operator]
+tags: [plugins, instruments]
+status: draft
+---

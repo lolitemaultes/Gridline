@@ -26,6 +26,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#if !defined(_WIN32)
+#include <pthread.h>
+#endif
 
 #include "Check.h"
 #include "collab/LocalState.h"
@@ -62,6 +65,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+#include "AllocCounter.h"  // the nothrow forms, through this file's own new / delete (ASan pairs match)
 
 using namespace gl;
 using namespace gl::jack;
@@ -511,6 +515,46 @@ void testProjectAndCollaborationIsolation() {
          "collab::sharedSongDigest ignores local JACK portLinks");
 }
 
+// pw-jack stops its thread with pthread_cancel: that must wait for the block, since a catch (...)
+// around a plugin call would swallow it and glibc ends the program for that.
+#if !defined(_WIN32)
+struct CancelProbe {
+  std::atomic<bool> inside{false}, cancelled{false}, finished{false};
+};
+void cancelRenderFn(void* user, const float* const*, int, float* const*, int, int) {
+  auto* p = static_cast<CancelProbe*>(user);
+  p->inside = true;
+  while (!p->cancelled) std::this_thread::yield();
+  try {
+    pthread_testcancel();
+  } catch (...) {
+  }
+  p->finished = true;
+}
+void testCancelDuringBlock() {
+  FakeServer srv;
+  Host h;
+  Config cfg;
+  std::string err;
+  CancelProbe p;
+  expect(h.open(srv.api(), cfg, cancelRenderFn, &p, &err) && h.activate(&err), "cancel: host opens");
+  pthread_t t;
+  const auto body = [](void* s) -> void* {
+    static_cast<FakeServer*>(s)->cycle();
+    pthread_testcancel();
+    return nullptr;
+  };
+  expect(pthread_create(&t, nullptr, body, &srv) == 0, "cancel: audio thread starts");
+  while (!p.inside) std::this_thread::yield();
+  pthread_cancel(t);
+  p.cancelled = true;
+  void* result = nullptr;
+  pthread_join(t, &result);
+  expect(p.finished, "cancel: the block is finished first");
+  expect(result == PTHREAD_CANCELED, "cancel: the thread ends after it");
+}
+#endif
+
 }  // namespace
 
 int main() {
@@ -519,5 +563,8 @@ int main() {
   testAudioRoutingExtrasChunkingAndZeroAllocs();
   testLinksShutdownLatencyAndEvents();
   testProjectAndCollaborationIsolation();
+#if !defined(_WIN32)
+  testCancelDuringBlock();
+#endif
   return finish();
 }

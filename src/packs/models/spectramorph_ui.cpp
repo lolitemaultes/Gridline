@@ -8,6 +8,7 @@
 // gesture. Every colour comes from the theme.
 // Grid: cards 12 px from the edges and 8 px apart; the Morph | Frames split (x 356 / 364) is shared by the
 // Amp | Play row; every knob row of a card on one baseline with equal cells.
+#include "app/GsfLive.h"
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -17,6 +18,9 @@
 #include "../spacefx/hb2_row.h"
 #include "../spacefx/k401fx_ui.h"
 #include "metal_widgets.h"
+#include "metal_rt.h"
+#include "../../app/GraphDev.h"
+#include "../../app/PluginUI.h"
 
 namespace gl::packs::models::metal {
 
@@ -65,6 +69,7 @@ void programName(const dusk::Canvas& cv, float x, const std::string& name) {
   const std::string fit = theme::fitTextMiddle(nm.c_str(), cv.d(216.0f));
   ImGui::PopFont();
   dusk::lg::field(cv, "##progname", x, 9, 232, 24, fit.c_str(), false, cv.c.textDim, "The corner programs this instrument plays", 10.0f);
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Label, i18n::tr("Programs"), nm);  // K-475 A8c: a display (the programs' name)
 }
 // B2: the programs' name on the plugin header row.
 pui::HeaderParts spectraMorphHeader(App&, const PluginTarget&) {
@@ -163,10 +168,15 @@ void drawSpectraMorph(App& a, const PluginTarget& t, float width) {
     if (!moving) k401fx::tag(cv, cX[p] + cornerW - 5, cY[p] + 4, share, C.textDim, 1);
     ImGui::SetCursorScreenPos(q0);
     ImGui::PushID(p);
-    if (ImGui::InvisibleButton("##corner", ImVec2(std::max(1.0f, q1.x - q0.x), std::max(1.0f, q1.y - q0.y)))) u.prog = p;
+    const bool cornerHit = ImGui::InvisibleButton("##corner", ImVec2(std::max(1.0f, q1.x - q0.x), std::max(1.0f, q1.y - q0.y))); gsf::live::item(("corners/corner[#corner:" + std::to_string(p + 1) + "]").c_str());
+    if (a11ytree::collecting()) {  // K-475 A8c: a corner program (A..D), its share of the sound; selected when shown
+      a11ytree::node(a11y::Role::Radio, std::string(i18n::tr("Program")) + " " + lbl, share);
+      if (p == u.prog) a11ytree::states(a11y::state::Selected);
+    }
+    if (cornerHit) u.prog = p;
     if (ImGui::IsItemHovered()) {
       char h[160];
-      std::snprintf(h, sizeof h, "%s %c: %zu %s, %.0f%% %s   (%s)", i18n::tr("Program"), 'A' + p, zs.size(), i18n::tr("zones"), wgt[p] * 100.0,
+      std::snprintf(h, sizeof h, "%s %c: %s, %.0f%% %s   (%s)", i18n::tr("Program"), 'A' + p, i18n::plural(static_cast<long>(zs.size()), "%d zone", "%d zones").c_str(), wgt[p] * 100.0,
                     i18n::tr("of the sound here"), i18n::tr("click to show its frames"));
       a.setHint(h);
     }
@@ -199,8 +209,16 @@ void drawSpectraMorph(App& a, const PluginTarget& t, float width) {
       std::vector<ImVec2> path;
       for (int i = 0; i <= 96; ++i) path.push_back(at(motionAt(mode, mx, my, 2.0 * 3.14159265358979 * i / 96.0)));
       dl->AddPolyline(path.data(), static_cast<int>(path.size()), theme::withAlpha(colB, 0.85f), 0, cv.d(1.6f));
-      const double ph = 2.0 * 3.14159265358979 * std::fmod(a.now * rate, 1.0);
-      dusk::glowDot(dl, at(motionAt(mode, mx, my, ph)), cv.d(4.5f), C.hot, C.dark);
+      // K-538: the dot where the engine's motion is (its own clock: the samples it rendered), not the UI's clock
+      float cyc = 0;
+      bool eng = false;
+      if (auto rt = a.builder.channelRuntime(t.owner); rt && rt->gen) eng = spectraMorphPhase(rt->gen.get(), cyc);
+      const ImVec2 dp = at(motionAt(mode, mx, my, 2.0 * 3.14159265358979 * static_cast<double>(cyc)));
+      dusk::glowDot(dl, dp, cv.d(4.5f), C.hot, C.dark);
+      // (--dev-input "dot sm.morph": the dot against the engine's position on the path)
+      const ImVec2 seg[2] = {ImVec2(dp.x - 1.0f, dp.y), ImVec2(dp.x + 1.0f, dp.y)};
+      pui::devDotSet("sm.morph", dp, seg, 2, eng);
+      if (eng) pui::devDotWant("sm.morph", at(motionAt(mode, mx, my, 2.0 * 3.14159265358979 * static_cast<double>(cyc))).x);
     } else {
       const ImVec2 c = at(ImVec2(mx, my));
       dl->AddLine(ImVec2(c.x, p0.y), ImVec2(c.x, p1.y), theme::withAlpha(colB, 0.45f), 1.0f);
@@ -302,7 +320,7 @@ void drawSpectraMorph(App& a, const PluginTarget& t, float width) {
     k401fx::knob(a, t, cv, SmChorusDepth, cx(1), 578, "Depth", col, 76, pct0);
     k401fx::knob(a, t, cv, SmChorusRate, cx(2), 578, "Rate", col, 76, k401fx::hz);
     k401fx::cellToggle(a, t, cv, SmDelayOn, cx(3), 578, 76, "Delay", col);
-    k401fx::knob(a, t, cv, SmDelayTime, cx(4), 578, "Time", col, 76, ms);
+    k401fx::knob(a, t, cv, SmDelayTime, cx(4), 578, C_("duration", "Time"), col, 76, ms);
     k401fx::knob(a, t, cv, SmDelayFb, cx(5), 578, "Feedback", col, 76, pct0);
     k401fx::cellToggle(a, t, cv, SmReverbOn, cx(6), 578, 76, "Reverb", col);
     k401fx::knob(a, t, cv, SmReverbDecay, cx(7), 578, "Decay", col, 76, pct0);

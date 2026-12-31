@@ -1,0 +1,135 @@
+--- topic
+id: plugin[gl.arp]
+kind: window
+title: Arpeggiator
+summary: Plays held notes one after another as a repeating pattern.
+keywords: [arpeggiator, notes, pattern, latch]
+tags: [plugins, effects]
+status: draft
+---
+A note effect. Direction sets the order (up, down, up-down, random, as played or chords), and Range climbs up to four octaves. Rate, gate, repeats and swing shape the timing, and Latch keeps the pattern going after the keys are let go.
+
+--- topic
+id: plugin[gl.arp]/params/direction
+kind: pluginParam
+param: 0
+title: Direction
+summary: The order notes play in: up, down, up-down, down-up, random, as played, or chords.
+keywords: [direction, pattern, order]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.arp]/params/range
+kind: pluginParam
+param: 1
+title: Range
+summary: How many octaves the pattern climbs, 1 to 4.
+keywords: [range, octaves]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.arp]/params/rate
+kind: pluginParam
+param: 2
+title: Rate
+summary: How long each step lasts, as a note value.
+keywords: [rate, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.arp]/params/gate
+kind: pluginParam
+param: 3
+title: Gate
+summary: How much of each step a note plays.
+keywords: [gate, length]
+tags: [plugins, instruments]
+status: draft
+---
+You can also drag sideways on the roll.
+
+--- topic
+id: plugin[gl.arp]/params/repeats
+kind: pluginParam
+param: 4
+title: Repeats
+summary: How many times each note plays before the next.
+keywords: [repeats]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.arp]/params/swing
+kind: pluginParam
+param: 5
+title: Swing
+summary: Delays every other step.
+keywords: [swing, groove]
+tags: [plugins, instruments]
+status: draft
+---
+You can also drag up and down on the roll.
+
+--- topic
+id: plugin[gl.arp]/params/velocity
+kind: pluginParam
+param: 6
+title: Velocity
+summary: Uses the velocity played, a fixed one, or accents the first note of the pattern.
+keywords: [velocity, accent]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.arp]/params/fixedVelocity
+kind: pluginParam
+param: 7
+title: Fixed velocity
+summary: The velocity every note plays at with the fixed setting.
+keywords: [velocity, fixed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.arp]/params/latch
+kind: pluginParam
+param: 8
+title: Latch
+summary: Keeps the pattern going after you let go; a new chord replaces it.
+keywords: [latch, hold]
+tags: [plugins, instruments]
+status: draft
+---
+Turning it off lets go of the latched notes no key still holds; the pattern stops when none is left.
+
+--- topic
+id: plugin[gl.arp]/params/transpose
+kind: pluginParam
+param: 9
+title: Transpose
+summary: Shifts every note by up to 24 semitones.
+keywords: [transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.arp]/params/notesFrom
+kind: pluginParam
+param: 10
+title: Notes from
+summary: Plays the keys you hold, or the song's chord tones over the keys you hold.
+keywords: [chord lane, chords, follow, song]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as From. With Chord lane, the arp plays the tones of the chord on the song's chord lane, over the whole octaves your keys span (one key: one octave up from it). Chord lane in held range plays only the tones between your lowest and highest key. A new chord sounds from the next step, so a note never changes halfway. Where the lane has no chord, and when a pattern plays on its own, it plays the keys you hold.

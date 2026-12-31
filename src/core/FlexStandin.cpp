@@ -608,6 +608,12 @@ FxSettings fxSettings(int cat, const float* p) {
   f.dlyOn = at(p, DlyOn) >= 0.5f;
   f.dlyWet = static_cast<float>(std::clamp(at(p, DlyMix) * 0.5, 0.0, 1.0));
   f.dlyFb = static_cast<float>(std::clamp(at(p, DlyFb) * 0.85, 0.0, 0.9));
+  // K-535: modulation depth 0..1 as is; tone centred (0.5 = flat, 0 = dark, 1 = bright); reverb modulation
+  // rate 0.05..5 Hz on a log scale (0.5 = 0.5 Hz).
+  f.dlyModDepth = std::clamp(at(p, DlyMod), 0.0f, 1.0f);
+  f.dlyTone = std::clamp(2.0f * at(p, DlyColor) - 1.0f, -1.0f, 1.0f);
+  f.revModDepth = std::clamp(at(p, RevMod), 0.0f, 1.0f);
+  f.revModRate = static_cast<float>(0.05 * std::pow(100.0, std::clamp(static_cast<double>(at(p, RevModSpeed)), 0.0, 1.0)));
   // Delay time: 1..768 ticks of 1/192 beat → nearest Gridline delay division.
   const double beats = (1.0 + std::clamp(static_cast<double>(at(p, DlyTime)), 0.0, 1.0) * 767.0) / 192.0;
   static const double kBeats[16] = {0.125, 1.0 / 6, 0.375, 0.25, 1.0 / 3, 0.4375, 0.5, 2.0 / 3, 0.75, 1, 1.5, 2, 0.0625, 4.0 / 3, 3, 4};
@@ -645,6 +651,12 @@ int drumNote(int note) {
 }
 
 // ------------------------------------------------------------- states
+
+bool plainFxMatters(const PluginState& state) {
+  if (state.type != kType || state.params.size() < static_cast<size_t>(PCount)) return false;
+  const FxSettings f = fxSettings(CatAuto, state.params.data());
+  return (f.dlyOn && f.dlyWet > 0 && (f.dlyModDepth > 0 || f.dlyTone != 0)) || (f.revOn && f.revWet > 0 && f.revModDepth > 0);
+}
 
 PluginState makeState(const std::string& pack, const std::string& preset, const float* controls) {
   PluginState s = defaultPluginState(kType);
@@ -722,6 +734,7 @@ bool migrateLegacy(PluginState& s) {
   const Identity id = identity(s.data);
   const std::string ins = s.ins;
   s = makeState(id.pack, id.preset, v);
+  s.params[PPlainFx] = 1.0f;  // a song from before 0.8.0
   s.ins = ins;
   return true;
 }

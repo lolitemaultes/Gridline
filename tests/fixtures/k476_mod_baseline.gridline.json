@@ -1,0 +1,1812 @@
+{
+  "automations": [
+    {
+      "color": 8029846,
+      "flCurves": true,
+      "id": 33,
+      "index": 115,
+      "name": "Cutoff",
+      "owner": 20,
+      "points": [
+        [
+          0,
+          0.20000000298023224,
+          0,
+          0
+        ],
+        [
+          384,
+          0.80000001192092896,
+          0,
+          0
+        ],
+        [
+          768,
+          0.40000000596046448,
+          0,
+          0
+        ]
+      ]
+    }
+  ],
+  "channels": [
+    {
+      "color": 5935064,
+      "gain": 0.77999997138977051,
+      "id": 20,
+      "macros": [
+        {},
+        {
+          "value": 0.69999998807907104
+        },
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ],
+      "mixerTrack": 3,
+      "muted": false,
+      "name": "Lead",
+      "pan": 0,
+      "pitch": 0,
+      "plugin": {
+        "params": [
+          2,
+          0.80000001192092896,
+          3,
+          0.40000000596046448,
+          -12,
+          6,
+          2,
+          0,
+          7,
+          -6,
+          0,
+          0.004999999888241291,
+          0.30000001192092896,
+          0.69999998807907104,
+          0.25,
+          6000,
+          0.20000000298023224,
+          0.30000001192092896,
+          0.40000000596046448,
+          0.0010000000474974513,
+          16,
+          0.69999998807907104,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          4,
+          0.20000000298023224,
+          1,
+          0
+        ],
+        "type": "gl.synth"
+      }
+    },
+    {
+      "color": 14186330,
+      "gain": 0.77999997138977051,
+      "id": 21,
+      "mixerTrack": 4,
+      "muted": false,
+      "name": "Pad",
+      "pan": 0,
+      "pitch": 0,
+      "plugin": {
+        "params": [
+          2,
+          0.80000001192092896,
+          3,
+          0.40000000596046448,
+          -12,
+          6,
+          2,
+          0,
+          7,
+          -6,
+          0,
+          0.004999999888241291,
+          0.30000001192092896,
+          0.69999998807907104,
+          0.25,
+          6000,
+          0.20000000298023224,
+          0.30000001192092896,
+          0.40000000596046448,
+          0.0010000000474974513,
+          16,
+          0.69999998807907104,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          4,
+          0.20000000298023224,
+          1,
+          0
+        ],
+        "type": "gl.synth"
+      }
+    }
+  ],
+  "clipLoops": true,
+  "format": "gridline-project",
+  "info": {
+    "author": "",
+    "comments": "",
+    "genre": "",
+    "title": "Untitled",
+    "url": ""
+  },
+  "lfos": [
+    {
+      "id": 24
+    },
+    {
+      "colour": 1,
+      "id": 25,
+      "rateHz": 2,
+      "restart": 0,
+      "shape": 1,
+      "tempoSync": false
+    },
+    {
+      "colour": 2,
+      "id": 26,
+      "noteChannel": 20,
+      "pulseWidth": 0.30000001192092896,
+      "rateNote": 7,
+      "restart": 2,
+      "shape": 4
+    },
+    {
+      "colour": 3,
+      "id": 27,
+      "randomSteps": 8,
+      "rateKind": 1,
+      "rateNote": 6,
+      "seed": 77,
+      "shape": 6
+    },
+    {
+      "colour": 4,
+      "id": 28,
+      "points": [
+        [
+          0,
+          -1,
+          0.40000000596046448
+        ],
+        [
+          0.30000001192092896,
+          0.80000001192092896,
+          0,
+          1
+        ],
+        [
+          0.60000002384185791,
+          0.10000000149011612,
+          0,
+          2
+        ],
+        [
+          0.85000002384185791,
+          -0.40000000596046448,
+          -0.30000001192092896
+        ]
+      ],
+      "rateKind": 2,
+      "rateNote": 4,
+      "shape": 7,
+      "unipolar": true
+    },
+    {
+      "character": 0.80000001192092896,
+      "colour": 5,
+      "id": 29,
+      "kind": 1,
+      "rateNote": 3,
+      "restart": 3,
+      "seed": 5,
+      "smoothMs": 20
+    },
+    {
+      "centred": true,
+      "colour": 6,
+      "id": 30,
+      "kind": 2,
+      "quantise": 4,
+      "rateNote": 6,
+      "seed": 9,
+      "smoothMs": 12
+    },
+    {
+      "colour": 7,
+      "fadeIn": 1,
+      "id": 31,
+      "rateNote": 3,
+      "unipolar": true
+    },
+    {
+      "id": 32,
+      "rateNote": 4,
+      "shape": 3
+    }
+  ],
+  "links": [],
+  "masterPitch": 0,
+  "mixer": [
+    {
+      "color": 5264990,
+      "id": 2,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "Master",
+      "pan": 0,
+      "sends": [],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 3,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1,
+          "plugin": {
+            "params": [
+              0,
+              20000,
+              0.10000000149011612,
+              1,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0.20000000298023224
+            ],
+            "type": "gl.filter"
+          }
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 4,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1,
+          "plugin": {
+            "params": [
+              0,
+              0.6992189884185791,
+              0,
+              0.0020000000949949026,
+              0.21802900731563568,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0.45149999856948853,
+              2,
+              0,
+              0,
+              0,
+              1,
+              0,
+              179,
+              0,
+              66,
+              0,
+              0,
+              0,
+              32950,
+              0
+            ],
+            "type": "gl.peakctl"
+          }
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 5,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 6,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 7,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 8,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 9,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 10,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 11,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 12,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 13,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 14,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 15,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 16,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 17,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    },
+    {
+      "color": 5264990,
+      "id": 18,
+      "invertPolarity": false,
+      "muted": false,
+      "name": "",
+      "pan": 0,
+      "sends": [
+        {
+          "level": 1,
+          "to": 2
+        }
+      ],
+      "slots": [
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        },
+        {
+          "enabled": true,
+          "mix": 1
+        }
+      ],
+      "solo": false,
+      "stereoSep": 0,
+      "swapLR": false,
+      "volume": 0.80000001192092896
+    }
+  ],
+  "modLinks": [
+    {
+      "amount": 0.30000001192092896,
+      "curve": 0,
+      "enabled": true,
+      "index": 115,
+      "max": 1,
+      "min": 0,
+      "mode": 1,
+      "owner": 20,
+      "smoothMs": 0,
+      "sourceOutput": 0,
+      "sourceOwner": 24,
+      "sourceSlot": -3
+    },
+    {
+      "amount": 0.20000000298023224,
+      "curve": 0,
+      "enabled": true,
+      "index": 1,
+      "max": 0.80000001192092896,
+      "min": 0.20000000298023224,
+      "owner": 3,
+      "smoothMs": 0,
+      "sourceOutput": 0,
+      "sourceOwner": 24,
+      "sourceSlot": -3
+    },
+    {
+      "amount": 0.20000000298023224,
+      "curve": 0,
+      "direction": 1,
+      "enabled": true,
+      "index": 1,
+      "max": 1,
+      "min": 0,
+      "mode": 1,
+      "owner": 4,
+      "smoothMs": 25,
+      "sourceOutput": 0,
+      "sourceOwner": 25,
+      "sourceSlot": -3
+    },
+    {
+      "amount": 0.25,
+      "curve": 0,
+      "direction": 2,
+      "enabled": true,
+      "index": 0,
+      "invert": true,
+      "max": 1,
+      "min": 0,
+      "mode": 1,
+      "owner": 20,
+      "smoothMs": 0,
+      "sourceOutput": 0,
+      "sourceOwner": 26,
+      "sourceSlot": -3
+    },
+    {
+      "amount": 0.30000001192092896,
+      "curve": 0,
+      "enabled": true,
+      "index": 1999,
+      "max": 1,
+      "min": 0,
+      "mode": 1,
+      "owner": 3,
+      "smoothMs": 0,
+      "sourceOutput": 0,
+      "sourceOwner": 27,
+      "sourceSlot": -3
+    },
+    {
+      "amount": 0.40000000596046448,
+      "curve": 10,
+      "curveBend": 0.69999998807907104,
+      "enabled": true,
+      "index": 5,
+      "max": 1,
+      "min": 0,
+      "mode": 1,
+      "owner": 4,
+      "smoothMs": 0,
+      "sourceOutput": 0,
+      "sourceOwner": 28,
+      "sourceSlot": -3
+    },
+    {
+      "amount": 0.60000002384185791,
+      "curve": 0,
+      "enabled": true,
+      "index": 1,
+      "max": 1,
+      "min": 0,
+      "mode": 1,
+      "owner": 21,
+      "smoothMs": 0,
+      "sourceOutput": 0,
+      "sourceOwner": 29,
+      "sourceSlot": -3
+    },
+    {
+      "amount": 0.34999999403953552,
+      "curve": 0,
+      "enabled": true,
+      "index": 116,
+      "max": 1,
+      "min": 0,
+      "mode": 1,
+      "owner": 21,
+      "smoothMs": 0,
+      "sourceOutput": 0,
+      "sourceOwner": 30,
+      "sourceSlot": -3
+    },
+    {
+      "amount": -0.20000000298023224,
+      "curve": 0,
+      "enabled": true,
+      "index": 1000,
+      "max": 1,
+      "min": 0,
+      "mode": 1,
+      "owner": 3,
+      "smoothMs": 0,
+      "sourceOutput": 0,
+      "sourceOwner": 30,
+      "sourceSlot": -3
+    },
+    {
+      "amount": -0.5,
+      "curve": 0,
+      "enabled": true,
+      "index": 0,
+      "max": 1,
+      "min": 0,
+      "mode": 1,
+      "owner": 24,
+      "smoothMs": 0,
+      "sourceOutput": 0,
+      "sourceOwner": 31,
+      "sourceSlot": -3
+    },
+    {
+      "curve": 0,
+      "enabled": true,
+      "index": 115,
+      "max": 1,
+      "min": 0.81483864784240723,
+      "owner": 21,
+      "smoothMs": 0,
+      "sourceOutput": 0,
+      "sourceOwner": 21,
+      "sourceSlot": -2
+    },
+    {
+      "amount": 0.40000000596046448,
+      "curve": 0,
+      "enabled": true,
+      "index": 60,
+      "max": 1,
+      "min": 0,
+      "mode": 1,
+      "owner": 21,
+      "smoothMs": 0,
+      "sourceOutput": 0,
+      "sourceOwner": 32,
+      "sourceSlot": -3
+    },
+    {
+      "curve": 0,
+      "enabled": true,
+      "index": 0,
+      "max": 0.89999997615814209,
+      "min": 0.40000000596046448,
+      "owner": 3,
+      "smoothMs": 30,
+      "sourceOutput": 0,
+      "sourceOwner": 4,
+      "sourceSlot": 0
+    },
+    {
+      "curve": 9,
+      "enabled": true,
+      "formula": "input^2",
+      "index": 101,
+      "max": 1,
+      "min": 0.80000001192092896,
+      "owner": 20,
+      "smoothMs": 0,
+      "sourceOutput": 1,
+      "sourceOwner": 20,
+      "sourceSlot": -2
+    }
+  ],
+  "nextId": 35,
+  "patterns": [
+    {
+      "bars": 1,
+      "color": 7249739,
+      "id": 19,
+      "name": "Pattern 1",
+      "notes": {
+        "20": [
+          {
+            "length": 40,
+            "pitch": 60,
+            "start": 0,
+            "velocity": 100
+          },
+          {
+            "length": 40,
+            "pitch": 63,
+            "start": 48,
+            "velocity": 100
+          },
+          {
+            "length": 40,
+            "pitch": 66,
+            "start": 96,
+            "velocity": 100
+          },
+          {
+            "length": 40,
+            "pitch": 69,
+            "start": 144,
+            "velocity": 100
+          },
+          {
+            "length": 40,
+            "pitch": 60,
+            "start": 192,
+            "velocity": 100
+          },
+          {
+            "length": 40,
+            "pitch": 63,
+            "start": 240,
+            "velocity": 100
+          },
+          {
+            "length": 40,
+            "pitch": 66,
+            "start": 288,
+            "velocity": 100
+          },
+          {
+            "length": 40,
+            "pitch": 69,
+            "start": 336,
+            "velocity": 100
+          }
+        ],
+        "21": [
+          {
+            "length": 360,
+            "pitch": 48,
+            "start": 0,
+            "velocity": 90
+          },
+          {
+            "length": 360,
+            "pitch": 55,
+            "start": 0,
+            "velocity": 90
+          }
+        ]
+      },
+      "steps": {},
+      "stepsPerBar": 16
+    }
+  ],
+  "playlist": [
+    {
+      "id": 22,
+      "length": 0,
+      "pattern": 19,
+      "start": 0,
+      "track": 0
+    },
+    {
+      "id": 23,
+      "length": 0,
+      "pattern": 19,
+      "start": 384,
+      "track": 0
+    },
+    {
+      "id": 34,
+      "kind": "automation",
+      "length": 768,
+      "pattern": 0,
+      "source": 33,
+      "start": 0,
+      "track": 1
+    }
+  ],
+  "ppq": 96,
+  "slidesByColour": true,
+  "slidesVelocity": true,
+  "swing": 0,
+  "tempo": 128,
+  "timeSigDen": 4,
+  "timeSigNum": 4,
+  "tracks": [
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    },
+    {
+      "color": 5264990,
+      "muted": false,
+      "name": ""
+    }
+  ],
+  "version": 8
+}

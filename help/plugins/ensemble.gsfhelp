@@ -1,0 +1,298 @@
+--- topic
+id: plugin[gl.ensemble]
+kind: window
+title: Ensemble
+summary: A rich chorus of many delayed voices that wobble and drift around the stereo field.
+keywords: [chorus, ensemble, stereo, modulation]
+tags: [plugins, effects]
+status: draft
+---
+Delay, feedback, mod rate and mod amount set the voices, and Movement drifts them around. Low and high pass filters shape the chorus. There are two engines; the reference one has 4 or 8 delay lines and a stereo spread control.
+
+--- topic
+id: plugin[gl.ensemble]/params/delay
+kind: pluginParam
+param: 0
+title: Delay
+summary: How long the voices' delays are, which sets the chorus's thickness.
+keywords: [delay, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/feedback
+kind: pluginParam
+param: 1
+title: Feedback
+summary: Feeds the voices back into themselves for a sharper, ringing sound.
+keywords: [feedback]
+tags: [plugins, effects]
+status: draft
+---
+Negative values flip it. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/modRate
+kind: pluginParam
+param: 3
+title: Mod rate
+summary: How fast the voices' pitch wobbles.
+keywords: [modulation, rate]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/modAmount
+kind: pluginParam
+param: 2
+title: Mod amount
+summary: How far the voices' pitch wobbles.
+keywords: [modulation, depth]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/movement
+kind: pluginParam
+param: 4
+title: Movement
+summary: How much the voices drift around the stereo field.
+keywords: [movement, stereo, motion]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/movementRate
+kind: pluginParam
+param: 5
+title: Movement rate
+summary: How fast the voices drift.
+keywords: [movement, rate]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/lowPass
+kind: pluginParam
+param: 8
+title: Low pass
+summary: Darkens the chorus voices.
+keywords: [low-pass, filter]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/highPass
+kind: pluginParam
+param: 7
+title: High pass
+summary: Thins out the chorus voices' lows.
+keywords: [high-pass, filter]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/mix
+kind: pluginParam
+param: 11
+title: Mix
+summary: How much of the chorus is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/delay[#param:13]
+kind: pluginParam
+param: 13
+title: Delay
+summary: How long the voices' delays are, which sets the chorus's thickness.
+keywords: [delay, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/feedback[#param:14]
+kind: pluginParam
+param: 14
+title: Feedback
+summary: Feeds the voices back into themselves for a sharper, ringing sound.
+keywords: [feedback]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/modRate[#param:15]
+kind: pluginParam
+param: 15
+title: Mod rate
+summary: How fast the voices' pitch wobbles.
+keywords: [modulation, rate]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/modAmount[#param:16]
+kind: pluginParam
+param: 16
+title: Mod amount
+summary: How far the voices' pitch wobbles.
+keywords: [modulation, depth]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/movement[#param:17]
+kind: pluginParam
+param: 17
+title: Movement
+summary: How much the voices drift around the stereo field.
+keywords: [movement, stereo, motion]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/movementRate[#param:18]
+kind: pluginParam
+param: 18
+title: Movement rate
+summary: How fast the voices drift.
+keywords: [movement, rate]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/lowPass[#param:20]
+kind: pluginParam
+param: 20
+title: Low pass
+summary: Darkens the chorus voices.
+keywords: [low-pass, filter]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/highPass[#param:21]
+kind: pluginParam
+param: 21
+title: High pass
+summary: Thins out the chorus voices' lows.
+keywords: [high-pass, filter]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/mix[#param:22]
+kind: pluginParam
+param: 22
+title: Mix
+summary: How much of the chorus is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/delayLines
+kind: pluginParam
+param: 6
+title: Delay lines
+summary: How many voices the chorus has: 4 or 8.
+keywords: [lines, voices]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/n8Lines
+kind: pluginParam
+param: 19
+title: 8 lines
+summary: How many voices the chorus has: 4 or 8.
+keywords: [lines, voices]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/lfoPhaseSpread
+kind: pluginParam
+param: 9
+title: LFO phase spread
+summary: Spreads the voices' wobbles apart in time.
+keywords: [lfo, phase, spread]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/lfoPhaseDifference
+kind: pluginParam
+param: 23
+title: LFO phase difference
+summary: Offsets the left and right wobbles, up to 90°.
+keywords: [lfo, phase, stereo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/stereoSpread
+kind: pluginParam
+param: 10
+title: Stereo spread
+summary: How wide the voices are spread between left and right.
+keywords: [stereo, spread, width]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.ensemble]/params/engine
+kind: pluginParam
+param: 12
+title: Engine
+summary: Legacy or Reference: each engine uses its own set of controls.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.

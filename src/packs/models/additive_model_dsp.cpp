@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <sstream>
 #include "models.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models {
 
@@ -445,7 +446,7 @@ std::string serializeAdditiveData(const AdditiveData& d) {
 AdditiveData analyzeCycle(const float* x, int n, int harmonics) {
   AdditiveData d;
   if (!x || n < 4) return d;
-  harmonics = std::clamp(harmonics, 1, std::min(kAdCustomMax, n / 2));
+  harmonics = gl::clampSafe(harmonics, 1, std::min(kAdCustomMax, n / 2));
   double peak = 0;
   std::vector<double> lv(static_cast<size_t>(harmonics)), ph(static_cast<size_t>(harmonics));
   for (int k = 1; k <= harmonics; ++k) {

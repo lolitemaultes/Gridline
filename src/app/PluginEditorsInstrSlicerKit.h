@@ -90,7 +90,6 @@ bool flatButton(App& a, const iskin::Skin& k, const char* id, float x, float y, 
 bool ledToggle(App& a, const iskin::Skin& k, const char* id, float x, float y, float w, float h, const char* caption, bool on, const char* hint,
                bool dark = false);
 // Small square switch with an icon (tile), lit when on. True when clicked.
-bool iconSwitch(App& a, const iskin::Skin& k, const char* id, float x, float y, float w, float h, ui::Icon icon, const char* hint, bool on);
 // Segmented selector: n equal cells (text or, when icons[i] != Count, an icon); returns the clicked cell or -1.
 int segmented(App& a, const iskin::Skin& k, const char* id, float x, float y, float w, float h, const char* const* labels, const ui::Icon* icons,
               int n, int cur, const char* const* hints, bool dark);

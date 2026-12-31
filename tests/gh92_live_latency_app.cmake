@@ -1,5 +1,5 @@
 # Gridline: GitHub #92 (follow-up), a hosted effect that switches to a second of latency while the song
-# plays (as a linear phase mode does) is compensated within a few frames, in every layout, with its own
+# plays (as a linear phase mode does) is compensated within a few frames, in Studio and Tracker, with its own
 # plugin window closed and open (the test effect has no interface of its own: Gridline's window for it), in the real app (hidden, isolated config and HOME, SDL's dummy audio driver:
 # nothing reaches a speaker). The in-tree VST3 test effect sits on mixer insert 1; its "Linear"
 # parameter is clicked as in its own interface (test hook id 14: the edit is reported, the change announced).
@@ -15,7 +15,7 @@ function(must lay regex what)
   message(STATUS "ok - ${lay}: ${what}")
 endfunction()
 
-foreach(lay studio live logic tracker)
+foreach(lay studio tracker)
   set(dir "${OUT}/${lay}")
   file(MAKE_DIRECTORY "${dir}/cfg/gridline" "${dir}/home")
   set(ENV{SDL_AUDIODRIVER} "dummy")

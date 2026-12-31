@@ -166,16 +166,15 @@ P = {
     'gl.octafilter': ('tone', 'octaring', 'Eight-band creative filter'),
     'gl.edison': ('sample', 'loupe', 'Close-up audio editor and recorder'),
     'gl.tideline': ('dynamics', 'tideline', 'Volume pump on the beat (no sidechain needed)'),
+    'gl.furrow': ('tone', 'furrow', 'Moving notches with layers, comb and feedback'),
     'gl.terrace': ('dynamics', 'terrace', 'Multiband rhythmic gate: steps per band'),
 }
 
 
-# Gridline Suite Mini (J-132): family colours of the mini pack (mini_ui.cpp familyRole).
-MINI_FAMILIES = {
-    'Dynamics': 0xF2A541, 'Tone': 0x8BC34A, 'Drive': 0xFF6B6B, 'Pitch': 0xF06292,
-    'Motion': 0x4DD0E1, 'Time': 0x9575CD, 'Utility': 0x90A4AE,
-}
-
+# Gridline Suite Mini (J-132). Its groups take the colours of the big plugins' families (K-598, user 12-22): one table.
+MINI_FAMILY = {'Utility': 'structure', 'Tone': 'tone', 'Drive': 'tone', 'Dynamics': 'dynamics', 'Pitch': 'voice',
+               'Motion': 'space', 'Time': 'space'}
+MINI_FAMILIES = {k: FAMILIES[v][1] for k, v in MINI_FAMILY.items()}
 # type: (name, mini family, motif, what it does)
 MINI = {
     'gl.minitrim': ('Trim', 'Utility', 'trim', 'Gain and polarity'),

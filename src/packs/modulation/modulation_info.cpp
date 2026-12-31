@@ -379,6 +379,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[ArVelocity] = lin("Fixed velocity", "%", 0, 1, 0.8);
     p.params[ArLatch] = tog("Latch", 0);
     p.params[ArTranspose] = lin("Transpose", "st", -24, 24, 0);
+    p.params[ArNotesFrom] = ch("Notes from", {"Held keys", "Chord lane", "Chord lane in held range"}, AnHeld);  // K-477 H4
     p.presets = {{"Classic up", {}},
                  {"Two-octave bounce", {{ArDirection, AdUpDown}, {ArRange, 1}}},
                  {"Shuffled eighths", {{ArRate, 3}, {ArSwing, 0.4f}, {ArGate, 0.7f}}},
@@ -393,6 +394,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params.resize(ChCount);
     std::vector<std::string> names;
     for (const auto& c : chordShapes()) names.push_back(c.name);
+    names.push_back("Lane chord");  // K-477 H4: kChLaneChord, the chord lane's chord
     p.params[ChType] = ch("Chord", names, 0);
     p.params[ChInversion] = ch("Inversion", {"Root", "First", "Second", "Third"}, 0);
     p.params[ChSpread] = ch("Voicing", {"Close", "Drop 2", "Open", "Wide"}, 0);
@@ -452,6 +454,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[KmTranspose] = lin("Transpose", "st", -24, 24, 0);
     p.params[KmOctave] = lin("Octave", "", -4, 4, 0);
     p.params[KmMulti] = ch("Mode", {"Mapped only", "Mapped + original"}, 0);
+    p.params[KmSource] = ch("Key from", {"Own key", "Song key", "Chord tones"}, KsOwn);  // K-477 H4
     p.presets = {{"Pass through", {}},
                  {"C major snap", {{KmScale, 1}, {KmSnap, 1}}},
                  {"A minor pentatonic", {{KmRoot, 9}, {KmScale, 11}, {KmSnap, 1}}},
@@ -563,6 +566,12 @@ void appendInfos(std::vector<PluginInfo>& v) {
     for (int k = 0; k < 4; ++k) p.params[PhSend0 + k] = lin("Track out " + std::to_string(k + 1), "", -1, 500, -1);
     if (fx) p.sendParams = {PhSend0, PhSend0 + 1, PhSend0 + 2, PhSend0 + 3};
     p.presets = {{"Macros centred", {}}, {"Macros low", {{0, 0.0f}, {1, 0.0f}, {2, 0.0f}, {3, 0.0f}}}, {"Half wet", {{PhMix, 0.5f}}}};
+    // K-481 (2026-12-15): five more starting points for the macros, the mix and the output (target 8).
+    p.presets.push_back({"Macros high", {{0, 1.0f}, {1, 1.0f}, {2, 1.0f}, {3, 1.0f}, {PhGain, -4.5f}}});
+    p.presets.push_back({"Macros spread", {{0, 0.0f}, {1, 0.33f}, {2, 0.67f}, {3, 1.0f}}});
+    p.presets.push_back({"First macro up", {{0, 1.0f}, {PhGain, -3.0f}}});
+    p.presets.push_back({"Quiet output", {{PhGain, -6.0f}}});
+    p.presets.push_back({"Light blend", {{PhMix, 0.25f}}});
     p.editorWidth = 1160.0f;  // the stage (full-width map) and the dock under it
     v.push_back(std::move(p));
   }
@@ -619,6 +628,19 @@ void appendInfos(std::vector<PluginInfo>& v) {
                  {"Gentle glue", {{SdThreshold, -18.0f}, {SdRatio, 2.0f}, {SdRelease, 0.3f}}},
                  {"Hard pump", {{SdThreshold, -36.0f}, {SdRatio, 20.0f}, {SdRelease, 0.25f}}},
                  {"Fast tuck", {{SdAttack, 0.0005f}, {SdRelease, 0.06f}, {SdDepth, 12.0f}}}};
+    // K-481 batch 15 (2026-12-15): keyed by the own signal, so they duck with no sidechain routed (target 16).
+    p.presets.push_back({"Light self duck", {{SdSource, 1.f}, {SdThreshold, -12.f}, {SdRatio, 2.f}, {SdDepth, 3.f}}});
+    p.presets.push_back({"Soft tuck", {{SdSource, 1.f}, {SdThreshold, -14.f}, {SdRatio, 1.5f}, {SdRelease, 0.3f}, {SdDepth, 4.f}}});
+    p.presets.push_back({"Snare tuck", {{SdSource, 1.f}, {SdThreshold, -10.f}, {SdRatio, 4.f}, {SdAttack, 0.001f}, {SdRelease, 0.08f}, {SdDepth, 6.f}}});
+    p.presets.push_back({"Room pump", {{SdSource, 1.f}, {SdThreshold, -16.f}, {SdRatio, 6.f}, {SdRelease, 0.2f}, {SdDepth, 2.f}}});
+    p.presets.push_back({"Bass breathe", {{SdSource, 1.f}, {SdThreshold, -14.f}, {SdRatio, 3.f}, {SdRelease, 0.25f}, {SdDepth, 2.5f}}});
+    p.presets.push_back({"Vocal level", {{SdSource, 1.f}, {SdThreshold, -18.f}, {SdRatio, 2.f}, {SdRelease, 0.15f}, {SdDepth, 2.f}}});
+    p.presets.push_back({"Bus ride", {{SdSource, 1.f}, {SdThreshold, -12.f}, {SdRatio, 1.5f}, {SdRelease, 0.5f}, {SdDepth, 3.f}}});
+    p.presets.push_back({"Self pump", {{SdSource, 1.f}, {SdThreshold, -20.f}, {SdRatio, 10.f}, {SdRelease, 0.3f}, {SdDepth, 2.f}}});
+    p.presets.push_back({"Fast flutter", {{SdSource, 1.f}, {SdThreshold, -16.f}, {SdRatio, 8.f}, {SdAttack, 0.0005f}, {SdRelease, 0.03f}, {SdDepth, 2.f}}});
+    p.presets.push_back({"Slow self duck", {{SdSource, 1.f}, {SdAttack, 0.05f}, {SdRelease, 1.f}, {SdThreshold, -16.f}, {SdRatio, 4.f}, {SdDepth, 2.5f}}});
+    p.presets.push_back({"Deep range", {{SdSource, 1.f}, {SdThreshold, -10.f}, {SdRatio, 20.f}, {SdDepth, 4.f}}});
+    p.presets.push_back({"Long tuck", {{SdSource, 1.f}, {SdThreshold, -14.f}, {SdRatio, 2.5f}, {SdRelease, 0.6f}, {SdDepth, 2.f}}});
     p.editorWidth = 760;
     p.ownTitleBand = true;
     v.push_back(std::move(p));

@@ -3,6 +3,8 @@
 // its pattern, file or brush tools, Copy to canvas and Voices; the picture as a spectrogram with its frequency
 // axis (C4, key tracked) on the left and its time axis under it. In Canvas mode the picture is a 64 x 32
 // drawing surface. Every colour comes from the theme (the picture keeps its own colours).
+#include "app/GsfLive.h"
+#include "../../app/A11yTree.h"
 #include "../flc_kit.h"
 #include <cstdlib>
 #include <filesystem>
@@ -14,6 +16,8 @@
 #include "../../core/I18n.h"
 #include "../spacefx/k401fx_ui.h"
 #include "../spacefx/hb2_row.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::models {
 
@@ -51,7 +55,7 @@ void openImageDialog(App& a, const PluginTarget& t) {
     if (!cur) return;
     std::string err;
     if (!loadImageFile(path, &err) && err != kImageNotReadYet) {  // (a network drive's file: read in the background)
-      a.setHint("Could not load image: " + err);
+      a.setHint(keycaps::fill(i18n::N_("Could not load image: %s"), {err}));
       return;
     }
     PluginState ns = *cur;
@@ -133,7 +137,7 @@ void imageView(App& a, const PluginTarget& t, const PluginState& st, const dusk:
   }
   if (hov) {  // read-out under the pointer: the row's pitch and the column's time
     const ImVec2 m = ImGui::GetIO().MousePos;
-    const int row = std::clamp(static_cast<int>((m.y - p.y) / rh), 0, H - 1);
+    const int row = gl::clampSafe(static_cast<int>((m.y - p.y) / rh), 0, H - 1);
     const double at = std::clamp((m.x - p.x) / sz.x, 0.0f, 1.0f) * total;
     char b[64];
     std::snprintf(b, sizeof b, "%.0f Hz  \xC2\xB7  %.2f s", imageRowHz(row, H, scale, lo, hi, 1.0), at);
@@ -218,7 +222,7 @@ void drawImageSynth(App& a, const PluginTarget& t, float width) {
     for (int i = 0; i < 6; ++i) {
       const float x = i < 3 ? 268.0f : 360.0f;
       const float y = 72.0f + 26.0f * static_cast<float>(i % 3);
-      dusk::togglePill(a, t, cv, kSw[i].param, x, y, 84, 22, kSw[i].label, true, col);
+      dusk::togglePill(a, t, cv, kSw[i].param, x, y, 84, 22, kSw[i].label, false, col);  // K-542: worded switch faces (names were cut beside pairs)
     }
   }
   {
@@ -235,7 +239,7 @@ void drawImageSynth(App& a, const PluginTarget& t, float width) {
       std::snprintf(b, sizeof b, "%.2f", v);
       return std::string(b);
     };
-    const k401fx::KnobDef ks[6] = {{ImPixel, "Pixel", secs},   {ImStart, "Start", k401fx::pct},     {ImGamma, "Contrast", two},
+    const k401fx::KnobDef ks[6] = {{ImPixel, "Pixel", secs},   {ImStart, C_("start position", "Start"), k401fx::pct},     {ImGamma, "Contrast", two},
                                    {ImAttack, "Attack", secs}, {ImRelease, "Release", secs}, {ImVolume, "Volume", k401fx::pct}};
     for (int i = 0; i < 6; ++i) k401fx::knob(a, t, cv, ks[i].param, k401fx::cellX(x + 4, w - 8, i, 6), kKnobY, ks[i].label, col, 58, ks[i].fmt);
   }
@@ -262,6 +266,7 @@ void drawImageSynth(App& a, const PluginTarget& t, float width) {
     const std::string shown = theme::fitTextMiddle(nm.c_str(), cv.d(kSplit - 312 - 16));
     ImGui::PopFont();
     dusk::lg::field(cv, "##file", 312, ry, kSplit - 312, rh, shown.c_str(), false, bad && !waiting ? C.danger : C.textDim, nullptr, 10.0f);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Status, i18n::tr("Picture file"), nm);  // K-475
   } else {
     int& brush = brushes()[t.key()];
     if (brush <= 0) brush = 15;
@@ -282,9 +287,9 @@ void drawImageSynth(App& a, const PluginTarget& t, float width) {
       setPluginState(a, t, ns, "reset canvas");
     }
   }
-  if (src != SrcCanvas &&
-      dusk::button(cv, "##copy", kSplit + 8, ry, 180, rh, "Copy to canvas", false, i18n::tr("Copies the current picture into the canvas so you can paint over it"),
-                   11.0f)) {  // trace the picture into the editable canvas
+  const bool copyShown = src != SrcCanvas; const bool copyHit = copyShown && dusk::button(cv, "##copy", kSplit + 8, ry, 180, rh, "Copy to canvas", false, i18n::tr("Copies the current picture into the canvas so you can paint over it"), 11.0f); if (copyShown) gsf::live::item("copyToCanvas");
+  if (copyShown && a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Copy to canvas"));  // K-475 A8c
+  if (copyHit) {  // trace the picture into the editable canvas
     ImagePtr im = imageFor(st);
     std::vector<uint8_t> px(static_cast<size_t>(kCanvasW * kCanvasH), 0);
     for (int y = 0; y < kCanvasH; ++y)

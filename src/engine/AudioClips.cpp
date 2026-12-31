@@ -19,6 +19,7 @@
 #include "Dsp.h"
 #include "Program.h"
 #include "SampleTap.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -59,7 +60,7 @@ inline void readFrameSinc(const Sample& s, double sec, bool reverse, float& l, f
   }
   const double fr = f - std::floor(f);
   if (rate <= 1.000001 && (fr < 1e-7 || fr > 1 - 1e-7)) {  // on a sample, not reading faster: exact
-    const auto i = static_cast<size_t>(std::clamp(std::llround(f), 0LL, static_cast<long long>(s.frames() - 1)));
+    const auto i = static_cast<size_t>(gl::clampSafe(std::llround(f), 0LL, static_cast<long long>(s.frames() - 1)));
     l = s.left[i];
     r = s.right[i];
     return;
@@ -121,6 +122,7 @@ void renderAudioClips(const std::vector<ProgAudioClip>& clips, const TempoMap& m
   auto skipped = [&](const ProgAudioClip& c) { return skipTrack && c.track >= 0 && c.track < kMaxPlaylistTracks && skipTrack[c.track] != 0; };
   const double chanRatio = std::isfinite(pitchSemis) && pitchSemis != 0 ? std::pow(2.0, std::clamp(pitchSemis, -60.0, 60.0) / 12.0) : 1.0;
   const bool readsOnly = tap::readsOnly();
+  const bool tapOn = tap::active();  // K-321: once per block, not per clip
   const stretch::SincTable& rt = stretch::sincTable(stretch::Quality::Realtime);  // built by the program builder
   const double t0 = map.tickAfterSamples(anchorTick, static_cast<double>(clock), sr);
   const double t1 = map.tickAfterSamples(anchorTick, static_cast<double>(clock + len), sr);
@@ -134,8 +136,8 @@ void renderAudioClips(const std::vector<ProgAudioClip>& clips, const TempoMap& m
     if (static_cast<double>(c.end) < t0 - 1.0 || !c.sample || c.sample->frames() == 0 || !std::isfinite(c.sample->sampleRate) ||
         c.sample->sampleRate <= 0 || skipped(c))
       continue;
-    int64_t a = std::clamp<int64_t>(sampleOf(static_cast<double>(c.start)), 0, len);
-    int64_t b = std::clamp<int64_t>(sampleOf(static_cast<double>(c.end)), 0, len);
+    int64_t a = gl::clampSafe<int64_t>(sampleOf(static_cast<double>(c.start)), 0, len);
+    int64_t b = gl::clampSafe<int64_t>(sampleOf(static_cast<double>(c.end)), 0, len);
     if (b <= a) continue;
     const Sample& s = *c.sample;
     // Source position at playback time u (seconds since the clip start).
@@ -152,24 +154,28 @@ void renderAudioClips(const std::vector<ProgAudioClip>& clips, const TempoMap& m
     const double pan = std::clamp<double>(static_cast<double>(c.pan), -1.0, 1.0);
     double panL = 1.0, panR = 1.0;
     dsp::panGains(pan, panL, panR);
-    if (tap::active() && gain > 0) {  // J-219: Track Receipt pass: the source seconds this block plays
+    // J-219: Track Receipt pass: the source seconds this block plays. K-321: the slot is found once
+    // per clip, not per block; a file the pass doesn't watch has nothing to work out.
+    if (tapOn && gain > 0) {
       tap::OwnerScope own(c.clip, t0);
-      tap::Slot* slot = tap::slotFor(&s);
-      const int64_t firstAt = sampleOf(static_cast<double>(c.start));
-      const double sa = srcAt(uOf(a), tickAt(a)), sb = std::min(srcAt(uOf(b), tickAt(b)), c.srcEnd);
-      if (firstAt >= 0 && firstAt < len) {
-        tap::play(slot);
-        // K-321: the speed (source seconds per playback second, over this block) and the pitch heard.
-        const double secRate = (sb - sa) * sr / static_cast<double>(b - a);
-        const double heard = pitchOf(c, secRate) * chanRatio;
-        if (heard > 0) tap::pitch(slot, 12.0 * std::log2(heard), secRate);
-      }
-      if (sb > sa) {  // K-321: with the block's output frames (play time, segments)
-        const double total = s.seconds();
-        if (c.reverse)
-          tap::mark(slot, total - sb, total - sa, from + static_cast<int>(a), from + static_cast<int>(b), true);
-        else
-          tap::mark(slot, sa, sb, from + static_cast<int>(a), from + static_cast<int>(b));
+      tap::Slot* const slot = tap::slotFor(&s, c.tapSlot);
+      if (slot) {
+        const int64_t firstAt = sampleOf(static_cast<double>(c.start));
+        const double sa = srcAt(uOf(a), tickAt(a)), sb = std::min(srcAt(uOf(b), tickAt(b)), c.srcEnd);
+        if (firstAt >= 0 && firstAt < len) {
+          tap::play(slot);
+          // K-321: the speed (source seconds per playback second, over this block) and the pitch heard.
+          const double secRate = (sb - sa) * sr / static_cast<double>(b - a);
+          const double heard = pitchOf(c, secRate) * chanRatio;
+          if (heard > 0) tap::pitch(slot, 12.0 * std::log2(heard), secRate);
+        }
+        if (sb > sa) {  // K-321: with the block's output frames (play time, segments)
+          const double total = s.seconds();
+          if (c.reverse)
+            tap::mark(slot, total - sb, total - sa, from + static_cast<int>(a), from + static_cast<int>(b), true);
+          else
+            tap::mark(slot, sa, sb, from + static_cast<int>(a), from + static_cast<int>(b));
+        }
       }
     }
     if (readsOnly) {  // K-319: a Track Receipt pass that only measures: no sound
@@ -230,7 +236,7 @@ void renderAudioClips(const std::vector<ProgAudioClip>& clips, const TempoMap& m
             restart = true;
           } else {
             const double lim = 0.25 * speed + 0.01 * toFrames;
-            speed += std::clamp(err * s.sampleRate / (kWarpCatchUp * sr), -lim, lim);
+            speed += gl::clampSafe(err * s.sampleRate / (kWarpCatchUp * sr), -lim, lim);
           }
         }
         if (restart) {

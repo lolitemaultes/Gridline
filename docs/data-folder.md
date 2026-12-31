@@ -32,8 +32,8 @@ choice stays, so the folder is used again once it is back.
 
 ## Portable mode
 
-A folder named `GridlineData` beside the program (on macOS, beside `Gridline.app`) is used
-without any setting, so Gridline can run from a stick with its own settings and data.
+A folder named `GridlineData` beside the program (on macOS, beside `Gridline.app`; in the unpacked
+Linux folder, in its `bin` folder) is used without any setting, so Gridline can run from a stick with its own settings and data.
 
 ## Environment variables
 

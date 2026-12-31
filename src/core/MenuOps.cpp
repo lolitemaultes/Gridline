@@ -1,8 +1,11 @@
+#include "ClipLock.h"
 #include "MenuOps.h"
+#include "../engine/CompVersions.h"
 #include "Lanes.h"
 #include "ClipLoop.h"
 #include "ClipSources.h"
 #include "NoteBend.h"
+#include "SingWords.h"
 #include "ChordTools.h"
 #include "MeterEdit.h"
 #include "TrackModes.h"
@@ -622,6 +625,8 @@ bool insertPlaylistTrack(Document& d, int index) {
   const Song& s = d.song();
   if (index < 0 || index > static_cast<int>(s.tracks.size()) || static_cast<int>(s.tracks.size()) >= kMaxPlaylistTracks) return false;
   d.editSong("insert playlist track", [&](Song& x) {
+    for (int h = 0; h < index; ++h)  // K-560: a group it lands inside of holds one track more, else its last one falls out
+      if (int& size = x.tracks[static_cast<size_t>(h)].groupSize; size > 0 && h + size >= index) ++size;
     x.tracks.insert(x.tracks.begin() + index, PlaylistTrack{});
     for (auto& c : x.playlist)
       if (c.track >= index) ++c.track;
@@ -676,6 +681,7 @@ bool clonePlaylistTrack(Document& d, int index, bool withClips) {
         copies.push_back(k);
       }
     }
+    comps::copyGroups(x, copies);  // K-358: copied takes are a take group of their own
     for (auto& k : copies) {
       k.id = x.allocateId();
       x.playlist.push_back(k);
@@ -692,16 +698,20 @@ bool clearPlaylistTrack(Document& d, int index) {
   return true;
 }
 
-bool removeClips(Document& d, const std::set<ObjectId>& clips) {
+bool removeClips(Document& d, const std::set<ObjectId>& all) {
+  std::set<ObjectId> clips = all;
+  if (!cliplock::pick(d, clips)) return false;  // K-581
   bool any = false;
   for (ObjectId c : clips) any = any || d.song().clip(c);
   if (!any) return false;
-  d.editSong(clips.size() == 1 ? "delete clip" : "delete clips",
+  d.editSong(clips.size() == 1 ? "delete clip" : "delete clips",  // count-ok: an undo label (English data), one/many already
              [&](Song& x) { eraseIf<Clip>(x.playlist, [&](const Clip& c) { return clips.count(c.id) > 0; }); });
   return true;
 }
 
-std::vector<ObjectId> duplicateClips(Document& d, const std::set<ObjectId>& clips) {
+std::vector<ObjectId> duplicateClips(Document& d, const std::set<ObjectId>& all) {
+  std::set<ObjectId> clips = all;
+  if (!cliplock::pick(d, clips)) return {};  // K-581
   const Song& s = d.song();
   Tick lo = -1, hi = 0;
   for (const auto& c : s.playlist)
@@ -740,6 +750,7 @@ ObjectId makeClipUnique(Document& d, ObjectId clip) {
   const Song& s = d.song();
   const Clip* c = s.clip(clip);
   if (!c || !s.pattern(c->pattern) || static_cast<int>(s.patterns.size()) >= kMaxPatterns) return kNoId;  // pattern clips only
+  if (!cliplock::pick(d, clip)) return kNoId;
   ObjectId out = kNoId;
   d.editSong("make clip unique", [&](Song& x) {
     Clip* k = x.clip(clip);
@@ -755,7 +766,9 @@ ObjectId makeClipUnique(Document& d, ObjectId clip) {
   return out;
 }
 
-ObjectId mergeClips(Document& d, const std::set<ObjectId>& clips) {
+ObjectId mergeClips(Document& d, const std::set<ObjectId>& all) {
+  std::set<ObjectId> clips = all;
+  if (!cliplock::pick(d, clips)) return kNoId;  // K-581
   const Song& s = d.song();
   std::vector<Clip> sel;
   for (const auto& c : s.playlist)
@@ -830,7 +843,7 @@ ObjectId mergeClips(Document& d, const std::set<ObjectId>& clips) {
 std::vector<ObjectId> chopClip(Document& d, ObjectId clip, Tick every) {
   const Song& s = d.song();
   const Clip* c = s.clip(clip);
-  if (!c || !s.pattern(c->pattern)) return {};  // pattern clips only
+  if (!c || !s.pattern(c->pattern) || !cliplock::pick(d, clip)) return {};  // pattern clips only
   Tick len = s.clipLength(*c), patLen = s.patternContentLength(*s.pattern(c->pattern));
   // Q-1: a looping clip splits at its loop points (each piece one pass, its
   // loop start kept).
@@ -888,7 +901,8 @@ int trimUnusedMixerTracks(Document& d) {
 }
 
 bool setSlotEnabled(Document& d, ObjectId track, int slot, bool enabled) {
-  if (slot < 0 || slot >= kEffectSlots) return false;
+  const MixerTrack* t = d.song().mixerTrack(track);
+  if (!t || slot < 0 || static_cast<size_t>(slot) >= t->slots.size()) return false;
   return d.editMixerTrack(track, enabled ? "enable effect" : "disable effect",
                           [&](MixerTrack& m) { m.slots[static_cast<size_t>(slot)].enabled = enabled; });
 }
@@ -1053,6 +1067,7 @@ void chop(std::vector<Note>& notes, NoteSel& sel, Tick len) {
       if (!n.bend.empty()) c.bend = gl::bend::head(gl::bend::tail(n.bend, static_cast<double>(s)), static_cast<double>(c.length));  // K-25: its piece of the line
       if (!n.pressure.empty()) c.pressure = gl::bend::head(gl::bend::tail(n.pressure, static_cast<double>(s)), static_cast<double>(c.length));  // K-144
       if (!n.timbre.empty()) c.timbre = gl::bend::head(gl::bend::tail(n.timbre, static_cast<double>(s)), static_cast<double>(c.length));
+      if (s > 0) gl::singing::afterCut(c.word);  // K-603
       out.push_back(c);
       os.push_back(sel[i]);
     }
@@ -1079,6 +1094,7 @@ void glue(std::vector<Note>& notes, NoteSel& sel) {
         if (!notes[i].pressure.empty() || !notes[j].pressure.empty()) gl::bend::append(notes[i].pressure, notes[j].pressure, at);
         if (!notes[i].timbre.empty() || !notes[j].timbre.empty()) gl::bend::append(notes[i].timbre, notes[j].timbre, at);
       }
+      notes[i].word = gl::singing::glued(notes[i].word, notes[j].word);  // K-603
       notes[i].length = std::max(end, notes[j].start + notes[j].length) - notes[i].start;
       gone[j] = true;
     }

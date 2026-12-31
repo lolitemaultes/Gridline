@@ -760,6 +760,40 @@ int main() {
     expect(import(fxBody("FXUtils", pl::FxUtility - 1, {{"kParamEnable", num(1)}, {"kParamHPF", num(2000)}, {"kParamWet", num(50)}}), st, rep, cache), "utility imports");
     const double um = sineGainDb(st, 60);
     expect(std::fabs(um + 2.5) < 0.3, ("utility mix 50, the dry part alone: " + std::to_string(um) + " dB (source -2.5)").c_str());
+    // K-485 round 3: on an import the knob's lowest setting (1 Hz) is still a cut, two 2-pole sections at 1 Hz (the
+    // source's click through a default Utility leaves a slow tail that only this cut reproduces). Plasma's own patches
+    // keep the lowest setting as no cut at all (their sound is unchanged).
+    {
+      expect(import(fxBody("FXUtils", pl::FxUtility - 1, {{"kParamEnable", num(1)}}), st, rep, cache), "default utility imports");
+      expect(slot0Plain(st, "kParamHPF") <= 1.5, "the imported utility's low cut sits at its lowest setting");
+      auto run = [&](bool imported, double hz, double amp, double secs) {
+        auto bank = pl::makeFxBank(st, nullptr, kSr);
+        pl::FxContext c;
+        c.sr = kSr, c.imported = imported;
+        const int n = static_cast<int>(secs * kSr);
+        std::vector<float> L(static_cast<size_t>(n)), R(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i)
+          L[static_cast<size_t>(i)] = R[static_cast<size_t>(i)] = static_cast<float>(hz > 0 ? amp * std::sin(6.283185307179586 * hz * i / kSr) : amp);
+        for (int pos = 0; pos < n; pos += 256) pl::fxProcess(*bank->unit[0], pl::FxUtility, slot0(st), L.data() + pos, R.data() + pos, std::min(256, n - pos), c, nullptr, 0);
+        return L;
+      };
+      auto meanAbs = [&](const std::vector<float>& x, double from, double to) {
+        double sum = 0;
+        int k = 0;
+        for (int i = static_cast<int>(from * kSr); i < static_cast<int>(to * kSr) && i < static_cast<int>(x.size()); ++i, ++k) sum += std::fabs(x[static_cast<size_t>(i)]);
+        return k ? sum / k : 0.0;
+      };
+      const auto dcImp = run(true, 0, 0.1, 6.0), dcOwn = run(false, 0, 0.1, 6.0);
+      const double restImp = meanAbs(dcImp, 5.0, 6.0), restOwn = meanAbs(dcOwn, 5.0, 6.0);
+      expect(restImp < 0.1 * 1e-2, ("imported default utility removes DC: " + std::to_string(restImp) + " left of 0.1 after 5 s").c_str());
+      expect(std::fabs(restOwn - 0.1) < 1e-6, ("own patch: the lowest low cut setting is no cut (DC " + std::to_string(restOwn) + " of 0.1)").c_str());
+      // the corner: -6 dB at 1 Hz (two sections at Q 0.707), a quarter of the level an octave down, flat at 100 Hz
+      const auto s1 = run(true, 1.0, 0.1, 12.0), sHalf = run(true, 0.5, 0.1, 24.0), s100 = run(true, 100.0, 0.1, 1.0);
+      const double g1 = rmsDb(s1, 8.0, 12.0) - 20 * std::log10(0.1 / std::sqrt(2.0)), gHalf = rmsDb(sHalf, 16.0, 24.0) - 20 * std::log10(0.1 / std::sqrt(2.0)),
+                   g100 = rmsDb(s100, 0.5, 1.0) - 20 * std::log10(0.1 / std::sqrt(2.0));
+      expect(std::fabs(g1 + 6.0) < 0.5 && gHalf < -20.0 && gHalf > -28.0 && std::fabs(g100) < 0.05,
+             ("imported default utility cut: " + std::to_string(g1) + " / " + std::to_string(gHalf) + " / " + std::to_string(g100) + " dB at 1 / 0.5 / 100 Hz (-6 / -24 / 0)").c_str());
+    }
     auto filt = [&](std::initializer_list<std::pair<const char*, Json>> extra) {
       Json pp = plain({{"kParamEnable", num(1)}});
       for (const auto& kv : extra) pp.object["plainParams"].object[kv.first] = kv.second;

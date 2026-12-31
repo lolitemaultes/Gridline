@@ -13,6 +13,7 @@
 #include "Resample.h"
 #include "TimeStretch.h"
 #include "SampleTap.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -21,6 +22,7 @@ using namespace dsp;
 void Generator::fire(const Ev& e) {
   switch (e.kind) {
     case Ev::On:
+      chokeMute_ = false;
       // GitHub #87: a velocity glide on the whole output ends where a new note starts (it plays at
       // its own velocity): back to unity, at once when nothing sounds, else over about 5 ms.
       if (chanVel_.on()) {
@@ -63,11 +65,21 @@ void Generator::fire(const Ev& e) {
       onCut(e.id);
       exprNoteOff(e.id);
       break;
+    case Ev::CutAll: onCutAll(); break;  // (its notes' own cuts follow)
     case Ev::Midi:
       onMidi(static_cast<uint8_t>(e.id & 0xFF), static_cast<uint8_t>((e.id >> 8) & 0xFF), static_cast<uint8_t>((e.id >> 16) & 0xFF));
       break;
     case Ev::Expr: exprEvent(e); break;
     case Ev::VelGlide: velGlide(e); break;
+    case Ev::Choke:
+      if (perVoiceVelocity()) {  // its voices fade out for good (velVoice), whatever their release does
+        velUsed_ = true;
+        chokedIds_[chokedCount_++ % chokedIds_.size()] = e.id;
+      }
+      onCut(e.id);
+      exprNoteOff(e.id);
+      break;
+    case Ev::ChokeAll: chokeNow(); break;
     case Ev::ChanPitch: {
       const double delta = e.pitch - chanPitch_;
       chanPitch_ = e.pitch;
@@ -75,6 +87,34 @@ void Generator::fire(const Ev& e) {
       break;
     }
   }
+}
+
+// K-567 b: the next kChokeSeconds of what sounds, faded out; the instrument itself is at rest from here on.
+void Generator::chokeNow() {
+  const bool sounds = active();
+  const int len = std::clamp(static_cast<int>(sampleRate_ * kChokeSeconds), 1, kChokeMax);
+  std::array<float, 64> l, r;
+  // (a second choke within the fade: what is left of the first one goes on)
+  for (int i = 0; i < chokeLeft_; ++i) chokeL_[static_cast<size_t>(i)] = chokeL_[static_cast<size_t>(chokePos_ + i)], chokeR_[static_cast<size_t>(i)] = chokeR_[static_cast<size_t>(chokePos_ + i)];
+  std::fill(chokeL_.begin() + chokeLeft_, chokeL_.end(), 0.0f);
+  std::fill(chokeR_.begin() + chokeLeft_, chokeR_.end(), 0.0f);
+  chokePos_ = 0;
+  if (sounds) {
+    for (int at = 0; at < len; at += 64) {
+      const int m = std::min(64, len - at);
+      l.fill(0), r.fill(0);
+      render(l.data(), r.data(), m);
+      for (int i = 0; i < m; ++i) {
+        const float g = 1.0f - static_cast<float>(at + i + 1) / static_cast<float>(len);
+        chokeL_[static_cast<size_t>(at + i)] += l[static_cast<size_t>(i)] * g;
+        chokeR_[static_cast<size_t>(at + i)] += r[static_cast<size_t>(i)] * g;
+      }
+    }
+    chokeLeft_ = std::max(chokeLeft_, len);
+  }
+  for (auto& x : exprNotes_) x.on = false;
+  onKill();
+  chokeMute_ = true;
 }
 
 // The held notes move with the channel pitch: their base pitch (the glide target porta and slides
@@ -233,6 +273,16 @@ void Generator::velVoice(VoiceVel& vv, uint32_t id) const {
     vv.seen = true;
     vv.id = id;
   }
+  if (vv.choked) return;
+  for (unsigned i = 0; i < std::min<unsigned>(chokedCount_, static_cast<unsigned>(chokedIds_.size())); ++i)  // K-567 b
+    if (chokedIds_[i] == id) {
+      vv.choked = true;
+      vv.delay = 0;
+      vv.left = std::max<int64_t>(1, std::llround(kChokeSeconds * sampleRate_));
+      vv.to = 0;
+      vv.step = -vv.g / static_cast<double>(vv.left);
+      return;
+    }
   for (const auto& x : exprNotes_)
     if (x.on && x.id == id) {
       if (x.vgSeq != vv.seq) {  // a new glide: from where the voice is now
@@ -281,12 +331,39 @@ void Generator::exprVoice(VoiceExpr& vx, uint32_t id) const {
     vx.sl = vx.sr = 0;
 }
 
-void Generator::process(const PluginState& state, const ChannelAux& aux, const ProcessContext& ctx, float* L,
-                        float* R, int n) {
+bool Generator::prefetch(const PluginState& state, const ChannelAux& aux, const ProcessContext& ctx, int n) {
+  if (prefetched_ || !wholeBlock() || !mayStartEarly()) return false;
+  // process()'s own first steps, unchanged: the parameters, then the events in offset order.
   configure(state, aux, ctx);
   sampleRate_ = ctx.sampleRate;
-  // Stable insertion sort by offset (event lists are short).
   for (size_t i = 1; i < count_; ++i) {
+    Ev e = events_[i];
+    size_t j = i;
+    while (j > 0 && events_[j - 1].offset > e.offset) {
+      events_[j] = events_[j - 1];
+      --j;
+    }
+    events_[j] = e;
+  }
+  for (size_t i = 0; i < count_; ++i) {
+    evOffset_ = gl::clampSafe(events_[i].offset, 0, std::max(0, n - 1));
+    fire(events_[i]);
+  }
+  evOffset_ = 0;
+  prefetched_ = true;
+  handedOver_ = startRender(n);
+  return true;
+}
+
+void Generator::process(const PluginState& state, const ChannelAux& aux, const ProcessContext& ctx, float* L,
+                        float* R, int n) {
+  // K-474 M9: configured and its events fired already (prefetch): only the render is left.
+  const bool pre = prefetched_;
+  prefetched_ = false;
+  if (!pre) configure(state, aux, ctx);
+  sampleRate_ = ctx.sampleRate;
+  // Stable insertion sort by offset (event lists are short).
+  for (size_t i = 1; i < count_ && !pre; ++i) {
     Ev e = events_[i];
     size_t j = i;
     while (j > 0 && events_[j - 1].offset > e.offset) {
@@ -343,8 +420,8 @@ void Generator::process(const PluginState& state, const ChannelAux& aux, const P
     }
   };
   if (wholeBlock()) {
-    for (size_t i = 0; i < count_; ++i) {
-      evOffset_ = std::clamp(events_[i].offset, 0, std::max(0, n - 1));
+    for (size_t i = 0; i < count_ && !pre; ++i) {
+      evOffset_ = gl::clampSafe(events_[i].offset, 0, std::max(0, n - 1));
       fire(events_[i]);
     }
     evOffset_ = 0;
@@ -363,6 +440,11 @@ void Generator::process(const PluginState& state, const ChannelAux& aux, const P
     if (ei < count_) end = std::min(n, std::max(pos + 1, events_[ei].offset));
     tap::blockOffset(pos);  // K-321: a Track Receipt pass's output clock (no-op otherwise)
     render(L + pos, R + pos, end - pos);
+    if (chokeMute_) std::fill(L + pos, L + end, 0.0f), std::fill(R + pos, R + end, 0.0f);  // K-567 b
+    for (int i = pos; i < end && chokeLeft_ > 0; ++i, --chokeLeft_, ++chokePos_) {
+      L[i] += chokeL_[static_cast<size_t>(chokePos_)];
+      R[i] += chokeR_[static_cast<size_t>(chokePos_)];
+    }
     applyVel(pos, end);
     applyPan(pos, end);
     applyExpr(pos, end);
@@ -423,11 +505,13 @@ class SynthGen final : public Generator {
     PitchGlide slide;
     InsVoice ins;            // channel instrument envelopes / filter (J-33)
     double insX = 0, insY = 0;  // note mod X / Y for them
+    double dcX[2] = {}, dcY[2] = {};  // K-535: hard sync's DC blocker, per side
   };
 
   void configure(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx) override {
     using namespace pp;
     sr_ = ctx.sampleRate;
+    syncDcR_ = 1.0 - 2.0 * M_PI * 10.0 / std::max(1000.0, sr_);
     insSet_ = aux.ins;
     tempo_ = ctx.tempo, ppq_ = ctx.ppq;
     tick0_ = ctx.tick, blockPos_ = 0;
@@ -485,16 +569,16 @@ class SynthGen final : public Generator {
   }
 
   void startOscs(Voice& v, uint32_t id) {
+    for (int sd = 0; sd < 2; ++sd) v.dcX[sd] = v.dcY[sd] = 0;
     for (int sd = 0; sd < 2; ++sd)
       for (int k = 0; k < 3; ++k) {
         Osc& o = v.osc[sd][k];
-        o.triState = 0;
-        o.phase = sd == 1 ? phaseOfs_[k] : 0.0;
+        double ph = sd == 1 ? phaseOfs_[k] : 0.0;
         if (phaseRand_ > 0) {
           rng_.seed(id * 2246822519u + static_cast<uint32_t>(sd * 3 + k) * 97u + 11u);
-          o.phase += (rng_.next() * 0.5 + 0.5) * phaseRand_;
+          ph += (rng_.next() * 0.5 + 0.5) * phaseRand_;
         }
-        o.phase -= std::floor(o.phase);
+        o.restart(ph);  // K-481: the triangle starts centred at this phase
       }
   }
 
@@ -731,6 +815,13 @@ class SynthGen final : public Generator {
     double sum;
     if (osc2Mod_ == 1)
       sum = o1 * gains[0] * (1.0 - level_[1] + level_[1] * o2);  // ring: osc 2 multiplies osc 1
+    else if (osc2Mod_ == 4) {
+      // K-535: hard sync: the synced osc 2 is heard with osc 1. Its restarts leave a part cycle each time, so
+      // the sum carries a DC offset: a 10 Hz DC blocker takes it out (as an AC-coupled output would).
+      const double x = o1 * gains[0] + o2 * gains[1];
+      sum = x - v.dcX[sd] + syncDcR_ * v.dcY[sd];
+      v.dcX[sd] = x, v.dcY[sd] = sum;
+    }
     else if (osc2Mod_ != 0)
       sum = o1 * gains[0];  // osc 2 is a modulator only
     else
@@ -826,7 +917,7 @@ class SynthGen final : public Generator {
         double a = v.amp.next();
         v.fenv.next();
         double g = a * v.vel * volume_;
-        if (lfoTarget_ == 3) g *= 1.0 - (0.5 + 0.5 * v.lfo) * std::min(1.0, lfoAmt_);
+        if (lfoTarget_ == 3 && lfoAmt_ > 0) g *= 1.0 - (0.5 + 0.5 * v.lfo / lfoAmt_) * std::min(1.0, lfoAmt_);  // K-535: v.lfo carries the amount once
         double nz = noise_ > 0 ? noise_ * v.noise.next() : 0.0;
         double outs[2];
         for (int sd = 0; sd < (stereo_ ? 2 : 1); ++sd) {
@@ -874,6 +965,7 @@ class SynthGen final : public Generator {
   static constexpr int kMaxVoices = 32;
   std::array<Voice, kMaxVoices> voices_{};
   double sr_ = 44100;
+  double syncDcR_ = 0.9986;  // K-535: the sync DC blocker's pole
   static constexpr int kCustomShape = 7;
   Shape shape_[3] = {Shape::Saw, Shape::Square, Shape::Saw};
   int shapeI_[3] = {2, 3, 2};
@@ -1094,7 +1186,7 @@ class SamplerGen final : public Generator {
   // reverse), and the stream then ended at once: a silent note.
   int64_t streamFrame(double pos) const {
     const double lo = regionLo(), hi = std::max(lo + 1, regionHi());
-    return std::clamp(static_cast<int64_t>(std::llround(pos)), static_cast<int64_t>(std::ceil(lo)), static_cast<int64_t>(std::floor(hi)));
+    return gl::clampSafe(static_cast<int64_t>(std::llround(pos)), static_cast<int64_t>(std::ceil(lo)), static_cast<int64_t>(std::floor(hi)));
   }
 
   bool supportsGlide() const override { return true; }
@@ -1263,7 +1355,7 @@ class SamplerGen final : public Generator {
     const float* sr = smpR_;  // shared-channel test)
     const double len = static_cast<double>(sample_->left.size());
     if (!std::isfinite(p)) p = 0.0;
-    p = std::clamp(p, 0.0, len - 2);
+    p = gl::clampSafe(p, 0.0, len - 2);
     size_t p0 = static_cast<size_t>(p);
     double fr = p - static_cast<double>(p0);
     if (fr < 1e-9 && rate_ <= 1.000001) {  // on a sample, not reading faster: exact
@@ -1313,7 +1405,7 @@ class SamplerGen final : public Generator {
     const double base = sample_->sampleRate / sr_;
     const double len = static_cast<double>(sample_->frames());
     const double lo = regionLo(), hi = std::max(lo + 1, regionHi());  // start offset at (or past) the end: keep lo <= hi
-    const double ls = std::clamp(loopStart_ * (len - 1), lo, hi - 1), le = std::clamp(loopEnd_ * (len - 1), ls + 1, hi);
+    const double ls = gl::clampSafe(loopStart_ * (len - 1), lo, hi - 1), le = gl::clampSafe(loopEnd_ * (len - 1), ls + 1, hi);
     const double glideCoef = std::exp(-1.0 / std::max(1.0, glide_ * sr_ * 0.3));
     const double grainLen = 0.05 * sr_;
     static const double minEnd[5] = {0, 0.002, 0.005, 0.005, 0.02};
@@ -1667,8 +1759,8 @@ class SamplerGen final : public Generator {
     }
     const double len = static_cast<double>(g.sample_->frames());
     const double lo = g.regionLo(), hi = std::max(lo + 1, g.regionHi());  // keep lo <= hi (start offset at the end)
-    const auto ls = static_cast<int64_t>(std::clamp(g.loopStart_ * (len - 1), lo, hi - 1));
-    const auto le = std::max(ls + 1, static_cast<int64_t>(std::clamp(g.loopEnd_ * (len - 1), static_cast<double>(ls) + 1, hi)));
+    const auto ls = static_cast<int64_t>(gl::clampSafe(g.loopStart_ * (len - 1), lo, hi - 1));
+    const auto le = std::max(ls + 1, static_cast<int64_t>(gl::clampSafe(g.loopEnd_ * (len - 1), static_cast<double>(ls) + 1, hi)));
     const auto ilo = static_cast<int64_t>(std::ceil(lo)), ihi = static_cast<int64_t>(std::floor(hi));
     g.rate_ = 1.0;
     tap::Run run;  // J-219: Track Receipt coverage
@@ -2068,6 +2160,17 @@ class ClapGen final : public DrumGen<ClapVoice> {
 
 // ---------------------------------------------------------------------------
 // Pluck: Karplus-Strong string, two slightly detuned strings for stereo.
+// K-481 (user decision, 2026-12-15): Pluck's output DC blocker (5 Hz), settling to exact silence: once its input is
+// exactly zero and what is left of the previous sound is below -120 dB, it resets, so a silent engine writes zeros
+// (and resting it changes nothing). The string loop keeps each note's noise-burst offset; nothing removed it.
+inline double pluckDcOut(dsp::DcBlock& d, double x) {
+  if (x == 0.0 && std::fabs(d.x1) < 1e-6 && std::fabs(d.y1) < 1e-6) {
+    d.reset();
+    return 0.0;
+  }
+  return d.process(x);
+}
+
 class PluckGen final : public Generator {
  public:
   // Strings and scratch are sized for 20 Hz at 192 kHz up front: no
@@ -2081,7 +2184,8 @@ class PluckGen final : public Generator {
   bool active() const override {
     for (const auto& v : voices_)
       if (v.on) return true;
-    return false;
+    // K-481: the output DC blocker's tail plays out (pluckDcOut settles it to exact zero).
+    return std::fabs(dcL_.x1) >= 1e-6 || std::fabs(dcL_.y1) >= 1e-6 || std::fabs(dcR_.x1) >= 1e-6 || std::fabs(dcR_.y1) >= 1e-6;
   }
 
  protected:
@@ -2107,6 +2211,7 @@ class PluckGen final : public Generator {
   void configure(const PluginState& s, const ChannelAux&, const ProcessContext& ctx) override {
     using namespace pp;
     sr_ = ctx.sampleRate;
+    dcL_.setFreq(sr_, 5.0), dcR_.setFreq(sr_, 5.0);  // K-481
     decay_ = param(s, PlkDecay, 2.5f);
     damp_ = param(s, PlkDamping, 0.35f);
     bright_ = param(s, PlkBrightness, 0.7f);
@@ -2191,6 +2296,7 @@ class PluckGen final : public Generator {
   }
   void onKill() override {
     for (auto& v : voices_) v.on = false;
+    dcL_.reset(), dcR_.reset();  // K-481
   }
 
   void render(float* L, float* R, int n) override {
@@ -2209,7 +2315,9 @@ class PluckGen final : public Generator {
         float out[2];
         for (int c = 0; c < 2; ++c) {
           Str& st = v.s[c];
-          size_t N = st.buf.size();
+          // K-535: the loop uses the first ceil(len) slots (pos wraps at len); the damping neighbour wraps with
+          // them (it read a slot past the loop, written only at the pluck: a constant fed into the string).
+          size_t N = std::min(st.buf.size(), static_cast<size_t>(std::ceil(st.len)));
           size_t i0 = static_cast<size_t>(st.pos) % N;
           size_t i1 = (i0 + 1) % N;
           float x0 = st.buf[i0], x1 = st.buf[i1];
@@ -2231,14 +2339,20 @@ class PluckGen final : public Generator {
           R[i] += out[1] * gain;
         }
         if ((++v.clock & 255) == 0) {  // end-of-note checks every 256 samples of the voice's own clock
-          float e = 0;
-          for (float x : v.s[0].buf) e = std::max(e, std::fabs(x));
+          float e = 0;  // K-535: over the slots the loop uses (the rest keep the pluck's start)
+          const size_t used = std::min(v.s[0].buf.size(), static_cast<size_t>(std::ceil(v.s[0].len)));
+          for (size_t k = 0; k < used; ++k) e = std::max(e, std::fabs(v.s[0].buf[k]));
           if (v.amp < 1e-4f || e * v.amp < 1e-5f) {
             v.on = false;
             break;
           }
         }
       }
+    }
+    // K-481: the output DC blocker, on this render's own output (the voices add into a zeroed range).
+    for (int i = 0; i < n; ++i) {
+      L[i] = static_cast<float>(pluckDcOut(dcL_, L[i]));
+      R[i] = static_cast<float>(pluckDcOut(dcR_, R[i]));
     }
   }
 
@@ -2248,20 +2362,25 @@ class PluckGen final : public Generator {
   double sr_ = 44100;
   float decay_ = 2.5f, damp_ = 0.35f, bright_ = 0.7f, pos_ = 0.18f, width_ = 0.5f, rel_ = 0.08f, vol_ = 0.8f;
   bool normalize_ = true, gate_ = true;
+  dsp::DcBlock dcL_, dcR_;  // K-481: the output DC blocker
   uint64_t clock_ = 0;
 };
 
 }  // namespace
 
-std::unique_ptr<Generator> createGeneratorW2(const std::string& type);  // Generators2.cpp
-
-std::unique_ptr<Generator> createGenerator(const std::string& type) {
-  if (isHostedType(type)) return host::createHostedGenerator(type);
-  if (auto g = createGeneratorW2(type)) return g;
-  if (auto g = packs::createGenerator(type)) return g;
+// K-484: the generators of this file; gl::createGenerator (src/packs/Registry.cpp) asks every group.
+std::unique_ptr<Generator> createGeneratorW1(const std::string& type) {
   if (type == "gl.pluck") return std::make_unique<PluckGen>();
   if (type == "gl.synth") return std::make_unique<SynthGen>();
   if (type == "gl.sampler") return std::make_unique<SamplerGen>();
+  if (type == "gl.kick") return std::make_unique<KickGen>();
+  if (type == "gl.snare") return std::make_unique<SnareGen>();
+  if (type == "gl.hat") return std::make_unique<HatGen>();
+  if (type == "gl.clap") return std::make_unique<ClapGen>();
+  return nullptr;
+}
+
+std::unique_ptr<Generator> createBuiltinDrum(const std::string& type) {
   if (type == "gl.kick") return std::make_unique<KickGen>();
   if (type == "gl.snare") return std::make_unique<SnareGen>();
   if (type == "gl.hat") return std::make_unique<HatGen>();

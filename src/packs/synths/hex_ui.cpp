@@ -149,7 +149,7 @@ void drawHexSynthEditor(App& a, const PluginTarget& t, float width) {
   const dusk::Canvas cv = dusk::begin(width, kW, kH);
   const auto& C = cv.c;
   const ImU32 colVoice = C.hot, colOsc = C.hot, colPm = theme::litRole(theme::role::kGraph), colAmp = theme::litRole(theme::role::kPlay),
-              colLfo[2] = {theme::litRole(theme::role::kLfo[0]), theme::litRole(theme::role::kLfo[1])},
+              colLfo = theme::litRole(theme::role::kLfo[0]),  // both LFOs: one card, one colour (K-598)
               colFlt = theme::litRole(theme::role::kMute), colMod = theme::litRole(theme::role::kStamp),
               colSeq = theme::litRole(theme::role::kPlay), colEq = theme::litRole(theme::role::kGraph), colFx = theme::litRole(theme::role::kLfo[3]);
   duskx::titleBand(a, cv, kType, 0, 0, kW);
@@ -194,9 +194,11 @@ void drawHexSynthEditor(App& a, const PluginTarget& t, float width) {
       if (k % 2 == 1) cv.dl->AddRectFilled(cv.p(18, r), cv.p(706, r + RH), theme::withAlpha(C.text, 0.035f), cv.d(3.0f));
       char nm[4];
       std::snprintf(nm, sizeof nm, "%d", k + 1);
-      b16::posToggle(a, t, cv, HxOscOn + k, 22, r + 12, 24, 24, nm, colOsc, b16::On::Above, 10.0f);
-      duskx::comboFieldCompact(a, t, cv, HxWave + k, 52, r + 4, 98, 20, nullptr, 0, 9.6f);
-      b16::posToggle(a, t, cv, HxFreeRun + k, 52, r + 27, 98, 17, "Free run", colOsc, b16::On::NonZero, 9.0f);
+      // (design owner 12-17: a row tab over the operator's two-line stack, top on the wave box's top, bottom on Free run's)
+      b16::posToggle(a, t, cv, HxOscOn + k, 22, r + 4, 24, 40, nm, colOsc, b16::On::Above, 10.0f);
+      // K-544: the wave box and Free run a group gap (8 px) right of the operator's on switch
+      duskx::comboFieldCompact(a, t, cv, HxWave + k, 54, r + 4, 96, 20, nullptr, 0, 9.6f);
+      b16::posToggle(a, t, cv, HxFreeRun + k, 54, r + 27, 96, 17, "Free run", colOsc, b16::On::NonZero, 9.0f);
       for (int i = 0; i < 14; ++i) {
         const int p = ps[i] + k;
         const bool mid = ps[i] == HxCoarse || ps[i] == HxFine || ps[i] == HxShift || ps[i] == HxPan || ps[i] == HxLfo1Osc || ps[i] == HxLfo2Osc;
@@ -239,19 +241,20 @@ void drawHexSynthEditor(App& a, const PluginTarget& t, float width) {
     static const char* al[4] = {"A", "D", "S", "R"};
     for (int i = 0; i < 4; ++i)
       duskx::knobCompact(a, t, cv, ap[i], 908 + 37.5f * (static_cast<float>(i) + 0.5f), Y2 + 86, 24, al[i], 36, colAmp, false, false, rf(ap[i]));
-    b16::block(cv, 898, Y2 + 156, 170, H2 - 156, colLfo[0], "LFOS");
+    b16::block(cv, 898, Y2 + 156, 170, H2 - 156, colLfo, "LFOS");
     for (int l = 0; l < 2; ++l) {
       ImGui::PushID(100 + l);
       const float y = Y2 + 182 + 76 * static_cast<float>(l);
       char nm[8];
       std::snprintf(nm, sizeof nm, "LFO %d", l + 1);
-      duskx::comboFieldCompact(a, t, cv, HxWave + kOscs + l, 908, y, 104, 20, nm, colLfo[l], 9.4f);
-      duskx::comboFieldCompact(a, t, cv, l == 0 ? HxLfo1Sync : HxLfo2Sync, 1016, y, 42, 20, nullptr, colLfo[l], 9.4f);
-      b16::posToggle(a, t, cv, l == 0 ? HxLfo1Free : HxLfo2Free, 908, y + 24, 48, 20, "Free", colLfo[l], b16::On::NonZero, 9.4f);
+      duskx::comboFieldCompact(a, t, cv, HxWave + kOscs + l, 908, y, 104, 20, nm, colLfo, 9.4f);
+      duskx::comboFieldCompact(a, t, cv, l == 0 ? HxLfo1Sync : HxLfo2Sync, 1016, y, 42, 20, nullptr, colLfo, 9.4f);
+      b16::posFace(a, t, cv, l == 0 ? HxLfo1Free : HxLfo2Free, 908, y + 24, 48, 20, "Free", colLfo, b16::On::NonZero, 9.4f);  // K-542: worded face (cut)
       const int sp2 = l == 0 ? HxLfo1Speed : HxLfo2Speed;
-      duskx::valueBarCompact(a, t, cv, sp2, 960, y + 24, 98, 20, "Speed", colLfo[l], 9.4f, rf(sp2));
+      duskx::valueBarCompact(a, t, cv, sp2, 964, y + 24, 94, 20, "Speed", colLfo, 9.4f, rf(sp2));  // K-544: 8 px from Free
       const int dp = l == 0 ? HxFltLfo1 : HxLfo2ToPitch;
-      duskx::valueBarCompact(a, t, cv, dp, 908, y + 48, 150, 20, l == 0 ? "To filter" : "To pitch", colLfo[l], 9.4f, rf(dp));
+      duskx::valueBarCompact(a, t, cv, dp, 908, y + 48, 150, 20, l == 0 ? "To filter" : "To pitch", colLfo, 9.4f, rf(dp));
+      if (l == 0) pui::nameParamChild(t.pid(dp), "lfoCard");  // GSF: LFO 1's "To filter" bar (the filter row's knob is params/filterLfo1)
       ImGui::PopID();
     }
   }
@@ -270,7 +273,7 @@ void drawHexSynthEditor(App& a, const PluginTarget& t, float width) {
     const float kx = 252, cell = (kW - 22 - kx) / 11.0f;
     for (int i = 0; i < 11; ++i)
       duskx::knobCompact(a, t, cv, ps[i], kx + cell * (static_cast<float>(i) + 0.5f), 546, 30, ls[i], cell - 6, i < 6 ? colFlt : 0, false,
-                         ft == FtOff, rf(ps[i]));
+                         filterKnobIdle(ft, ps[i], pv(st, HxEnvToPitch, 0.5)), rf(ps[i]));  // K-535: Env pitch and its envelope still bend the pitch
   }
 
   // ---- modulation (x 12..372), sequencer and EQ (y 628..778), effects (y 786..898)
@@ -294,8 +297,11 @@ void drawHexSynthEditor(App& a, const PluginTarget& t, float width) {
     b16::block(cv, 380, Y4, 420, 150, colSeq, "STEP SEQUENCER", "bottom: rest, tie", C.textDim);
     static const int sw[5] = {HxSeqPlay, HxSeqSwing, HxSeqPingPong, HxSeqRandom, HxSeqDual};
     static const char* sl[5] = {"On", "Swing", "Ping-pong", "Random", "Dual"};
-    for (int i = 0; i < 5; ++i) b16::posToggle(a, t, cv, sw[i], 390 + 66 * static_cast<float>(i), Y4 + 26, 62, 22, sl[i], colSeq, b16::On::Half, 9.4f);
-    duskx::valueBarCompact(a, t, cv, HxSeqSteps, 720, Y4 + 26, 70, 22, "Steps", colSeq, 9.4f, rf(HxSeqSteps));
+    // K-542: the sequencer's on/off stays a pair; its four short independent switches are worded faces (their names
+    // were cut beside pairs), a group gap apart, then the Steps field
+    b16::posToggle(a, t, cv, sw[0], 390, Y4 + 26, 62, 22, sl[0], colSeq, b16::On::Half, 9.4f);
+    for (int i = 1; i < 5; ++i) b16::posFace(a, t, cv, sw[i], 460 + 62 * static_cast<float>(i - 1), Y4 + 26, 54, 22, sl[i], colSeq, b16::On::Half, 9.4f);
+    duskx::valueBarCompact(a, t, cv, HxSeqSteps, 716, Y4 + 26, 74, 22, "Steps", colSeq, 9.4f, rf(HxSeqSteps));
     auto [w0, w1] = dusk::well(cv, 390, Y4 + 56, 400, 86);
     (void)w0;
     (void)w1;
@@ -304,7 +310,7 @@ void drawHexSynthEditor(App& a, const PluginTarget& t, float width) {
   }
   {
     b16::block(cv, 808, Y4, 260, 150, colEq, "EQ", "18 dB", C.textDim);
-    b16::posToggle(a, t, cv, HxEqOn, 818, Y4 + 26, 60, 22, "On", colEq, b16::On::NonZero, 9.4f);
+    b16::posToggle(a, t, cv, HxEqOn, 818, Y4 + 26, 22, 22, "", colEq, b16::On::NonZero, 9.4f, "EQ");  // K-542: power switch
     static const char* bands[kEqBands] = {"63", "125", "250", "500", "1k", "2k", "4k", "8k"};
     for (int b = 0; b < kEqBands; ++b)
       duskx::vFader(a, t, cv, HxEqBand + b, 818 + 30 * (static_cast<float>(b) + 0.5f), Y4 + 56, 56, bands[b], 28, colEq, true, [](double x) {
@@ -321,12 +327,13 @@ void drawHexSynthEditor(App& a, const PluginTarget& t, float width) {
     char title[8];
     std::snprintf(title, sizeof title, "FX %d", s + 1);
     b16::block(cv, x, y, w, 112, colFx, title);
-    b16::posToggle(a, t, cv, HxFxOn + s, x + 10, y + 24, 56, 22, "On", colFx, b16::On::NonZero, 9.4f);
-    duskx::comboFieldCompact(a, t, cv, HxFxType + s, x + 70, y + 24, 120, 22, "Type", colFx, 9.4f);
-    if (type == FxDelay) duskx::comboFieldCompact(a, t, cv, HxFxSync + s, x + 194, y + 24, 136, 22, "Sync", colFx, 9.4f);
+    b16::posToggle(a, t, cv, HxFxOn + s, x + 10, y + 24, 22, 22, "", colFx, b16::On::NonZero, 9.4f, s ? "FX 2" : "FX 1");  // K-542: power switch
+    // K-544: On | 8 | Type | 8 | the type's own switches or box
+    duskx::comboFieldCompact(a, t, cv, HxFxType + s, x + 40, y + 24, 150, 22, "Type", colFx, 9.4f);  // 8 px after the power switch
+    if (type == FxDelay) duskx::comboFieldCompact(a, t, cv, HxFxSync + s, x + 198, y + 24, 132, 22, "Sync", colFx, 9.4f);
     if (type == FxFlanger) {
-      b16::posToggle(a, t, cv, HxFlInvFeedback + s, x + 194, y + 24, 66, 22, "Inv fb", colFx, b16::On::NonZero, 9.4f);
-      b16::posToggle(a, t, cv, HxFlInvMix + s, x + 264, y + 24, 66, 22, "Inv mix", colFx, b16::On::NonZero, 9.4f);
+      b16::posFace(a, t, cv, HxFlInvFeedback + s, x + 198, y + 24, 62, 22, "Inv fb", colFx, b16::On::NonZero, 9.4f);  // K-542: worded faces
+      b16::posFace(a, t, cv, HxFlInvMix + s, x + 268, y + 24, 62, 22, "Inv mix", colFx, b16::On::NonZero, 9.4f);
     }
     struct K {
       int p;

@@ -1,0 +1,5 @@
+<!-- Gridline original (GPL-3.0), drawn on the Lucide 24-unit grid and stroke rules: a half note: an open head on a stem -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <ellipse cx="0" cy="0" rx="3.6" ry="2.4" transform="translate(9.5 18.5) rotate(-22)" />
+  <path d="M13 17.5V3" />
+</svg>

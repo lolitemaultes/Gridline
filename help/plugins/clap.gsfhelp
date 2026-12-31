@@ -1,0 +1,132 @@
+--- topic
+id: plugin[gl.clap]
+kind: window
+title: Clap
+summary: A synthesised hand clap made of short noise bursts.
+keywords: [clap, drum, percussion, noise]
+tags: [plugins, instruments]
+status: draft
+---
+Hits sets how many hands clap (1 to 8), Spread sets the gap between them, and Decay sets the tail after the last one. A band pass sets the tone, and stereo spread and humanize make the clap less mechanical.
+
+--- topic
+id: plugin[gl.clap]/params/decay
+kind: pluginParam
+param: 0
+title: Decay
+summary: How long the clap's tail lasts after its last burst, from 50 ms to 1 s.
+keywords: [decay, tail, clap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.clap]/params/spread
+kind: pluginParam
+param: 1
+title: Spread
+summary: The time between the clap's bursts, from 4 to 30 ms.
+keywords: [spread, timing, bursts, clap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.clap]/params/tone
+kind: pluginParam
+param: 2
+title: Tone
+summary: The frequency of the clap's band pass, from 0.5 to 5 kHz.
+keywords: [tone, filter, frequency, clap]
+tags: [plugins, instruments]
+status: draft
+---
+It follows the note played.
+
+--- topic
+id: plugin[gl.clap]/params/volume
+kind: pluginParam
+param: 3
+title: Volume
+summary: The clap's output level; velocity scales it too.
+keywords: [volume, level, clap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.clap]/params/hits
+kind: pluginParam
+param: 4
+title: Hits
+summary: How many hands clap: the number of bursts, 1 to 8.
+keywords: [hits, bursts, clap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.clap]/params/hitDecay
+kind: pluginParam
+param: 5
+title: Hit decay
+summary: How long each burst lasts, from 2 to 50 ms.
+keywords: [hit, decay, burst, clap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.clap]/params/hitFalloff
+kind: pluginParam
+param: 6
+title: Hit falloff
+summary: Makes each burst quieter than the one before.
+keywords: [falloff, bursts, clap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.clap]/params/width
+kind: pluginParam
+param: 7
+title: Width
+summary: How wide the clap's filter is; narrower rings more.
+keywords: [width, filter, resonance, clap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.clap]/params/stereoSpread
+kind: pluginParam
+param: 8
+title: Stereo spread
+summary: Spreads the bursts alternately left and right.
+keywords: [stereo, spread, width, clap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.clap]/params/humanize
+kind: pluginParam
+param: 9
+title: Humanize
+summary: Moves each burst a little in time, so the clap sounds less mechanical.
+keywords: [humanize, timing, random, clap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.clap]/params/pan
+kind: pluginParam
+param: 10
+title: Pan
+summary: Places the clap left or right.
+keywords: [pan, clap]
+tags: [plugins, instruments]
+status: draft
+---

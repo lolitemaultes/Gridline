@@ -659,7 +659,7 @@ std::vector<Cand> candsFor(int k) {
     add([b](Scene& s) {
       lfoBase(s, 0), observe(s, 0, SrcLfo1), P(s, lfoP(0, L_Shape), 0);
       s.m.lfo[0].pts = {{0, 0, 0}, {0.5f, 0.5f, 0}, {1, 0, 0}};
-      s.m.busLinks = {{0, 1, 1, b, 1.f}};
+      s.m.busLinks.assign(1, decltype(s.m.busLinks)::value_type{0, 1, 1, b, 1.f});
     });
     return c;
   }
@@ -731,7 +731,7 @@ std::vector<float> valuesFor(const ParamDesc& d, const std::vector<float>& extra
 
 // Reserved or editor-only parameters (documented as inert in engine/ParamAudit.cpp).
 bool reserved(const std::string& name) {
-  return name == "Legacy Warp Mode" || name == "MIDI Out" || name == "Filter 1 Filter Balance" || name == "Filter 2 Filter Balance" || (name.rfind("LFO ", 0) == 0 && name.size() > 7 && name.compare(name.size() - 7, 7, " Grid Y") == 0) ||
+  return name == "Legacy Warp Mode" || name == "MIDI Out" || name == "Key from" /* K-477 H5: acts under a song key (test_k477_keys) */ || name == "Filter 1 Balance" || name == "Filter 2 Balance" || (name.rfind("LFO ", 0) == 0 && name.size() > 7 && name.compare(name.size() - 7, 7, " Grid Y") == 0) ||
          (name.rfind("FX ", 0) == 0 && name.size() > 9 && name.compare(name.size() - 9, 9, " Param 28") == 0);
 }
 
@@ -854,6 +854,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+#include "../AllocCounter.h"  // the nothrow forms, through this file's own new / delete (ASan pairs match)
 
 int main(int argc, char** argv) {
   // ---- catalogue
@@ -951,7 +952,19 @@ int main(int argc, char** argv) {
   expect(info != nullptr, "gl.plasma is registered");
   if (!info) return finish();
   expect(static_cast<int>(info->params.size()) == pl::kParamCount, "parameter count matches the layout");
-  expect(info->presets.size() >= 20 && info->presets.size() <= 40, "20-40 factory presets");
+  // A host's automation of "Mod n Destination" is written as a share of its range: the range is 0.7.9's for good, and a
+  // parameter added since cannot be a destination (it would need the range to grow).
+  {
+    bool range = true, listed = true, used = true;
+    for (int s = 0; s < pl::kModSlots; ++s) range = range && info->params[static_cast<size_t>(pl::modP(s, pl::M_Dest))].max == 2216.0;
+    for (int k = 2216; k < static_cast<int>(info->params.size()); ++k) listed = listed && !pl::modulatable(k);
+    for (const auto& pr : info->presets)
+      for (const auto& [i, v] : pr.values)
+        if (i >= pl::kModBase && i < pl::kFxBase && (i - pl::kModBase) % pl::M_Count == pl::M_Dest) used = used && v <= 2216.f;
+    expect(range, "the matrix destinations keep 0.7.9's range, 0 to 2216");
+    expect(listed && used, "no parameter past it is offered as a destination, and no factory preset uses one");
+  }
+  expect(info->presets.size() == 48, "48 factory presets (K-481 batch 21)");
   expect(pl::factoryTableNames().size() >= 16, "factory wavetables");
   expect(pl::warpCount() == 104 && pl::filterNames().size() >= 100, "warp and filter lists");
   expect(packs::createGenerator(pl::kType) != nullptr, "generator is created");

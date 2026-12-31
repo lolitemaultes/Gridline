@@ -1,0 +1,69 @@
+--- topic
+id: plugin[gl.patcher]
+kind: window
+title: Junction
+summary: Hosts a patch of plugins wired by audio, note and control links.
+keywords: [patch, routing, host, macros]
+tags: [plugins, instruments]
+status: draft
+---
+Eight macros and up to 128 parameter slots bring out the patch's controls, with a mix and an output level. Up to four track outs send audio from the patch to mixer tracks.
+
+--- topic
+id: plugin[gl.patcher]/params/macro{n}
+kind: pluginParam
+param: 0
+title: Macro {n}
+summary: Macro {n}, a control the patch can map to its parts.
+keywords: [macro, patch]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts on the controls the patch maps to it.
+
+--- topic
+id: plugin[gl.patcher]/params/mix
+kind: pluginParam
+param: 8
+title: Mix
+summary: How much of the patch is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, instruments]
+status: draft
+---
+The instrument version does not use it.
+
+--- topic
+id: plugin[gl.patcher]/params/output
+kind: pluginParam
+param: 9
+title: Output
+summary: Boosts or cuts the output.
+keywords: [output, gain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.patcher]/params/param{n}
+kind: pluginParam
+param: 10
+title: Param {n}
+summary: Patch control {n}.
+keywords: [param, patch]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts on the controls the patch maps to it.
+
+--- topic
+id: plugin[gl.patcher]/params/trackOut{n}
+kind: pluginParam
+param: 138
+title: Track out {n}
+summary: Which mixer track extra output {n} goes to, or off.
+keywords: [output, track, route]
+tags: [plugins, instruments]
+status: draft
+---
+The instrument version does not use it.

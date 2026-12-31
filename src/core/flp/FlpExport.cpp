@@ -18,15 +18,20 @@
 #include <fstream>
 #include <limits>
 #include <sstream>
+#include "../I18n.h"
 #include "../PluginStandIn.h"
 #include "../Lanes.h"
 #include "../PluginBrand.h"
+#include "../PluginSuite.h"
 #include "../Arrangements.h"
 #include "../ClipLoop.h"
+#include "../Json.h"
 #include "../../engine/ClipOps.h"
 #include "../../engine/ClipSource.h"
 #include "../../engine/DepthStage.h"
 #include "../../engine/WarpOps.h"
+#include "../../engine/pitch/ScribeLink.h"
+#include "../../engine/pitch/ScribeModel.h"
 #include "../ClipRate.h"
 #include "../Groove.h"
 #include "../PluginParams.h"
@@ -34,9 +39,14 @@
 #include "../Project.h"
 #include "../StageRoomOps.h"
 #include "FlpExportInternal.h"
+#include "../EffectSlots.h"
 #include "FlpWrapper.h"
 #include "../SuiteState.h"
 #include "../../host/HostedPlugins.h"
+#include "../../engine/pitch/ScribeLink.h"
+#include "../../engine/pitch/ScribeModel.h"
+#include "../../packs/scribe/scribe.h"
+#include "../../packs/modulation/modulation.h"  // K-477 H7: the note effects' song-follow settings
 
 namespace gl::flp {
 
@@ -299,6 +309,8 @@ void Exporter::reportPlugin(ExportReport::Plugin rp, ObjectId owner, int slot) {
       rp.note = si->note;
     } else {
       rp.quality = si->action;  // mapped / rendered
+      // K-570: a Suite plugin is named itself, not FL's wrapper that hosts it
+      if (const suite::Member* m = si->action == "suite" ? suite::findMember(si->glType) : nullptr) rp.flName = m->name;
       if (rp.flName.empty()) rp.flName = si->flName.empty() ? "Sampler" : si->flName;
       rp.note = si->note;
     }
@@ -313,11 +325,16 @@ void Exporter::encodeAllPlugins() {
     if (c.plugin.empty() || c.plugin.type == "gl.sampler") continue;
     if (channelType(c) == kPlugin) encodePlugin(c.plugin, c.id, -1, true, "channel '" + c.name + "'");
   }
-  for (size_t i = 0; i < s.mixer.size(); ++i)
-    for (size_t k = 0; k < s.mixer[i].slots.size() && k < static_cast<size_t>(kEffectSlots); ++k)
+  for (size_t i = 0; i < s.mixer.size(); ++i) {
+    for (size_t k = 0; k < s.mixer[i].slots.size() && k < static_cast<size_t>(kFlSlots); ++k)
       if (!s.mixer[i].slots[k].plugin.empty())
         encodePlugin(s.mixer[i].slots[k].plugin, s.mixer[i].id, static_cast<int>(k), false,
                      "insert " + std::to_string(i) + " slot " + std::to_string(k + 1));
+    // K-525: a Gridline track holds up to 50 effects; FL has 10 slots per insert.
+    if (const int last = fxslots::lastFilled(s.mixer[i]); last >= kFlSlots)
+      rep.warn("insert " + std::to_string(i) + ": the effects in slots " + std::to_string(kFlSlots + 1) + "-" + std::to_string(last + 1) +
+               " are left out (FL has " + std::to_string(kFlSlots) + " slots per insert)");
+  }
 }
 
 // ------------------------------------------------------------ targets
@@ -398,7 +415,7 @@ bool Exporter::flTarget(ParamId id, uint32_t& target) {
     else if (ix >= kSendBase && ix < kSlotBase) cand.push_back(mixer(0, 0x1F40 + (ix - kSendBase)));
     else if (ix >= kSlotBase) {
       const int slot = static_cast<int>((ix - kSlotBase) / kSlotStride), k = static_cast<int>((ix - kSlotBase) % kSlotStride);
-      if (slot < kEffectSlots) {
+      if (slot < kFlSlots) {
         if (k == static_cast<int>(kSlotMix)) cand.push_back(mixer(slot, 0x1F01));
         else if (k == static_cast<int>(kSlotEnable)) cand.push_back(mixer(slot, 0x1F00));
         else if (auto m = writtenPlugins.find({id.owner, slot}); m != writtenPlugins.end() && m->second.param)
@@ -680,6 +697,10 @@ void Exporter::writeLinks() {
         rep.counts["layer macro links not written"]++;
         continue;
       }
+      if (l.isLfo()) {  // K-476 R14: nor a modulation board
+        rep.counts["modulation board links not written (kept in the Gridline project)"]++;
+        continue;
+      }
       if (!flTarget(ParamId{l.owner, l.index}, target)) {
         rep.counts["controller links without FL target"]++;
         {
@@ -707,7 +728,8 @@ void Exporter::writeLinks() {
       b.u32(8);
       b.u32(0x1D5);
       w.data(227, b.b);
-      if (l.curve != ModCurve::Linear || l.min != 0 || l.max != 1 || l.smoothMs != 0)
+      if (l.curve != ModCurve::Linear || l.min != 0 || l.max != 1 || l.smoothMs != 0 || l.mode != kModAbsolute || l.invert ||
+          !l.curveShape.isDefault())
         rep.counts["controller links: mapping curve / range not written"]++;
     }
   }
@@ -894,7 +916,84 @@ static void writeDepthAsFl(Song& s, ExportReport& rep) {
   if (autos) rep.counts["mixer: distance and focus automation and links not carried over"] += autos;
 }
 
+// K-477 H7: which setting of this plugin state follows the song's chords or key, as a SongFollow bit (0 = none; Key from not Own, an arpeggio's notes from the
+// chord lane, the chord generator's lane chord, Key Remap's key from the song)? FL Studio has no chord lane.
+namespace {
+unsigned followsSong(const PluginState& p) {
+  namespace md = packs::modulation;
+  auto at = [&](int i) { return i >= 0 && static_cast<size_t>(i) < p.params.size() ? std::lround(p.params[static_cast<size_t>(i)]) : 0L; };
+  if (p.type == "gl.arp") return at(md::ArNotesFrom) != 0 ? kFollowNotesFrom : 0u;
+  if (p.type == "gl.chord") return at(md::ChType) == md::kChLaneChord ? kFollowLaneChord : 0u;
+  if (p.type == "gl.keymap") return at(md::KmSource) != 0 ? kFollowKeyFrom : 0u;
+  const PluginInfo* info = p.type.empty() ? nullptr : findPlugin(p.type);
+  return info && info->keyFromParam >= 0 && at(info->keyFromParam) != 0 ? kFollowKeyFrom : 0u;
+}
+
+// A Scribe channel's model takes its key from the song (its "fromSong", not a parameter).
+bool scribeFollowsSong(const PluginState& p) {
+  if (p.type != "gl.scribe" || p.model.empty()) return false;
+  Json j;
+  pitch::scribe::Model m;
+  return jsonParse(p.model, j) && pitch::scribe::fromJson(j, m) && m.g.fromSong;
+}
+
+}  // namespace
+
+std::string songFollowLine(int n, unsigned names, bool translated) {
+  static constexpr std::pair<unsigned, const char*> kNames[] = {{kFollowKeyFrom, i18n::N_("Key from")}, {kFollowNotesFrom, i18n::N_("Notes from")},
+                                                                {kFollowLaneChord, i18n::N_("Lane chord")}, {kFollowScribeKey, i18n::N_("Scribe's key from the song")}};
+  std::string list;  // K-570: only the settings that are there, each once
+  for (const auto& [bit, name] : kNames)
+    if (names & bit) list += std::string(list.empty() ? "" : ", ") + (translated ? i18n::tr(name) : name);
+  // K-538: two whole sentences, so a catalogue words each form on its own
+  static constexpr const char* one = i18n::N_("%d setting follows the song's chords or key (%s). "  // count-ok: through i18n::plural below
+                                              "FL Studio has no chord lane, so it is kept in the Gridline project only.");
+  static constexpr const char* other = i18n::N_("%d settings follow the song's chords or key (%s). "  // count-ok: through i18n::plural below
+                                                "FL Studio has no chord lane, so they are kept in the Gridline project only.");
+  if (translated) return i18n::plural(n, one, other, list);
+  std::string form = n == 1 ? one : other;
+  if (const size_t at = form.find("%s"); at != std::string::npos) form.replace(at, 2, list);
+  return std::to_string(n) + form.substr(2);  // (both start with %d)
+}
+
+void reportSongFollow(const Song& s, ExportReport& rep) {
+  int n = 0;
+  unsigned names = 0;
+  auto count = [&](unsigned bit) { n += bit ? 1 : 0, names |= bit; };
+  for (const Channel& c : s.channels) {
+    count(scribeFollowsSong(c.plugin) ? unsigned{kFollowScribeKey} : followsSong(c.plugin));
+    for (const PluginState& fx : c.noteFx) count(followsSong(fx));
+  }
+  // K-538 (K-482 row): Scribe's key "from the song" lives in its model (K-477 H5), on a Scribe channel and on every
+  // audio clip it is linked to, in every arrangement (all are exported): each counts once
+  forEachArrangementClip(s, [&count](const Clip& c) {
+    pitch::scribe::Model m;
+    if (c.kind == ClipKind::Audio && !c.scribe.empty() && pitch::link::clipModel(c.scribe, m) && m.g.fromSong) count(kFollowScribeKey);
+  });
+  for (const MixerTrack& t : s.mixer)
+    for (const EffectSlot& e : t.slots) count(followsSong(e.plugin));
+  if (n > 0) {
+    rep.songFollow = n;
+    rep.songFollowNames = names;
+    rep.warn(songFollowLine(n, names));
+  }
+}
+
+// K-480 S7: FL has no surround: tracks placed round the circle are reported; each keeps its stereo pan.
+static void reportSurroundAsFl(const Song& s, ExportReport& rep) {
+  // Q6: FL plays such a file as it chooses; the fold to stereo is Gridline's (whether surround is on or not).
+  if (!s.surround.foldFiles.empty())
+    rep.counts["samples: 5.1 / 7.1 files played folded to stereo here; the fold is not exported"] +=
+        static_cast<int>(s.surround.foldFiles.size());
+  if (s.surround.layout == SurroundLayout::Off) return;
+  int placed = 0;
+  for (const MixerTrack& m : s.mixer) placed += m.placed ? 1 : 0;
+  if (placed) rep.counts["mixer: surround positions not exported (each track's stereo pan is kept)"] += placed;
+}
+
 bool exportFlp(const Song& song, Bytes& out, ExportReport& rep, const ExportOptions& opt) {
+  const SampleCache::FoldScope fold(song.surround.foldFiles);  // K-480 Q6: the files as this song plays them
+  reportSongFollow(song, rep);  // K-477 H7: read before the stand-ins replace the plugins
   // J-80: Gridline-only plugins → their stand-ins, on a copy.
   Song work = song;
   standin::restoreAll(work);  // missing Serum / Kickstart: exported as the plugin itself (PluginStandIn.h)
@@ -920,6 +1019,7 @@ bool exportFlpWithStandIns(const Song& work, const StandInResult& sr, Bytes& out
 
 namespace {
 bool exportPrepared(const Song& prepared, const StandInResult* standIns, Bytes& out, ExportReport& rep, const ExportOptions& opt) {
+  const SampleCache::FoldScope fold(prepared.surround.foldFiles);  // (stand-ins made beforehand come in here)
   Song song = prepared;
   // K-255: the FL format has no lanes of their own grid or length: they are written out first.
   if (lanes::needsBurn(song) && lanes::burnSong(song) > 0)
@@ -927,6 +1027,7 @@ bool exportPrepared(const Song& prepared, const StandInResult* standIns, Bytes& 
   writeClipLoopsAsFl(song, rep);  // K-114
   writeWarpsAsFl(song, rep);      // K-85
   writeDepthAsFl(song, rep);      // Stage depth
+  reportSurroundAsFl(song, rep);  // K-480 S7
   xp::Exporter x(song, opt, rep);
   x.standIns = standIns;
   x.ec.tempo = song.tempo;

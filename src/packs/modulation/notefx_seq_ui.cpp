@@ -46,6 +46,9 @@ void stepLane(App& a, const PluginTarget& t, const dusk::Canvas& cv, const EditT
   ImGui::PushID(field + 0x5100);
   ImGui::SetCursorScreenPos(w0);
   ImGui::InvisibleButton("##lane", ImVec2(w1.x - w0.x, w1.y - w0.y));
+  if (a11ytree::collecting())  // K-475 A8c: the steps' values as a graph, named by what it shows
+    a11ytree::node(a11y::Role::Image, std::string(i18n::tr("Step lane")) + ": " +
+                                          i18n::tr(field == SqOctave ? "Octave" : field == SqGate ? "Gate" : "Velocity"));
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   if (hov) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);  // the wheel steps the bar, the window stays put
   const ImGuiIO& io = ImGui::GetIO();
@@ -116,7 +119,7 @@ void stepLane(App& a, const PluginTarget& t, const dusk::Canvas& cv, const EditT
   if (bip) cv.dl->AddLine(cv.p(x + 2.0f, zero), cv.p(x + w - 2.0f, zero), cv.c.gridLine, 1.0f);
   if (hov || act) {
     const double v = getParam(a.doc.song(), t.pid(seqParam(hs, field))).value_or(0);
-    nfx::readout(a, nfx::fmt("Step %.0f: ", hs + 1.0) + laneValue(field, v), "drag across to draw, scroll, double-click: reset");
+    nfx::readout(a, nfx::fmt("Step %.0f: ", hs + 1.0) + laneValue(field, v), "drag across to draw, scroll, double-click: reset", w0, w1);
   }
   ImGui::PopID();
   lg::geo("graph", "lane", x, y, w, h);
@@ -161,7 +164,9 @@ void seqEditorB(EditTarget& e) {
     lg::combo(a, t, cv, SqVelMode, xs[4], cy, ws[4], nfx::kCtl, nullptr);
     if (ImGui::IsItemHovered())
       a.setHint(i18n::tr("Velocity: Step x played scales each step's velocity by how hard the key is played; Step only plays the step velocity"));
-    lg::toggle(a, t, cv, SqThru, xs[5], cy, ws[5], nfx::kCtl, "Pass", hot);
+    // K-544 (batch 5): the pair alone under its caption (its name "Pass" had no room beside it and showed as "...")
+    lg::toggle(a, t, cv, SqThru, xs[5], cy, ws[5], nfx::kCtl, "On", hot);
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Pass held notes: the keys you hold sound as well as the steps"));
   }
 
   // ---- Steps
@@ -191,20 +196,15 @@ void seqEditorB(EditTarget& e) {
       ImGui::PushID(k);
       const ImVec2 p0 = cv.p(bx, by), p1 = cv.p(bx + bw, by + bh);
       ImGui::SetCursorScreenPos(p0);
+      audit::nextGridCell();  // K-544: a step is a grid cell, not a button in a row
       if (ImGui::InvisibleButton("##on", ImVec2(p1.x - p0.x, p1.y - p0.y))) a.doc.setParam(pid, on ? 0.0 : 1.0, false);
       const bool hv = ImGui::IsItemHovered();
       pui::devItemHere(pid);
       pui::paramMenuItem(a, pid, *d);
-      if (hv) a.setHint(d->name + ": " + (on ? i18n::tr("on") : i18n::tr("off")) + i18n::tr("   (click to switch)"));
-      lg::face(cv, p0, p1, false, hv, 0);
-      const ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
-      if (on) {
-        if (cv.c.dark) cv.dl->AddCircleFilled(c, cv.d(5.5f), theme::withAlpha(cv.c.led, 0.25f), 14);
-        cv.dl->AddCircleFilled(c, cv.d(3.2f), cv.c.led, 14);
-      } else {
-        cv.dl->AddCircleFilled(c, cv.d(3.2f), cv.c.fieldBg, 14);
-        cv.dl->AddCircle(c, cv.d(3.2f), cv.c.textFaint, 14, 1.0f);
-      }
+      if (hv) a.setHint(std::string(i18n::trParam(d->name)) + ": " + (on ? i18n::tr("on") : i18n::tr("off")) + i18n::tr("   (click to switch)"));
+      // K-542 (batch 5): each step's switch is the shared on/off face alone (the tint when on, the plain face when off;
+      // it was an LED dot, then a dash that read as "off")
+      ui::face::toggle(cv.dl, p0, p1, cv.d(3.0f), on, hv, ImGui::IsItemActive(), false, cv.c.led, "seq::on");
       ImGui::PopID();
       lg::geo("btn", "on", bx, by, bw, bh);
     }
@@ -222,6 +222,7 @@ void seqEditorB(EditTarget& e) {
       ImGui::PushID(k);
       const ImVec2 p0 = cv.p(bx, by), p1 = cv.p(bx + bw, by + bh);
       ImGui::SetCursorScreenPos(p0);
+      audit::nextGridCell();  // K-544: a step is a grid cell, not a button in a row
       if (ImGui::InvisibleButton("##note", ImVec2(p1.x - p0.x, p1.y - p0.y)))
         a.doc.setParam(pid, (v + (ImGui::GetIO().KeyShift ? 9 : 1)) % 10, false);
       const bool hv = ImGui::IsItemHovered();
@@ -229,7 +230,7 @@ void seqEditorB(EditTarget& e) {
       if (hv && ImGui::GetIO().MouseWheel != 0.0f) a.doc.setParam(pid, std::clamp(v + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, 9), false);
       pui::devItemHere(pid);
       pui::paramMenuItem(a, pid, *d);
-      if (hv) a.setHint(d->name + ": " + d->choices[static_cast<size_t>(v)] + i18n::tr("   (click: next, Shift+click: previous, scroll)"));
+      if (hv) a.setHint(std::string(i18n::trParam(d->name)) + ": " + i18n::tr(d->choices[static_cast<size_t>(v)].c_str()) + i18n::tr("   (click: next, Shift+click: previous, scroll)"));
       cv.dl->AddRectFilled(p0, p1, theme::withAlpha(tint, on ? 0.28f : 0.08f), cv.d(4.0f));
       cv.dl->AddRect(p0, p1, theme::withAlpha(tint, hv ? 0.9f : 0.5f), cv.d(4.0f), 0, 1.0f);
       ImGui::PushFont(app().fontMonoBold, cv.font(10.5f));
@@ -243,16 +244,28 @@ void seqEditorB(EditTarget& e) {
     shown = std::clamp(shown, 0, 2);
     static const char* const kTabs[3] = {"Velocity", "Gate", "Octave"};
     static const int kField[3] = {SqVelocity, SqGate, SqOctave};
-    const float tbw = (270.0f - 8.0f) / 3.0f;
+    // K-542 (batch 5): one choice of three is one track (they were lit buttons 4 px apart)
+    const ImVec2 ta = cv.p(gx, y + 114), tb = cv.p(gx + 270.0f, y + 138);
+    dusk::segTrack(cv, ta, tb);
     for (int i = 0; i < 3; ++i) {
       ImGui::PushID(i + 0x5300);
-      if (lg::button(cv, "##lanetab", gx + i * (tbw + 4), y + 114, tbw, 24, kTabs[i], shown == i, "Lane shown under the notes", hot)) shown = i;
+      const ImVec2 p0 = cv.p(gx + 90.0f * static_cast<float>(i), y + 114), p1 = cv.p(gx + 90.0f * static_cast<float>(i + 1), y + 138);
+      ImGui::SetCursorScreenPos(p0);
+      if (ImGui::InvisibleButton(kTabs[i], ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)))) shown = i;
+      const bool hv = ImGui::IsItemHovered();
+      if (hv) a.setHint(i18n::tr("Lane shown under the notes"));
+      dusk::segInTrack(cv, ta, tb, 3, i, shown == i, hv, ImGui::IsItemActive(), false, hot, i18n::tr(kTabs[i]), lg::kFBody, "seq::lane");
+      lg::geo("btn", kTabs[i], gx + 90.0f * static_cast<float>(i), y + 114, 90.0f, 24);
+      if (a11ytree::collecting()) {  // K-475 A8c: the lane tabs, the shown one selected
+        a11ytree::node(a11y::Role::Tab, i18n::tr(kTabs[i]));
+        if (shown == i) a11ytree::states(a11y::state::Selected);
+      }
       ImGui::PopID();
     }
     {
       const int st = pos >= 0 ? pos : 0;
       const std::string r = nfx::fmt("step %.0f: ", st + 1.0) + laneValue(kField[shown], e.p(seqParam(st, kField[shown]), 0));
-      lg::textRight(cv, app().fontMono, 10.5f, x0 + W - in, y + 119, cv.c.textDim, r.c_str());
+      nfx::rowTextRight(cv, app().fontMono, 10.5f, x0 + W - in, y + 114, 24, cv.c.textDim, r.c_str());
     }
     stepLane(a, t, cv, e, kField[shown], gx, y + 146, gw, 116 + extra, pos, len, tint);
     // Tie
@@ -267,11 +280,12 @@ void seqEditorB(EditTarget& e) {
       ImGui::PushID(k);
       const ImVec2 p0 = cv.p(bx, by), p1 = cv.p(bx + bw, by + bh);
       ImGui::SetCursorScreenPos(p0);
+      audit::nextGridCell();  // K-544: a step is a grid cell, not a button in a row
       if (ImGui::InvisibleButton("##tie", ImVec2(p1.x - p0.x, p1.y - p0.y))) a.doc.setParam(pid, tie ? 0.0 : 1.0, false);
       const bool hv = ImGui::IsItemHovered();
       pui::devItemHere(pid);
       pui::paramMenuItem(a, pid, *d);
-      if (hv) a.setHint(d->name + ": " + (tie ? i18n::tr("on") : i18n::tr("off")) + i18n::tr("   (a tie holds the note before through this step)"));
+      if (hv) a.setHint(std::string(i18n::trParam(d->name)) + ": " + (tie ? i18n::tr("on") : i18n::tr("off")) + i18n::tr("   (a tie holds the note before through this step)"));
       lg::face(cv, p0, p1, tie, hv, hot);
       if (tie) lg::faceLabel(cv, p0, p1, true, hv, hot, i18n::tr("Tie"), 10.0f);
       ImGui::PopID();

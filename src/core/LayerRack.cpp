@@ -11,6 +11,7 @@
 #include "Params.h"
 #include "PluginInfo.h"
 #include "Project.h"
+#include "ClampSafe.h"
 
 namespace fs = std::filesystem;
 
@@ -39,14 +40,14 @@ void putZone(Channel& l, const LayerZone& z) {
 
 LayerZone clampZone(LayerZone z) {
   z.keyLo = std::clamp(z.keyLo, 0, 127);
-  z.keyHi = std::clamp(z.keyHi, z.keyLo, 127);
+  z.keyHi = gl::clampSafe(z.keyHi, z.keyLo, 127);
   z.velLo = std::clamp(z.velLo, 0, 127);
-  z.velHi = std::clamp(z.velHi, z.velLo, 127);
+  z.velHi = gl::clampSafe(z.velHi, z.velLo, 127);
   const int kw = z.keyHi - z.keyLo + 1, vw = z.velHi - z.velLo + 1;
-  z.keyFadeLo = std::clamp(z.keyFadeLo, 0, kw);
-  z.keyFadeHi = std::clamp(z.keyFadeHi, 0, kw);
-  z.velFadeLo = std::clamp(z.velFadeLo, 0, vw);
-  z.velFadeHi = std::clamp(z.velFadeHi, 0, vw);
+  z.keyFadeLo = gl::clampSafe(z.keyFadeLo, 0, kw);
+  z.keyFadeHi = gl::clampSafe(z.keyFadeHi, 0, kw);
+  z.velFadeLo = gl::clampSafe(z.velFadeLo, 0, vw);
+  z.velFadeHi = gl::clampSafe(z.velFadeHi, 0, vw);
   z.transpose = std::clamp(z.transpose, -48, 48);
   return z;
 }
@@ -154,7 +155,7 @@ bool moveChild(Document& d, ObjectId layer, int from, int to) {
   if (!l) return false;
   const int n = static_cast<int>(l->layer.size());
   if (from < 0 || from >= n) return false;
-  to = std::clamp(to, 0, n - 1);
+  to = gl::clampSafe(to, 0, n - 1);
   if (from == to) return false;
   return d.editChannel(layer, "reorder layer children", [&](Channel& x) {
     ObjectId id = x.layer[static_cast<size_t>(from)];
@@ -201,17 +202,20 @@ std::vector<ParamId> macroTargets(const Song& s, ObjectId layer) {
     out.push_back(channelParam(k, ChannelParam::Pan));
     out.push_back(channelParam(k, ChannelParam::Pitch));
     if (const PluginInfo* p = findPlugin(c->plugin.type))
-      for (size_t i = 0; i < p->params.size() && i < c->plugin.params.size(); ++i) out.push_back(channelPluginParam(k, static_cast<int>(i)));
+      for (size_t i = 0; i < p->params.size() && i < c->plugin.params.size(); ++i)
+        if (!p->params[i].hidden) out.push_back(channelPluginParam(k, static_cast<int>(i)));
     for (size_t fx = 0; fx < c->noteFx.size(); ++fx)
       if (const PluginInfo* p = findPlugin(c->noteFx[fx].type))
-        for (size_t i = 0; i < p->params.size(); ++i) out.push_back(noteFxParam(k, static_cast<int>(fx), static_cast<int>(i)));
+        for (size_t i = 0; i < p->params.size(); ++i)
+          if (!p->params[i].hidden) out.push_back(noteFxParam(k, static_cast<int>(fx), static_cast<int>(i)));
     if (!ops::channelOwnsMixerTrack(s, k)) continue;
     if (const MixerTrack* m = s.mixerTrack(c->mixerTrack))
       for (size_t sl = 0; sl < m->slots.size(); ++sl) {
         const PluginInfo* p = findPlugin(m->slots[sl].plugin.type);
         if (!p) continue;
         out.push_back(slotMixParam(m->id, static_cast<int>(sl)));
-        for (size_t i = 0; i < p->params.size(); ++i) out.push_back(slotParam(m->id, static_cast<int>(sl), static_cast<int>(i)));
+        for (size_t i = 0; i < p->params.size(); ++i)
+          if (!p->params[i].hidden) out.push_back(slotParam(m->id, static_cast<int>(sl), static_cast<int>(i)));
       }
   }
   return out;

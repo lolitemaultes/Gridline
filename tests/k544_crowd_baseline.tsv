@@ -1,0 +1,32 @@
+# K-544: per editor in the K-539 crawl: buttons crowded (0 < gap < 8 px, not one control), neighbours off centre, uneven
+# field-grid gaps (type, crowd, centre, grid). Shrink-only: lower a count when a batch fixes sites; never raise one.
+# Fail-first 12-17: 1876 crowded, 36 off centre in 140 of 185 editors (handoff/k542-sweep-inventory.md).
+gl.acid	76	0	0
+gl.chater	22	0	0
+gl.drumkit	1	0	0
+gl.edison	23	0	0
+gl.eq	18	0	0
+gl.flex	15	0	0
+gl.granular	2	0	0
+gl.kick	1	0	0
+gl.multiband	3	0	0
+gl.multisampler	8	0	0
+gl.octafilter	14	0	0
+gl.pads	38	0	0
+gl.patchplayer	3	0	0
+gl.plasma	62	15	0
+gl.platter	21	0	0
+gl.sampler	6	0	0
+gl.scratch	3	0	0
+gl.scribe	6	0	0
+gl.shaper	29	0	0
+gl.slicer	42	0	0
+gl.string	1	0	0
+gl.synth	1	0	0
+gl.terrace	71	0	0
+gl.tideline	3	0	0
+gl.timegate	46	0	0
+gl.tracker	3	0	0
+gl.twinstring	1	0	0
+gl.waveprogram	1	0	0
+gl.waveshaper	3	0	0

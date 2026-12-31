@@ -1,0 +1,5 @@
+<!-- Gridline original (GPL-3.0), drawn on the 24-unit grid with a 2.4 stroke for a knob's cap at 11 px: two overlapping circles, stereo width -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="7.6" cy="12" r="6" />
+  <circle cx="16.4" cy="12" r="6" />
+</svg>

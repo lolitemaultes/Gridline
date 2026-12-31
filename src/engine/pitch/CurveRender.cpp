@@ -6,8 +6,13 @@
 #include <cstdio>
 #include <cstring>
 #include "AnalysisFile.h"  // fnv1a64
+#include "FrozenEngines.h"
+#include "ScribeEngine.h"
+#include "PolyRender.h"
+#include "ScribePool.h"
 #include "Kernel.h"
 #include "Yin.h"  // kPi
+#include "../../core/ClampSafe.h"
 
 namespace gl::pitch {
 
@@ -81,9 +86,13 @@ std::string takeKey(const scribe::Model& m, double outRate) {
   uint64_t h = fnv1a64(body.data(), body.size());
   h = fnv1a64(m.src.id.data(), m.src.id.size(), h);
   h = fnv1a64(m.ana.hash.data(), m.ana.hash.size(), h);
-  const uint32_t v = kRendererVersion;
+  const uint32_t v = scribe::rendererFor(m);  // K-470 K1: the model's own renderer (1: the key as before 1.1)
   h = fnv1a64(&v, sizeof v, h);
   h = fnv1a64(&outRate, sizeof outRate, h);
+  if (m.g.songKey >= 0) {  // K-477 H5: a take on the song's key (only then: every other key is as before)
+    const int32_t sk[2] = {m.g.songKey, m.g.songMask};
+    h = fnv1a64(sk, sizeof sk, h);
+  }
   char buf[17];
   std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(h));
   return buf;
@@ -426,12 +435,12 @@ struct CurveRenderer::Impl {
     for (int pass = 0; pass < 3; ++pass) {
       for (size_t k = 1; k < pts.size(); ++k) {
         const double ds = pts[k].s - pts[k - 1].s;
-        pts[k].o = std::clamp(pts[k].o, pts[k - 1].o + 0.25 * ds, pts[k - 1].o + 4.0 * ds);
+        pts[k].o = gl::clampSafe(pts[k].o, pts[k - 1].o + 0.25 * ds, pts[k - 1].o + 4.0 * ds);
       }
       pts.back().o = static_cast<double>(N);
       for (size_t k = pts.size() - 1; k-- > 0;) {
         const double ds = pts[k + 1].s - pts[k].s;
-        pts[k].o = std::clamp(pts[k].o, pts[k + 1].o - 4.0 * ds, pts[k + 1].o - 0.25 * ds);
+        pts[k].o = gl::clampSafe(pts[k].o, pts[k + 1].o - 4.0 * ds, pts[k + 1].o - 0.25 * ds);
       }
       pts.front().o = 0;
     }
@@ -481,8 +490,8 @@ struct CurveRenderer::Impl {
     const int64_t oo[2] = {sg.o0, sg.o1};
     h = fnv1a64(oo, sizeof oo, h);
     const double sa = srcAt(static_cast<double>(lo)) - 0.05 * sr, sb = srcAt(static_cast<double>(hi)) + 0.05 * sr;
-    const size_t k0 = static_cast<size_t>(std::clamp<double>(std::floor(sa / kC), 0.0, static_cast<double>(shift.size() - 1)));
-    const size_t k1 = static_cast<size_t>(std::clamp<double>(std::ceil(sb / kC), 0.0, static_cast<double>(shift.size() - 1)));
+    const size_t k0 = static_cast<size_t>(gl::clampSafe<double>(std::floor(sa / kC), 0.0, static_cast<double>(shift.size() - 1)));
+    const size_t k1 = static_cast<size_t>(gl::clampSafe<double>(std::ceil(sb / kC), 0.0, static_cast<double>(shift.size() - 1)));
     bool neutral = true;
     for (size_t k = k0; k <= k1; ++k)
       if (shift[k] != 0 || fmt[k] != 0 || gain[k] != 1) {
@@ -678,7 +687,7 @@ struct CurveRenderer::Impl {
     const int inLat = e.inputLatency(), outLat = e.outputLatency();
     params(lead);
     const int64_t base = static_cast<int64_t>(std::floor(x(0)));
-    const int seekLen = static_cast<int>(std::clamp<int64_t>(std::llround(x(outLat) + inLat) - base, inLat, 1 << 20));
+    const int seekLen = static_cast<int>(gl::clampSafe<int64_t>(std::llround(x(outLat) + inLat) - base, inLat, 1 << 20));
     e.outputSeek(PadIn{audio.get(), N, base}, seekLen);
     int64_t fed = base + seekLen;
     const int64_t blk = 256;
@@ -773,8 +782,23 @@ struct CurveRenderer::Impl {
 CurveRenderer::CurveRenderer() : d_(std::make_unique<Impl>()) {}
 CurveRenderer::~CurveRenderer() = default;
 
+uint32_t CurveRenderer::version() const { return poly_ ? kPolyRendererVersion : v1_ ? 1u : kRendererVersion; }
+
 bool CurveRenderer::prepare(std::shared_ptr<const std::vector<std::vector<float>>> audio, double sampleRate,
                             std::shared_ptr<const MelodicAnalysis> analysis, const RenderOptions& opt) {
+  // K-470 K1: an older renderer than the live one is the frozen copy of that version.
+  if (analysis && analysis->mode == 1) {  // K-470 K5: chords and parts
+    v1_.reset();
+    if (!poly_) poly_ = std::make_unique<PolyRenderer>();
+    return poly_->prepare(std::move(audio), sampleRate, std::move(analysis));
+  }
+  poly_.reset();
+  const uint32_t want = opt.version ? std::min(opt.version, kRendererVersion) : kRendererVersion;
+  if (want < kRendererVersion) {
+    if (!v1_) v1_ = std::make_unique<frozen::RendererV1>();
+    return v1_->prepare(std::move(audio), sampleRate, std::move(analysis), opt);
+  }
+  v1_.reset();
   Impl& d = *d_;
   if (!audio || audio->empty() || !analysis || !(sampleRate > 0)) return false;
   const size_t n = (*audio)[0].size();
@@ -810,6 +834,8 @@ bool CurveRenderer::prepare(std::shared_ptr<const std::vector<std::vector<float>
 }
 
 void CurveRenderer::setModel(const scribe::Model& m) {
+  if (poly_) return poly_->setModel(m);
+  if (v1_) return v1_->setModel(m);
   Impl& d = *d_;
   if (!d.audio) return;
   d.model = m;
@@ -829,6 +855,8 @@ void CurveRenderer::setModel(const scribe::Model& m) {
 }
 
 bool CurveRenderer::render(int64_t focus, const std::function<void(float)>& progress, const std::atomic<bool>* cancel) {
+  if (poly_) return poly_->render(progress, cancel);
+  if (v1_) return v1_->render(focus, progress, cancel);
   Impl& d = *d_;
   d.lastR = d.lastC = 0;
   std::vector<size_t> todo;
@@ -841,23 +869,35 @@ bool CurveRenderer::render(int64_t focus, const std::function<void(float)>& prog
     };
     return dist(a) < dist(b);
   });
-  for (size_t n = 0; n < todo.size(); ++n) {
-    if (cancel && cancel->load(std::memory_order_relaxed)) return false;
-    Seg& sg = d.segs[todo[n]];
-    d.renderSeg(sg);
+  // K-470 K2: segments are independent (each reads only the source, the controls and the map, and writes its own
+  // stretch of the take and its own edges), so they render on the Scribe pool, nearest the focus claimed first;
+  // the joins between neighbours follow in order. The take is the same for any number of threads.
+  std::atomic<int> finished{0};
+  const std::function<void(int, int)> one = [&](int n, int slot) {
+    d.renderSeg(d.segs[todo[static_cast<size_t>(n)]]);
+    const int k = finished.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (progress && slot == 0) progress(static_cast<float>(k) / static_cast<float>(todo.size()));  // (the calling thread)
+  };
+  const bool all = ScribePool::get().run(static_cast<int>(todo.size()), one, cancel);
+  for (size_t i : todo) {
+    const Seg& sg = d.segs[i];
+    if (!sg.done) continue;
     (sg.neutral ? d.lastC : d.lastR)++;
-    d.join(todo[n]);
-    d.join(todo[n] + 1);
-    if (progress) progress(static_cast<float>(n + 1) / static_cast<float>(todo.size()));
+    d.join(i);
+    d.join(i + 1);
   }
+  if (!all) return false;
+  if (progress && !todo.empty()) progress(1.f);
   return true;
 }
 
-const std::vector<std::vector<float>>& CurveRenderer::take() const { return d_->take; }
-int64_t CurveRenderer::length() const { return d_->N; }
-int CurveRenderer::channels() const { return d_->nch; }
+const std::vector<std::vector<float>>& CurveRenderer::take() const { return poly_ ? poly_->take() : v1_ ? v1_->take() : d_->take; }
+int64_t CurveRenderer::length() const { return poly_ ? poly_->length() : v1_ ? v1_->length() : d_->N; }
+int CurveRenderer::channels() const { return poly_ ? poly_->channels() : v1_ ? v1_->channels() : d_->nch; }
 
 bool CurveRenderer::renderPreview(size_t note, Preview& out) const {
+  if (poly_) return false;
+  if (v1_) return v1_->renderPreview(note, out);
   const Impl& d = *d_;
   if (!d.audio || note >= d.model.notes.size()) return false;
   const auto& n = d.model.notes[note];
@@ -874,15 +914,19 @@ bool CurveRenderer::renderPreview(size_t note, Preview& out) const {
   return true;
 }
 
-size_t CurveRenderer::segmentCount() const { return d_->segs.size(); }
+size_t CurveRenderer::segmentCount() const { return poly_ ? 0 : v1_ ? v1_->segmentCount() : d_->segs.size(); }
 size_t CurveRenderer::dirtyCount() const {
+  if (poly_) return 0;
+  if (v1_) return v1_->dirtyCount();
   size_t n = 0;
   for (const Seg& s : d_->segs) n += s.done ? 0 : 1;
   return n;
 }
-int CurveRenderer::lastRendered() const { return d_->lastR; }
-int CurveRenderer::lastCopied() const { return d_->lastC; }
+int CurveRenderer::lastRendered() const { return poly_ ? poly_->lastRendered() : v1_ ? v1_->lastRendered() : d_->lastR; }
+int CurveRenderer::lastCopied() const { return poly_ ? 0 : v1_ ? v1_->lastCopied() : d_->lastC; }
 size_t CurveRenderer::memoryBytes() const {
+  if (poly_) return poly_->memoryBytes();
+  if (v1_) return v1_->memoryBytes();
   const Impl& d = *d_;
   size_t b = (d.shift.capacity() + d.fmt.capacity() + d.gain.capacity()) * sizeof(float);
   b += d.marks.capacity() * sizeof(int64_t) + d.runs.capacity() * sizeof(Run) + d.map.capacity() * sizeof(Anchor);
@@ -894,12 +938,12 @@ size_t CurveRenderer::memoryBytes() const {
   }
   return b;
 }
-double CurveRenderer::srcAt(double out) const { return d_->srcAt(out); }
-double CurveRenderer::outAt(double src) const { return d_->outAt(src); }
-float CurveRenderer::shiftAt(int64_t src) const { return d_->ctl(d_->shift, static_cast<double>(src), 0.f); }
-float CurveRenderer::formantAt(int64_t src) const { return d_->ctl(d_->fmt, static_cast<double>(src), 0.f); }
-float CurveRenderer::gainAt(int64_t src) const { return d_->ctl(d_->gain, static_cast<double>(src), 1.f); }
-bool CurveRenderer::usesFallback(size_t note) const { return note < d_->fb.size() && d_->fb[note]; }
-float CurveRenderer::noteConfidence(size_t note) const { return note < d_->conf.size() ? d_->conf[note] : 0.f; }
+double CurveRenderer::srcAt(double out) const { return poly_ ? out : v1_ ? v1_->srcAt(out) : d_->srcAt(out); }
+double CurveRenderer::outAt(double src) const { return poly_ ? src : v1_ ? v1_->outAt(src) : d_->outAt(src); }
+float CurveRenderer::shiftAt(int64_t src) const { return poly_ ? 0.f : v1_ ? v1_->shiftAt(src) : d_->ctl(d_->shift, static_cast<double>(src), 0.f); }
+float CurveRenderer::formantAt(int64_t src) const { return poly_ ? 0.f : v1_ ? v1_->formantAt(src) : d_->ctl(d_->fmt, static_cast<double>(src), 0.f); }
+float CurveRenderer::gainAt(int64_t src) const { return poly_ ? 1.f : v1_ ? v1_->gainAt(src) : d_->ctl(d_->gain, static_cast<double>(src), 1.f); }
+bool CurveRenderer::usesFallback(size_t note) const { return poly_ ? false : v1_ ? v1_->usesFallback(note) : note < d_->fb.size() && d_->fb[note]; }
+float CurveRenderer::noteConfidence(size_t note) const { return poly_ ? 0.f : v1_ ? v1_->noteConfidence(note) : note < d_->conf.size() ? d_->conf[note] : 0.f; }
 
 }  // namespace gl::pitch

@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 #include "../core/PluginInfo.h"
+#include "../core/Song.h"
 #include "../engine/Effects.h"
 #include "../engine/Generators.h"
 #include "Backend.h"
@@ -64,6 +65,9 @@ std::shared_ptr<const HostedClass> hostedClass(const std::string& type);
 std::vector<std::shared_ptr<const HostedClass>> hostedClasses();
 // Increments whenever a class is registered (J-147: cached views rebuild).
 uint64_t hostedClassesGeneration();
+// K-546: how many times hosted plugins were asked their latency or tail (latencyNow, tailNow, restTail) since the
+// start: the CPU report shows the rate ("plugin_latency_asks_per_s"; GitHub #92's poll, restarts, prepares).
+uint64_t latencyTailAsks();
 PluginInfo makePluginInfo(const HostedClass& c);
 HostedClass makeHostedClass(const ScannedClass& c, const std::string& bundle, const std::string& format = "vst3");
 
@@ -79,6 +83,12 @@ class UiThreadRenderScope {
   UiThreadRenderScope(const UiThreadRenderScope&) = delete;
   UiThreadRenderScope& operator=(const UiThreadRenderScope&) = delete;
 };
+// Whether this thread is inside one: a render that starts threads of its own, each building a program,
+// opens a scope on every one of them (the mark is the thread's).
+bool inUiThreadRenderScope();
+// Whether a render of `song` may make an installed plugin (on a channel or a mixer slot, or inside a Junction, which
+// counts as one that may): outside a scope such a render stays on the interface thread.
+bool mayMakeHosted(const Song& song);
 void runUiThreadTasks();
 // GitHub #92: an offline render's program build. Instances prepared on this thread inside the scope
 // (prepareHost) switch to their offline processing mode first, when their options say so
@@ -167,10 +177,16 @@ class HostedInstance {
   // Processing load since the previous call: average and peak fraction of
   // real time (1 = the block took as long as it plays).
   virtual void takeCpu(float& average, float& peak) = 0;
+  // K-546 fix 7: parameter changes dropped because the plugin took none at all in a block (its list was
+  // full before the first): the plugin report shows them, so a plugin that loses values is visible.
+  virtual uint64_t droppedChanges() const = 0;
   // MIDI messages the plugin sent so far / note events it received ("Detect").
   virtual uint64_t midiOutCount() const = 0;
   virtual bool hasMidiOutput() const = 0;
 };
+// K-547: hosted plugin instances alive now (made and not yet destroyed), inside Gridline or in their own
+// process: what freezing or hibernating must bring down.
+int liveHostedInstances();
 HostedInstance* hostedInstance(Generator* g);
 HostedInstance* hostedInstance(Effect* fx);
 

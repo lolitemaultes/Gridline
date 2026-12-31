@@ -1,6 +1,6 @@
-# Gridline: the audio clip menus' Audio tools, driven through the real clip menu in every layout.
+# Gridline: the audio clip menus' Audio tools, driven through the real clip menu in Studio and the Tracker.
 # Runs the app hidden (isolated config, fixed frame time) on a copy of the test song with
-# two audio clips added on one sample (Take). Per layout (Studio, Clips, Smooth, Tracker):
+# two audio clips added on one sample (Take). Per layout (Studio, Tracker):
 #   A. the clip's right-click menu (the arrangement clip menu, as a right-click opens it) has an
 #      "Audio tools" submenu; hovering it opens it with Loupe's tools; clicking Clean up opens the
 #      tool's window on the clip;
@@ -57,7 +57,7 @@ endfunction()
 # The dev menu opens at frame 2; its rows settle by frame 6.
 set(drive "8 cliptools reveal\n11 cliptools hover\n16 cliptools rows\n18 SHOTMENU\n20 cliptools click denoise\n26 cliptools state\n27 cliptools wait\n36 SHOTDLG\n38 cliptools accept\n40 cliptools wait\n44 cliptools state\n46 save \"@OUT@/after_@TAG@.gridline.json\"\n48 undo\n50 save \"@OUT@/undone_@TAG@.gridline.json\"\n52 cliptools open 70 reverse\n53 cliptools state\n54 cliptools wait\n64 cliptools state\n66 save \"@OUT@/reversed_@TAG@.gridline.json\"\n70 quit discard\n")
 
-foreach(pair "studio;studio" "clips;live" "smooth;logic" "tracker;tracker")
+foreach(pair "studio;studio" "tracker;tracker")
   list(GET pair 0 tag)
   list(GET pair 1 layout)
   foreach(scale 1.0 2.0)

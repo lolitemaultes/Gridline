@@ -1,4 +1,4 @@
-# Gridline: K-254, render MIDI to audio in the real app, in each of the four layouts. Runs the app hidden
+# Gridline: K-254, render MIDI to audio in the real app, in Studio and Tracker. Runs the app hidden
 # (isolated config and HOME, fixed frame time) on a copy of the test song (pattern 0, "Beat", whose first
 # channel has steps):
 #   1. "Into a slicer channel" on the first channel's row: the render runs as a background job, then a
@@ -52,7 +52,7 @@ function(undoAt text n out)
   set(${out} ${u} PARENT_SCOPE)
 endfunction()
 
-foreach(layout studio tracker live logic)
+foreach(layout studio tracker)
   # 1. The first row into a slicer channel (the quick row: the last options, here the defaults).
   run(${layout} slicer "3 typing off\n6 dump\n8 render rows 0 slicer\n60 render state\n120 render state\n200 render state\n202 dump\n204 undo\n206 dump\n208 quit discard\n")
   if(NOT run_out MATCHES "render state job 0 sheet 0 finished 1 last done slicer channel ([0-9]+) clip [0-9]+ slices ([0-9]+) frames ([0-9]+)")

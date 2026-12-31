@@ -5,6 +5,7 @@
 #include "../engine/TimeStretch.h"
 #include "../engine/KerfMarks.h"
 #include "../core/I18n.h"
+#include "../core/HeldFeatures.h"
 #include "MenuParityUi.h"
 #include "RecordMoreUi.h"
 #include <algorithm>
@@ -22,6 +23,7 @@
 #include "../core/PluginParams.h"
 #include "../core/ProjectInterop.h"
 #include "../core/StepNotes.h"
+#include "../core/TrackModes.h"
 #include "../engine/NoteFxBurn.h"
 #include "../host/HostedPlugins.h"
 #include "App.h"
@@ -32,11 +34,12 @@
 #include "Midi.h"
 #include "Keys.h"
 #include "LayoutPresets.h"
-#include "LiveLook.h"
 #include "ScriptUi.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "GsfLive.h"
 #include "../core/SafeFs.h"
+#include "../core/KeyCaps.h"
 
 namespace gl::menuparity {
 
@@ -45,7 +48,6 @@ using namespace menus;
 
 namespace {
 
-ops::ScoreLog scoreLog;
 std::multiset<int> heldPitches;  // MIDI input notes held now (played chord display)
 bool dumpReplaces = false;
 
@@ -67,11 +69,11 @@ void report(App& a, int n, const std::string& done, const std::string& none) {
   a.notify(n > 0 ? done + " (" + std::to_string(n) + ")" : none);
 }
 
-const char* const kDeclick[] = {"Off", "Out only", "Transient", "Generic", "Smooth"};
+const char* const kDeclick[] = {"Off", "Out only", "Transient", "Generic", C_("curve shape", "Smooth")};
 
 void declickItems(App& a, const std::vector<ObjectId>& chans) {
   for (int k = 0; k < 5; ++k)
-    if (ImGui::MenuItem(kDeclick[k], nullptr, false, !chans.empty()))
+    if (ImGui::MenuItem(i18n::tr(kDeclick[k]), nullptr, false, !chans.empty()))
       report(a, ops::setSamplerDeclick(a.doc, chans, k), "Declicking changed", "No sampler channel to change");
 }
 
@@ -86,35 +88,16 @@ void declickItems(App& a, const std::vector<ObjectId>& chans) {
 
 void timeModeItems(App& a) {
   const auto sel = selectedClipsOfKind(a, ClipKind::Audio);
-  if (livelook::active(a)) {
-    // Checkpoint 55 (N54-08): in Clips each choice once, under whom it applies to (the separators'
-    // headings did not show in its menus, so the three modes read as listed twice).
-    for (int group = 0; group < 2; ++group) {
-      if (!ImGui::BeginMenu(group == 0 ? i18n::tr("Every audio clip") : i18n::tr("Selected audio clips"), group == 0 || !sel.empty())) {
-        continue;
-      }
-      for (const stretch::Mode mode : stretch::kChoices) {
-        ImGui::PushID(static_cast<int>(mode));
-        if (ImGui::MenuItem(i18n::tr(stretch::modeName(mode)))) {
-          report(a, ops::setAudioClipTimeMode(a.doc, group == 0 ? decltype(sel){} : sel, static_cast<int>(mode)), "Audio clips switched",
-                 "Nothing to switch");
-        }
-        ui::Tooltip(stretch::modeHint(mode));
-        ImGui::PopID();
-      }
-      ImGui::EndMenu();
-    }
-    return;
-  }
   for (int group = 0; group < 2; ++group) {
     ImGui::SeparatorText(group == 0 ? i18n::tr("Every audio clip") : i18n::tr("Selected audio clips"));
     ImGui::PushID(group);
     for (const stretch::Mode mode : stretch::kChoices) {  // J-153 / J-157: Stretch, Rubber Band or Resample
       const int m = static_cast<int>(mode);
       ImGui::PushID(m);
-      if (ImGui::MenuItem(i18n::tr(stretch::modeName(mode)), nullptr, false, group == 0 || !sel.empty()))
-        report(a, ops::setAudioClipTimeMode(a.doc, group == 0 ? decltype(sel){} : sel, m), "Audio clip channels switched",
-               "Nothing to switch");
+      if (ImGui::MenuItem(i18n::tr(stretch::modeName(mode)), nullptr, false, group == 0 || !sel.empty())) {
+        int n = 0;
+        if (a.doc.attempt([&] { n = ops::setAudioClipTimeMode(a.doc, group == 0 ? decltype(sel){} : sel, m); })) report(a, n, "Audio clip channels switched", "Nothing to switch");  // (else the notice names the locked track)
+      }
       ui::Tooltip(stretch::modeHint(mode));
       ImGui::PopID();
     }
@@ -124,38 +107,55 @@ void timeModeItems(App& a) {
 
 }  // namespace
 
+// K-479: the score logger reads the played log (every note played, kept as Settings say: capture.*).
 int dumpScoreLogNow(App& a, double seconds) {
   const Song& s = a.doc.song();
-  if (!s.pattern(a.curPattern) || !s.channel(a.selChannel) || scoreLog.events.empty()) return 0;
-  return ops::dumpScoreLog(a.doc, a.curPattern, a.selChannel, scoreLog, a.now, seconds, dumpReplaces);
+  if (!s.pattern(a.curPattern) || !s.channel(a.selChannel)) return 0;
+  const std::vector<PlayedNote> notes = a.playedNotes(seconds);
+  if (notes.empty()) return 0;
+  return ops::dumpScoreLog(a.doc, a.curPattern, a.selChannel, notes, MidiManager::clockNow(), seconds, dumpReplaces);
 }
 
 namespace {
 
+int loggedNotes(App& a) {
+  if (!a.playedLog) return 0;
+  const double t = MidiManager::clockNow();
+  auto lk = a.lockPlayed();
+  return static_cast<int>(a.playedLog->noteOns(0, t));
+}
+
 void scoreLogItems(App& a) {
   const Song& s = a.doc.song();
   const bool target = s.pattern(a.curPattern) && s.channel(a.selChannel);
-  ImGui::TextDisabled(i18n::tr("%d logged note events"), static_cast<int>(scoreLog.events.size()));
-  if (ImGui::BeginMenu(i18n::tr("Put the notes played in the last"), target && !scoreLog.events.empty())) {
+  const int logged = loggedNotes(a);
+  ImGui::TextDisabled("%s", i18n::plural(logged, "%d logged note event", "%d logged note events").c_str());
+  if (ImGui::BeginMenu(i18n::tr("Put the notes played in the last"), target && logged > 0)) {
     for (int m : {1, 2, 5, 10, 20, 30}) {
-      std::string l = std::to_string(m) + (m == 1 ? " minute" : " minutes");
+      std::string l = i18n::plural(m, "%d minute", "%d minutes");
       if (ImGui::MenuItem(l.c_str())) {
-        int n = ops::dumpScoreLog(a.doc, a.curPattern, a.selChannel, scoreLog, a.now, m * 60.0, dumpReplaces);
-        a.notify(n ? std::to_string(n) + " notes put into " + s.pattern(a.curPattern)->name : std::string("No notes in that time"));
+        int n = dumpScoreLogNow(a, m * 60.0);
+        a.notify(n ? i18n::plural(n, "%d note put into %s", "%d notes put into %s", s.pattern(a.curPattern)->name) : std::string("No notes in that time"));
         if (n) a.openPianoRoll(a.selChannel);
       }
     }
     ImGui::Separator();
-    ImGui::MenuItem(livelook::active(a) ? i18n::tr("Replace the clip's notes") : i18n::tr("Replace the channel's notes"), nullptr, &dumpReplaces);
+    ImGui::MenuItem(i18n::tr("Replace the channel's notes"), nullptr, &dumpReplaces);
     ImGui::EndMenu();
   }
-  if (!target) ImGui::TextDisabled("%s", livelook::active(a) ? i18n::tr("Select a MIDI clip first") : i18n::tr("Select a pattern and a channel first"));
-  if (ImGui::MenuItem(i18n::tr("Clear the log"), nullptr, false, !scoreLog.events.empty())) scoreLog.clear();
-  ImGui::MenuItem(i18n::tr("Log MIDI input notes"), nullptr, &scoreLog.enabled);
+  if (!target) ImGui::TextDisabled("%s", i18n::tr("Select a pattern and a channel first"));
+  if (ImGui::MenuItem(i18n::tr("Clear the log"), nullptr, false, logged > 0) && a.playedLog) {
+    auto lk = a.lockPlayed();
+    a.playedLog->clear();
+  }
+  // K-479: the played log's settings (Settings: capture.enabled, capture.keepMinutes)
+  const bool listening = a.settings.getBool("capture.enabled");
+  if (ImGui::MenuItem(i18n::tr("Listen to what I play"), nullptr, listening)) a.settings.set("capture.enabled", !listening);
   if (ImGui::BeginMenu(i18n::tr("Keep notes for"))) {
-    for (int m : {5, 10, 20, 30, 60}) {
-      std::string l = std::to_string(m) + " minutes";
-      if (ImGui::MenuItem(l.c_str(), nullptr, std::fabs(scoreLog.keepSeconds - m * 60.0) < 1)) scoreLog.keepSeconds = m * 60.0;
+    const int keep = played::keepMinutesOf(a.settings);
+    for (int m : played::kKeepChoices) {
+      const std::string l = i18n::plural(m, "%d minute", "%d minutes");
+      if (ImGui::MenuItem(l.c_str(), nullptr, keep == m)) a.settings.set("capture.keepMinutes", m);
     }
     ImGui::EndMenu();
   }
@@ -206,8 +206,8 @@ void fileItems(App& a) {
             for (const auto& [from, to] : rep.moved) moved = moved || from != to;
             if (moved) app.doc.editSong("save to a new project folder", [&rep](Song& x) { relinkFiles(x, rep.moved); });
             if (app.saveProject((folder / fs::u8path(name + ".gridline")).u8string()))  // K-121: the new name
-              app.notify("Saved into " + folder.u8string() + " (" + std::to_string(rep.copied) + " files copied" +
-                         (rep.missing.empty() ? std::string(")") : ", " + std::to_string(rep.missing.size()) + " missing)"));
+              app.notify(i18n::pluralf(rep.copied, "Saved into %s (%d file copied%s", "Saved into %s (%d files copied%s", folder.u8string().c_str(), rep.copied,
+                                       (rep.missing.empty() ? std::string(")") : ", " + std::to_string(rep.missing.size()) + " missing)").c_str()));
           }
         };
       });
@@ -223,8 +223,8 @@ void exportItems(App& a) {
 void addItems(App& a) {
   const ParamId last = a.doc.lastTouchedParam();
   const std::string name = paramLabel(a, last);
-  std::string l = "Automation clip for the last moved control" + (name.empty() ? std::string() : " (" + name + ")");
-  if (ImGui::MenuItem(l.c_str(), nullptr, false, !name.empty())) {
+  const std::string l = std::string(i18n::tr("Automation clip for the last moved control")) + (name.empty() ? std::string() : " (" + name + ")");
+  const bool hit = ImGui::MenuItem(l.c_str(), nullptr, false, !name.empty()); gsf::live::item("automationClipForLastControl"); if (hit) {  // K-482 H1
     ObjectId id = createAutomationClip(a, last);
     if (id) a.notify("Automation clip for " + name);
   }
@@ -257,14 +257,16 @@ void optionsItems(App& a) {
 void toolsControlItems(App& a) {
   const ParamId last = a.doc.lastTouchedParam(), prev = a.doc.previousTouchedParam();
   const std::string ln = paramLabel(a, last), pn = paramLabel(a, prev);
-  if (ImGui::BeginMenu(("Last moved control" + (ln.empty() ? std::string() : ": " + ln)).c_str(), !ln.empty())) {
+  if (ImGui::BeginMenu((std::string(i18n::tr("Last moved control")) + (ln.empty() ? std::string() : ": " + ln) + "###lastMoved").c_str(), !ln.empty())) {
     knobContextMenu(a, last);  // (its Modulate submenu: K-245 macros, also for a control moved in a plugin's own interface)
     ImGui::EndMenu();
   }
-  if (ImGui::BeginMenu(("Control moved before it" + (pn.empty() ? std::string() : ": " + pn)).c_str(), !pn.empty())) {
+  gsf::live::item("lastMovedControl");  // K-482 H1: the row (after EndMenu the last item is the row again)
+  if (ImGui::BeginMenu((std::string(i18n::tr("Control moved before it")) + (pn.empty() ? std::string() : ": " + pn) + "###movedBefore").c_str(), !pn.empty())) {
     knobContextMenu(a, prev);
     ImGui::EndMenu();
   }
+  gsf::live::item("previousMovedControl");  // K-482 H1: the row (after EndMenu the last item is the row again)
 }
 
 void toolsScoreLogItem(App& a) {
@@ -276,8 +278,7 @@ void toolsScoreLogItem(App& a) {
 
 void toolsNoteItems(App& a) {
   const std::string& script = lastPianoRollScript();
-  // N50-09 (checkpoint 53): piano roll scripts are Studio's; Clips' note editor has none.
-  if (!livelook::active(a) && ImGui::MenuItem(i18n::tr("Open the last piano roll script again"), nullptr, false, !script.empty())) openPianoRollScript(a, script);
+  if (ImGui::MenuItem(i18n::tr("Open the last piano roll script again"), nullptr, false, !script.empty())) openPianoRollScript(a, script);
   if (ImGui::MenuItem(i18n::tr("Save the note clipboard as a MIDI file"), nullptr, false, !a.piano.clipboard.empty())) {
     const std::string dir = browserui::contentDir(a, "Clipboard files");
     std::string path;
@@ -294,24 +295,25 @@ void toolsNoteItems(App& a) {
 }
 
 void toolsMacroItems(App& a) {
-  const bool clips = livelook::active(a);  // N50-09: Clips' wording (its tracks, not playlist tracks)
-  if (ImGui::MenuItem(clips ? i18n::tr("Lock every track") : i18n::tr("Lock every playlist track"))) ops::setAllTracksLocked(a.doc, true);
-  if (ImGui::MenuItem(clips ? i18n::tr("Unlock every track") : i18n::tr("Unlock every playlist track"))) ops::setAllTracksLocked(a.doc, false);
-  // N46-09: Clips has its own clip grid (scenes); the Studio live area is not one of its tools.
-  if (!livelook::active(a) && ImGui::MenuItem(i18n::tr("Prepare the live area"))) {
+  if (ImGui::MenuItem(i18n::tr("Lock every playlist track"))) ops::setAllTracksLocked(a.doc, true);
+  if (ImGui::MenuItem(i18n::tr("Unlock every playlist track"))) ops::setAllTracksLocked(a.doc, false);
+  // K-489: the Tracker has no live area in its Playlist, only the clip grid (Pads): there it makes
+  // the clip grid, as Pads' "Make a clip grid from this song" does (the song stays as it is).
+  const bool gridOnlyLayout = layoutui::active() == layout::Preset::Tracker;
+  if (ImGui::MenuItem(i18n::tr("Prepare the live area"))) {
     // K-112c (C44-07): in Clips, one clip to a slot of the clip grid (scene i: each track's i-th clip).
-    Tick t = livelook::active(a) ? ops::prepareClipGrid(a.doc, std::max<Tick>(1, a.doc.song().barTicks()) * livelook::kSceneBars) : ops::prepareLiveArea(a.doc);
-    a.notify(t && livelook::active(a) ? std::string("Clip grid ready: each track's clips one to a slot, scene by scene")
+    Tick t = gridOnlyLayout ? ops::prepareClipGrid(a.doc, trackmodes::sceneTicksOf(a.doc.song())) : ops::prepareLiveArea(a.doc);
+    a.notify(t && gridOnlyLayout ? std::string("Clip grid ready: each track's clips one to a slot, scene by scene (in the Pads)")
              : t ? std::string("Live area ready: each clip once per track at the song start") : std::string("Nothing to prepare"));
   }
-  if (!livelook::active(a)) ui::Hint("Puts every different clip of each track once into a live area at the song start (the song moves right)");
-  // Checkpoint 59 (N58-12): Clips offers no choice of stretch engine (the user's rule: one stretch and
-  // pitch engine for every material); Studio keeps its FL-style channel time modes.
-  if (!clips && ImGui::BeginMenu(i18n::tr("Audio clip channels"))) {
+  ui::Hint(gridOnlyLayout ? "Copies every different clip of each track into the clip grid (the Pads), one to a slot; the song stays as it is"
+                          : "Puts every different clip of each track once into a live area at the song start (the song moves right)");
+  // Checkpoint 59 (N58-12): Studio keeps its FL-style channel time modes.
+  if (ImGui::BeginMenu(i18n::tr("Audio clip channels"))) {
     timeModeItems(a);
     ImGui::EndMenu();
   }
-  if (ImGui::BeginMenu(clips ? i18n::tr("Declicking of the selected clips") : i18n::tr("Declicking of the selected channels"))) {
+  if (ImGui::BeginMenu(i18n::tr("Declicking of the selected channels"))) {
     declickItems(a, selectedChannels(a));
     ImGui::EndMenu();
   }
@@ -349,16 +351,15 @@ void printItems(App& a, ObjectId channel, bool useful) {
   const Channel* c = s.channel(channel);
   const Pattern* p = s.pattern(a.curPattern);
   if (!c || !p) return;
-  const bool clipsWords = livelook::active(a);  // clips-audit (F11): a clip and its notes editor there
-  if ((!useful || !c->noteFx.empty()) &&
-      ImGui::MenuItem(clipsWords ? i18n::tr("Bake note effects into the clip") : i18n::tr("Bake note effects into the pattern"), nullptr, false,
-                      !c->noteFx.empty())) {
+  if ((!useful || c->anyNoteFxOn()) &&
+      ImGui::MenuItem(i18n::tr("Bake note effects into the pattern"), nullptr, false,
+                      c->anyNoteFxOn())) {
     a.later([&a, pid = p->id, channel, name = p->name] {
       if (burnNoteFxToPattern(a.doc, pid, channel)) a.notify(i18n::tr("Note effects baked into ") + name);
       else a.notify(i18n::tr("Nothing to bake: the channel has no notes or steps here"));
     });
   }
-  if (!useful || !c->noteFx.empty()) ui::Hint("Plays the channel's note effects (arpeggiator, chords, …) and writes their output as notes");
+  if (!useful || c->anyNoteFxOn()) ui::Hint("Plays the channel's note effects (arpeggiator, chords, …) and writes their output as notes");
   const PluginInfo* info = findPlugin(c->plugin.type);
   auto print = [&a, pid = p->id, channel, name = p->name](SeqPart part) {
     a.later([&a, pid, channel, name, part] {
@@ -368,7 +369,7 @@ void printItems(App& a, ObjectId channel, bool useful) {
   };
   if (info && !info->sequencerParams.empty()) {
     if (sequencerPartsOn(s, channel)) {  // arpeggiator and clip player both on: one of them, so nothing doubles
-      if (ImGui::BeginMenu(clipsWords ? i18n::tr("Write the sequence into the clip") : i18n::tr("Write the sequence to the piano roll"))) {
+      if (ImGui::BeginMenu(i18n::tr("Write the sequence to the piano roll"))) {
         if (ImGui::MenuItem(i18n::tr("The arpeggiator's notes"))) print(SeqPart::Arpeggiator);
         ui::Hint("Writes what the arpeggiator plays and switches the arpeggiator and the clip player off");
         if (ImGui::MenuItem(i18n::tr("The clip player's notes"))) print(SeqPart::ClipPlayer);
@@ -376,7 +377,7 @@ void printItems(App& a, ObjectId channel, bool useful) {
         ImGui::EndMenu();
       }
     } else {
-      if (ImGui::MenuItem(clipsWords ? i18n::tr("Write the sequence into the clip") : i18n::tr("Write the sequence to the piano roll"), nullptr, false,
+      if (ImGui::MenuItem(i18n::tr("Write the sequence to the piano roll"), nullptr, false,
                           sequencerOn(s, channel)))
         print(SeqPart::Whole);
       ui::Hint(sequencerOn(s, channel) ? "Plays the instrument's own sequencer over the pattern, writes its notes into the piano roll and switches the sequencer off"
@@ -562,12 +563,12 @@ void pianoToolItems(App& a) {
     // K-193: the piano roll's notes are pattern time: the pattern's own meter.
     const Pattern* cp = s.pattern(a.curPattern);
     const Tick beat = cp ? s.patternBeatTicks(*cp) : s.beatTicks(), bar = cp ? s.patternBarTicks(*cp) : s.barTicks();
-    const Per pers[] = {{"Of every beat", beat}, {"Of every 2 beats", beat * 2}, {"Of every bar", bar}};
+    const Per pers[] = {{i18n::N_("Of every beat"), beat}, {i18n::N_("Of every 2 beats"), beat * 2}, {i18n::N_("Of every bar"), bar}};
     for (const auto& per : pers)
-      if (ImGui::BeginMenu(per.name)) {
+      if (ImGui::BeginMenu(i18n::tr(per.name))) {
         for (int parts : {2, 3, 4})
           for (int part = 1; part <= parts; ++part) {
-            std::string l = (removePart ? "Remove part " : "Keep part ") + std::to_string(part) + " of " + std::to_string(parts);
+            const std::string l = keycaps::fill(removePart ? i18n::N_("Remove part %s of %s") : i18n::N_("Keep part %s of %s"), {std::to_string(part), std::to_string(parts)});
             if (ImGui::MenuItem(l.c_str())) {
               const Tick period = per.t;
               const bool rm = removePart;
@@ -583,7 +584,7 @@ void pianoToolItems(App& a) {
   if (ImGui::MenuItem(i18n::tr("Invert chords up"), nullptr, false, ok)) pianoEdit(a, "invert chords", [](auto& n, auto& s) { ops::invertChords(n, s, 1); });
   if (ImGui::MenuItem(i18n::tr("Invert chords down"), nullptr, false, ok)) pianoEdit(a, "invert chords", [](auto& n, auto& s) { ops::invertChords(n, s, -1); });
   const Channel* c = a.doc.song().channel(a.selChannel);
-  if (ImGui::MenuItem(i18n::tr("Bake note effects into the notes"), nullptr, false, ok && c && !c->noteFx.empty()))
+  if (ImGui::MenuItem(i18n::tr("Bake note effects into the notes"), nullptr, false, ok && c && c->anyNoteFxOn()))
     burnNoteFxToPattern(a.doc, a.curPattern, a.selChannel);
   const PluginInfo* info = c ? findPlugin(c->plugin.type) : nullptr;
   if (info && !info->sequencerParams.empty() &&
@@ -614,7 +615,7 @@ void pianoViewItems(App& a) {
       static const char* const keys[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
       a.piano.scaleRoot = g.root;
       a.piano.scale = g.scale;
-      a.notify(std::string("Scale: ") + keys[g.root] + " " + tools::scales()[static_cast<size_t>(g.scale)].name + " (" +
+      a.notify(std::string("Scale: ") + keys[g.root] + " " + i18n::tr(tools::scales()[static_cast<size_t>(g.scale)].name) + " (" +
                std::to_string(static_cast<int>(std::lround(g.fit * 100))) + "% of the notes)");
     }
   }
@@ -636,10 +637,10 @@ void knobItems(App& a, ParamId pid) {
 
 // ================================================================== top bar ====
 
-std::string positionText(App& a, double tick) {
+std::string positionText(App& a, double tick, Tick origin) {
   const int f = std::clamp(static_cast<int>(a.settings.getNumber("ui.timeFormat")), 0, static_cast<int>(ops::TimeFormat::Count) - 1);
   return ops::formatSongTime(a.doc.song(), tick, static_cast<ops::TimeFormat>(f), a.settings.getBool("ui.timeSteps"),
-                             static_cast<int>(a.settings.getNumber("ui.smpteRate")));
+                             static_cast<int>(a.settings.getNumber("ui.smpteRate")), origin);
 }
 
 void timeFormatMenu(App& a) {
@@ -651,24 +652,27 @@ void timeFormatMenu(App& a) {
   if (ImGui::MenuItem(i18n::tr("Bars : steps : ticks"), nullptr, f == 0 && a.settings.getBool("ui.timeSteps")))
     a.settings.set("ui.timeFormat", 0), a.settings.set("ui.timeSteps", true);
   if (ImGui::MenuItem(i18n::tr("Minutes : seconds : hundredths"), nullptr, f == 1)) a.settings.set("ui.timeFormat", 1);
-  if (ImGui::BeginMenu(i18n::tr("Timecode (SMPTE)"))) {
+  if (const SongTimecode& own = a.doc.song().timecode; own.set && held::video()) {  // K-94 V6: the song says the rate and where it starts: nothing to choose
+    const std::string name = ops::rateName(own.rate), start = tc::format(own.rate, own.startFrame);
+    if (ImGui::MenuItem(i18n::tr("Timecode (SMPTE)"), name.c_str(), f == 2)) a.settings.set("ui.timeFormat", 2);
+    char hint[256];
+    std::snprintf(hint, sizeof hint, i18n::tr("This song has a timecode of its own: %s, starting at %s"), name.c_str(), start.c_str());
+    ui::Hint(hint);
+  } else if (ImGui::BeginMenu(i18n::tr("Timecode (SMPTE)"))) {
     const auto& rates = ops::smpteRates();
     for (size_t k = 0; k < rates.size(); ++k)
-      if (ImGui::MenuItem(rates[k].name, nullptr, f == 2 && rate == static_cast<int>(k)))
+      if (ImGui::MenuItem(i18n::tr(rates[k].name), nullptr, f == 2 && rate == static_cast<int>(k)))
         a.settings.set("ui.timeFormat", 2), a.settings.set("ui.smpteRate", static_cast<int>(k));
     ImGui::EndMenu();
   }
 }
 
-// GitHub #92: Smooth keeps its own choice (off at first: its Stop stops where the playhead is), so
-// the box shows what Stop does in the layout it is ticked in.
 static const char* returnToSeekKey() {
-  return layoutui::active() == layout::Preset::Logic ? "transport.smoothRememberSeek" : "transport.rememberSeek";
+  return "transport.rememberSeek";
 }
 
 bool returnsToSeek(const App& a) {
-  return a.settings.getBool("transport.rememberSeek") ||
-         (layoutui::active() == layout::Preset::Logic && a.settings.getBool("transport.smoothRememberSeek"));
+  return a.settings.getBool("transport.rememberSeek");
 }
 
 void stopMenuItems(App& a) {
@@ -690,32 +694,7 @@ void stopPressed(App& a) {
   if (a.engine.stopPressed()) a.notify("All sound stopped");
 }
 
-// The transport's Stop button (a click, not Space or a remote): pressed while
-// already stopped (a second click, or a double-click), it also puts the song
-// and pattern position markers back at the beginning (the set position is
-// cleared, so the next Stop returns there too).
-// R02-11: the Tracks layout stops as the reference does: Space and the first Stop stop where the
-// playhead is; Stop while stopped goes to the start, or to the cycle's start when Cycle is on.
-void tracksStop(App& a) {
-  if (a.engine.playing() && a.settings.getBool("transport.smoothRememberSeek")) {
-    stopPressed(a);  // GitHub #92: "Stop returns to the set position" ticked in Smooth
-    return;
-  }
-  if (a.engine.playing()) {
-    a.engine.pause();
-    a.engine.releaseAllNotes();
-    return;
-  }
-  const PlaylistState& pst = a.playlist;
-  if (pst.selEnd > pst.selStart && a.engine.mode() == PlayMode::Song) a.engine.setPosition(pst.selStart);
-  else a.engine.stopToStart();
-}
-
 void stopButtonPressed(App& a) {
-  if (layoutui::active() == layout::Preset::Logic) {
-    tracksStop(a);
-    return;
-  }
   const bool wasStopped = !a.engine.playing();
   stopPressed(a);
   if (wasStopped) a.engine.stopToStart();
@@ -772,13 +751,6 @@ bool playPressed(App& a) {
   if (a.engine.playing()) return false;
   const AudioEngine::OwnPlayback own = a.engine.pluginPlayback();
   if (own.kind == AudioEngine::OwnPlay::None) {
-    // R04-06: in the Tracks layout, with Cycle on, playback starts at the cycle's start (the
-    // reference's rule). A playhead already inside the cycle (stopped in place) plays on from there.
-    const PlaylistState& pst = a.playlist;
-    if (layoutui::active() == layout::Preset::Logic && pst.selEnd > pst.selStart && a.engine.mode() == PlayMode::Song) {
-      const Tick at = static_cast<Tick>(a.engine.position());
-      if (at < pst.selStart || at >= pst.selEnd) a.engine.setPosition(pst.selStart);
-    }
     a.startPlayback();
     return true;
   }
@@ -798,7 +770,9 @@ std::string playButtonHint(App& a) {
   const AudioEngine::OwnPlayback own = a.engine.pluginPlayback();
   if (own.kind == AudioEngine::OwnPlay::None) return "";
   char b[256];
-  std::snprintf(b, sizeof b, i18n::tr("%s is playing on its own: Play stops it, press again to play (Space)"), ownPlaybackName(a, own).c_str());
+  // K-545b: the key is the play command's own (it follows the person's binding), not a word in the sentence.
+  std::snprintf(b, sizeof b, i18n::tr("%s is playing on its own: Play stops it, press again to play (%s)"), ownPlaybackName(a, own).c_str(),
+                keys::cmdKey("transport.play", "Space").c_str());
   return b;
 }
 
@@ -814,16 +788,15 @@ void transportTick(App& a) {
     std::vector<Note> held;
     for (int p : heldPitches) held.push_back(Note(0, 1, p, 100));
     const std::string name = ops::chordName(held, ops::NoteSel(held.size(), false));
-    if (!name.empty() && a.hint.empty()) a.setHint("Playing " + name);
+    if (!name.empty() && a.hint.empty()) a.setHint(keycaps::fill(i18n::N_("Playing %s"), {name}));
   }
 }
 
 void logMidi(App& a, const MidiMessage& m) {
+  (void)a;  // (K-479: the notes themselves are in the played log)
   if (m.noteOn()) {
-    scoreLog.noteOn(a.now, m.d1, m.d2);
     heldPitches.insert(m.d1);
   } else if (m.noteOff()) {
-    scoreLog.noteOff(a.now, m.d1);
     if (auto it = heldPitches.find(m.d1); it != heldPitches.end()) heldPitches.erase(it);
   }
 }

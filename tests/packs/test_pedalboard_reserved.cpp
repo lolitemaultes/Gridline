@@ -54,7 +54,7 @@ std::vector<float> render(const PluginState& st, const PluginState& later, int s
     const int n = std::min(block, total - pos);
     fx->processAux(pos >= switchAt ? later : st, aux, ctx, L.data() + pos, R.data() + pos, n);
   }
-  L.insert(L.end(), R.begin(), R.end());
+  for (const float v : R) L.push_back(v);  // (GCC 11.4 takes the insert of a whole range here for an overflow)
   return L;
 }
 

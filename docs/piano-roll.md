@@ -61,8 +61,8 @@ ends on the pattern's steps. With nothing selected, these change every note.
 ## Doubling the pattern
 
 The pill beside the channel picker shows the pattern's length in bars with a **×2** at its end
-(only the **×2** in a narrow window and in Smooth). Click **×2**, or choose **Double pattern** in the
-piano roll menu (**Double the clip** in Clips), to make the pattern twice as long
+(only the **×2** in a narrow window). Click **×2**, or choose **Double pattern** in the
+piano roll menu, to make the pattern twice as long
 with its notes, steps and automation repeated in the new half. It is one undo step. In the Tracker
 the **+** beside **Expand** and **Shrink** does the same.
 
@@ -78,7 +78,7 @@ is stopped: during playback the piano roll stays quiet. To hear notes while it p
 When the song has chords in its chord lane, **Show chord tones** tints the rows of the tones of
 the chord over each part of the pattern, and **Snap to chord tones** puts each note you draw on
 the nearest tone of the chord above it. **Melody...** writes a melody over the chords as ghost
-notes until you keep one. In Clips these are in the notes editor toolbar's **More** menu.
+notes until you keep one.
 
 ## Writing an instrument's sequence
 
@@ -86,19 +86,6 @@ For an instrument with a sequencer of its own (Acid Bass, Step Bass and Plasma),
 the sequence to the piano roll** writes one pass of its sequence into the pattern as notes and
 switches the sequencer off. See
 [docs/channel-rack.md](channel-rack.md#writing-a-sequencers-notes-into-the-pattern).
-
-## Moving notes in Smooth and Clips
-
-In the Smooth and Clips layouts the piano roll starts with the Pointer (in Clips: draw mode off).
-Press on a note and drag it: it follows the pointer the whole way, as many rows and bars as you
-drag, and the selected notes go with it. Drag a note's right end to make it longer or shorter.
-A drag on an empty spot selects the notes in a box, and Shift+click adds a note to the selection.
-Each drag is one undo step. Alt while dragging frees the move from the snap.
-
-Hold Cmd (Ctrl on Windows and Linux) as you press on a note and drag to copy it: the note, and the
-other selected notes with it, stay where they are and the copies follow the pointer. Alt still
-frees the copies from the snap. The copy is one undo step and reaches collaborators. Studio's
-Select tool keeps Ctrl+drag for selecting with a box.
 
 ## The chord stamp
 
@@ -179,8 +166,7 @@ the same choice. Drag the bar above the lane to resize it. See
 ## Vibrato
 
 Each note can have its own vibrato. Pick the **Vibrato** tool (beside Pitch bend; **V** in the
-Studio and Tracker layouts, the tool list in Clips and Smooth, and the MPE menu in Clips). With it
-on, every note's vibrato shows as a violet wave on the note: its height is the depth and its
+Studio and Tracker layouts). With it on, every note's vibrato shows as a violet wave on the note: its height is the depth and its
 cycles are the rate. The shaded envelope shows the delay, the fade in and the fade out.
 
 - **Drag up** on a note to set its depth (in cents; 100 cents is a semitone each way). **Ctrl**
@@ -196,8 +182,7 @@ cycles are the rate. The shaded envelope shows the delay, the fade in and the fa
 A drag on a selected note sets every selected note's vibrato the same way. Each drag is one undo
 step. The vibrato strip (preset, depth, rate, Sync) holds the vibrato a note starts with, and
 changes the selected notes' vibrato too. It sits in the toolbar while the tool is on; where the
-toolbar is narrow, a **Vibrato** button (or the tool's wave icon) opens it, in Smooth it is in
-the inspector at the left, and in Tracker it is **Vibrato defaults** on the Roll page. The note
+toolbar is narrow, a **Vibrato** button (or the tool's wave icon) opens it, and in Tracker it is **Vibrato defaults** on the Roll page. The note
 properties popup has a Vibrato section as well. In a cramped Studio toolbar the zoom
 buttons keep their place: the tools at the end of the tool row fold into one **...** button, whose
 list shows them with their keys in the **Tool** menu's order (the tool in use picked). Every tool

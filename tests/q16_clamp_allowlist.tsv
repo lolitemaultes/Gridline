@@ -1,0 +1,1 @@
+# Q-16: files that may still call std::clamp with computed bounds (path<TAB>max<TAB>reason). Shrink only.

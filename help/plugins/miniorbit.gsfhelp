@@ -1,0 +1,87 @@
+--- topic
+id: plugin[gl.miniorbit]
+kind: window
+title: Orbit
+summary: A phaser of 2 to 12 stages that sweeps notches around a centre frequency.
+keywords: [phaser, sweep, notches, modulation]
+tags: [plugins, effects]
+status: draft
+---
+Stages sets how many notches, Depth sweeps up to 3 octaves either way, and Feedback sharpens the notches. Stereo offsets the right side, and Mix at 50% gives the deepest notches.
+
+--- topic
+id: plugin[gl.miniorbit]/params/stages
+kind: pluginParam
+param: 0
+title: Stages
+summary: How many phaser stages: more makes more notches.
+keywords: [stages, notches]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniorbit]/params/centre
+kind: pluginParam
+param: 1
+title: Centre
+summary: The frequency the phaser sweeps around.
+keywords: [centre, frequency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniorbit]/params/depth
+kind: pluginParam
+param: 2
+title: Depth
+summary: How far the sweep moves, up to 3 octaves either way.
+keywords: [depth, sweep]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniorbit]/params/rate
+kind: pluginParam
+param: 3
+title: Rate
+summary: How fast the sweep runs.
+keywords: [rate, speed]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniorbit]/params/feedback
+kind: pluginParam
+param: 4
+title: Feedback
+summary: Sharpens the notches; negative flips it.
+keywords: [feedback, resonance]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniorbit]/params/stereo
+kind: pluginParam
+param: 5
+title: Stereo
+summary: Offsets the right side's sweep, up to 180°.
+keywords: [stereo, phase, width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniorbit]/params/mix
+kind: pluginParam
+param: 6
+title: Mix
+summary: How much of the phased sound is heard; 50% gives the deepest notches.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

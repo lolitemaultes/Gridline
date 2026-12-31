@@ -11,6 +11,7 @@
 #include <fstream>
 #include <sstream>
 #include "seltmann.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::seltmann {
 
@@ -186,7 +187,7 @@ std::vector<int> loudest(const Model& m, const Sample* s, int count) {
     if (s) {
       const auto& sl = m.slices[static_cast<size_t>(i)];
       const int64_t n = static_cast<int64_t>(s->frames());
-      const int64_t a = std::clamp<int64_t>(sl.start, 0, n), b = std::clamp<int64_t>(sl.end, a, n);
+      const int64_t a = gl::clampSafe<int64_t>(sl.start, 0, n), b = gl::clampSafe<int64_t>(sl.end, a, n);
       for (int64_t k = a; k < b; k += 4) e += static_cast<double>(s->left[static_cast<size_t>(k)]) * s->left[static_cast<size_t>(k)];
       e /= std::max<int64_t>(1, (b - a) / 4);
     }
@@ -247,7 +248,7 @@ std::vector<Step> generate(int gen, const Model& m, const Sample* s, uint32_t se
             continue;
           }
         }
-        deg = std::clamp(deg + r.below(5) - 2, -span, 2 * span - 1);
+        deg = gl::clampSafe(deg + r.below(5) - 2, -span, 2 * span - 1);
         const int oct = deg < 0 ? -1 : deg / span;
         const int d = ((deg % span) + span) % span;
         Step st = slice(grain);
@@ -355,7 +356,7 @@ std::vector<std::pair<int, float>> applyPreset(Model& m, const Sample* s, const 
     if (avail >= 1) {
       // keep the region's first bar; material shorter than the layout keeps its slice count with a finer chop
       const double b0 = beatAt(m.grid, static_cast<double>(m.regionStart));
-      int firstBar = std::clamp(static_cast<int>(std::floor((b0 - m.grid.bar1) / bpb + 0.5)), 0, avail - 1);
+      int firstBar = gl::clampSafe(static_cast<int>(std::floor((b0 - m.grid.bar1) / bpb + 0.5)), 0, avail - 1);
       int use = p.regionBars;
       while (use > avail && use > 1) use /= 2;
       const double f = static_cast<double>(use) / p.regionBars;

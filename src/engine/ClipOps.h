@@ -162,6 +162,23 @@ bool resetClipStretch(Song& song, ObjectId clip);
 // the number of clips changed.
 int refitClipsToTempo(Song& song, const std::vector<Clip>& before, const TempoMap& oldMap, const TempoMap& newMap);
 
+// K-94: clips separated from the song's video (Clip::withVideo) stay with their picture: their sample's time 0 is the
+// video's first frame. After an edit: the clips it did not touch follow a new tempo and a moved video (exact to the
+// sample; the clip starts on the first tick after the exact place). A clip the edit moved away from its picture, looped,
+// reversed, warped or gave another speed is an ordinary clip from then on, and so is every one without a video.
+struct VideoHold {  // the song before the edit, as far as this needs it
+  std::string video;
+  double start = 0;  // seconds
+  int ppq = 0, arrangement = 0;
+};
+VideoHold videoHold(const Song& song);
+bool hasVideoClips(const Song& song);
+// Puts a clip of a sound `seconds` long that belongs to the video (its second 0 is the video's first picture) in its place,
+// whole, and marks it as one that stays there.
+void placeWithVideo(const Song& song, Clip& clip, double seconds);
+// Returns the number of clips changed.
+int keepClipsWithVideo(Song& song, const std::vector<Clip>& before, const VideoHold& was, const TempoMap& oldMap, const TempoMap& newMap);
+
 // Cleans a name for use in a file name.
 std::string cleanFileName(const std::string& s);
 

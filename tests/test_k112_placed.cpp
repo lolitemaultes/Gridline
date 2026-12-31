@@ -111,7 +111,7 @@ int main() {
     // The device band's Alt-drag copy: into the first free slot, then moved into place, one action.
     seen.clear();
     int freeSlot = -1;
-    for (int k = 0; k < kEffectSlots && freeSlot < 0; ++k)
+    for (int k = 0; k < kDefaultEffectSlots && freeSlot < 0; ++k)
       if (d.song().mixerTrack(mt)->slots[static_cast<size_t>(k)].plugin.type.empty()) freeSlot = k;
     expect(freeSlot >= 1, "a free slot for the copy");
     d.beginGroup("copy effect");

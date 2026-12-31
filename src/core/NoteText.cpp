@@ -1,5 +1,6 @@
 // Gridline — c080 notes: note text parser, serializer and edits (see NoteText.h).
 #include "NoteText.h"
+#include "ClampSafe.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -887,8 +888,8 @@ std::string serializeLine(const RLine& l0, const std::vector<Ref>& refs) {
 // ===================================================================== positions
 
 Pos clampPos(const Doc& d, Pos p) {
-  p.line = std::clamp(p.line, 0, static_cast<int>(d.lines.size()) - 1);
-  p.cell = std::clamp(p.cell, 0, static_cast<int>(d.lines[static_cast<size_t>(p.line)].cells.size()));
+  p.line = gl::clampSafe(p.line, 0, static_cast<int>(d.lines.size()) - 1);
+  p.cell = gl::clampSafe(p.cell, 0, static_cast<int>(d.lines[static_cast<size_t>(p.line)].cells.size()));
   return p;
 }
 
@@ -951,8 +952,8 @@ std::string applyLines(std::string_view src, const Doc& d, int l0, int l1, const
 }
 
 std::vector<RCell> slice(const RLine& l, int a, int b) {
-  a = std::clamp(a, 0, static_cast<int>(l.cells.size()));
-  b = std::clamp(b, a, static_cast<int>(l.cells.size()));
+  a = gl::clampSafe(a, 0, static_cast<int>(l.cells.size()));
+  b = gl::clampSafe(b, a, static_cast<int>(l.cells.size()));
   return std::vector<RCell>(l.cells.begin() + a, l.cells.begin() + b);
 }
 
@@ -1235,8 +1236,8 @@ bool hasMark(const Doc& d, Pos a, Pos b, uint8_t mark) {
 
 Edit setKind(std::string_view src, int l0, int l1, Kind k) {
   Doc d = parse(src);
-  l0 = std::clamp(l0, 0, static_cast<int>(d.lines.size()) - 1);
-  l1 = std::clamp(l1, l0, static_cast<int>(d.lines.size()) - 1);
+  l0 = gl::clampSafe(l0, 0, static_cast<int>(d.lines.size()) - 1);
+  l1 = gl::clampSafe(l1, l0, static_cast<int>(d.lines.size()) - 1);
   std::string out(src);
   int num = 1;
   if (k == Kind::Number && l0 > 0 && d.lines[static_cast<size_t>(l0 - 1)].kind == Kind::Number) num = displayNumber(d, l0 - 1) + 1;
@@ -1293,8 +1294,8 @@ std::string toggleTask(std::string_view src, int line) {
 
 Edit indent(std::string_view src, int l0, int l1, int delta) {
   const Doc d = parse(src);
-  l0 = std::clamp(l0, 0, static_cast<int>(d.lines.size()) - 1);
-  l1 = std::clamp(l1, l0, static_cast<int>(d.lines.size()) - 1);
+  l0 = gl::clampSafe(l0, 0, static_cast<int>(d.lines.size()) - 1);
+  l1 = gl::clampSafe(l1, l0, static_cast<int>(d.lines.size()) - 1);
   std::string out(src);
   for (int li = l1; li >= l0; --li) {
     const Line& L = d.lines[static_cast<size_t>(li)];

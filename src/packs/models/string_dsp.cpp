@@ -10,6 +10,7 @@
 #include <complex>
 #include "models_rt.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models {
 
@@ -76,6 +77,7 @@ class StringGen final : public Generator {
     float hcEnv = 1, panL = 1, panR = 1, quiet = 0;
     double silent = 0;
     float lpBreath = 0;
+    float relEnv = 1;   // K-535: the envelope's level at release (a released bow's contact fades from it)
     Noise rng;
     VoiceExpr vx;  // K-193: the note's own pressure and timbre response
   };
@@ -146,7 +148,7 @@ class StringGen final : public Generator {
     for (int k = 0; k < 2; ++k) {
       Wg& g = v.s[k];
       double hz = noteToHz(v.pitch + semis) * (k ? ratio2_ * std::pow(2.0, detune_ / 1200.0) : 1.0);
-      hz = std::clamp(hz, sr_ / (kLine - 8), sr_ * 0.3);
+      hz = gl::clampSafe(hz, sr_ / (kLine - 8), sr_ * 0.3);
       double w = kTwoPi * hz / sr_;
       std::complex<double> z1 = std::polar(1.0, -w);
       double d = std::clamp(damp_ * 0.92 * (0.25 + 0.75 * std::min(1.0, 300.0 / hz)), 0.0, 0.95);
@@ -156,7 +158,9 @@ class StringGen final : public Generator {
       double ph = std::arg(hlp) + kAp * std::arg(hap);
       double len = sr_ / hz + ph / w;  // ph < 0: filters add delay
       g.len = std::clamp(len, 2.0, static_cast<double>(kLine - 4));
-      double t60 = v.held || exciter_ >= ExBow ? decay_ : std::min(static_cast<double>(decay_), std::max(0.01, static_cast<double>(release_)));
+      // K-535: released bowed / breathed strings damp with Release too (they rang on at Decay and were cut
+      // when the release envelope ended).
+      double t60 = v.held ? decay_ : std::min(static_cast<double>(decay_), std::max(0.01, static_cast<double>(release_)));
       double gain = std::pow(10.0, -3.0 / (t60 * hz)) / std::max(1e-3, std::abs(hlp));
       g.gain = static_cast<float>(std::min(gain, 0.99995));
       g.d = static_cast<float>(d);
@@ -203,7 +207,7 @@ class StringGen final : public Generator {
       if (excNoise_ > 0 && exciter_ != ExHammer)
         for (int i = 0; i < len; ++i) v.exc[i] += v.rng.next() * excNoise_ * amp * 0.6f;
       // Striking position: comb (a node at 1/pos of the string).
-      int d = std::clamp(static_cast<int>(excPos_ * N), 1, len > 1 ? len - 1 : 1);
+      int d = gl::clampSafe(static_cast<int>(excPos_ * N), 1, len > 1 ? len - 1 : 1);
       for (int i = len - 1; i >= d; --i) v.exc[i] -= v.exc[i - d];
       // Remove DC so the loop does not drift.
       double m = 0;
@@ -288,6 +292,7 @@ class StringGen final : public Generator {
       v.on = false;
       return;
     }
+    v.relEnv = static_cast<float>(std::max(1e-6, v.amp.level));
     v.amp.gate(false);
     retune(v, 0);
   }
@@ -317,7 +322,7 @@ class StringGen final : public Generator {
       if (v.delay > 0) continue;
       retune(v, semis);
       v.hcEnv *= hcDec;
-      double hz = std::clamp(hiCut_ * std::pow(2.0, hiCutEnv_ * v.hcEnv * 4.0), 40.0, sr_ * 0.45);
+      double hz = gl::clampSafe(hiCut_ * std::pow(2.0, hiCutEnv_ * v.hcEnv * 4.0), 40.0, sr_ * 0.45);
       v.hicut.set(sr_, hz, 0.15);
     }
   }
@@ -331,7 +336,7 @@ class StringGen final : public Generator {
           v.amp.gate(true);
           retune(v, 0);
           strike(v);
-          v.hicut.set(sr_, std::clamp(hiCut_ * std::pow(2.0, hiCutEnv_ * 4.0), 40.0, sr_ * 0.45), 0.15);
+          v.hicut.set(sr_, gl::clampSafe(hiCut_ * std::pow(2.0, hiCutEnv_ * 4.0), 40.0, sr_ * 0.45), 0.15);
         }
         continue;
       }
@@ -350,7 +355,10 @@ class StringGen final : public Generator {
           float dv = vb - y;
           float slope = 5.0f - 4.0f * bowForce_;
           float f = std::pow(std::fabs(dv * slope) + 0.75f, -4.0f);
-          e = dv * std::min(1.0f, f) * 0.6f + v.rng.next() * excNoise_ * 0.02f * env;
+          // K-535: once released, the bow leaves the string as the envelope falls (at rest on the string its
+          // friction kept the note going for good).
+          const float contact = v.held ? 1.0f : std::min(1.0f, env / v.relEnv);
+          e = dv * std::min(1.0f, f) * 0.6f * contact + v.rng.next() * excNoise_ * 0.02f * env;
         } else if (exciter_ == ExBreath) {
           v.lpBreath += (v.rng.next() - v.lpBreath) * (0.05f + 0.6f * excHard_);
           e = v.lpBreath * env * 0.08f * (0.3f + 0.7f * v.vel) * (0.5f + bowForce_);
@@ -379,9 +387,10 @@ class StringGen final : public Generator {
       br[j] += ov * v.panR;
       float a = std::fabs(o);
       v.quiet = a > v.quiet ? a : v.quiet * 0.9995f;
-      // Voice ends when released/inaudible, on its own clock (J-30: not at a block end).
+      // Voice ends when released/inaudible, on its own clock (J-30: not at a block end). K-535: a bowed or
+      // breathed string is not enveloped, so it ends when it has died away, not when the release envelope does.
       if (v.silent > v.s[0].len * 2 + sr_ * 0.03 &&
-          (!v.amp.active() || (!v.held && v.quiet < 1e-5f) || (v.held && exciter_ < ExBow && v.quiet < 2e-6f))) {
+          ((exciter_ < ExBow && !v.amp.active()) || (!v.held && v.quiet < 1e-5f) || (v.held && exciter_ < ExBow && v.quiet < 2e-6f))) {
         v.on = false;
         break;
       }

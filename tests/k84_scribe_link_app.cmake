@@ -1,8 +1,8 @@
-# Gridline: K-84 phase 5, the Scribe clip link in the running app, in every layout (Studio, Clips,
-# Smooth, Tracker), driven by a real pointer. Runs the app hidden (isolated config and HOME, SDL's
+# Gridline: K-84 phase 5, the Scribe clip link in the running app, in Studio and the
+# Tracker, driven by a real pointer. Runs the app hidden (isolated config and HOME, SDL's
 # dummy audio driver, off-screen 1440x900) on the test song with a sampler channel playing a
 # synthetic sung phrase (written by the unit test binary) as an audio clip (id 70), the clip's whole
-# menu pinned open (--menu arrclip). In each layout the script:
+# menu pinned open (--menu arrclip). In each of the two the script:
 #   1. takes a picture of the clip menu, points at "Note edits" (its submenu opens) and takes another;
 #   2. clicks "Edit notes": the link is made (one undo step) and the Scribe window opens; the service
 #      analyses the audio, writes the shared analysis into the project's Audio folder and seeds the notes;
@@ -13,7 +13,7 @@
 # "scribe <tag>" prints each clip's link state and the file the clip plays.
 #   cmake -DAPP=<gridline-app> -DTESTBIN=<gridline_test_scribe_link> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -P k84_scribe_link_app.cmake
 cmake_minimum_required(VERSION 3.19)
-set(ENV{GRIDLINE_DEV_SCRIBE} "1")  # Scribe is held for 0.8.0 (src/core/HeldFeatures.h): offered in this run only
+set(ENV{GRIDLINE_DEV_SCRIBE} "1")  # Scribe is public in 0.8.0; kept so these runs still offer it if it is held again (src/core/HeldFeatures.h)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 set(failures 0)
@@ -23,9 +23,9 @@ function(fail msg)
   set(failures ${f} PARENT_SCOPE)
 endfunction()
 
-set(kLayouts "studio;live;logic;tracker")
-set(kNames "Studio;Clips;Smooth;Tracker")
-foreach(li RANGE 3)
+set(kLayouts "studio;tracker")
+set(kNames "Studio;Tracker")
+foreach(li RANGE 1)
   list(GET kLayouts ${li} lay)
   list(GET kNames ${li} layName)
   set(dir "${OUT}/${lay}")

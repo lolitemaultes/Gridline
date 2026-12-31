@@ -1,0 +1,736 @@
+--- topic
+id: plugin[gl.twinstring]
+kind: window
+title: Twin String
+summary: A synth of two tuned waveguide strings and a comb, driven by an overdriven exciter.
+keywords: [string, waveguide, comb, synth]
+tags: [plugins, instruments]
+status: draft
+---
+You can tune string B against string A, set each string's decay and damping, and blend the two strings. There are Waveguide and Reference engines, which shape the same controls differently.
+
+--- topic
+id: plugin[gl.twinstring]/params/engine
+kind: pluginParam
+param: 114
+title: Engine
+summary: Waveguide or Reference; the two shape the same controls differently.
+keywords: [engine, waveguide, reference]
+tags: [plugins, instruments]
+status: draft
+---
+New instances use Reference; the factory presets and older projects use Waveguide.
+
+--- topic
+id: plugin[gl.twinstring]/params/level
+kind: pluginParam
+param: 0
+title: Level
+summary: The output level.
+keywords: [level, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/fineTune
+kind: pluginParam
+param: 1
+title: Fine tune
+summary: Fine-tunes the instrument by up to a semitone.
+keywords: [fine, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/octave
+kind: pluginParam
+param: 113
+title: Octave
+summary: Shifts the instrument up to three octaves up or down.
+keywords: [octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/ampAttack
+kind: pluginParam
+param: 2
+title: Amp attack
+summary: How long each note takes to fade in.
+keywords: [amp, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/ampDecay
+kind: pluginParam
+param: 3
+title: Amp decay
+summary: How long each note takes to fall to its sustain level.
+keywords: [amp, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/ampSustain
+kind: pluginParam
+param: 4
+title: Amp sustain
+summary: The level a held note settles at.
+keywords: [amp, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/ampRelease
+kind: pluginParam
+param: 5
+title: Amp release
+summary: How long a note fades after the key is let go.
+keywords: [amp, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/stringADecay
+kind: pluginParam
+param: 6
+title: String A decay
+summary: How long string A rings.
+keywords: [string, decay, ring]
+tags: [plugins, instruments]
+status: draft
+---
+At the top it rings on.
+
+--- topic
+id: plugin[gl.twinstring]/params/stringAInvertDecay
+kind: pluginParam
+param: 7
+title: String A invert decay
+summary: Inverts string A's feedback for a hollow sound.
+keywords: [string, invert, hollow]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/stringADamping
+kind: pluginParam
+param: 9
+title: String A damping
+summary: How quickly string A's highs die away.
+keywords: [string, damping]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/stringADampOffset
+kind: pluginParam
+param: 8
+title: String A damping offset
+summary: Moves where string A's damping starts.
+keywords: [string, damping, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/stringADampShape
+kind: pluginParam
+param: 10
+title: String A damping shape
+summary: Shapes string A's damping filter.
+keywords: [string, damping, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/stringBDecay
+kind: pluginParam
+param: 11
+title: String B decay
+summary: How long string B rings.
+keywords: [string, decay, ring]
+tags: [plugins, instruments]
+status: draft
+---
+At the top it rings on.
+
+--- topic
+id: plugin[gl.twinstring]/params/stringBInvertDecay
+kind: pluginParam
+param: 12
+title: String B invert decay
+summary: Inverts string B's feedback for a hollow sound.
+keywords: [string, invert, hollow]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/stringBDamping
+kind: pluginParam
+param: 14
+title: String B damping
+summary: How quickly string B's highs die away.
+keywords: [string, damping]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/stringBDampOffset
+kind: pluginParam
+param: 13
+title: String B damping offset
+summary: Moves where string B's damping starts.
+keywords: [string, damping, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/stringBDampShape
+kind: pluginParam
+param: 15
+title: String B damping shape
+summary: Shapes string B's damping filter.
+keywords: [string, damping, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/stringBRatio
+kind: pluginParam
+param: 111
+title: String B ratio
+summary: Tunes string B against string A, from a quarter to four times.
+keywords: [string, ratio, tuning]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/stringMix
+kind: pluginParam
+param: 17
+title: String mix
+summary: Blends from string A to string B.
+keywords: [string, mix]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 only string A is heard.
+
+--- topic
+id: plugin[gl.twinstring]/params/stereoSpread
+kind: pluginParam
+param: 18
+title: Stereo spread
+summary: Spreads the two strings left and right.
+keywords: [stereo, spread]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/saturation
+kind: pluginParam
+param: 16
+title: Saturation
+summary: Saturates the strings as they ring.
+keywords: [saturation, drive]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/combLevel
+kind: pluginParam
+param: 22
+title: Comb level
+summary: How loud the comb on the strings is.
+keywords: [comb, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/combLevelInvert
+kind: pluginParam
+param: 23
+title: Comb level invert
+summary: Turns the comb upside down.
+keywords: [comb, invert]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/combFeedback
+kind: pluginParam
+param: 20
+title: Comb feedback
+summary: How much the comb feeds back.
+keywords: [comb, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/combFeedbackInvert
+kind: pluginParam
+param: 21
+title: Comb feedback invert
+summary: Inverts the comb's feedback.
+keywords: [comb, invert]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/combRatio
+kind: pluginParam
+param: 19
+title: Comb ratio
+summary: The comb's length against the note's period.
+keywords: [comb, ratio]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/noiseLevel
+kind: pluginParam
+param: 31
+title: Noise level
+summary: How much of the exciter is noise rather than a pulse.
+keywords: [noise, exciter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/noiseRate
+kind: pluginParam
+param: 32
+title: Noise rate
+summary: How fast the exciter's noise changes; lower is grainier.
+keywords: [noise, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/exciterDrive
+kind: pluginParam
+param: 33
+title: Exciter drive
+summary: Drives the exciter into saturation.
+keywords: [exciter, drive]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/lowCut
+kind: pluginParam
+param: 24
+title: Low cut
+summary: Removes lows from the exciter.
+keywords: [low cut, exciter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/lowCutReso
+kind: pluginParam
+param: 25
+title: Low cut resonance
+summary: How much the exciter's low cut rings.
+keywords: [low cut, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/highCut
+kind: pluginParam
+param: 29
+title: High cut
+summary: Darkens the exciter.
+keywords: [high cut, exciter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/highCutReso
+kind: pluginParam
+param: 30
+title: High cut resonance
+summary: How much the exciter's high cut rings.
+keywords: [high cut, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/highCutAttack
+kind: pluginParam
+param: 26
+title: High cut attack
+summary: How long the exciter's envelope takes to rise.
+keywords: [exciter, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/highCutDecay
+kind: pluginParam
+param: 27
+title: High cut decay
+summary: How long the exciter's envelope takes to fall.
+keywords: [exciter, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/highCutSustain
+kind: pluginParam
+param: 28
+title: High cut sustain
+summary: The level the exciter's envelope holds.
+keywords: [exciter, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/envAttack
+kind: pluginParam
+param: 34
+title: Envelope attack
+summary: How long the free envelope takes to rise.
+keywords: [envelope, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts through a mod slot.
+
+--- topic
+id: plugin[gl.twinstring]/params/envDecay
+kind: pluginParam
+param: 35
+title: Envelope decay
+summary: How long the free envelope takes to fall to its sustain.
+keywords: [envelope, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts through a mod slot.
+
+--- topic
+id: plugin[gl.twinstring]/params/envSustain
+kind: pluginParam
+param: 36
+title: Envelope sustain
+summary: The level the free envelope holds.
+keywords: [envelope, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts through a mod slot.
+
+--- topic
+id: plugin[gl.twinstring]/params/envRelease
+kind: pluginParam
+param: 37
+title: Envelope release
+summary: How long the free envelope takes to fall after the key is let go.
+keywords: [envelope, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts through a mod slot.
+
+--- topic
+id: plugin[gl.twinstring]/params/lfoRate
+kind: pluginParam
+param: 38
+title: LFO rate
+summary: How fast the LFO runs.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts through a mod slot.
+
+--- topic
+id: plugin[gl.twinstring]/params/band{n}Freq
+kind: pluginParam
+param: 39
+title: Body band {n} frequency
+summary: The frequency body band {n} rings at.
+keywords: [body, resonator, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/band{n}Feedback
+kind: pluginParam
+param: 47
+title: Body band {n} feedback
+summary: How long body band {n} rings.
+keywords: [body, resonator, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/band{n}On
+kind: pluginParam
+param: 55
+title: Body band {n} on
+summary: Turns body band {n} on.
+keywords: [body, resonator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/delay
+kind: pluginParam
+param: 63
+title: Delay
+summary: Turns the delay on.
+keywords: [delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/delaySync
+kind: pluginParam
+param: 112
+title: Delay sync
+summary: Times the delay to the tempo, or free.
+keywords: [delay, sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/delayTime
+kind: pluginParam
+param: 64
+title: Delay time
+summary: How long the delay waits, when it is free.
+keywords: [delay, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/delayFeedback
+kind: pluginParam
+param: 65
+title: Delay feedback
+summary: How many times the delay repeats.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/delayModRate
+kind: pluginParam
+param: 66
+title: Delay mod rate
+summary: How fast the delay's time wavers.
+keywords: [delay, mod]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/delayModDepth
+kind: pluginParam
+param: 67
+title: Delay mod depth
+summary: How far the delay's time wavers.
+keywords: [delay, mod]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/delayBlur
+kind: pluginParam
+param: 68
+title: Delay blur
+summary: Softens and smears the repeats.
+keywords: [delay, blur]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/delayWet
+kind: pluginParam
+param: 69
+title: Delay wet
+summary: How loud the delay is.
+keywords: [delay, wet]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/chorus
+kind: pluginParam
+param: 70
+title: Chorus
+summary: Turns the chorus on.
+keywords: [chorus]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/chorusRate
+kind: pluginParam
+param: 71
+title: Chorus rate
+summary: How fast the chorus sways.
+keywords: [chorus, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/chorusDepth
+kind: pluginParam
+param: 72
+title: Chorus depth
+summary: How far the chorus sways.
+keywords: [chorus, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/chorusWet
+kind: pluginParam
+param: 73
+title: Chorus wet
+summary: How much chorus is heard.
+keywords: [chorus, wet]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/reverb
+kind: pluginParam
+param: 74
+title: Reverb
+summary: Turns the reverb on.
+keywords: [reverb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/reverbWet
+kind: pluginParam
+param: 75
+title: Reverb wet
+summary: How loud the reverb is.
+keywords: [reverb, wet]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/reverbDecay
+kind: pluginParam
+param: 76
+title: Reverb decay
+summary: How long the reverb rings.
+keywords: [reverb, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/reverbTone
+kind: pluginParam
+param: 77
+title: Reverb tone
+summary: How bright the reverb is.
+keywords: [reverb, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/mod{n}Source
+kind: pluginParam
+param: 79
+title: Mod {n} source
+summary: What mod slot {n} follows: envelope, LFO, wheel, bend, pressure, velocity or key.
+keywords: [modulation, source]
+tags: [plugins, instruments]
+status: draft
+---
+Slot 1 starts on velocity and slot 2 on pitch bend.
+
+--- topic
+id: plugin[gl.twinstring]/params/mod{n}Amount
+kind: pluginParam
+param: 80
+title: Mod {n} amount
+summary: How strongly mod slot {n} moves its target.
+keywords: [modulation, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/mod{n}Negative
+kind: pluginParam
+param: 81
+title: Mod {n} negative
+summary: Reverses mod slot {n}'s direction.
+keywords: [modulation, invert]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.twinstring]/params/mod{n}Target
+kind: pluginParam
+param: 82
+title: Mod {n} target
+summary: What mod slot {n} moves: level, pan, pitch, cuts, decays, damping and more.
+keywords: [modulation, target]
+tags: [plugins, instruments]
+status: draft
+---
+Slot 1 starts on level and slot 2 on pitch.

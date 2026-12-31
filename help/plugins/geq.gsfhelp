@@ -1,0 +1,116 @@
+--- topic
+id: plugin[gl.geq]
+kind: window
+title: Graphic EQ
+summary: A seven-band graphic EQ with fixed bands from 63 Hz to 16 kHz.
+keywords: [eq, graphic, bands, tone]
+tags: [plugins, effects]
+status: draft
+---
+Each band boosts or cuts by up to 18 dB. Band layout and bandwidth set how the bands overlap, and Mix can turn the whole curve upside down.
+
+--- topic
+id: plugin[gl.geq]/params/n{n}Hz
+kind: pluginParam
+param: 0
+title: {n} Hz band
+summary: Boosts or cuts the band at {n} Hz by up to 18 dB.
+keywords: [eq, band, gain]
+tags: [plugins, effects]
+status: draft
+---
+The 63 Hz band is a low shelf. With the Classic layout the band sits at a different frequency, shown on its fader.
+
+--- topic
+id: plugin[gl.geq]/params/n1KHz
+kind: pluginParam
+param: 3
+title: 1 kHz band
+summary: Boosts or cuts the band at 1 kHz by up to 18 dB.
+keywords: [eq, band, gain]
+tags: [plugins, effects]
+status: draft
+---
+With the Classic layout the band sits at a different frequency, shown on its fader.
+
+--- topic
+id: plugin[gl.geq]/params/n25KHz
+kind: pluginParam
+param: 4
+title: 2.5 kHz band
+summary: Boosts or cuts the band at 2.5 kHz by up to 18 dB.
+keywords: [eq, band, gain]
+tags: [plugins, effects]
+status: draft
+---
+With the Classic layout the band sits at a different frequency, shown on its fader.
+
+--- topic
+id: plugin[gl.geq]/params/n63KHz
+kind: pluginParam
+param: 5
+title: 6.3 kHz band
+summary: Boosts or cuts the band at 6.3 kHz by up to 18 dB.
+keywords: [eq, band, gain]
+tags: [plugins, effects]
+status: draft
+---
+With the Classic layout the band sits at a different frequency, shown on its fader.
+
+--- topic
+id: plugin[gl.geq]/params/n16KHz
+kind: pluginParam
+param: 6
+title: 16 kHz band
+summary: Boosts or cuts the highs from 16 kHz by up to 18 dB.
+keywords: [eq, band, shelf]
+tags: [plugins, effects]
+status: draft
+---
+It is a high shelf. With the Classic layout the band sits at a different frequency, shown on its fader.
+
+--- topic
+id: plugin[gl.geq]/params/output
+kind: pluginParam
+param: 7
+title: Output
+summary: Boosts or cuts the output.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.geq]/params/bandLayout
+kind: pluginParam
+param: 8
+title: Band layout
+summary: Chooses the band frequencies: wide or classic.
+keywords: [layout, bands]
+tags: [plugins, effects]
+status: draft
+---
+Wide: 63, 160, 400 Hz, 1, 2.5, 6.3, 16 kHz. Classic: 63, 250, 500 Hz, 1.5, 3, 5, 8 kHz.
+
+--- topic
+id: plugin[gl.geq]/params/bandwidth
+kind: pluginParam
+param: 9
+title: Bandwidth
+summary: How wide each middle band is, in octaves.
+keywords: [bandwidth, q]
+tags: [plugins, effects]
+status: draft
+---
+The two shelves are not affected.
+
+--- topic
+id: plugin[gl.geq]/params/mix
+kind: pluginParam
+param: 10
+title: Mix
+summary: How much of the EQ is heard; negative turns the curve upside down.
+keywords: [mix, invert]
+tags: [plugins, effects]
+status: draft
+---

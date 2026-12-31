@@ -201,6 +201,25 @@ bool slotAutomated(const Song& s, ObjectId track, int slot) {
   return false;
 }
 
+std::string removeLeaves(const Song& s, const Board& b, const std::string& key) {
+  const int i = b.find(key);
+  if (i < 0) return {};
+  const Dev& dv = b.devs[static_cast<size_t>(i)];
+  if (!dv.track || dv.island() || dv.slot < 0) return {};
+  const uint32_t lo = kSlotBase + static_cast<uint32_t>(dv.slot) * kSlotStride, hi = lo + kSlotStride;
+  auto hit = [&](ObjectId o, uint32_t x) { return o == b.track && x >= lo && x < hi; };
+  bool clips = false;
+  for (const auto& c : s.automations) clips = clips || hit(c.owner, c.index);
+  for (const auto& p : s.patterns)
+    for (const auto& l : p.automation) clips = clips || hit(l.owner, l.index);
+  bool midi = false;
+  for (const auto& l : s.links) midi = midi || hit(l.owner, l.index);
+  if (clips && midi) return "This device has automation and MIDI controller links. They stay in the song and drive nothing.";
+  if (clips) return "This device has automation. It stays in the song and drives nothing.";
+  if (midi) return "This device has MIDI controller links. They stay in the song and drive nothing.";
+  return {};
+}
+
 bool channelAutomated(const Song& s, ObjectId channel) {
   if (targets(s, [&](ObjectId o, uint32_t i) { return o == channel && i >= kChannelPluginBase && i < kNoteFxBase; })) return true;
   for (const auto& l : s.modLinks)
@@ -1040,6 +1059,14 @@ Board derive(const Song& s, ObjectId channel, ObjectId track) {
   return b;
 }
 
+namespace {
+// K-509: the column a hand placement gets: never across the seam.
+int ownSide(const Board& b, const Dev& d, bool bothZones, int col) {
+  if (!bothZones || b.seamCol <= 0) return col;
+  return d.track || d.kind == DevKind::Out ? std::max(col, b.seamCol) : std::min(col, b.seamCol - 1);
+}
+}  // namespace
+
 void layout(Board& b, const Record* channelRec, const Record* trackRec) {
   const size_t N = b.devs.size();
   std::vector<int> col(N, 0);
@@ -1111,7 +1138,19 @@ void layout(Board& b, const Record* channelRec, const Record* trackRec) {
     auto it = r->pos.find(d.key);
     if (it == r->pos.end()) continue;
     d.col = it->second.first, d.row = it->second.second, d.placed = true;
+    // K-509: never across the seam (a card past it would show a device where its audio doesn't run).
+    d.col = ownSide(b, d, channelRec && trackRec, d.col);
   }
+  // K-631: one card per place. A card another one would cover (songs saved before drops were refused have
+  // them) goes to the next free place below; only the picture moves, the saved placement stays as it is.
+  std::set<std::pair<int, int>> used;
+  for (const Dev& d : b.devs)
+    if (!d.placed) used.insert({d.col, d.row});
+  std::vector<Dev*> covered;
+  for (Dev& d : b.devs)
+    if (d.placed && !used.insert({d.col, d.row}).second) covered.push_back(&d);
+  for (Dev* d : covered)
+    while (!used.insert({d->col, d->row}).second) ++d->row;
   b.cols = 1, b.rows = 1;
   for (const Dev& d : b.devs) b.cols = std::max(b.cols, d.col + 1), b.rows = std::max(b.rows, d.row + 1);
 }
@@ -1142,7 +1181,7 @@ bool commitTrack(Document& d, Work& w, bool forceIsland, Result& res, uint32_t f
   // Passthrough islands made of loose nodes (slot -1000): fine as islands; their input is the
   // previous part's output, carried on.
   // Slot budget: more parts than slots pack the tail into one island.
-  while (static_cast<int>(parts.size()) > kEffectSlots) {
+  while (static_cast<int>(parts.size()) > kMaxEffectSlots) {  // K-525: up to 50 slots
     Part& a = parts[parts.size() - 2];
     const Part& bpart = parts.back();
     if (bpart.fixed || a.fixed) {
@@ -1160,7 +1199,7 @@ bool commitTrack(Document& d, Work& w, bool forceIsland, Result& res, uint32_t f
   int place = 0;
   for (int i = 0; i < n; ++i) {
     Part& p = parts[static_cast<size_t>(i)];
-    int hiLimit = kEffectSlots - (n - i);
+    int hiLimit = kMaxEffectSlots - (n - i);
     for (int j = i + 1; j < n; ++j)
       if (parts[static_cast<size_t>(j)].fixed) {
         hiLimit = std::min(hiLimit, parts[static_cast<size_t>(j)].home - (j - i));
@@ -1210,7 +1249,7 @@ bool commitTrack(Document& d, Work& w, bool forceIsland, Result& res, uint32_t f
     }
   }
   // Build the slots.
-  std::vector<EffectSlot> slots(static_cast<size_t>(kEffectSlots));
+  std::vector<EffectSlot> slots(static_cast<size_t>(kMaxEffectSlots));
   std::map<uint32_t, std::string> newKey;
   std::map<int, std::map<int, float>> islandVals;
   std::set<uint32_t> prevOuts = {md::kJInputs};
@@ -1268,7 +1307,7 @@ bool commitTrack(Document& d, Work& w, bool forceIsland, Result& res, uint32_t f
         if (ins.count(l.src) && nextIns.count(l.dst) && l.kind == md::JKind::Audio) prevOuts.insert(l.src);
       if (prevOuts.empty()) prevOuts = ins;  // loose devices: the input carries on
     }
-    if (p.slot >= 0 && p.slot < kEffectSlots) slots[static_cast<size_t>(p.slot)] = es;
+    if (p.slot >= 0 && p.slot < kMaxEffectSlots) slots[static_cast<size_t>(p.slot)] = es;
   }
   // Front panel knobs on plain devices and island macros.
   Record rec = w.rec;
@@ -1307,8 +1346,12 @@ bool commitTrack(Document& d, Work& w, bool forceIsland, Result& res, uint32_t f
   const std::string recText = serializeRecord(rec);
   // Slots that do not change keep everything (their runtime too).
   d.editMixerTrack(w.owner, gStep, [&](MixerTrack& t) {
-    for (int k = 0; k < kEffectSlots && k < static_cast<int>(t.slots.size()); ++k) {
+    for (int k = 0; k < kMaxEffectSlots; ++k) {
       const EffectSlot& want = slots[static_cast<size_t>(k)];
+      if (static_cast<size_t>(k) >= t.slots.size()) {
+        if (want.plugin.empty()) continue;
+        t.slots.resize(static_cast<size_t>(k) + 1);  // K-525: the list grows (and is trimmed again after the edit)
+      }
       if (t.slots[static_cast<size_t>(k)] == want) continue;
       t.slots[static_cast<size_t>(k)] = want;
     }
@@ -1473,6 +1516,29 @@ void insertAfter(md::JGraph& g, uint32_t after, uint32_t x) {
   g.links.push_back(audioLink(after, 0, x, 0));
 }
 
+// Takes W node `id` out of a graph: its inputs join its outputs (the chain closes over the gap;
+// an instrument's notes and audio end with it).
+void liftNode(Work& w, uint32_t id, bool generator) {
+  std::vector<md::JLink> ins, outs;
+  for (const md::JLink& l : w.g.links) {
+    if (l.kind == md::JKind::Audio && l.dst == id && l.dp == 0) ins.push_back(l);
+    if (l.kind == md::JKind::Audio && l.src == id && l.sp == 0) outs.push_back(l);
+    if (l.kind == md::JKind::Notes && l.dst == id) ins.push_back(l);
+    if (l.kind == md::JKind::Notes && l.src == id) outs.push_back(l);
+  }
+  md::jRemoveNode(w.g, id);
+  if (generator) return;
+  for (const md::JLink& a : ins)
+    for (const md::JLink& o : outs) {
+      if (a.kind != o.kind) continue;
+      md::JLink l = a;
+      l.dst = o.dst, l.dp = o.dp, l.gain = a.gain * o.gain;
+      bool dup = false;
+      for (const md::JLink& e : w.g.links) dup = dup || (e.kind == l.kind && e.src == l.src && e.sp == l.sp && e.dst == l.dst && e.dp == l.dp);
+      if (!dup) w.g.links.push_back(l);
+    }
+}
+
 }  // namespace
 
 // ------------------------------------------------------------------ edits
@@ -1571,38 +1637,53 @@ Result removeDevice(Document& d, const Board& b, const std::string& key) {
     bad.why = "That card can't be removed.";
     return bad;
   }
-  const bool track = b.devs[static_cast<size_t>(i)].track;
+  const Dev& dv = b.devs[static_cast<size_t>(i)];
+  const bool track = dv.track;
+  // K-491: a fixed part (automated, a send or bus device, a sidechain reader, a sealed Junction, an
+  // installed plugin) is a whole mixer slot of its own, at its own place: it goes the way the row
+  // removes it (the slot empties, the chain closes over it, its controller links and Smart Controls
+  // go with it), and its card's record entries go too. One undo step.
+  if (track && !dv.island()) {
+    Work w;
+    Result r;
+    if (!openTrack(d, b.track, w, r)) return r;
+    const uint32_t id = workNode(w, key);
+    if (id && w.org[id].fixed) {
+      const int slot = w.org[id].slot;
+      Record rec = trackRecord(d.song(), b.track);
+      for (size_t k = rec.front.size(); k-- > 0;)
+        if (rec.front[k].dev == key) {
+          rec.front.erase(rec.front.begin() + static_cast<std::ptrdiff_t>(k));
+          for (Snapshot& s : rec.snaps)
+            if (k < s.values.size()) s.values.erase(s.values.begin() + static_cast<std::ptrdiff_t>(k));
+        }
+      rec.pos.erase(key);
+      const std::string recText = serializeRecord(rec);
+      d.beginGroup(gStep);
+      const bool ok = d.setSlotPlugin(b.track, slot, "");
+      if (ok) d.editMixerTrack(b.track, gStep, [&](MixerTrack& t) { t.braid = recText; });
+      if (ok) {
+        d.endGroup();
+        r.ok = true;
+      } else {
+        d.cancelGroup();
+        r.why = "That device is gone.";
+      }
+      return r;
+    }
+  }
   return editZone(d, b, track, [&](Work& w, Result& r, uint32_t&) {
     const uint32_t id = workNode(w, key);
     if (!id) {
       r.why = "That device is gone.";
       return false;
     }
-    if (w.org[id].fixed) {
-      r.why = "It is automated or routed: remove it in Row view.";
+    if (w.org[id].fixed) {  // (a whole fixed slot goes above; never moved through the graph)
+      r.why = "That card can't be removed.";
       return false;
     }
-    // Its inputs join its outputs (the chain closes over the gap).
-    std::vector<md::JLink> ins, outs;
-    for (const md::JLink& l : w.g.links) {
-      if (l.kind == md::JKind::Audio && l.dst == id && l.dp == 0) ins.push_back(l);
-      if (l.kind == md::JKind::Audio && l.src == id && l.sp == 0) outs.push_back(l);
-      if (l.kind == md::JKind::Notes && l.dst == id) ins.push_back(l);
-      if (l.kind == md::JKind::Notes && l.src == id) outs.push_back(l);
-    }
-    md::jRemoveNode(w.g, id);
+    liftNode(w, id, kindOf(b.devs[static_cast<size_t>(i)].type) == DevKind::Instrument);
     w.fp.erase(std::remove_if(w.fp.begin(), w.fp.end(), [&](const FpRef& f) { return f.node == id; }), w.fp.end());
-    const bool generator = kindOf(b.devs[static_cast<size_t>(i)].type) == DevKind::Instrument;
-    if (!generator)
-      for (const md::JLink& a : ins)
-        for (const md::JLink& o : outs) {
-          if (a.kind != o.kind) continue;
-          md::JLink l = a;
-          l.dst = o.dst, l.dp = o.dp, l.gain = a.gain * o.gain;
-          bool dup = false;
-          for (const md::JLink& e : w.g.links) dup = dup || (e.kind == l.kind && e.src == l.src && e.sp == l.sp && e.dst == l.dst && e.dp == l.dp);
-          if (!dup) w.g.links.push_back(l);
-        }
     return true;
   });
 }
@@ -1962,6 +2043,212 @@ bool placeCard(Document& d, const Board& b, const std::string& key, int col, int
   return d.editChannel(b.channel, "Move card", [&](Channel& c) { c.braid = t; }, mergeKey);
 }
 
+// K-509 (#99): the seam is where the audio changes hands, so a card dropped across it moves its
+// device there; a hand placement never puts a card on the other side (layout() keeps them apart).
+bool crossesSeam(const Board& b, const std::string& key, int col) {
+  const int i = b.find(key);
+  if (i < 0 || b.channel == kNoId || b.track == kNoId || b.seamCol <= 0) return false;
+  const Dev& dv = b.devs[static_cast<size_t>(i)];
+  if (dv.kind == DevKind::Notes || dv.kind == DevKind::Out) return false;
+  return dv.track ? col < b.seamCol : col >= b.seamCol;
+}
+
+bool placeTaken(const Board& b, const std::string& key, int col, int row) {
+  const int i = b.find(key);
+  if (i < 0 || crossesSeam(b, key, col)) return false;
+  col = ownSide(b, b.devs[static_cast<size_t>(i)], b.channel != kNoId && b.track != kNoId, std::clamp(col, 0, 255));
+  row = std::clamp(row, 0, 255);
+  for (const Dev& o : b.devs)
+    if (o.key != key && o.col == col && o.row == row) return true;
+  return false;
+}
+
+namespace {
+
+// Whether any of a node's host parameters (its exposures in that Junction) is automated or linked.
+bool exposureAutomated(const Song& s, const Work& w, uint32_t id, ObjectId owner, bool channel, int slot) {
+  for (const md::JLink& l : w.g.links) {
+    if (!hostParam(l) || l.dst != id) continue;
+    const uint32_t idx = channel ? kChannelPluginBase + static_cast<uint32_t>(l.sp)
+                                 : kSlotBase + static_cast<uint32_t>(slot) * kSlotStride + static_cast<uint32_t>(l.sp);
+    if (targets(s, [&](ObjectId o, uint32_t x) { return o == owner && x == idx; })) return true;
+  }
+  return false;
+}
+
+// Reads the zone `key` lives in (without the Front panel step) and finds its node.
+bool readZoneOf(const Song& s, const Board& b, bool track, Work& w, std::string& why) {
+  if (track) {
+    const MixerTrack* mt = s.mixerTrack(b.track);
+    if (!mt) {
+      why = "No mixer track.";
+      return false;
+    }
+    return readTrack(s, *mt, w, why);
+  }
+  const Channel* c = s.channel(b.channel);
+  if (!c) {
+    why = "No channel.";
+    return false;
+  }
+  return readChannel(*c, w, why);
+}
+
+}  // namespace
+
+std::string seamRefusal(const Song& s, const Board& b, const std::string& key) {
+  const int i = b.find(key);
+  if (i < 0) return "That device is gone.";
+  const Dev& dv = b.devs[static_cast<size_t>(i)];
+  switch (dv.kind) {
+    case DevKind::Notes:
+    case DevKind::Out: return "That card can't be moved there.";
+    case DevKind::Instrument: return "Instruments stay on the channel side.";
+    case DevKind::NoteFx: return "Note effects go before the instrument.";
+    case DevKind::Modulator: return "A modulator stays on its own side: wire it to a device there.";
+    case DevKind::Effect: break;
+  }
+  if (b.channel == kNoId) return "No channel here.";
+  if (b.track == kNoId) return "No mixer track.";
+  if (!b.alsoFedBy.empty()) return "Other channels share this mixer track: give this channel its own track first.";
+  if (!dv.track) {
+    const Channel* c = s.channel(b.channel);
+    if (!c || c->plugin.empty()) return "No channel.";
+  }
+  for (const Cable& c : b.cables) {
+    if (c.from != i && c.to != i) continue;
+    if (c.kind == md::JKind::Param) return "It is wired to a modulator: remove that cable first.";
+    if (c.kind == md::JKind::Audio && ((c.to == i && c.toPort != 0) || (c.from == i && c.fromPort != 0)))
+      return "It has a sidechain or extra output cable: remove that cable first.";
+  }
+  Work w;
+  std::string why;
+  if (!readZoneOf(s, b, dv.track, w, why)) return why;
+  const uint32_t id = workNode(w, key);
+  if (!id) return "That device is gone.";
+  const Org& o = w.org[id];
+  if (o.fixed) return "That device is automated or routed: it stays in the plain row.";
+  if (exposureAutomated(s, w, id, dv.track ? b.track : b.channel, !dv.track, o.slot)) return "That device's knobs are automated: it stays where it is.";
+  return {};
+}
+
+namespace {
+
+// The device the moved one goes after in the zone it lands in: the rightmost of that zone's audio
+// devices left of the drop column (0: the zone's start, the track's input).
+uint32_t seamAnchor(const Board& b, const Work& w, bool track, int col) {
+  int best = -1;
+  for (size_t k = 0; k < b.devs.size(); ++k) {
+    const Dev& o = b.devs[k];
+    if (o.track != track || o.col >= col) continue;
+    if (o.kind != DevKind::Effect && !(o.kind == DevKind::Instrument && !track)) continue;
+    if (best < 0 || o.col > b.devs[static_cast<size_t>(best)].col) best = static_cast<int>(k);
+  }
+  if (best >= 0) return workNode(w, b.devs[static_cast<size_t>(best)].key);
+  if (track) return 0;
+  // Left of every channel card: straight after the (last) instrument.
+  for (size_t k = b.devs.size(); k-- > 0;)
+    if (!b.devs[k].track && b.devs[k].kind == DevKind::Instrument) return workNode(w, b.devs[k].key);
+  return 0;
+}
+
+}  // namespace
+
+Result dropCard(Document& d, const Board& b, const std::string& key, int col, int row, uint64_t mergeKey) {
+  Result r;
+  if (!crossesSeam(b, key, col)) {
+    if (placeTaken(b, key, col, row)) {
+      r.why = kWhyPlaceTaken;
+      return r;
+    }
+    r.ok = placeCard(d, b, key, col, row, mergeKey);
+    if (r.ok) r.key = key;
+    return r;
+  }
+  const Dev& dv = b.devs[static_cast<size_t>(b.find(key))];
+  const bool toTrack = !dv.track;
+  const Step step(toTrack ? "Move device to the mixer track" : "Move device to the channel");
+  r.why = seamRefusal(d.song(), b, key);
+  if (!r.why.empty()) return r;
+  Work from, to;
+  if (toTrack ? !openChannel(d, b.channel, from, r) || !openTrack(d, b.track, to, r)
+              : !openTrack(d, b.track, from, r) || !openChannel(d, b.channel, to, r))
+    return r;
+  const uint32_t id = workNode(from, key);
+  const md::JNode* src = from.g.node(id);
+  if (!src) {
+    r.why = "That device is gone.";
+    return r;
+  }
+  md::JNode moving = *src;
+  for (const md::JLink& l : from.g.links)  // what its Junction's knobs drive it to now stays its own value
+    if (hostParam(l) && l.dst == id && static_cast<size_t>(l.dp) < moving.plugin.params.size())
+      moving.plugin.params[static_cast<size_t>(l.dp)] = drivenValue(moving, l, from.hostVals[l.sp]);
+  // Its Front panel knobs go with it (their snapshot values too).
+  std::vector<FpRef> knobs;
+  std::vector<std::vector<std::pair<std::string, float>>> knobSnaps;  // per knob: (snapshot name, value)
+  for (size_t k = from.fp.size(); k-- > 0;) {
+    if (from.fp[k].node != id) continue;
+    std::vector<std::pair<std::string, float>> vals;
+    for (size_t q = 0; q < from.rec.front.size(); ++q) {
+      if (!(from.rec.front[q] == from.fp[k].knob)) continue;
+      for (Snapshot& sn : from.rec.snaps)
+        if (q < sn.values.size()) {
+          vals.emplace_back(sn.name, sn.values[q]);
+          sn.values.erase(sn.values.begin() + static_cast<std::ptrdiff_t>(q));
+        }
+      from.rec.front.erase(from.rec.front.begin() + static_cast<std::ptrdiff_t>(q));
+      break;
+    }
+    knobs.insert(knobs.begin(), from.fp[k]);
+    knobSnaps.insert(knobSnaps.begin(), vals);
+    from.fp.erase(from.fp.begin() + static_cast<std::ptrdiff_t>(k));
+  }
+  liftNode(from, id, false);
+  // Into the other zone, after the device left of the drop.
+  const uint32_t after = seamAnchor(b, to, toTrack, col);
+  const uint32_t x = md::jAddNode(to.g, moving.plugin, 0, 0);
+  if (!x) {
+    r.why = "The chain is full.";
+    return r;
+  }
+  if (md::JNode* n = to.g.node(x)) n->mode = moving.mode, n->mix = moving.mix;
+  to.org[x] = {};
+  if (after == 0 && toTrack) {
+    for (md::JLink& l : to.g.links)
+      if (l.kind == md::JKind::Audio && l.src == md::kJInputs && l.sp == 0) l.src = x;
+    to.g.links.push_back(audioLink(md::kJInputs, 0, x, 0));
+  } else {
+    insertAfter(to.g, after, x);
+  }
+  if (toTrack) to.g.links.push_back(audioLink(md::kJInputs, 1, x, 1));  // the track's sidechain, as the mixer passes it
+  for (size_t k = 0; k < knobs.size(); ++k) {
+    FpRef f = knobs[k];
+    f.node = x, f.hp = -1, f.island = -1;
+    for (Snapshot& sn : to.rec.snaps) {
+      float v = normalizedOf(moving, f.param);
+      for (const auto& [name, val] : knobSnaps[k])
+        if (name == sn.name) v = val;
+      while (sn.values.size() < to.rec.front.size()) sn.values.push_back(0);
+      sn.values.push_back(v);
+    }
+    to.rec.front.push_back(f.knob);
+    to.fp.push_back(f);
+  }
+  d.beginGroup(gStep);
+  Result a;
+  const bool ok = (toTrack ? commitChannel(d, from, a, 0) : commitTrack(d, from, false, a, 0)) &&
+                  (toTrack ? commitTrack(d, to, false, r, x) : commitChannel(d, to, r, x));
+  if (!ok) {
+    d.cancelGroup();
+    if (r.why.empty()) r.why = a.why;
+    r.ok = false;
+    return r;
+  }
+  d.endGroup();
+  return r;
+}
+
 bool tidy(Document& d, const Board& b) {
   bool any = false;
   d.beginGroup("Tidy board");
@@ -1989,7 +2276,16 @@ bool tidy(Document& d, const Board& b) {
 // ------------------------------------------------------------------ Front panel
 namespace {
 
-// The ParamId of a knob, its device found again if it moved (same type in another slot).
+// The slot of a track knob's device, found again if it moved (same type in another slot); -1: gone.
+int knobSlot(const MixerTrack& mt, const FrontKnob& k) {
+  const int slot = slotOfKey(k.dev);
+  if (slot < 0 || slot >= static_cast<int>(mt.slots.size())) return -1;
+  if (k.type.empty() || mt.slots[static_cast<size_t>(slot)].plugin.type == k.type) return slot;
+  for (int q = 0; q < static_cast<int>(mt.slots.size()); ++q)
+    if (mt.slots[static_cast<size_t>(q)].plugin.type == k.type) return q;
+  return -1;
+}
+// The ParamId of a knob.
 bool knobPid(const Song& s, ObjectId channel, ObjectId track, const FrontKnob& k, ParamId& pid) {
   if (k.dev == "ch") {
     const Channel* c = s.channel(channel);
@@ -1997,19 +2293,103 @@ bool knobPid(const Song& s, ObjectId channel, ObjectId track, const FrontKnob& k
     pid = channelPluginParam(channel, k.param);
     return true;
   }
-  const int slot = slotOfKey(k.dev);
   const MixerTrack* mt = s.mixerTrack(track);
-  if (!mt || slot < 0 || slot >= static_cast<int>(mt->slots.size())) return false;
-  int at = slot;
-  if (!k.type.empty() && mt->slots[static_cast<size_t>(slot)].plugin.type != k.type) {
-    at = -1;
-    for (int q = 0; q < static_cast<int>(mt->slots.size()) && at < 0; ++q)
-      if (mt->slots[static_cast<size_t>(q)].plugin.type == k.type) at = q;
-    if (at < 0) return false;
-  }
+  const int at = mt ? knobSlot(*mt, k) : -1;
+  if (at < 0) return false;
   pid = slotParam(track, at, k.param);
   return true;
 }
+}  // namespace
+
+namespace {
+// The slots of a record's knobs and cards after its track's effects changed places.
+void renumber(Record& r, const MixerTrack& before, const std::function<int(int)>& moved) {
+  for (FrontKnob& k : r.front)
+    if (const int at = knobSlot(before, k); at >= 0) k.dev = "s" + std::to_string(moved(at));
+  const auto cells = std::move(r.pos);
+  r.pos.clear();
+  for (const auto& [key, cell] : cells) {  // "s<slot>" or "s<slot>/<node>"; "out" stays
+    const int at = slotOfKey(key);
+    const size_t node = key.find('/');
+    r.pos[at < 0 ? key : "s" + std::to_string(moved(at)) + (node == std::string::npos ? "" : key.substr(node))] = cell;
+  }
+}
+// A Front panel knob on its way to another track, with its value in each snapshot.
+struct CarriedKnob {
+  FrontKnob knob;
+  std::vector<std::pair<std::string, float>> values;
+};
+// Takes the knobs and the placed cards of slot `slot` out of the record.
+std::vector<CarriedKnob> takeSlot(Record& r, const MixerTrack& before, int slot) {
+  std::vector<CarriedKnob> out;
+  for (size_t k = 0; k < r.front.size();) {
+    if (knobSlot(before, r.front[k]) != slot) {
+      ++k;
+      continue;
+    }
+    CarriedKnob c;
+    c.knob = r.front[k];
+    for (Snapshot& sn : r.snaps)
+      if (k < sn.values.size()) {
+        c.values.emplace_back(sn.name, sn.values[k]);
+        sn.values.erase(sn.values.begin() + static_cast<std::ptrdiff_t>(k));
+      }
+    r.front.erase(r.front.begin() + static_cast<std::ptrdiff_t>(k));
+    out.push_back(std::move(c));
+  }
+  for (auto it = r.pos.begin(); it != r.pos.end();) it = slotOfKey(it->first) == slot ? r.pos.erase(it) : std::next(it);
+  return out;
+}
+void keep(MixerTrack& t, const Record& was, const Record& now) {
+  if (!(now == was)) t.braid = serializeRecord(now);
+}
+}  // namespace
+
+std::string recordAfterMove(const MixerTrack& before, const std::function<int(int)>& moved) {
+  Record r;
+  if (before.braid.empty() || !parseRecord(before.braid, r)) return before.braid;
+  const Record was = r;
+  renumber(r, before, moved);
+  return r == was ? before.braid : serializeRecord(r);
+}
+
+void dropReplaced(const MixerTrack& before, MixerTrack& after) {
+  Record r;
+  if (after.braid.empty() || !parseRecord(after.braid, r)) return;
+  const Record was = r;
+  for (size_t k = 0; k < before.slots.size(); ++k) {
+    const std::string& type = before.slots[k].plugin.type;
+    if (!type.empty() && (k >= after.slots.size() || after.slots[k].plugin.type != type)) takeSlot(r, before, static_cast<int>(k));
+  }
+  keep(after, was, r);
+}
+
+void recordsAcrossTracks(MixerTrack& from, int fromSlot, MixerTrack& to, int toSlot, bool shift, bool copy) {
+  Record a, b;
+  if (!parseRecord(from.braid, a) || !parseRecord(to.braid, b)) return;
+  const Record wasA = a, wasB = b;
+  std::vector<CarriedKnob> knobs;
+  if (!copy) knobs = takeSlot(a, from, fromSlot);
+  if (shift) renumber(b, to, [&](int slot) { return slot >= toSlot ? slot + 1 : slot; });
+  md::JNode moving;
+  moving.plugin = from.slots[static_cast<size_t>(fromSlot)].plugin;
+  for (CarriedKnob& c : knobs) {
+    if (static_cast<int>(b.front.size()) >= kFrontMax) break;  // that Front panel is full
+    for (Snapshot& sn : b.snaps) {
+      float v = normalizedOf(moving, c.knob.param);
+      for (const auto& [name, val] : c.values)
+        if (name == sn.name) v = val;
+      sn.values.resize(b.front.size(), 0.0f);
+      sn.values.push_back(v);
+    }
+    c.knob.dev = "s" + std::to_string(toSlot);
+    b.front.push_back(c.knob);
+  }
+  keep(from, wasA, a);
+  keep(to, wasB, b);
+}
+
+namespace {
 
 }  // namespace
 
@@ -2399,9 +2779,9 @@ bool presetFromText(const std::string& text, Preset& out) {
       if (const Json* p = e.find("plugin")) es.plugin = pluginStateFromJson(*p);
       if (const Json* en = e.find("enabled"); en && en->is(Json::Type::Bool)) es.enabled = en->boolean;
       es.mix = static_cast<float>(std::clamp(e.num("mix", 1.0), 0.0, 1.0));
-      if (static_cast<int>(out.slots.size()) < kEffectSlots) out.slots.push_back(es);
+      if (static_cast<int>(out.slots.size()) < kMaxEffectSlots) out.slots.push_back(es);
     }
-  out.slots.resize(static_cast<size_t>(kEffectSlots));
+  out.slots.resize(std::max(out.slots.size(), static_cast<size_t>(kDefaultEffectSlots)));
   out.channelRecord = j.text("channel");
   out.trackRecord = j.text("track");
   return true;

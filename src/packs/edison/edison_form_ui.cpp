@@ -3,6 +3,8 @@
 // view switch, the waveform editor, snap / time / cursor / length / zoom) and the inspector
 // column (Record, Format, Levels, Playback), drawn with the Dusk Grid kit on theme roles.
 // Every glyph and label is Gridline's own.
+#include "app/GsfLive.h"
+#include "../../core/Motion.h"  // K-475 A1
 #include <algorithm>
 #include "../../app/Keys.h"
 #include "../../app/SilenceUi.h"
@@ -22,6 +24,7 @@
 #include "edison_style.h"
 #include "../../app/UrlImportUi.h"
 #include "edison_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -111,13 +114,13 @@ void toolDo(App& a, Session& s, int i, bool left, bool r) {
       if (left) redo(a, s);
       break;
     case TCopy:
-      if (left) clipboard() = extract(s.cur().a(), tr);
+      if (left) copyToClipboard(s.cur(), tr);
       if (r && clipboard().frames() > 0) {
         Audio clip = clipboard();
         Range sel = s.sel;
         int64_t at = s.cursor;
         runEdit(a, s, "Paste", [clip, sel, at](const Content& c) { return sel.empty() ? insertAudio(c, at, clip) : replaceRange(c, sel, clip); },
-                EditMap::replace(sel.empty() ? Range{at, at} : sel));
+                EditMap::paste(sel.empty() ? Range{at, at} : sel, clipboardTrail()));
       }
       break;
     case TLoop:
@@ -345,9 +348,25 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
   const int perRow = stacked && (R - L) / 9.0f < 44.0f ? 5 : 9;
   const float menuRowsH = stacked ? (perRow == 9 ? kTopH : 2 * kTopH) : 0;
   const float stageY = stacked ? kTop + kTopH + 8 + menuRowsH + 8 : kTop + kTopH + 8;
+  // K-545 (de "Follow song" / "Auto-scroll" cut): the Playback card's two switches share a row only when each name
+  // fits beside its Off | On pair in half the card (onOffDraw's own rule: the pair may shrink to its compact width);
+  // otherwise every control takes a full row (4 rows), so all the pairs end on the card's right edge (coordinator 12-18:
+  // one column of pairs per card, not full-width rows above a half-width one).
+  auto playRowsFor = [&](float w) -> int {
+    const float hw = std::floor((w - 20 - kFieldGap) * 0.5f), pt = dusk::OnOffOpts{}.fontPt;
+    ImGui::PushFont(nullptr, cv.font(pt));
+    float nw = 0;
+    for (const char* l : {i18n::N_("Follow song"), i18n::N_("Auto-scroll"), i18n::N_("Scrub")})
+      nw = std::max(nw, ui::TextSizeExact(i18n::tr(l)).x / std::max(0.01f, cv.d(1.0f)));
+    const float tw = std::max(ui::TextSizeExact(i18n::tr("Off")).x, ui::TextSizeExact(i18n::tr("On")).x) / std::max(0.01f, cv.d(1.0f));
+    ImGui::PopFont();
+    const float pair = std::min(dusk::onOffPairW(cv, pt), 2.0f * (tw + 10.0f) + 6.0f);
+    return nw + 8.0f + pair <= hw ? 2 : 4;  // 4: Follow song, Auto-scroll, Scrub and Level each on a full row
+  };
+  const int playRows = playRowsFor(kInspW);
   // Inspector: roomy (Record 4 rows, Levels 5) when the column has the height, else tight (3 and 3).
-  const float roomyH = cardH(4) + cardH(2) + cardH(5) + cardH(2) + 3 * kCardGap;
-  const float tightH = cardH(3) + cardH(2) + cardH(3) + cardH(2) + 3 * kCardGap;
+  const float roomyH = cardH(4) + cardH(2) + cardH(5) + cardH(playRows) + 3 * kCardGap;
+  const float tightH = cardH(3) + cardH(2) + cardH(3) + cardH(playRows) + 3 * kCardGap;
   const bool twoCol = stacked && R - L >= 600;
   float stageH, formH, inspY = stageY;
   bool roomy = true, recRoomy = true;
@@ -394,8 +413,8 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
     MM.s = cv.s;
     float nameX = trEnd + 16;
     if (!stacked) {
-      drawMenus(a, s, cv.p(trEnd + 16, kTop), cv.d(kMenuW), cv.d(kTopH), MM, 9, cv.c.text);
-      nameX = trEnd + 16 + 9 * kMenuW + 16;
+      const float used = drawMenus(a, s, cv.p(trEnd + 16, kTop), cv.d(kMenuW), cv.d(kTopH), MM, 9, cv.c.text);
+      nameX = trEnd + 16 + std::max(9 * kMenuW, used / cv.s) + 16;  // the name after the row, however wide its words
     } else {
       const float cw = std::floor((R - L) / static_cast<float>(perRow));
       drawMenus(a, s, cv.p(L, kTop + kTopH + 8), cv.d(cw), cv.d(kTopH), MM, perRow, cv.c.text);
@@ -456,6 +475,7 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
       const float tx = ix + toolAt[i].x, ty = iy + toolAt[i].y;
       bool r = false;
       const bool c = df::iconBtn(cv, kTools[i].id, tx, ty, kCtl, kCtl, kTools[i].icon, toolLit(s, i), toolEnabled(s, i), kTools[i].hint, &r, 0, 14.0f);
+      gsf::live::autoItem(kTools[i].id);  // K-482 H1: tools/<tool> (aliases)
       note("stage.tools", kTools[i].id, tx, ty, kCtl, kCtl);
       if (i == TDrag) {  // K-17: the drag handle: the selection (or the whole edit) onto the playlist, the rack or a sampler
         if (ImGui::IsItemActivated()) s.dragOutUsed = false;
@@ -472,10 +492,12 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
     if (df::iconBtn(cv, "v_brush", vx, vy, kCtl, kCtl, ui::Icon::Paint, s.spectral && s.brushMode, s.spectral,
                     "Spectral brush: paint time / frequency areas, then apply a gain to them (B)", nullptr, 0, 13.0f))
       s.brushMode = !s.brushMode;
+    gsf::live::autoItem("v_brush");  // K-482 H1: spectralBrush
     note("stage.view", "brush", vx, vy, kCtl, kCtl);
     if (df::iconBtn(cv, "v_apply", vx + kCtl + kCg, vy, kCtl, kCtl, ui::Icon::Check, false, s.spectral && !s.brush.empty(),
                     "Apply a gain to the painted areas...", nullptr, 0, 13.0f))
       openTool(s, Tool::Spectral);
+    gsf::live::autoItem("v_apply");  // K-482 H1: applyBrush
     note("stage.view", "apply", vx + kCtl + kCg, vy, kCtl, kCtl);
     vx += 2 * kCtl + kCg + kGg;
     {
@@ -506,6 +528,7 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
           if (k == 2) zoomTo(s, s.sel);
           if (k == 3) zoomAll(s);
         }
+        gsf::live::autoItem(z[k].id);  // K-482 H1: zoomOut, zoomIn, zoomToSelection, zoomAll
         note("stage.zoom", z[k].id, bx, zy, kCtl, kCtl);
       }
     };
@@ -539,8 +562,7 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
       posW = lenW = std::floor((iwStage - kFieldGap) * 0.5f);
       lenX = ix + iwStage - lenW;
     }
-    if (df::field(cv, "##snapf", snapX, by, snapW, kCtl, i18n::tr("Snap"), i18n::tr(kSnap[std::clamp(s.snap, 0, 3)]), 0, true, true,
-                  "Snap: off / zero crossings / markers / beats (Shift+Alt while dragging: no snap)"))
+    const bool snapfHit = df::field(cv, "##snapf", snapX, by, snapW, kCtl, i18n::tr("Snap"), i18n::tr(kSnap[std::clamp(s.snap, 0, 3)]), 0, true, true,  "Snap: off / zero crossings / markers / beats (Shift+Alt while dragging: no snap)"); gsf::live::item("snap"); if (snapfHit)
       ImGui::OpenPopup("##snap");
     note("stage.bar", "snap", snapX, by, snapW, kCtl);
     ImGui::SetNextWindowPos(cv.p(snapX, by + kCtl + 2));
@@ -549,8 +571,7 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
         if (ImGui::MenuItem(i18n::tr(kSnap[k]), nullptr, s.snap == k)) s.snap = k;
       ImGui::EndPopup();
     }
-    if (df::field(cv, "##timefmtf", timeX, by, timeW, kCtl, i18n::tr("Time"), s.barsTime ? i18n::tr("Bar:beat") : i18n::tr("Min:sec"), 0, true, true,
-                  "Time display: minutes and seconds, or bars and beats at the song tempo"))
+    const bool timefmtfHit = df::field(cv, "##timefmtf", timeX, by, timeW, kCtl, i18n::tr(C_("time format", "Time")), s.barsTime ? i18n::tr("Bar:beat") : i18n::tr("Min:sec"), 0, true, true,  "Time display: minutes and seconds, or bars and beats at the song tempo"); gsf::live::item("timeFormat"); if (timefmtfHit)
       ImGui::OpenPopup("##timefmt");
     note("stage.bar", "time", timeX, by, timeW, kCtl);
     ImGui::SetNextWindowPos(cv.p(timeX, by + kCtl + 2));
@@ -593,7 +614,7 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
       dl->AddRectFilled(ImVec2(q0.x + 2, q0.y + 3), ImVec2(q1.x + 2, q1.y + 3), IM_COL32(0, 0, 0, 70), sty::kRadius + 1);
       skin::raisedFace(dl, q0, q1, C(col::Panel), sty::kRadius + 1);
       // indeterminate bar under the text
-      const float bw = q1.x - q0.x - P(16), t = static_cast<float>(std::fmod(ImGui::GetTime() * 0.8, 1.0));
+      const float bw = q1.x - q0.x - P(16), t = motion::sweep(ImGui::GetTime(), 0.8, 0.35f);  // K-475 A1
       const float bx0 = q0.x + P(8), bby = q1.y - P(6);
       dl->AddRectFilled(ImVec2(bx0, bby), ImVec2(bx0 + bw, bby + 2), C(col::BtnLo), 1);
       if (done >= 0)
@@ -615,12 +636,13 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
       }
       const PluginInfo* info = findPlugin(kType);
       const ParamDesc& d = info->params[static_cast<size_t>(k)];
-      const int v = std::clamp(static_cast<int>(d.def), 0, static_cast<int>(d.choices.size()) - 1);
+      const int v = gl::clampSafe(static_cast<int>(d.def), 0, static_cast<int>(d.choices.size()) - 1);
       df::field(cv, nullptr, x, y, w, kFh, lab, d.choices[static_cast<size_t>(v)].c_str(), cv.c.textFaint);
     };
     auto slotToggle = [&](const char* id, int k, float x, float y, float w, const char* lab, const char* hint, ImU32 led = 0) {
       const bool on = param(a, s, k, 0) >= 0.5;
-      if (df::toggle(cv, id, x, y, w, kFh, lab, on, s.slot, hint, led) && s.slot) setParam(a, s, k, on ? 0 : 1);
+      const bool toggleHit = df::toggle(cv, id, x, y, w, kFh, lab, on, s.slot, hint, led);  // named inside (K-482 H1: name, Off, On)
+      if (toggleHit && s.slot) setParam(a, s, k, on ? 0 : 1);
     };
     // Each card from (x, y), w wide; returns its height. `tight`: the shorter arrangement.
     // `meters`: the IN / OUT strip under the switches (a tall column shows them in a card of their own).
@@ -631,11 +653,11 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
       const float px = x + 10, pw = w - 20, hw = half(pw);
       float ry = y + 30;
       if (tight) {
-        slotCombo(EdRecMode, px, ry, hw, i18n::tr("Start"));
-        slotCombo(EdRecMax, px + pw - hw, ry, hw, i18n::tr("Max"));
+        slotCombo(EdRecMode, px, ry, hw, i18n::tr(C_("begin", "Start")));
+        slotCombo(EdRecMax, px + pw - hw, ry, hw, i18n::tr("Length"));
         ry += kPitch;
       } else {
-        slotCombo(EdRecMode, px, ry, pw, i18n::tr("Start"));
+        slotCombo(EdRecMode, px, ry, pw, i18n::tr(C_("begin", "Start")));
         ry += kPitch;
         slotCombo(EdRecMax, px, ry, pw, i18n::tr("Max length"));
         ry += kPitch;
@@ -662,6 +684,7 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
       std::snprintf(b, sizeof b, "%.0f Hz", s.rate());
       df::field(cv, nullptr, px, ry, hw, kFh, i18n::tr("Rate"), b);
       df::field(cv, "##bits", px + pw - hw, ry, hw, kFh, i18n::tr("Bits"), "32 float", 0, false, false, "Edits are kept as 32-bit float; exports are 24-bit");
+      gsf::live::item("bitDepth");
       const bool mono = s.cur().a().channels == 1;
       const bool en = hasAudio && !busy;
       if (df::field(cv, "##chans", px, ry + kPitch, hw, kFh, i18n::tr("Channels"), mono ? i18n::tr("Mono") : i18n::tr("Stereo"), 0, en, false,
@@ -694,24 +717,30 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
       return ch;
     };
     auto playbackCard = [&](float x, float y, float w, float h = 0) {
-      const float ch = std::max(h, cardH(2));
+      const int rows = playRowsFor(w);
+      const float ch = std::max(h, cardH(rows));
       df::titledCard(cv, x, y, w, ch, i18n::tr("Playback"), nullptr);
-      const float px = x + 10, pw = w - 20, hw = half(pw), ry = y + 30;
-      slotToggle("##follow", EdFollowHost, px, ry, hw, i18n::tr("Follow song"), "Follow transport: playback starts and stops with the song");
-      note("insp.playback", "follow", px, ry, hw, kFh);
-      if (df::toggle(cv, "##autoscroll", px + pw - hw, ry, hw, kFh, i18n::tr("Auto-scroll"), autoScroll(a), true,
+      note("insp.card", "playback", x, y, w, ch);
+      const float px = x + 10, pw = w - 20, hw = half(pw), ry0 = y + 30;
+      const bool own = rows == 4;  // every control on a full row of its own (the names do not fit side by side)
+      const float fw = own ? pw : hw, ax = own ? px : px + pw - hw, ay = own ? ry0 + kPitch : ry0;
+      dusk::OnOffBlock column(px, fw, {"Follow song", "Scrub"});  // K-545: one pair width down the column
+      if (own) column.add("Auto-scroll");
+      const float sy = own ? ry0 + 2 * kPitch : ry0 + kPitch, lx = own ? px : px + pw - hw, ly = own ? ry0 + 3 * kPitch : sy;
+      slotToggle("##follow", EdFollowHost, px, ry0, fw, i18n::tr("Follow song"), "Follow transport: playback starts and stops with the song");
+      note("insp.playback", "follow", px, ry0, fw, kFh);
+      if (df::toggle(cv, "##autoscroll", ax, ay, fw, kFh, i18n::tr("Auto-scroll"), autoScroll(a), true,
                      "Auto-scroll: the view follows the play position"))
         setAutoScroll(a, !autoScroll(a));
-      if (df::toggle(cv, "##scrub", px, ry + kPitch, hw, kFh, i18n::tr("Scrub"), s.scrubMode, true,
-                     "Scrub: drag in the waveform to hear it at the speed you move (or hold Alt, or drag along the ruler). "
-                     "The play position stays where you let go"))
+      note("insp.playback", "autoscroll", ax, ay, fw, kFh);
+      const bool scrubHit = df::toggle(cv, "##scrub", px, sy, fw, kFh, i18n::tr("Scrub"), s.scrubMode, true, "Scrub: drag in the waveform to hear it at the speed you move (or hold Alt, or drag along the ruler). " "The play position stays where you let go"); gsf::live::item("scrub"); if (scrubHit)
         s.scrubMode = !s.scrubMode;
-      note("insp.playback", "scrub", px, ry + kPitch, hw, kFh);
+      note("insp.playback", "scrub", px, sy, fw, kFh);
       if (s.slot)
-        df::paramBar(a, s.target, cv, EdOutGain, px + pw - hw, ry + kPitch, hw, kFh, i18n::tr("Level"));
+        df::paramBar(a, s.target, cv, EdOutGain, lx, ly, fw, kFh, i18n::tr("Level"));
       else
-        df::field(cv, nullptr, px + pw - hw, ry + kPitch, hw, kFh, i18n::tr("Level"), "0.0 dB", cv.c.textFaint);
-      note("insp.playback", "level", px + pw - hw, ry + kPitch, hw, kFh);
+        df::field(cv, nullptr, lx, ly, fw, kFh, i18n::tr("Level"), "0.0 dB", cv.c.textFaint);
+      note("insp.playback", "level", lx, ly, fw, kFh);
       return ch;
     };
     if (!stacked) {
@@ -719,14 +748,17 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
       float y = inspY;
       // A tall column: the input and output meters get a card of their own that takes the height
       // left (no empty card bottom); otherwise the last card meets the stage's bottom edge.
-      const float natural = cardH(recRoomy ? 4 : 3) + cardH(2) + cardH(roomy ? 5 : 3) + cardH(2) + 3 * kCardGap;
+      const float natural = cardH(recRoomy ? 4 : 3) + cardH(2) + cardH(roomy ? 5 : 3) + cardH(playRows) + 3 * kCardGap;
       const float left = sy + stageH - inspY - natural + kPitch;  // (+ the Record card's meter row)
       const bool meterCard = left >= kCardGap + 34 + 3 * kPitch;
       y += recordCard(qx, y, kInspW, !recRoomy, 0, !meterCard) + kCardGap;
       y += formatCard(qx, y, kInspW) + kCardGap;
       y += levelsCard(qx, y, kInspW, !roomy) + kCardGap;
       if (!meterCard) {
-        playbackCard(qx, y, kInspW, sy + stageH - y);
+        // the last card meets the stage's bottom edge when the rest is under half a row; a larger rest (four full
+        // Playback rows in a long language) stays at the column's end, the card sized to its rows (no empty band)
+        const float rest = sy + stageH - y;
+        playbackCard(qx, y, kInspW, rest - cardH(playRows) < kPitch * 0.5f ? rest : 0.0f);
       } else {
         y += playbackCard(qx, y, kInspW) + kCardGap;
         const float mh = sy + stageH - y;
@@ -778,14 +810,33 @@ void drawFormLayout(App& a, Session& s, const dock::Layout& Lo) {
 }
 
 // ------------------------------------------------------------------ menus (reference: options menu groups)
-void drawMenus(App& a, Session& s, ImVec2 tl, float cellW, float h, const sty::Metrics& M, int perRow, ImU32 textCol) {
-  static const char* kMenus[] = {"File", "Format", "Edit", "Tools", "Regions", "View", "Snap", "Select", "Zoom"};
+// K-544 / Q-16 (B1): each word's cell is its width plus one even share of the row's room (at least one em), as the
+// Slicer's menu row (K-491): fixed 56 px cells let longer translations ("Werkzeuge", "Sélectionner") run into the next
+// word. Returns the widest row's width (screen px), so what follows the row moves with it.
+float drawMenus(App& a, Session& s, ImVec2 tl, float cellW, float h, const sty::Metrics& M, int perRow, ImU32 textCol) {
+  static const char* kMenus[] = {i18n::N_("File"), i18n::N_("Format"), i18n::N_("Edit"), i18n::N_("Tools"), i18n::N_("Regions"),
+                                 i18n::N_("View"), i18n::N_("Snap"), i18n::N_("Select"), i18n::N_("Zoom")};
   ImFont* fr = a.fontRegular ? a.fontRegular : ImGui::GetFont();
   const bool busy = s.job.active();
   const bool has = s.frames() > 0;
+  perRow = std::max(1, perRow);
+  float cx[9], cw[9], widest = 0;
+  {
+    const float fs = M.font(sty::kFontMenu);
+    float tw[9];
+    for (int i = 0; i < 9; ++i) tw[i] = fr->CalcTextSizeA(fs, 1e9f, 0, i18n::tr(kMenus[i])).x;
+    for (int r0 = 0; r0 < 9; r0 += perRow) {
+      const int n = std::min(perRow, 9 - r0);
+      float sum = 0;
+      for (int i = r0; i < r0 + n; ++i) sum += tw[i];
+      const float share = std::max(fs, (cellW * static_cast<float>(perRow) - sum) / static_cast<float>(n));  // >= one em
+      float x = tl.x;
+      for (int i = r0; i < r0 + n; ++i) cx[i] = x, cw[i] = std::floor(tw[i] + share), x += cw[i];
+      widest = std::max(widest, x - tl.x);
+    }
+  }
   for (int i = 0; i < 9; ++i) {
-    perRow = std::max(1, perRow);
-    const ImVec2 p0(tl.x + static_cast<float>(i % perRow) * cellW, tl.y + static_cast<float>(i / perRow) * h), p1(p0.x + cellW, p0.y + h);
+    const ImVec2 p0(cx[i], tl.y + static_cast<float>(i / perRow) * h), p1(p0.x + cw[i], p0.y + h);
     char id[16], pid[24];
     std::snprintf(id, sizeof id, "##menu%d", i);
     std::snprintf(pid, sizeof pid, "edmenu%d", i);
@@ -793,7 +844,7 @@ void drawMenus(App& a, Session& s, ImVec2 tl, float cellW, float h, const sty::M
     b.flat = true;
     b.lit = ImGui::IsPopupOpen(pid);
     b.text = textCol;
-    if (sty::textButton(id, p0, p1, i18n::tr(kMenus[i]), fr, M.font(sty::kFontMenu), b) || (s.devMenu == i && ImGui::GetFrameCount() > 20)) {
+    const bool menuHit = sty::textButton(id, p0, p1, i18n::tr(kMenus[i]), fr, M.font(sty::kFontMenu), b); gsf::live::item(("menus/menu[#menu:" + std::to_string(i + 1) + "]").c_str()); if (menuHit || (s.devMenu == i && ImGui::GetFrameCount() > 20)) {
       ImGui::OpenPopup(pid);
       s.devMenu = -1;
     }
@@ -848,18 +899,18 @@ void drawMenus(App& a, Session& s, ImVec2 tl, float cellW, float h, const sty::M
           ImGui::EndMenu();
         }
         ImGui::Separator();
-        if (ImGui::MenuItem(i18n::tr("Cut"), "Ctrl+X", false, has && !s.sel.empty() && !busy)) {
-          clipboard() = extract(s.cur().a(), s.sel);
+        if (ImGui::MenuItem(i18n::tr(C_("clipboard", "Cut")), "Ctrl+X", false, has && !s.sel.empty() && !busy)) {
+          copyToClipboard(s.cur(), s.sel);
           Range r = s.sel;
           runEdit(a, s, "Cut", [r](const Content& c) { return deleteRange(c, r); }, EditMap::replace(r));
         }
-        if (ImGui::MenuItem(i18n::tr("Copy"), "Ctrl+C", false, has)) clipboard() = extract(s.cur().a(), tr);
+        if (ImGui::MenuItem(i18n::tr("Copy"), "Ctrl+C", false, has)) copyToClipboard(s.cur(), tr);
         if (ImGui::MenuItem(i18n::tr("Paste"), "Ctrl+V", false, clipboard().frames() > 0 && !busy)) {
           Audio clip = clipboard();
           Range sel = s.sel;
           int64_t at = s.cursor;
           runEdit(a, s, "Paste", [clip, sel, at](const Content& c) { return sel.empty() ? insertAudio(c, at, clip) : replaceRange(c, sel, clip); },
-                EditMap::replace(sel.empty() ? Range{at, at} : sel));
+                EditMap::paste(sel.empty() ? Range{at, at} : sel, clipboardTrail()));
         }
         if (ImGui::MenuItem(i18n::tr("Delete"), "Del", false, has && !s.sel.empty() && !busy)) {
           Range r = s.sel;
@@ -867,7 +918,7 @@ void drawMenus(App& a, Session& s, ImVec2 tl, float cellW, float h, const sty::M
         }
         if (ImGui::MenuItem(i18n::tr("Silence selection"), nullptr, false, has && !s.sel.empty() && !busy)) {
           Range r = s.sel;
-          runEdit(a, s, "Silence", [r](const Content& c) { return silenceRange(c, r); });
+          runEdit(a, s, "Silence", [r](const Content& c) { return silenceRange(c, r); }, EditMap::insertSilence(r));
         }
         if (ImGui::MenuItem(i18n::tr("Insert silence..."), nullptr, false, !busy)) openTool(s, Tool::Silence);
         ImGui::Separator();
@@ -896,12 +947,12 @@ void drawMenus(App& a, Session& s, ImVec2 tl, float cellW, float h, const sty::M
           if (ImGui::MenuItem(i18n::tr("Fade out"))) runEdit(a, s, "Fade out", [tr, k = static_cast<Curve>(s.fadeCurve)](const Content& c) { return fadeOut(c, tr, k); });
           if (ImGui::BeginMenu(i18n::tr("Fade curve"))) {
             for (int k = 0; k < static_cast<int>(Curve::Count); ++k)
-              if (ImGui::MenuItem(curveName(static_cast<Curve>(k)), nullptr, s.fadeCurve == k)) s.fadeCurve = k;
+              if (ImGui::MenuItem(i18n::tr(curveName(static_cast<Curve>(k))), nullptr, s.fadeCurve == k)) s.fadeCurve = k;
             ImGui::EndMenu();
           }
           if (ImGui::MenuItem(i18n::tr("Amplitude envelope..."))) openTool(s, Tool::Envelope);
           ImGui::Separator();
-          if (ImGui::MenuItem(i18n::tr("Reverse"))) runEdit(a, s, "Reverse", [tr](const Content& c) { return reverse(c, tr); });
+          if (ImGui::MenuItem(i18n::tr("Reverse"))) runEdit(a, s, "Reverse", [tr](const Content& c) { return reverse(c, tr); }, EditMap::reverse(tr));
           if (ImGui::MenuItem(i18n::tr("Invert polarity"))) runEdit(a, s, "Invert", [tr](const Content& c) { return invert(c, tr); });
           if (ImGui::MenuItem(i18n::tr("Remove DC offset"))) runEdit(a, s, "Remove DC", [tr](const Content& c) { return removeDc(c, tr); });
           if (ImGui::MenuItem(i18n::tr("Noise gate..."))) openTool(s, Tool::Gate);
@@ -1011,6 +1062,7 @@ void drawMenus(App& a, Session& s, ImVec2 tl, float cellW, float h, const sty::M
     }
     ImGui::EndPopup();
   }
+  return widest;
 }
 
 // ------------------------------------------------------------------ keys
@@ -1033,9 +1085,9 @@ void handleKeys(App& a, Session& s) {
   if (canUndo(s) && undoui::editorPressed(-1)) undo(a, s);
   if (canRedo(s) && undoui::editorPressed(1)) redo(a, s);
   if (ctrl && key(ImGuiKey_A)) s.sel = {0, s.frames()};
-  if (ctrl && key(ImGuiKey_C)) clipboard() = extract(s.cur().a(), target(s));
+  if (ctrl && key(ImGuiKey_C)) copyToClipboard(s.cur(), target(s));
   if (!busy && ctrl && key(ImGuiKey_X) && !s.sel.empty()) {
-    clipboard() = extract(s.cur().a(), s.sel);
+    copyToClipboard(s.cur(), s.sel);
     Range r = s.sel;
     runEdit(a, s, "Cut", [r](const Content& c) { return deleteRange(c, r); }, EditMap::replace(r));
   }
@@ -1044,7 +1096,7 @@ void handleKeys(App& a, Session& s) {
     Range sel = s.sel;
     int64_t at = s.cursor;
     runEdit(a, s, "Paste", [clip, sel, at](const Content& c) { return sel.empty() ? insertAudio(c, at, clip) : replaceRange(c, sel, clip); },
-                EditMap::replace(sel.empty() ? Range{at, at} : sel));
+                EditMap::paste(sel.empty() ? Range{at, at} : sel, clipboardTrail()));
   }
   if (!busy && ctrl && key(ImGuiKey_T) && !s.sel.empty()) {
     Range r = s.sel;

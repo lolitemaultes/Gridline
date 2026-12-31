@@ -9,6 +9,7 @@
 //   row 3     chorus, delay and reverb; the 3-band mix EQ bands and the velocity / EQ options
 // Every control is the parameter's own (drag, double-click reset, right-click menu, undo, sync).
 // Curves go through setPluginState as one undo step (merged while dragging).
+#include "../../app/LayoutAudit.h"
 #include <cstdint>
 #include <map>
 #include "../../core/PluginInfo.h"
@@ -17,6 +18,7 @@
 #include "metal.h"
 #include "models_dusk.h"
 #include "../spacefx/hb2_row.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models::metal {
 
@@ -196,7 +198,7 @@ void drawSpectrum(const dusk::Canvas& cv, const PluginState& st, const Snap& s, 
     cv.dl->AddLine(ImVec2(x, y0), ImVec2(x, y1), C.gridSub, 1.0f);
     const std::string lb = fmtF(k, "%.0ff");
     const ImVec2 ts = ui::TextSizeExact(lb.c_str());
-    cv.dl->AddText(ImVec2(std::clamp(x - ts.x * 0.5f, x0, x1 - ts.x), y1 + cv.d(3.0f)), C.textDim, lb.c_str());
+    cv.dl->AddText(ImVec2(gl::clampSafe(x - ts.x * 0.5f, x0, x1 - ts.x), y1 + cv.d(3.0f)), C.textDim, lb.c_str());
   }
   ImGui::PopFont();
   float ref = 1e-9f;
@@ -277,11 +279,16 @@ void curveCard(App& a, const PluginTarget& t, const PluginState& st, AlloyData& 
   constexpr int total = AaCount + AeCount;
   const bool isEq = u.target >= AaCount;
   const char* tname = isEq ? kAlloyEqNames[u.target - AaCount] : kAlloyArtNames[u.target];
+  const int drawn = u.target;
+  audit::nextJoined();  // K-544: < [target] > is one stepper control
   if (dusk::button(cv, "##tgtPrev", x, y, 22, 22, "<", false, "Previous articulator or timbre EQ curve")) u.target = (u.target + total - 1) % total, u.sel = -1;
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Previous curve"));  // K-475 A8c (it reads "<")
   {
     const ImVec2 p0 = cv.p(x + 26, y), p1 = cv.p(x + 196, y + 22);
     ImGui::SetCursorScreenPos(p0);
+    audit::nextJoined();
     if (ImGui::InvisibleButton("##tgtPick", ImVec2(p1.x - p0.x, p1.y - p0.y))) ImGui::OpenPopup("##tgtMenu");
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::ComboBox, i18n::tr("Curve"), tname);  // K-475 A8c: the curve being edited as its value
     const bool hov = ImGui::IsItemHovered();
     cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(C.fieldBg, C.raisedTop, 0.25f) : C.fieldBg, cv.d(3.5f));
     cv.dl->AddRect(p0, p1, hov ? C.onBorder : C.fieldBorder, cv.d(3.5f), 0, 1.0f);
@@ -309,6 +316,9 @@ void curveCard(App& a, const PluginTarget& t, const PluginState& st, AlloyData& 
     }
   }
   if (dusk::button(cv, "##tgtNext", x + 200, y, 22, 22, ">", false, "Next articulator or timbre EQ curve")) u.target = (u.target + 1) % total, u.sel = -1;
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Next curve"));  // K-475 A8c (it reads ">")
+  const int picked = u.target;  // K-587: the frame is drawn for one target throughout: a curve picked above shows from the next frame (it changed lists half way)
+  u.target = drawn;
   const bool hasEnv = !isEq && u.target < kAlloyEnvArts;
   if (!isEq && !hasEnv && u.part < 2) u.part = 2;
   hm::Curve* c;
@@ -331,6 +341,10 @@ void curveCard(App& a, const PluginTarget& t, const PluginState& st, AlloyData& 
       c->enabled = !on;
       commit(a, t, st, d, on ? "Disable curve" : "Enable curve");
     }
+    if (a11ytree::collecting()) {  // K-475 A8c: a toggle (it reads On / Off)
+      a11ytree::node(a11y::Role::Toggle, i18n::tr("Curve on"));
+      if (on) a11ytree::states(a11y::state::Pressed);
+    }
   }
   if (dusk::button(cv, "##curveReset", x + w - 58, y, 58, 22, "Reset", false, "Put this curve back to its default")) {
     const AlloyData def;
@@ -341,6 +355,7 @@ void curveCard(App& a, const PluginTarget& t, const PluginState& st, AlloyData& 
     u.sel = -1;
     commit(a, t, st, d, "Reset curve");
   }
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Reset curve"));  // K-475 A8c
   float gy = y + 28;
   if (!isEq) {
     static const char* kParts[6] = {"Env", "LFO", "Key", "Vel", "X", "Y"};
@@ -365,6 +380,9 @@ void curveCard(App& a, const PluginTarget& t, const PluginState& st, AlloyData& 
     if (envOrLfo) c->enabled = true;
     commit(a, t, st, d, "Edit curve");
   }
+  // K-475 A8c: the curve and its points (pointer edits; named here: models_dusk.h is no extracted source)
+  if (a11ytree::collecting())
+    a11ytree::nodeFor(ImGui::GetID("##alcurve"), a11y::Role::Image, i18n::tr("Curve"), i18n::plural(static_cast<long>(c->pts.size()), "%d point", "%d points"));
   if (hasEnv) {
     static const char* kL[AkCount] = {"Attack", "Decay", "Sustain", "Release", "LFO rate", "Tension", "Skew", "Width"};
     const float cw = w / 8.0f;
@@ -376,6 +394,7 @@ void curveCard(App& a, const PluginTarget& t, const PluginState& st, AlloyData& 
       dx::knobCompact(a, t, cv, alKnob(u.target, k), x + cw * (k + 0.5f), y + 152, 20, kL[k], cw, k < 4 ? col : C.mod, false, false, f, 9.0f, 9.0f);
     }
   }
+  if (picked != drawn) u.target = picked, u.sel = -1;
   ImGui::PopID();
 }
 
@@ -396,15 +415,16 @@ void drawAlloy(App& a, const PluginTarget& t, float width) {
   const Snap& snap = snapOf(t, st, d);
   // ---- top bar
   dusk::card(cv, 8, 8, 1004, 36);
-  dx::comboFieldCompact(a, t, cv, AlQuality, 16, 15, 160, 22, "Quality", C.mod, 9.8f);
-  dx::toggleTone(a, t, cv, AlDeclick, 182, 15, 96, 22, "Declick", true, C.led, 9.8f);
-  dx::toggleTone(a, t, cv, AlAltDecay, 284, 15, 96, 22, "Alt decay", true, C.led, 9.8f);
+  // K-544: every item of the bar a group gap (8 px) apart
+  dx::comboFieldCompact(a, t, cv, AlQuality, 16, 15, 158, 22, "Quality", C.mod, 9.8f);
+  dx::toggleTone(a, t, cv, AlDeclick, 182, 15, 94, 22, "Declick", true, C.led, 9.8f);
+  dx::toggleTone(a, t, cv, AlAltDecay, 284, 15, 94, 22, "Alt decay", true, C.led, 9.8f);
   dx::valueBarCompact(a, t, cv, AlVolume, 386, 15, 200, 22, "Master", C.hot, 9.8f, [](double v) { return fPct(v, 128.0); });
-  dx::toggleTone(a, t, cv, AlAutoLoud, 592, 15, 110, 22, "Auto level", true, C.led, 9.8f);
+  dx::toggleTone(a, t, cv, AlAutoLoud, 594, 15, 108, 22, "Auto level", true, C.led, 9.8f);
   {
     char v[64];
     std::snprintf(v, sizeof v, "%d partials · seeds %d / %d", static_cast<int>(snap.k.size()), pi(st, AlSeed1, 1), pi(st, AlSeed2, 0));
-    dusk::readout(cv, 708, 15, 274, 22, "Note", v, 0.0f, 0, false, C.text);
+    dusk::readout(cv, 710, 15, 272, 22, "Note", v, 0.0f, 0, false, C.text);
     dusk::meterBar(cv, 990, 13, 14, 26, dusk::tapPeakDb(t.tap(a)));
   }
   // ---- row 1: spectrum; modulation, dust, mix EQ, notes
@@ -437,8 +457,9 @@ void drawAlloy(App& a, const PluginTarget& t, float width) {
       cv.dl->AddText(ImVec2(x1.x - cv.d(5.0f) - ts.x, x1.y - cv.d(3.0f) - ts.y), C.textDim, xy.c_str());
       ImGui::PopFont();
       dusk::graphDrag(a, t, "##xyDrag", x0, x1, AlModX, AlModY, "X / Y: drag to move both modulation sources");
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Modulation X / Y"), xy);  // K-475 A8c: the pad (X and Y are knobs too)
     }
-    dx::toggleTone(a, t, cv, AlModSmooth, 644, 206, 132, 22, "Mod smooth", true, C.mod, 9.6f);
+    dx::toggleTone(a, t, cv, AlModSmooth, 644, 206, 130, 22, "Mod smooth", true, C.mod, 9.6f);
     dx::knobCompact(a, t, cv, AlDust, 826, 76, 30, "Magic dust", 92, C.mod, false, false, [](double v) { return fPct(v, 1000.0); });
     dx::valueBarCompact(a, t, cv, AlCoarse, 782, 146, 88, 20, "Coarse", C.hot, 9.4f, [](double v) { return fmtF(v, "%+.0f st"); });
     dx::valueBarCompact(a, t, cv, AlFine, 782, 170, 88, 20, "Fine", C.hot, 9.4f, [](double v) { return fmtF(v, "%+.0f ct"); });
@@ -472,9 +493,10 @@ void drawAlloy(App& a, const PluginTarget& t, float width) {
     dx::knobCompact(a, t, cv, AlRelease, x0, 360, 26, "Release", cw, C.hot, false, false, fRelease);
     dx::knobCompact(a, t, cv, AlFullness, x0 + cw, 360, 26, "Fullness", cw, C.hot, false, false, [](double v) { return fmtF(v / 10.0, "%+.0f%%"); });
     dx::knobCompact(a, t, cv, AlMorph, x0 + cw * 2, 360, 26, "Morph", cw, C.mod, false, false, [](double v) { return fPct(v, 1000.0); });
-    dx::toggleTone(a, t, cv, AlKeySeed, 16, 436, 92, 22, "Key > seed", true, C.hot, 9.4f);
-    dx::toggleTone(a, t, cv, AlRelLink, 112, 436, 92, 22, "Release link", true, C.hot, 9.4f);
-    dx::toggleTone(a, t, cv, AlOneVoicePerKey, 208, 436, 92, 22, "1 voice / key", true, C.hot, 9.4f);
+    // K-542: three short independent switches: worded switch faces (the names were cut beside pairs), a group gap apart
+    dx::toggleTone(a, t, cv, AlKeySeed, 16, 436, 89, 22, "Key > seed", false, C.hot, 9.4f);
+    dx::toggleTone(a, t, cv, AlRelLink, 113, 436, 89, 22, "Release link", false, C.hot, 9.4f);
+    dx::toggleTone(a, t, cv, AlOneVoicePerKey, 210, 436, 90, 22, "1 voice / key", false, C.hot, 9.4f);
   }
   dusk::card(cv, 314, 246, 330, 220);
   dusk::cardStripe(cv, 314, 246, 330, C.mod);
@@ -494,11 +516,12 @@ void drawAlloy(App& a, const PluginTarget& t, float width) {
     dx::knobCompact(a, t, cv, AlUniPhase, x0 + cw * 3, 296, 24, "Phase", cw, C.mod, false, false, [](double v) { return fPct(v, 128.0); });
     dx::knobCompact(a, t, cv, AlCutoff, 590, 296, 30, "Cutoff", 96, C.led, true, false, [ft](double v) { return fHz(cutoffHz(v, ft)); });
     dx::knobCompact(a, t, cv, AlReso, 590, 364, 24, "Resonance", 96, C.led, false, false, [](double v) { return fPct(v, 256.0); });
-    dx::toggleTone(a, t, cv, AlPorta, 322, 362, 100, 22, "Portamento", true, C.hot, 9.4f);
-    dx::toggleTone(a, t, cv, AlPortaVar, 426, 362, 100, 22, "Variable", true, C.hot, 9.4f);
+    // K-542: worded switch faces, a group gap apart, edges on the glide-limit box below
+    dx::toggleTone(a, t, cv, AlPorta, 322, 362, 98, 22, "Portamento", false, C.hot, 9.4f);
+    dx::toggleTone(a, t, cv, AlPortaVar, 428, 362, 98, 22, "Variable", false, C.hot, 9.4f);
     dx::comboFieldCompact(a, t, cv, AlPortaLimit, 322, 390, 204, 22, "Glide limit", C.hot, 9.4f);
-    dx::toggleTone(a, t, cv, AlKeyPitch, 322, 436, 100, 22, "Key > pitch", true, C.mod, 9.4f);
-    dx::toggleTone(a, t, cv, AlFltFlat, 426, 436, 100, 22, "Flat reso", true, C.led, 9.4f);
+    dx::toggleTone(a, t, cv, AlKeyPitch, 322, 436, 98, 22, "Key > pitch", false, C.mod, 9.4f);
+    dx::toggleTone(a, t, cv, AlFltFlat, 428, 436, 98, 22, "Flat reso", false, C.led, 9.4f);
   }
   dusk::card(cv, 650, 246, 362, 220);
   dusk::cardStripe(cv, 650, 246, 362, violet);
@@ -528,9 +551,12 @@ void drawAlloy(App& a, const PluginTarget& t, float width) {
       dx::vFader(a, t, cv, AlChDepth + k, 24 + 28.0f * (k + 0.5f), 534, 58, kCh[k], 28, C.mod, true, f, 9.0f, 9.0f);
     }
     dusk::subCard(cv, 206, 496, 204, 138, C.hot);
-    dx::toggleTone(a, t, cv, AlDlOn, 214, 506, 52, 20, "On", true, C.hot, 9.4f);
-    dx::toggleTone(a, t, cv, AlDlTempo, 270, 506, 64, 20, "Tempo", true, C.hot, 9.4f);
-    dx::comboFieldCompact(a, t, cv, AlDlMode, 338, 506, 64, 20, nullptr, C.hot, 9.0f);
+    // K-542: the delay's on/off pair, then Tempo as a worded switch face (its name had no room beside a pair) and
+    // the mode box, a group gap apart (K-544)
+    dx::sectionPower(a, t, cv, AlDlOn, 214, 506, 20, "Delay", C.hot);  // K-542: the section's power switch
+    dx::toggleTone(a, t, cv, AlDlTempo, 242, 506, 50, 20, "Tempo", false, C.hot, 9.4f);
+    // from the card's margin, so that "Inverted ping-pong" fits in full
+    dx::comboFieldCompact(a, t, cv, AlDlMode, 300, 506, 102, 20, nullptr, C.hot, 9.0f);
     static const char* kDl[4] = {"Feedback", "Time", "Offset", "Volume"};
     const bool tempo = pi(st, AlDlTempo, 1) != 0;
     for (int k = 0; k < 4; ++k) {
@@ -545,10 +571,12 @@ void drawAlloy(App& a, const PluginTarget& t, float width) {
     // K-464: Classic (lit for projects saved before) is the original reverb, which leaves out low
     // cut, high cut, predelay and its tempo switch, diffusion and damping: those faders dim.
     const bool classic = st.params.size() <= static_cast<size_t>(AlRvClassic) || pi(st, AlRvClassic, 0) != 0;
-    dx::toggleTone(a, t, cv, AlRvOn, 424, 506, 40, 20, "On", true, C.led, 9.4f);
-    dx::toggleTone(a, t, cv, AlRvTempo, 468, 506, 52, 20, "Tempo", true, classic ? C.textFaint : C.led, 9.4f);
-    dx::toggleTone(a, t, cv, AlRvClassic, 524, 506, 56, 20, "Classic", true, C.led, 9.4f);
-    dx::valueBarCompact(a, t, cv, AlRvColor, 584, 506, 48, 20, "Col", C.led, 9.4f, [](double v) { return fmtF(v, "%.0f"); });
+    // K-542: the reverb's on/off pair, Tempo and Classic as worded switch faces (no room for names beside pairs),
+    // the colour field, a group gap apart (K-544)
+    dx::sectionPower(a, t, cv, AlRvOn, 424, 506, 20, "Reverb", C.led);  // K-542: the section's power switch
+    dx::toggleTone(a, t, cv, AlRvTempo, 452, 506, 50, 20, "Tempo", false, classic ? C.textFaint : C.led, 9.4f);
+    dx::toggleTone(a, t, cv, AlRvClassic, 510, 506, 54, 20, "Classic", false, C.led, 9.4f);
+    dx::valueBarCompact(a, t, cv, AlRvColor, 572, 506, 60, 20, "Col", C.led, 9.4f, [](double v) { return fmtF(v, "%.0f"); });
     const int rv[8] = {AlRvLowCut, AlRvHighCut, AlRvPredelay, AlRvRoom, AlRvDiffusion, AlRvDecay, AlRvDamp, AlRvWet};
     static const char* kRv[8] = {"Low", "High", "Pre", "Room", "Diff", "Decay", "Damp", "Wet"};
     const bool rvTempo = pi(st, AlRvTempo, 0) != 0;
@@ -558,7 +586,13 @@ void drawAlloy(App& a, const PluginTarget& t, float width) {
         case 0: f = [](double v) { return alloyRvLowCutOn(static_cast<float>(v)) ? fmtF(v, "%.0f") : std::string("Off"); }; break;
         case 1: f = [](double v) { return alloyRvHighCutOn(static_cast<float>(v)) ? fmtF(v / 10.0, "%.1fk") : std::string("Off"); }; break;
         case 6: f = [](double v) { return fmtF(v / 10.0, "%.1fk"); }; break;
-        case 2: f = [rvTempo](double v) { return rvTempo ? fmtF(v / 192.0, "%.2f beat") : fMs(v / 384.0 * 1000.0); }; break;
+        // K-539: five characters at most in a 26 px column ("0.80 beat" was cut): beats bare while Tempo is lit
+        case 2:
+          f = [rvTempo](double v) {
+            const double ms = v / 384.0 * 1000.0;
+            return rvTempo ? fmtF(v / 192.0, "%.2f") : ms >= 1000.0 ? fmtF(ms / 1000.0, "%.2fs") : fmtF(ms, "%.0fms");
+          };
+          break;
         case 3: case 4: f = [](double v) { return fmtF(v, "%.0f%%"); }; break;
         case 5: f = [](double v) { return fmtF(v / 10.0, "%.1f s"); }; break;
         default: f = fMix128; break;
@@ -572,19 +606,20 @@ void drawAlloy(App& a, const PluginTarget& t, float width) {
   {
     dusk::caption(cv, 664, 481, 340, "MIX EQ · VELOCITY · EQ SCALE");
     for (int k = 0; k < 3; ++k) {
-      const float bx = 664 + k * 114.0f;
+      const float bx = 664 + k * 116.0f;  // K-544: three 108 px columns a group gap apart (the switch rows below share them)
       ImGui::PushID(k);
-      dx::comboFieldCompact(a, t, cv, AlEqType1 + k, bx, 496, 110, 20, nullptr, C.led, 9.4f);
-      dx::valueBarCompact(a, t, cv, AlEqLevel1 + k, bx, 520, 110, 20, "Level", C.led, 9.2f, fEqDb);
-      dx::valueBarCompact(a, t, cv, AlEqFreq1 + k, bx, 544, 110, 20, "Freq", C.led, 9.2f, fEqHz);
-      dx::valueBarCompact(a, t, cv, AlEqWidth1 + k, bx, 568, 110, 20, "Width", C.led, 9.2f, fEqW);
+      dx::comboFieldCompact(a, t, cv, AlEqType1 + k, bx, 496, 108, 20, nullptr, C.led, 9.4f);
+      dx::valueBarCompact(a, t, cv, AlEqLevel1 + k, bx, 520, 108, 20, "Level", C.led, 9.2f, fEqDb);
+      dx::valueBarCompact(a, t, cv, AlEqFreq1 + k, bx, 544, 108, 20, "Freq", C.led, 9.2f, fEqHz);
+      dx::valueBarCompact(a, t, cv, AlEqWidth1 + k, bx, 568, 108, 20, "Width", C.led, 9.2f, fEqW);
       ImGui::PopID();
     }
-    dx::toggleTone(a, t, cv, AlVelVol, 664, 594, 110, 20, "Vel > volume", true, rose, 9.2f);
-    dx::toggleTone(a, t, cv, AlVelAttTime, 778, 594, 110, 20, "Vel > attack", true, rose, 9.2f);
-    dx::toggleTone(a, t, cv, AlVelAttLen, 892, 594, 112, 20, "Vel > length", true, rose, 9.2f);
-    dx::toggleTone(a, t, cv, AlNatScale, 664, 616, 168, 18, "Natural EQ scale", true, C.led, 9.2f);
-    dx::toggleTone(a, t, cv, AlNatWeight, 836, 616, 168, 18, "Natural EQ weighting", true, C.led, 9.2f);
+    // K-542 (coordinator review): independent switches as worded switch faces, as in the rest of the pack
+    dx::toggleTone(a, t, cv, AlVelVol, 664, 594, 108, 20, "Vel > volume", false, rose, 9.2f);
+    dx::toggleTone(a, t, cv, AlVelAttTime, 780, 594, 108, 20, "Vel > attack", false, rose, 9.2f);
+    dx::toggleTone(a, t, cv, AlVelAttLen, 896, 594, 108, 20, "Vel > length", false, rose, 9.2f);
+    dx::toggleTone(a, t, cv, AlNatScale, 664, 616, 166, 18, "Natural EQ scale", false, C.led, 9.2f);
+    dx::toggleTone(a, t, cv, AlNatWeight, 838, 616, 166, 18, "Natural EQ weighting", false, C.led, 9.2f);
   }
   dusk::end(cv);
   ImGui::PopID();

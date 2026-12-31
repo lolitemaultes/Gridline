@@ -67,6 +67,15 @@ double pointerArrowHeight(PointerSystem sys, double nominal, double multiplier);
 // winW x winH logical pixels at the minimum layout size 960 x 600.
 float effectiveScale(double userScale, bool followSystem, float system, int winW, int winH);
 
+// K-471: the logical display (ImGui's DisplaySize) and framebuffer scale for a window of winW x winH
+// (window units) drawn into fbW x fbH pixels at interface scale `scale`, as the main window does every
+// frame. A Retina framebuffer (twice the window) at scale 1 keeps the window's size and draws twice as
+// dense; scale 2 on a 1:1 framebuffer halves the logical size and draws twice as dense.
+struct Display {
+  float w = 0, h = 0, fbScaleX = 1, fbScaleY = 1;
+};
+Display displayAt(int winW, int winH, int fbW, int fbH, float scale);
+
 // The system scale found at startup (the application sets it once; plugin
 // windows hand it to installed plugins as their content scale on X11).
 void setDetected(float s);

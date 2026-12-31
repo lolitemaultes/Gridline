@@ -1,0 +1,43 @@
+--- topic
+id: settings/receipt/lookupOnline
+kind: setting
+title: Look up licence details online
+summary: Track Receipt reads each Tracklib sample's public page for its licence details.
+keywords: [track receipt, licence]
+tags: [settings]
+status: draft
+---
+Nothing about you is sent.
+
+--- topic
+id: settings/receipt/listenForLicensed
+kind: setting
+title: Listen for licensed samples
+summary: While calculating, Track Receipt listens for your licensed samples in other files.
+keywords: [track receipt, licence, fingerprint, recognise]
+tags: [settings]
+status: draft
+---
+Off by default. A file of no known song that sounds like part of a licensed sample (pitched, faster or slower, quieter or under other sounds; at least 1.5 s, 80 % sure or more) is shown on the Files page. Nothing counts until you choose Use this. Everything stays on this computer.
+
+--- topic
+id: settings/receipt/licensedFolder
+kind: setting
+title: Folder of licensed samples
+summary: The folder Track Receipt listens for, fingerprinted once and on Rebuild index.
+keywords: [track receipt, licence, fingerprint, index]
+tags: [settings]
+status: draft
+---
+This computer's setting, never kept in a project. The fingerprints are kept in fingerprints/ in Gridline's settings folder; files that have not changed are kept, files gone from the folder leave the index.
+
+--- topic
+id: settings/receipt/exportDetail
+kind: setting
+title: Include how each sample is used
+summary: Save as also writes plays, heard, pitch, speed, effects and uses not measured.
+keywords: [track receipt, export, spreadsheet, csv, pdf, detail]
+tags: [settings]
+status: draft
+---
+Off by default: the spreadsheet, the PDF and the CSV then hold the licence figures only, as before. Ticked (at the foot of the Save as menu, or `gridline track-receipt --detail`), they also show for each song the seconds it plays, what is heard in the mix, what the licence is based on, how its uses are known (measured, not measured, entered), pitch, speed, how much is reversed, chops, effects and how recognisable it is. The spreadsheet and the CSV add these as columns after the old ones, so nothing that reads the old columns moves. A Not measured sheet lists the uses inside plugins Gridline cannot measure, with the notes they play and what is entered. With a comparison open, a Changes sheet (a page in the PDF) shows what changed since that version.

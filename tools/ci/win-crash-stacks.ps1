@@ -8,7 +8,9 @@ if (-not (Test-Path $failed)) { Write-Output "no failed tests"; exit 0 }
 $cdb = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $cdb) { Write-Output "cdb not found"; exit 0 }
 $env:_NT_SYMBOL_PATH = (Resolve-Path $Build).Path
-foreach ($line in Get-Content $failed) {
+# The build links without debug files (K-846): from here on it links with them, the failed tests' programs only.
+& cmake -S . -B $Build "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-DEBUG -OPT:REF -OPT:ICF" | Out-Null
+foreach ($line in Get-Content $failed | Select-Object -First 40) {  # (more would fill the disk again)
   $name = ($line -split ":", 2)[1]
   $info = & ctest --test-dir $Build -N -V -R "^$name$" 2>&1 | Out-String
   if ($info -notmatch 'Test command: ([^\r\n]+)') { continue }
@@ -16,6 +18,10 @@ foreach ($line in Get-Content $failed) {
   $dir = if ($info -match 'Working Directory: ([^\r\n]+)') { $Matches[1].Trim() } else { $Build }
   $parts = @([regex]::Matches($cmd, '"[^"]*"|\S+') | ForEach-Object { $_.Value })
   Write-Output "=== $name"
+  $exe = [IO.Path]::GetFileNameWithoutExtension($parts[0].Trim('"'))
+  if ((Test-Path (Join-Path $Build "$exe.exe")) -and -not (Test-Path (Join-Path $Build "$exe.pdb"))) {
+    & cmake --build $Build --target $exe | Select-Object -Last 1
+  }
   $log = Join-Path $env:RUNNER_TEMP "cdb-$name.txt"
   $argList = @("-g", "-G", "-lines", "-c", '".lastevent; .ecxr; kpn 40; q"') + $parts
   $p = Start-Process -FilePath $cdb.FullName -ArgumentList $argList -WorkingDirectory $dir -RedirectStandardOutput $log -NoNewWindow -PassThru

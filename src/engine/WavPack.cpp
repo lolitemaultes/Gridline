@@ -11,6 +11,7 @@
 // 32-bit blocks code integers and restore the rest from side information plus
 // an optional "extra bits" stream with its own checksum.
 #include "WavPack.h"
+#include "../core/ClampSafe.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -725,7 +726,7 @@ bool decodeBlock(const uint8_t* blk, uint32_t flags, uint32_t frames, uint32_t b
     const double scale = 1.0 / static_cast<double>(hi + 1);
     for (size_t i = 0; i < count; ++i) {
       int64_t v = static_cast<int64_t>(buf[i]) * (int64_t{1} << shift);
-      if (hybrid) v = std::clamp(v, lo, hi);  // lossy reconstruction may overshoot full scale
+      if (hybrid) v = gl::clampSafe(v, lo, hi);  // lossy reconstruction may overshoot full scale
       f[i] = static_cast<float>(static_cast<double>(v) * scale);
     }
     out.bits = bits;

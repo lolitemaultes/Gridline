@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#include "../../app/LayoutAudit.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../../app/App.h"
 #include "../../app/BrowserUi.h"
@@ -31,8 +32,10 @@
 #include "../../app/UrlImportUi.h"
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
+#include "../../core/KeyCaps.h"
 #include "../../engine/Program.h"
 #include "../models/b21_ui.h"
+#include "../synths/synths_dusk_ui.h"
 #include "../models/metal_widgets.h"
 #include "../spacefx/hb2_row.h"
 #include "turntable.h"
@@ -262,7 +265,28 @@ void turntableSlot(App& a, const PluginTarget& t, const Canvas& cv, const char* 
   const float r = kW - kM;
   lg::valueBar(a, t, cv, TtPan, r - kTtPw, 8, kTtPw, 24, "Pan", fam, [](double v) { return panText(v); });
   lg::valueBar(a, t, cv, TtVolume, r - kTtPw - kG - kTtVw, 8, kTtVw, 24, "Volume", fam, [](double v) { return pctText(v); });
-  lg::toggle(a, t, cv, TtMute, r - kTtPw - kTtVw - 2 * kG - kTtMw, 8, kTtMw, 24, "Mute", cv.c.led, false, "mute");
+  {  // K-542: a worded face; K-543 (b15 gate): its word at the row's body size, as Volume and Pan beside it (the shared
+     // pill's 10 pt word sat off the row's baseline)
+    const float mx = r - kTtPw - kTtVw - 2 * kG - kTtMw;
+    const ParamId pid = t.pid(TtMute);
+    if (auto desc = describeParam(a.doc.song(), pid)) {
+      const bool on = getParam(a.doc.song(), pid).value_or(0.0) >= 0.5;
+      ImGui::PushID(TtMute);
+      const ImVec2 p0 = cv.p(mx, 8), p1 = cv.p(mx + kTtMw, 32);
+      ImGui::SetCursorScreenPos(p0);
+      const bool clicked = ImGui::InvisibleButton("##dtog", cv.sz(kTtMw, 24));
+      const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+      pui::devItemHere(pid);
+      pui::paramMenuItem(a, pid, *desc);
+      if (clicked) a.doc.setParam(pid, on ? 0.0 : 1.0, false);
+      const theme::FaceLook look = ui::face::toggle(cv.dl, p0, p1, cv.d(3.0f), on, hov, held, false, cv.c.led, "turntable::mute");
+      ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(lg::kFBody));
+      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(lg::kFBody), p0, p1, look.text, i18n::tr("Mute"));
+      ImGui::PopFont();
+      if (hov) a.setHint(keycaps::fill(on ? i18n::N_("%s: on   (click to switch)") : i18n::N_("%s: off   (click to switch)"), {i18n::trParam(desc->name)}));
+      ImGui::PopID();
+    }
+  }
 }
 pui::HeaderParts turntableHeader(App& a, const PluginTarget& t) {
   pui::HeaderParts p;
@@ -350,7 +374,7 @@ void editorTurntable(App& a, const PluginTarget& t, float width) {
     if (hov || ImGui::IsItemActive()) {
       const std::string r = b21::fmt("position %.1f%%", prm(*t.state(a.doc.song()), TtPosition) * 100.0) +
                             b21::fmt("  turn %+.0f", std::lround(prm(*t.state(a.doc.song()), TtTurns))) + b21::fmt("  speed %+.0f%%", speed * 100.0);
-      dusk::graphReadout(r);
+      dusk::graphReadout(r, b0, b1);
       a.setHint(r + "   (" +
                 (ImGui::IsItemActive() ? std::string(i18n::tr("down plays forward, up pulls the record back; Shift or Ctrl: fine"))
                                        : std::string(i18n::tr("drag up or down to scratch, scroll to nudge, double-click: back to the start"))) +
@@ -410,7 +434,7 @@ void editorTurntable(App& a, const PluginTarget& t, float width) {
     wheelNudge(a, t, st, shov);
     if (shov || ImGui::IsItemActive()) {
       const float fx = std::clamp((ImGui::GetIO().MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x), 0.0f, 1.0f);
-      dusk::graphReadout(b21::fmt("at %.1f%%", fx * 100.0) + b21::fmt("  playing %.1f%%", pos * 100.0));
+      dusk::graphReadout(b21::fmt("at %.1f%%", fx * 100.0) + b21::fmt("  playing %.1f%%", pos * 100.0), w0, w1);
       a.setHint(ImGui::IsItemActive() ? i18n::tr("Scratching: drag right plays forward, left pulls back (Shift or Ctrl: fine)")
                 : inst                ? i18n::tr("Drag sideways to scratch, scroll to nudge; Shift+click sets the cue point")
                                       : i18n::tr("Drag sideways to scratch, scroll to nudge"));
@@ -421,10 +445,13 @@ void editorTurntable(App& a, const PluginTarget& t, float width) {
       const PluginTarget tt = t;
       openSampleDialog(a, i18n::tr("Load sample"), [&a, tt](const std::string& p) { loadSample(a, tt, p); });
     }
-    if (lg::button(cv, "##tturl", ix + 76, ry, 86, lg::kCtl, "From URL...", false, "Import from URL: a web link's audio onto the deck"))
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Load sample"));  // K-475 A8c
+    // K-544: Load..., From URL... and the name field sit a group gap (8 px) apart
+    if (lg::button(cv, "##tturl", ix + 78, ry, 86, lg::kCtl, "From URL...", false, "Import from URL: a web link's audio onto the deck"))
       urlimportui::openForPlugin(a, t, 0);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("From URL..."));  // K-475 A8c
     {
-      const float fx = ix + 168, fw = iw - 168;
+      const float fx = ix + 172, fw = iw - 172;
       const ImVec2 p0 = cv.p(fx, ry), p1 = cv.p(fx + fw, ry + lg::kCtl);
       cv.dl->AddRectFilled(p0, p1, C.fieldBg, cv.d(4));
       cv.dl->AddRect(p0, p1, C.fieldBorder, cv.d(4), 0, 1.0f);
@@ -436,6 +463,7 @@ void editorTurntable(App& a, const PluginTarget& t, float width) {
       ImGui::PopFont();
       ImGui::SetCursorScreenPos(p0);
       ImGui::InvisibleButton("##ttname", ImVec2(p1.x - p0.x, p1.y - p0.y));
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Label, i18n::tr("Sample"), name);  // K-475 A8c: the deck's sample name
       if (ImGui::IsItemHovered()) a.setHint(st.data.empty() ? name : st.data);
       lg::geo("field", "sample", fx, ry, fw, lg::kCtl);
     }
@@ -481,13 +509,34 @@ void editorTurntable(App& a, const PluginTarget& t, float width) {
   {
     const float x = kM + mw + kG, ix = x + kIn, iw = hw - 2 * kIn;
     lg::card(cv, "hand", x, y, hw, h2, "Hand", handCol);
-    lg::toggle(a, t, cv, TtHold, ix, y + 34, iw, lg::kCtl, "Hold", handCol, false, "hold");
+    // K-544 (batch 3 review): the name on TURNS' column (the switch draws its name 2 px in)
+    lg::toggle(a, t, cv, TtHold, ix - 2, y + 34, iw + 2, lg::kCtl, "Hold", handCol, false, "hold");
     caption(ix, y + 34 + lg::kCtl + 12, "Turns");
     const float ty = y + 34 + lg::kCtl + 30;
     const int turns = static_cast<int>(std::lround(std::clamp(prm(st, TtTurns), -9.0f, 9.0f)));
-    if (lg::button(cv, "##tless", ix, ty, lg::kCtl, lg::kCtl, "-", false, "One turn fewer") && turns > -9) setP(a, t, TtTurns, turns - 1, false);
-    lg::valueBar(a, t, cv, TtTurns, ix + lg::kCtl + 6, ty, iw - 2 * lg::kCtl - 12, lg::kCtl, "", handCol, [](double v) { return b21::fmt("%+.0f", v); });
-    if (lg::button(cv, "##tmore", ix + iw - lg::kCtl, ty, lg::kCtl, lg::kCtl, "+", false, "One turn more") && turns < 9) setP(a, t, TtTurns, turns + 1, false);
+    {  // K-544 (coordinator, batch 1 review): - turns + is one control: one track, the step buttons fused to the value
+      dusk::segTrack(cv, cv.p(ix, ty), cv.p(ix + iw, ty + lg::kCtl));
+      auto step = [&](const char* id, float x, const char* glyph, const char* hint) {
+        const ImVec2 p0 = cv.p(x, ty), p1 = cv.p(x + lg::kCtl, ty + lg::kCtl);
+        ImGui::SetCursorScreenPos(p0);
+        audit::nextJoined();
+        const bool hit = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+        if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr(hint));  // K-475 A8c: by what it does (it reads - / +)
+        const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+        const ImVec2 f0(p0.x + cv.d(2.0f), p0.y + cv.d(2.0f)), f1(p1.x - cv.d(2.0f), p1.y - cv.d(2.0f));
+        const theme::FaceLook l = ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), false, hov, held, false, handCol, "turntable::turns");
+        ImGui::PushFont(app().fontBold, cv.font(11.0f));
+        theme::centreText(cv.dl, ImGui::GetFont(), cv.font(11.0f), f0, f1, l.text, glyph);
+        ImGui::PopFont();
+        if (hov) a.setHint(i18n::tr(hint));
+        return hit;
+      };
+      // (a true minus sign, U+2212: the hyphen read lighter and smaller than the plus)
+      if (step("##tless", ix, "\xE2\x88\x92", "One turn fewer") && turns > -9) setP(a, t, TtTurns, turns - 1, false);
+      audit::nextJoined();
+      lg::valueBar(a, t, cv, TtTurns, ix + lg::kCtl, ty, iw - 2 * lg::kCtl, lg::kCtl, "", handCol, [](double v) { return b21::fmt("%+.0f", v); });
+      if (step("##tmore", ix + iw - lg::kCtl, "+", "One turn more") && turns < 9) setP(a, t, TtTurns, turns + 1, false);
+    }
     lg::valueBar(a, t, cv, TtSense, ix, y + h2 - kIn - lg::kCtl, iw, lg::kCtl, "Sense", handCol, [](double v) { return pctText(v); });
   }
   {
@@ -532,18 +581,20 @@ void editorTurntable(App& a, const PluginTarget& t, float width) {
     lg::card(cv, "timecode", kM, y, tw, h3, "Sample and timecode", 0, i18n::tr("timecode is kept for FL projects"));
     const float q = (tw - 2 * kIn - 3 * kG) / 4.0f, ry = y + 52;
     caption(ix, y + 34, "Timecode");
-    lg::combo(a, t, cv, L.timecode, ix, ry, q, lg::kCtl, "");
-    lg::toggle(a, t, cv, L.riaa, ix + q + kG, ry, q, lg::kCtl, "Phono preamp", C.led, false, "phono");
-    lg::toggle(a, t, cv, L.empty, ix + 2 * (q + kG), ry, q, lg::kCtl, "Empty deck", C.led, false, "empty deck");
-    lg::toggle(a, t, cv, L.zoom, ix + 3 * (q + kG), ry, q, lg::kCtl, "Large scope", C.led, false, "large scope");
+    // K-542 (batch 3 review): the pack's dropdown, its value in the UI sans as every other dropdown (lg::combo drew it mono)
+    synths::duskx::comboFieldCompact(a, t, cv, L.timecode, ix, ry, q, lg::kCtl, nullptr, handCol, 10.0f);
+    dusk::togglePill(a, t, cv, L.riaa, ix + q + kG, ry, q, lg::kCtl, "Phono preamp", false, C.led);  // K-542: worded faces
+    dusk::togglePill(a, t, cv, L.empty, ix + 2 * (q + kG), ry, q, lg::kCtl, "Empty deck", false, C.led);
+    dusk::togglePill(a, t, cv, L.zoom, ix + 3 * (q + kG), ry, q, lg::kCtl, "Large scope", false, C.led);
     b21::hintOver(a, cv, ix, ry, q, lg::kCtl, "Timecode record format (kept with the project; the deck plays its own sample)");
+    b21::hintOver(a, cv, ix + q + kG, ry, q, lg::kCtl, "Phono preamp for a timecode input (kept with the project; no input reaches it)");  // K-535
     if (inst) {
       const float nx = kM + tw + kG, nix = nx + kIn, cueW = 70, sw2 = nw - 2 * kIn - cueW - kG;
-      lg::card(cv, "notes", nx, y, nw, h3, "Notes", noteCol, i18n::tr("this instrument only"));
+      lg::card(cv, "notes", nx, y, nw, h3, C_("musical notes", "Notes"), noteCol, i18n::tr("this instrument only"));
       static const char* nm3[3] = {"Off", "Motor", "Cue + motor"};
       lg::seg(a, t, cv, L.notes, nix, y + 34, sw2, lg::kCtl, nm3, 3, false, noteCol, false, "notes", 10.5f);
       lg::toggle(a, t, cv, L.keyTrack, nix, y + 34 + lg::kCtl + 6, sw2, 22, "Key track (C5 = Speed)", noteCol, false, "key track");
-      lg::knob(a, t, cv, L.cue, nx + nw - kIn - cueW * 0.5f, y + 30, 26, "Cue", cueW, noteCol, [](double v) { return pctText(v); });
+      lg::knob(a, t, cv, L.cue, nx + nw - kIn - cueW * 0.5f, y + 26.5f, 26, "Cue", cueW, noteCol, [](double v) { return pctText(v); });
     }
   }
   dropTarget(a, t, cv.p(0, 0), cv.p(kW, kH), fam);

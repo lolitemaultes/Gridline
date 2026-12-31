@@ -1,0 +1,39 @@
+--- topic
+id: plugin[gl.plasma]/params/fx{n}Param{m}
+kind: pluginParam
+param: 1474
+title: Effect slot {n} setting {m}
+summary: One setting of the effect in slot {n}; which one depends on the slot's effect type.
+keywords: [effect, slot, setting, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Each slot keeps 28 settings, numbered by position. Adding an effect sets the ones its type uses to their defaults and the rest to zero; numbers past the type's last setting do nothing. The editor shows the first six as knobs (Mix as a bar) and the rest under More settings.
+
+- **Drive:** 1 mix, 2 drive, 3 filter type (low-pass through band-pass to high-pass), 4 mode, 5 frequency, 6 Q, 7 filter (off, before or after the drive), 8 level, 9 stages, 10 law.
+- **Flanger:** 1 mix, 2 tempo sync, 3 rate, 4 depth, 5 feedback, 6 phase, 7 level, 8 law.
+- **Phaser:** 1 mix, 2 tempo sync, 3 rate, 4 depth, 5 second depth, 6 frequency, 7 feedback, 8 phase, 9 level, 10 poles, 11 law.
+- **Chorus:** 1 mix, 2 tempo sync, 3 rate, 4 first delay, 5 second delay, 6 depth, 7 feedback, 8 filter frequency, 9 level, 10 filter type (low-pass or high-pass), 11 law.
+- **Echo:** 1 mix, 2 frequency, 3 Q, 4 tempo sync, 5 link, 6 left time, 7 right time, 8 mode, 9 feedback, 10 left multiplier, 11 right multiplier, 12 level, 13 high quality, 14 law.
+- **Dynamics:** 1 mix, 2 threshold, 3 ratio, 4 attack, 5 release, 6 gain, 7 multiband, 8 to 10 the low, mid and high band thresholds, 11 level, 12 low crossover, 13 high crossover, 14 to 16 the band gains, 17 below, 18 to 20 the band ratios, 21 to 23 the band below amounts, 24 to 26 the band deadbands, 27 latency compensation, 28 law.
+- **Space:** 1 mix, 2 size, 3 tail, 4 low cut, 5 decay, 6 high cut, 7 width, 8 damping, 9 shape, 10 level, 11 diffusion A, 12 diffusion B, 13 pre-delay, 14 tempo sync, 15 type, 16 modulation rate, 17 modulation depth, 18 law.
+- **EQ:** 1 low band frequency, 2 high band frequency, 3 low Q, 4 high Q, 5 low gain, 6 high gain, 7 low band type, 8 high band type, 9 level.
+- **Filter:** 1 mix, 2 type, 3 cutoff, 4 resonance, 5 drive, 6 the filter type's extra control, 7 pan, 8 level, 9 X, 10 Y, 11 key tracking, 12 clean.
+- **Widen:** 1 mix, 2 rate, 3 detune, 4 unison, 5 retrigger, 6 level, 7 size, 8 dimension mix, 9 dimension level, 10 law.
+- **Frequency shift:** 1 mix, 2 tempo sync, 3 shift, 4 range, 5 level, 6 delay, 7 feedback, 8 balance, 9 swap, 10 direction, 11 width, 12 blur, 13 retrigger, 14 mono input, 15 law.
+- **Impulse space:** 1 mix, 2 minimum phase, 3 level, 4 size, 5 attack, 6 decay, 7 impulse gain, 8 tone, 9 pre-delay, 10 tempo sync, 11 damping, 12 impulse, 13 law.
+- **Utility:** 1 mix, 2 level, 3 width, 4 pan, 5 mono bass, 6 frequency, 7 high-pass, 8 low-pass, 9 invert left, 10 invert right.
+- **Split low/high:** 1 split frequency, 2 low off, 3 high off, 4 level.
+- **Split low/mid/high:** 1 first split, 2 second split, 3 low off, 4 mid off, 5 high off, 6 level.
+- **Split mid/side:** 1 mid off, 2 side off, 3 level.
+--- topic
+id: plugin[gl.plasma]/params/filter{n}Bus{m}Send
+kind: pluginParam
+param: 413
+title: Filter {n} send {m}
+summary: How much of filter {n} goes to Plasma's effect send {m}.
+keywords: [filter, send, bus]
+tags: [plugins, instruments]
+status: draft
+---
+Send 1 is Send A and send 2 is Send B in the routing page.

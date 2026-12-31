@@ -16,6 +16,7 @@
 // while inactive and right after main-thread changes (state, presets,
 // rescans) to refresh the cache.
 #include <algorithm>
+#include <cstdlib>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -28,10 +29,12 @@
 #include <set>
 #include <thread>
 #include "../Dylib.h"
+#include "../EditorSize.h"
 #include "../PluginScan.h"
 #include "clap/clap.h"
 #include "../ara/AraSdk.h"
 #include "../../core/Platform.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::host {
 
@@ -101,7 +104,7 @@ class InEvents {
     };
   }
   bool add(const Ev& e) {
-    if (count_ >= kMax) return false;
+    if (count_ >= cap_) return false;
     uint32_t i = count_++;
     while (i > 0 && evs_[i - 1].header.time > e.header.time) {
       evs_[i] = evs_[i - 1];
@@ -111,6 +114,8 @@ class InEvents {
     return true;
   }
   void clear() { count_ = 0; }
+  // Tests (K-546 fix 7): a smaller list, so a block's events overflow it (set once, before it is used).
+  void setCap(uint32_t cap) { cap_ = std::min(cap, kMax); }
   uint32_t size() const { return count_; }
   const Ev& at(uint32_t i) const { return evs_[i]; }
   const clap_input_events_t* list() const { return &list_; }
@@ -118,6 +123,7 @@ class InEvents {
  private:
   std::unique_ptr<Ev[]> evs_;
   uint32_t count_ = 0;
+  uint32_t cap_ = kMax;
   clap_input_events_t list_{};
 };
 
@@ -146,7 +152,11 @@ class ClapGui final : public Editor {
   void setSize(int w, int h) override;
   void setContentScale(double scale) override;
   void detachOffThread() override;
+  void setVisible(bool visible) override;
+  bool isOpen() const override { return !goneByPlugin; }
   bool created = false;
+  bool hidden = false;  // K-546: told hide (its window minimised)
+  bool goneByPlugin = false;  // K-506: the plugin said its interface is gone (closed(true)); destroyed when this goes
 
  private:
   ClapBackend* b_;
@@ -190,11 +200,13 @@ class ClapBackend final : public Backend {
     return b;
   }
 
-  ~ClapBackend() override {
+  ~ClapBackend() override { close(); }
+  void close() override {
     if (!plugin_) return;
     editorGone();
     deactivate();
     plugin_->destroy(plugin_);
+    plugin_ = nullptr;
   }
 
   const clap_plugin_t* plugin() const { return plugin_; }
@@ -216,6 +228,7 @@ class ClapBackend final : public Backend {
                : Backend::auxOutputName(k);
   }
   bool supportsTuning() const override { return clapDialect_; }
+  bool takesChoke() const override { return clapDialect_; }
   bool tuningRelativeToKey() const override { return clapDialect_; }
   bool hasEventOutput() const override { return noteOut_; }
   bool supportsParamMod(uint32_t id) const override {
@@ -327,10 +340,18 @@ class ClapBackend final : public Backend {
     return x;
   }
   bool araBound_ = false;
+  std::atomic<bool> slept_{false};  // K-546: it has answered CLAP_PROCESS_SLEEP (it tells when it may rest)
   int latency() const override { return latency_.load(); }
   int tailSamples() const override {
     uint32_t t = tailExt_ && active_ ? tailExt_->get(plugin_) : 0;
     return static_cast<int>(std::min<uint32_t>(t, 1u << 30));
+  }
+  int restTail() override {
+    if (tailExt_ && active_) {
+      const uint32_t t = tailExt_->get(plugin_);
+      return t >= (1u << 30) ? -1 : static_cast<int>(t);  // (UINT32_MAX: infinite)
+    }
+    return slept_.load(std::memory_order_relaxed) ? 0 : -1;  // no tail extension: its own sleep answers tell
   }
   bool getState(std::string& data) override {
     if (!state_) return false;
@@ -421,9 +442,17 @@ class ClapBackend final : public Backend {
     }
     if (!timers_.empty() && timerExt_) {
       const double now = seconds();
+      // K-546: while its interface is hidden (minimised), a timer runs at most kHiddenTimerPeriod apart: nobody sees what
+      // it draws, and it still runs (a plugin's timer may do more than draw)
+      constexpr double kHiddenTimerPeriod = 0.25;
       for (size_t i = 0; i < timers_.size(); ++i) {
         if (now < timers_[i].due) continue;
-        timers_[i].due = now + timers_[i].period;
+        if (guiHidden_ && now < timers_[i].ran + kHiddenTimerPeriod) continue;
+        timers_[i].ran = now;
+        // K-546: the next one a period after this one was due (a tick that comes late does not push
+        // every later one back: a 16 ms timer gets its 60 a second); far behind, it starts again from now.
+        timers_[i].due += timers_[i].period;
+        if (timers_[i].due <= now) timers_[i].due = now + timers_[i].period;
         timerExt_->on_timer(plugin_, timers_[i].id);
       }
     }
@@ -479,7 +508,7 @@ class ClapBackend final : public Backend {
           e.midi.port_index = static_cast<uint16_t>(notePort_);
           e.midi.data[0] = static_cast<uint8_t>((n.type == NoteEvent::NoteOn ? 0x90 : 0x80) | (n.channel & 0x0F));
           e.midi.data[1] = static_cast<uint8_t>(n.key & 0x7F);
-          e.midi.data[2] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(n.velocity * 127)), n.type == NoteEvent::NoteOn ? 1 : 0, 127));
+          e.midi.data[2] = static_cast<uint8_t>(gl::clampSafe(static_cast<int>(std::lround(n.velocity * 127)), n.type == NoteEvent::NoteOn ? 1 : 0, 127));
           in_.add(e);
           return;
         }
@@ -533,6 +562,13 @@ class ClapBackend final : public Backend {
         e.expr.channel = n.channel;
         e.expr.key = n.key;
         e.expr.value = std::clamp(static_cast<double>(n.value), 0.0, 1.0);
+        in_.add(e);
+        return;
+      case NoteEvent::Choke:  // K-567: every note of every port, channel and key
+        if (!clapDialect_) return;
+        e.note.header = header(CLAP_EVENT_NOTE_CHOKE, sizeof(clap_event_note_t), n.offset);
+        e.note.note_id = -1;
+        e.note.port_index = e.note.channel = e.note.key = -1;
         in_.add(e);
         return;
       case NoteEvent::Midi:
@@ -603,6 +639,7 @@ class ClapBackend final : public Backend {
     inProcess_ = true;
     clap_process_status st = plugin_->process(plugin_, &pr);
     inProcess_ = false;
+    if (st == CLAP_PROCESS_SLEEP && !slept_.load(std::memory_order_relaxed)) slept_.store(true, std::memory_order_relaxed);  // K-546
     // The values the plugin now has (the cache the main thread reads).
     for (uint32_t i = 0; i < in_.size(); ++i) {
       const InEvents::Ev& e = in_.at(i);
@@ -623,7 +660,10 @@ class ClapBackend final : public Backend {
     if (editor_ && editor_->created && gui_) gui_->destroy(plugin_);
     if (editor_) editor_->created = false;
     editor_ = nullptr;
+    guiHidden_ = false;
   }
+  // K-546: its interface cannot be seen (its window minimised): its timers run at most kHiddenTimerPeriod apart
+  void setGuiHidden(bool hidden) { guiHidden_ = hidden; }
   const clap_plugin_gui_t* gui() const { return gui_; }
   static const char* windowApi() {
 #if defined(__APPLE__)
@@ -648,9 +688,12 @@ class ClapBackend final : public Backend {
   struct Timer {
     clap_id id;
     double period, due;
+    double ran = 0;  // (when it last ran: K-546's slower pace while the interface is hidden)
   };
 
   ClapBackend() {
+    // (tests: GRIDLINE_TEST_CLAP_EVENT_CAP=<n> makes the list of a block's input events hold n, to overflow it)
+    if (const char* cap = std::getenv("GRIDLINE_TEST_CLAP_EVENT_CAP"); cap && *cap) in_.setCap(static_cast<uint32_t>(std::max(0, std::atoi(cap))));
     host_.clap_version = CLAP_VERSION;
     host_.host_data = this;
     host_.name = "Gridline";
@@ -696,7 +739,7 @@ class ClapBackend final : public Backend {
     if (e->type == CLAP_EVENT_PARAM_VALUE) {
       auto* p = reinterpret_cast<const clap_event_param_value_t*>(e);
       const Range* r = range(p->param_id);
-      if (!r) return;
+      if (!r || !std::isfinite(p->value)) return;  // K-506: unknown ids and values that are none (NaN, inf) are dropped
       cacheStore(p->param_id, p->value);
       h.kind = HostEvent::PerformEdit;
       h.id = p->param_id;
@@ -745,13 +788,19 @@ class ClapBackend final : public Backend {
     static const clap_host_gui_t gui = {
         [](const clap_host_t*) {},
         [](const clap_host_t* hh, uint32_t w, uint32_t hgt) {
+          // K-506 (GitHub #46): sizes no window can have are refused (0; 2^31 and up came here as negative
+          // ints), huge ones limited (kMaxEditorSize).
           ClapBackend* b = self(hh);
-          return b->editor_ && b->editor_->requestResize && b->editor_->requestResize(static_cast<int>(w), static_cast<int>(hgt));
+          if (w > 0x7FFFFFFFu || hgt > 0x7FFFFFFFu || !editorSizeAllowed(w, hgt)) return false;
+          return b->editor_ && b->editor_->requestResize && b->editor_->requestResize(editorSizeLimited(w), editorSizeLimited(hgt));
         },
         [](const clap_host_t*) { return false; },
         [](const clap_host_t*) { return false; },
         [](const clap_host_t* hh, bool destroyed) {
-          if (destroyed && self(hh)->editor_) self(hh)->editor_->created = false;
+          // K-506: its interface is gone (destroyed): the window closes on its next frame (isOpen), and
+          // then the plugin is told with gui destroy, as CLAP asks (it may make one again after that).
+          // Before, the host only forgot it, never destroyed it, so that plugin refused to open another.
+          if (destroyed && self(hh)->editor_) self(hh)->editor_->goneByPlugin = true;
         },
     };
     static const clap_host_timer_support_t timer = {
@@ -759,7 +808,7 @@ class ClapBackend final : public Backend {
           ClapBackend* b = self(hh);
           *tid = b->nextTimer_++;
           double p = std::max<uint32_t>(ms, 5) / 1000.0;
-          b->timers_.push_back({*tid, p, seconds() + p});
+          b->timers_.push_back({*tid, p, seconds() + p, 0.0});
           return true;
         },
         [](const clap_host_t* hh, clap_id tid) {
@@ -984,6 +1033,7 @@ class ClapBackend final : public Backend {
   std::atomic<int32_t> restartFlags_{0};
   std::atomic<bool> dirty_{false}, callback_{false}, flush_{false};
   std::vector<Timer> timers_;
+  bool guiHidden_ = false;  // K-546: its interface told hide (window minimised)
   clap_id nextTimer_ = 1;
 };
 
@@ -1028,6 +1078,13 @@ void ClapGui::setContentScale(double scale) {
 #else
   (void)scale;
 #endif
+}
+void ClapGui::setVisible(bool visible) {  // K-546
+  if (!created || hidden == !visible) return;
+  hidden = !visible;
+  if (visible) b_->gui()->show(b_->plugin());
+  else b_->gui()->hide(b_->plugin());
+  b_->setGuiHidden(hidden);
 }
 void ClapGui::setSize(int w, int h) {
   if (created) b_->gui()->set_size(b_->plugin(), static_cast<uint32_t>(std::max(1, w)), static_cast<uint32_t>(std::max(1, h)));

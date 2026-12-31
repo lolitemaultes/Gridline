@@ -1,0 +1,1665 @@
+--- topic
+id: plugin[gl.dcosynth]
+kind: window
+title: DCO Synth
+summary: A two-oscillator synth with pulse, saw and sub waves and a ladder filter.
+keywords: [dco, polysynth, analog, chorus]
+tags: [plugins, instruments]
+status: draft
+---
+Panel switches between two oscillators and a classic one-oscillator front panel. Cross-mod, hard sync and AM come before a high-pass and a low-pass of 6 to 24 dB per octave. Two envelopes, two LFOs, a modulation matrix, an arpeggiator, a chorus and effects follow.
+
+--- topic
+id: plugin[gl.dcosynth]/params/engine
+kind: pluginParam
+param: 173
+title: Engine
+summary: Which sound engine plays: Classic, or Reference (the default).
+keywords: [engine, classic, reference]
+tags: [plugins, instruments]
+status: draft
+---
+Most controls keep their meaning in both, but ranges and curves differ.
+
+--- topic
+id: plugin[gl.dcosynth]/params/panel
+kind: pluginParam
+param: 171
+title: Panel
+summary: Whether the synth has two oscillators or one.
+keywords: [panel, one, two]
+tags: [plugins, instruments]
+status: draft
+---
+With one, oscillator 2 is off, oscillator 1 is at full level, the filter is 24 dB and the VCA offers only envelope 1 or gate.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco{n}Lfo{m}
+kind: pluginParam
+param: 0
+title: DCO {n} LFO {m}
+summary: How much LFO {m} wobbles DCO {n}'s pitch.
+keywords: [vibrato, lfo, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+It follows the LFO's delayed fade-in. Up to about 2.5 semitones, ten times more with wide on.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco{n}Lfo{m}Wide
+kind: pluginParam
+param: 1
+title: DCO {n} LFO {m} wide
+summary: Makes LFO {m}'s wobble on DCO {n} ten times deeper.
+keywords: [vibrato, wide, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+LFO 2's wide starts on.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco1Env2
+kind: pluginParam
+param: 4
+title: DCO 1 envelope 2
+summary: How far envelope 2 bends DCO 1's pitch up.
+keywords: [envelope, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+Values here are for the Reference engine; the Classic engine uses its own curves. Up to ten octaves.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco1Pw
+kind: pluginParam
+param: 5
+title: DCO 1 pulse width
+summary: How far DCO 1's pulse narrows, moved by the pulse width source.
+keywords: [pulse width, pwm]
+tags: [plugins, instruments]
+status: draft
+---
+It only matters with the pulse on.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco1PwSource
+kind: pluginParam
+param: 6
+title: DCO 1 pulse width source
+summary: What moves DCO 1's pulse width: LFO 1, the knob alone, or an envelope.
+keywords: [pwm, source]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco1Pulse
+kind: pluginParam
+param: 7
+title: DCO 1 pulse
+summary: Adds a pulse wave to DCO 1.
+keywords: [pulse, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco1Saw
+kind: pluginParam
+param: 8
+title: DCO 1 saw
+summary: Adds a saw wave to DCO 1.
+keywords: [saw, wave]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco1Sub
+kind: pluginParam
+param: 9
+title: DCO 1 sub
+summary: Adds a square wave an octave below DCO 1.
+keywords: [sub, octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco1SubLevel
+kind: pluginParam
+param: 10
+title: DCO 1 sub level
+summary: How loud DCO 1's sub is.
+keywords: [sub, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco1SubPhase
+kind: pluginParam
+param: 11
+title: DCO 1 sub phase
+summary: Flips DCO 1's sub upside down against the main wave.
+keywords: [sub, phase, polarity]
+tags: [plugins, instruments]
+status: draft
+---
+It has two states: below and above about half way.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2Env2
+kind: pluginParam
+param: 24
+title: DCO 2 envelope 2
+summary: How far envelope 2 bends DCO 2's pitch up.
+keywords: [envelope, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+Values here are for the Reference engine; the Classic engine uses its own curves. Up to ten octaves.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2Pw
+kind: pluginParam
+param: 19
+title: DCO 2 pulse width
+summary: How far DCO 2's pulse narrows, moved by the pulse width source.
+keywords: [pulse width, pwm]
+tags: [plugins, instruments]
+status: draft
+---
+It only matters with the pulse on.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2PwSource
+kind: pluginParam
+param: 25
+title: DCO 2 pulse width source
+summary: What moves DCO 2's pulse width: LFO 1, the knob alone, or an envelope.
+keywords: [pwm, source]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2Pulse
+kind: pluginParam
+param: 26
+title: DCO 2 pulse
+summary: Adds a pulse wave to DCO 2.
+keywords: [pulse, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2Saw
+kind: pluginParam
+param: 15
+title: DCO 2 saw
+summary: Adds a saw wave to DCO 2.
+keywords: [saw, wave]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2Sub
+kind: pluginParam
+param: 16
+title: DCO 2 sub
+summary: Adds a square wave an octave below DCO 2.
+keywords: [sub, octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2SubLevel
+kind: pluginParam
+param: 17
+title: DCO 2 sub level
+summary: How loud DCO 2's sub is.
+keywords: [sub, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2SubPhase
+kind: pluginParam
+param: 18
+title: DCO 2 sub phase
+summary: Flips DCO 2's sub upside down against the main wave.
+keywords: [sub, phase, polarity]
+tags: [plugins, instruments]
+status: draft
+---
+It has two states: below and above about half way.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2On
+kind: pluginParam
+param: 12
+title: DCO 2 on
+summary: Turns the second oscillator on.
+keywords: [dco, oscillator, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2Semitones
+kind: pluginParam
+param: 13
+title: DCO 2 semitones
+summary: Tunes DCO 2 up to four octaves up or down.
+keywords: [tune, semitone]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference engine moves in whole semitones.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2Detune
+kind: pluginParam
+param: 14
+title: DCO 2 detune
+summary: Detunes DCO 2 by up to 50 cents.
+keywords: [detune, cents]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/hardSync
+kind: pluginParam
+param: 27
+title: Hard sync
+summary: Restarts DCO 2 every time DCO 1 starts a cycle.
+keywords: [sync, hard sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/crossMod12
+kind: pluginParam
+param: 28
+title: Cross mod 1 to 2
+summary: How strongly DCO 1 modulates DCO 2's frequency.
+keywords: [cross modulation, fm]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/crossMod21
+kind: pluginParam
+param: 29
+title: Cross mod 2 to 1
+summary: How strongly DCO 2 modulates DCO 1's frequency.
+keywords: [cross modulation, fm]
+tags: [plugins, instruments]
+status: draft
+---
+It needs DCO 2 on.
+
+--- topic
+id: plugin[gl.dcosynth]/params/crossMod12Shape
+kind: pluginParam
+param: 30
+title: Cross mod 1 to 2 shape
+summary: The wave DCO 1 modulates with: sine, triangle, pulse, noise or its own output.
+keywords: [cross modulation, shape]
+tags: [plugins, instruments]
+status: draft
+---
+The last two choices both use DCO 1's output. The Classic engine reads the list in another order.
+
+--- topic
+id: plugin[gl.dcosynth]/params/crossMod21Shape
+kind: pluginParam
+param: 31
+title: Cross mod 2 to 1 shape
+summary: The wave DCO 2 modulates with: sine, triangle, pulse, noise or its own output.
+keywords: [cross modulation, shape]
+tags: [plugins, instruments]
+status: draft
+---
+The last two choices both use DCO 2's own output. The Classic engine reads the list in another order.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco1Level
+kind: pluginParam
+param: 32
+title: DCO 1 level
+summary: How loud DCO 1 is in the mix.
+keywords: [level, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco2Level
+kind: pluginParam
+param: 33
+title: DCO 2 level
+summary: How loud DCO 2 is in the mix.
+keywords: [level, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/noise
+kind: pluginParam
+param: 34
+title: Noise
+summary: How loud the white noise is.
+keywords: [noise]
+tags: [plugins, instruments]
+status: draft
+---
+In the Reference engine a faint noise stays even at 0.
+
+--- topic
+id: plugin[gl.dcosynth]/params/dco12Am
+kind: pluginParam
+param: 35
+title: DCO 1 to 2 AM
+summary: Mixes in DCO 1 times DCO 2, a ring-modulated sound.
+keywords: [am, ring modulation]
+tags: [plugins, instruments]
+status: draft
+---
+It needs DCO 2 on.
+
+--- topic
+id: plugin[gl.dcosynth]/params/highPassOn
+kind: pluginParam
+param: 154
+title: High-pass on
+summary: Turns the gentle high-pass before the filter on.
+keywords: [high-pass]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.dcosynth]/params/highPass
+kind: pluginParam
+param: 36
+title: High-pass
+summary: Where the gentle high-pass before the filter cuts, 20 Hz to about 2.7 kHz.
+keywords: [high-pass, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+Values here are for the Reference engine; the Classic engine uses its own curves.
+
+--- topic
+id: plugin[gl.dcosynth]/params/cutoff
+kind: pluginParam
+param: 37
+title: Cutoff
+summary: Where the low-pass filter starts to cut.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/resonance
+kind: pluginParam
+param: 38
+title: Resonance
+summary: How much the filter rings at its cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/keyFollow
+kind: pluginParam
+param: 39
+title: Key follow
+summary: Makes the cutoff follow the notes played, up to an octave per octave.
+keywords: [key tracking, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/slope
+kind: pluginParam
+param: 40
+title: Slope
+summary: How steeply the filter cuts: 6, 12, 18 or 24 dB per octave.
+keywords: [slope, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/filterFm
+kind: pluginParam
+param: 41
+title: Filter FM
+summary: How strongly an audio-rate wave moves the cutoff.
+keywords: [filter, fm]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/filterFmSource
+kind: pluginParam
+param: 42
+title: Filter FM source
+summary: The wave that moves the cutoff: sine, triangle, pulse, noise or DCO 1.
+keywords: [filter, fm, source]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/envPolarity
+kind: pluginParam
+param: 43
+title: Envelope polarity
+summary: Whether envelope 1 opens the filter or closes it.
+keywords: [envelope, polarity, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/env1Cutoff
+kind: pluginParam
+param: 44
+title: Envelope 1 to cutoff
+summary: How far envelope 1 moves the cutoff, up to about nine octaves.
+keywords: [envelope, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo1Cutoff
+kind: pluginParam
+param: 45
+title: LFO 1 to cutoff
+summary: How far LFO 1 moves the cutoff.
+keywords: [lfo, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo2Cutoff
+kind: pluginParam
+param: 46
+title: LFO 2 to cutoff
+summary: How far LFO 2 moves the cutoff.
+keywords: [lfo, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/vca
+kind: pluginParam
+param: 47
+title: VCA
+summary: What shapes each note's level: envelope 1, a plain gate, or envelope 2.
+keywords: [vca, envelope, gate]
+tags: [plugins, instruments]
+status: draft
+---
+With one DCO, Env 2 plays as gate.
+
+--- topic
+id: plugin[gl.dcosynth]/params/vcaSmooth
+kind: pluginParam
+param: 151
+title: VCA smooth
+summary: Softens the gate's start and end.
+keywords: [vca, smooth, click]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts with the VCA on gate.
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo1Rate
+kind: pluginParam
+param: 48
+title: LFO 1 rate
+summary: How fast LFO 1 runs, or its cycle length in beats when synced.
+keywords: [lfo, rate, speed]
+tags: [plugins, instruments]
+status: draft
+---
+LFO 1 reaches about 22 Hz; LFO 2 up to 1000 Hz.
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo1TempoSync
+kind: pluginParam
+param: 49
+title: LFO 1 tempo sync
+summary: Times LFO 1 to the tempo.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo1Delay
+kind: pluginParam
+param: 50
+title: LFO 1 delay
+summary: How long LFO 1 takes to fade in after a note starts.
+keywords: [lfo, delay, fade in]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo1Trigger
+kind: pluginParam
+param: 51
+title: LFO 1 trigger
+summary: Whether LFO 1 runs freely or restarts its fade-in with each key.
+keywords: [lfo, trigger]
+tags: [plugins, instruments]
+status: draft
+---
+Free still restarts it when no other key is held.
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo1RetrigPhase
+kind: pluginParam
+param: 52
+title: LFO 1 retrigger phase
+summary: Restarts LFO 1 at its phase when it is triggered.
+keywords: [lfo, retrigger, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo1Phase
+kind: pluginParam
+param: 53
+title: LFO 1 phase
+summary: Where in its cycle LFO 1 restarts.
+keywords: [lfo, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo2Rate
+kind: pluginParam
+param: 54
+title: LFO 2 rate
+summary: How fast LFO 2 runs, or its cycle length in beats when synced.
+keywords: [lfo, rate, speed]
+tags: [plugins, instruments]
+status: draft
+---
+LFO 2 reaches 1000 Hz.
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo2TempoSync
+kind: pluginParam
+param: 55
+title: LFO 2 tempo sync
+summary: Times LFO 2 to the tempo.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo2Delay
+kind: pluginParam
+param: 56
+title: LFO 2 delay
+summary: How long LFO 2 takes to fade in after a note starts.
+keywords: [lfo, delay, fade in]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo2Trigger
+kind: pluginParam
+param: 57
+title: LFO 2 trigger
+summary: Whether LFO 2 runs freely or restarts its fade-in with each key.
+keywords: [lfo, trigger]
+tags: [plugins, instruments]
+status: draft
+---
+Free still restarts it when no other key is held.
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo2RetrigPhase
+kind: pluginParam
+param: 59
+title: LFO 2 retrigger phase
+summary: Restarts LFO 2 at its phase when it is triggered.
+keywords: [lfo, retrigger, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo2Phase
+kind: pluginParam
+param: 60
+title: LFO 2 phase
+summary: Where in its cycle LFO 2 restarts.
+keywords: [lfo, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfo2Shape
+kind: pluginParam
+param: 58
+title: LFO 2 shape
+summary: LFO 2's wave: triangle, ramps, sine, random steps or random glides.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+LFO 1 is always a triangle.
+
+--- topic
+id: plugin[gl.dcosynth]/params/env1Attack
+kind: pluginParam
+param: 61
+title: Envelope 1 attack
+summary: How long envelope 1 takes to rise.
+keywords: [envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/env1Decay
+kind: pluginParam
+param: 62
+title: Envelope 1 decay
+summary: How long envelope 1 takes to fall to its sustain level.
+keywords: [envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/env1Sustain
+kind: pluginParam
+param: 63
+title: Envelope 1 sustain
+summary: The level envelope 1 holds while the key is down.
+keywords: [envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/env1Release
+kind: pluginParam
+param: 64
+title: Envelope 1 release
+summary: How long envelope 1 takes to fade after the key is let go.
+keywords: [envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/env2Attack
+kind: pluginParam
+param: 65
+title: Envelope 2 attack
+summary: How long envelope 2 takes to rise.
+keywords: [envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/env2Decay
+kind: pluginParam
+param: 66
+title: Envelope 2 decay
+summary: How long envelope 2 takes to fall to its sustain level.
+keywords: [envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/env2Sustain
+kind: pluginParam
+param: 67
+title: Envelope 2 sustain
+summary: The level envelope 2 holds while the key is down.
+keywords: [envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/env2Release
+kind: pluginParam
+param: 68
+title: Envelope 2 release
+summary: How long envelope 2 takes to fade after the key is let go.
+keywords: [envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/chorus
+kind: pluginParam
+param: 69
+title: Chorus
+summary: The built-in chorus: off, I, II, or both for a fast shimmer.
+keywords: [chorus]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/chorusNoise
+kind: pluginParam
+param: 70
+title: Chorus noise
+summary: Adds the chorus's hiss.
+keywords: [chorus, noise, hiss]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/chorusNoiseGate
+kind: pluginParam
+param: 71
+title: Chorus noise gate
+summary: Mutes the chorus hiss while no note sounds.
+keywords: [chorus, noise, gate]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.dcosynth]/params/volume
+kind: pluginParam
+param: 72
+title: Volume
+summary: The output level; the default is unity, the top about +10 dB.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/velocityVolume
+kind: pluginParam
+param: 73
+title: Velocity to volume
+summary: How much softer notes are when played softly.
+keywords: [velocity, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/pan
+kind: pluginParam
+param: 74
+title: Pan
+summary: Places the synth left or right.
+keywords: [pan, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/mono
+kind: pluginParam
+param: 75
+title: Mono
+summary: Plays one note at a time.
+keywords: [mono, voices]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/legato
+kind: pluginParam
+param: 76
+title: Legato
+summary: In mono, overlapping notes do not restart the envelopes.
+keywords: [legato, mono]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/retriggerEnvelopes
+kind: pluginParam
+param: 77
+title: Retrigger envelopes
+summary: In mono, restarts the envelopes even for legato notes.
+keywords: [retrigger, envelope, mono]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/restartEnvelopesOnRelease
+kind: pluginParam
+param: 78
+title: Restart envelopes on release
+summary: In mono, restarts the envelopes when letting go returns to a held note.
+keywords: [retrigger, release, mono]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/portamentoMode
+kind: pluginParam
+param: 79
+title: Portamento mode
+summary: Whether glides slow as they arrive (exponential) or move evenly (linear).
+keywords: [portamento, glide]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/portamento
+kind: pluginParam
+param: 80
+title: Portamento
+summary: How long each note glides from the last, up to 10 seconds.
+keywords: [portamento, glide]
+tags: [plugins, instruments]
+status: draft
+---
+It also glides when several notes play.
+
+--- topic
+id: plugin[gl.dcosynth]/params/lfoTrigger
+kind: pluginParam
+param: 81
+title: LFO trigger
+summary: Restarts both LFOs the moment it is switched on.
+keywords: [lfo, trigger]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/hold
+kind: pluginParam
+param: 82
+title: Hold
+summary: Keeps notes sounding after the keys are let go.
+keywords: [hold, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+The arpeggiator keeps playing them.
+
+--- topic
+id: plugin[gl.dcosynth]/params/octave
+kind: pluginParam
+param: 83
+title: Octave
+summary: Shifts the whole synth an octave down or up.
+keywords: [octave, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/bendRange
+kind: pluginParam
+param: 84
+title: Bend range
+summary: How far the pitch wheel bends, 0 to 12 semitones.
+keywords: [pitch bend, range]
+tags: [plugins, instruments]
+status: draft
+---
+It starts at 0, so the wheel does nothing until it is raised.
+
+--- topic
+id: plugin[gl.dcosynth]/params/arpeggiator
+kind: pluginParam
+param: 85
+title: Arpeggiator
+summary: Plays held notes one after another.
+keywords: [arpeggiator, arp]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/arpRate
+kind: pluginParam
+param: 86
+title: Arpeggiator rate
+summary: How fast the arpeggiator steps.
+keywords: [arpeggiator, rate]
+tags: [plugins, instruments]
+status: draft
+---
+Synced, it runs from whole beats to sixteenth notes.
+
+--- topic
+id: plugin[gl.dcosynth]/params/arpTempoSync
+kind: pluginParam
+param: 87
+title: Arpeggiator tempo sync
+summary: Times the arpeggiator to the tempo.
+keywords: [arpeggiator, sync]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.dcosynth]/params/arpRange
+kind: pluginParam
+param: 88
+title: Arpeggiator range
+summary: Repeats the arpeggio over 1, 2 or 3 octaves.
+keywords: [arpeggiator, range, octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/arpMode
+kind: pluginParam
+param: 89
+title: Arpeggiator mode
+summary: The order of the arpeggio: up, down, both, random, or as played.
+keywords: [arpeggiator, mode, order]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/arpGate
+kind: pluginParam
+param: 90
+title: Arpeggiator gate
+summary: How long each arpeggiated note sounds within its step.
+keywords: [arpeggiator, gate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/arpClassicOrder
+kind: pluginParam
+param: 91
+title: Arpeggiator classic order
+summary: In up and down, plays the top and bottom notes twice at the turn.
+keywords: [arpeggiator, order]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/arpQuantizeFirstStep
+kind: pluginParam
+param: 172
+title: Arpeggiator quantise first step
+summary: Starts a new arpeggio on the song's next step instead of at once.
+keywords: [arpeggiator, quantize, sync, grid]
+tags: [plugins, instruments]
+status: draft
+---
+With the arpeggiator synced to the tempo and the song playing, the first step of a new arpeggio waits for the next step of the song's grid at the arpeggiator's rate, so a chord played early or late still arpeggiates on the beat. When the song is stopped, or Sync is off, the first step starts at once.
+
+--- topic
+id: plugin[gl.dcosynth]/params/matrix{n}Amount
+kind: pluginParam
+param: 92
+title: Matrix {n} amount
+summary: How far matrix slot {n} moves its target, up or down.
+keywords: [matrix, modulation, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/matrix{n}Source
+kind: pluginParam
+param: 155
+title: Matrix {n} source
+summary: What matrix slot {n} takes its movement from: an LFO, envelope, velocity, key and more.
+keywords: [matrix, modulation, source]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/matrix{n}Target
+kind: pluginParam
+param: 163
+title: Matrix {n} target
+summary: The setting matrix slot {n} moves.
+keywords: [matrix, modulation, target]
+tags: [plugins, instruments]
+status: draft
+---
+Switches and choices cannot be moved.
+
+--- topic
+id: plugin[gl.dcosynth]/params/xOffset
+kind: pluginParam
+param: 149
+title: X offset
+summary: The value the Mod X matrix sources give.
+keywords: [mod x, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/yOffset
+kind: pluginParam
+param: 150
+title: Y offset
+summary: The value the Mod Y matrix sources give.
+keywords: [mod y, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/masterTune
+kind: pluginParam
+param: 153
+title: Master tune
+summary: Fine-tunes the whole synth by up to a semitone.
+keywords: [tune, master]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/eq
+kind: pluginParam
+param: 100
+title: EQ on
+summary: Turns on the three-band EQ: low shelf, mid peak, high shelf.
+keywords: [eq]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/eqLowQ
+kind: pluginParam
+param: 101
+title: EQ low Q
+summary: How wide the low EQ band is.
+keywords: [eq, q, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/eqLowGain
+kind: pluginParam
+param: 104
+title: EQ low gain
+summary: Boosts or cuts the low EQ band by up to 16 dB.
+keywords: [eq, gain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/eqLowFreq
+kind: pluginParam
+param: 107
+title: EQ low frequency
+summary: Where the low EQ band works.
+keywords: [eq, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/eqMidQ
+kind: pluginParam
+param: 102
+title: EQ mid Q
+summary: How wide the mid EQ band is.
+keywords: [eq, q, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/eqMidGain
+kind: pluginParam
+param: 105
+title: EQ mid gain
+summary: Boosts or cuts the mid EQ band by up to 16 dB.
+keywords: [eq, gain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/eqMidFreq
+kind: pluginParam
+param: 108
+title: EQ mid frequency
+summary: Where the mid EQ band works.
+keywords: [eq, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/eqHighQ
+kind: pluginParam
+param: 103
+title: EQ high Q
+summary: How wide the high EQ band is.
+keywords: [eq, q, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/eqHighGain
+kind: pluginParam
+param: 106
+title: EQ high gain
+summary: Boosts or cuts the high EQ band by up to 16 dB.
+keywords: [eq, gain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/eqHighFreq
+kind: pluginParam
+param: 109
+title: EQ high frequency
+summary: Where the high EQ band works.
+keywords: [eq, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/delay
+kind: pluginParam
+param: 110
+title: Delay
+summary: Turns on the delay.
+keywords: [delay]
+tags: [plugins, instruments]
+status: draft
+---
+The effects run in order: saturation (pre), EQ, ensemble, delay, reverb, saturation (post).
+
+--- topic
+id: plugin[gl.dcosynth]/params/delayTempoSync
+kind: pluginParam
+param: 111
+title: Delay tempo sync
+summary: Times the delay to the tempo.
+keywords: [delay, sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/delayInput
+kind: pluginParam
+param: 112
+title: Delay input
+summary: How much of the sound is sent into the delay.
+keywords: [delay, input, send]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/delayTime
+kind: pluginParam
+param: 113
+title: Delay time
+summary: How long the delay waits, 10 to 500 ms.
+keywords: [delay, time]
+tags: [plugins, instruments]
+status: draft
+---
+Values here are for the Reference engine; the Classic engine uses its own curves.
+
+--- topic
+id: plugin[gl.dcosynth]/params/delayRightTap
+kind: pluginParam
+param: 114
+title: Delay right tap
+summary: Makes the right side's delay shorter, down to half the time.
+keywords: [delay, right, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/delayFeedback
+kind: pluginParam
+param: 115
+title: Delay feedback
+summary: How much of the delay repeats.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/delayFeedbackCutoff
+kind: pluginParam
+param: 116
+title: Delay feedback cutoff
+summary: Where the filter in the delay's feedback works.
+keywords: [delay, feedback, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/delayFeedbackFilter
+kind: pluginParam
+param: 117
+title: Delay feedback filter
+summary: The filter in the delay's feedback: low-pass, high-pass, band-pass or off.
+keywords: [delay, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/delayStereo
+kind: pluginParam
+param: 118
+title: Delay stereo
+summary: How wide the delay is, from mono to full stereo.
+keywords: [delay, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/delayBlur
+kind: pluginParam
+param: 119
+title: Delay blur
+summary: Smears the delay's repeats.
+keywords: [delay, blur]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/delayTone
+kind: pluginParam
+param: 120
+title: Delay tone
+summary: Darkens the delay below the middle, thins it above.
+keywords: [delay, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverb
+kind: pluginParam
+param: 121
+title: Reverb
+summary: Turns on the plate reverb.
+keywords: [reverb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbLowCut
+kind: pluginParam
+param: 122
+title: Reverb low cut
+summary: Removes lows from the reverb.
+keywords: [reverb, low cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbHighCut
+kind: pluginParam
+param: 123
+title: Reverb high cut
+summary: Removes highs from the reverb.
+keywords: [reverb, high cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbPredelay
+kind: pluginParam
+param: 124
+title: Reverb predelay
+summary: How long the reverb waits before it starts.
+keywords: [reverb, predelay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbPredelayFeedback
+kind: pluginParam
+param: 125
+title: Reverb predelay feedback
+summary: Repeats the predelay, like a short echo before the reverb.
+keywords: [reverb, predelay feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbSize
+kind: pluginParam
+param: 126
+title: Reverb size
+summary: How large the reverb sounds.
+keywords: [reverb, size]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbDiffusion
+kind: pluginParam
+param: 127
+title: Reverb diffusion
+summary: How smeared the reverb's echoes are.
+keywords: [reverb, diffusion]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbDecay
+kind: pluginParam
+param: 128
+title: Reverb decay
+summary: How long the reverb rings.
+keywords: [reverb, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbDamping
+kind: pluginParam
+param: 129
+title: Reverb damping
+summary: How fast the reverb's highs die away.
+keywords: [reverb, damping]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbWidth
+kind: pluginParam
+param: 130
+title: Reverb width
+summary: How wide the reverb is.
+keywords: [reverb, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbDry
+kind: pluginParam
+param: 131
+title: Reverb dry
+summary: How loud the dry sound is through the reverb.
+keywords: [reverb, dry]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbEarly
+kind: pluginParam
+param: 132
+title: Reverb early
+summary: How loud the reverb's first reflections are.
+keywords: [reverb, early]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/reverbWet
+kind: pluginParam
+param: 133
+title: Reverb wet
+summary: How loud the reverb tail is.
+keywords: [reverb, wet]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/saturation
+kind: pluginParam
+param: 134
+title: Saturation
+summary: Turns on the saturation.
+keywords: [saturation, drive]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/saturationAmount
+kind: pluginParam
+param: 135
+title: Saturation amount
+summary: How hard the saturation drives the sound.
+keywords: [saturation, drive]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/saturationPosition
+kind: pluginParam
+param: 136
+title: Saturation position
+summary: Whether saturation comes before the EQ or after the reverb.
+keywords: [saturation, position]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/saturationHq
+kind: pluginParam
+param: 152
+title: Saturation HQ
+summary: Cleaner saturation with less aliasing, in the Reference engine.
+keywords: [saturation, quality]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensemble
+kind: pluginParam
+param: 137
+title: Ensemble
+summary: Turns on the ensemble, a rich multi-voice chorus.
+keywords: [ensemble, chorus]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensembleDelay
+kind: pluginParam
+param: 138
+title: Ensemble delay
+summary: How far behind the dry sound the ensemble voices sit.
+keywords: [ensemble, delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensembleFeedback
+kind: pluginParam
+param: 139
+title: Ensemble feedback
+summary: How much of the ensemble feeds back.
+keywords: [ensemble, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensembleRate
+kind: pluginParam
+param: 140
+title: Ensemble rate
+summary: How fast the ensemble voices sway.
+keywords: [ensemble, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensembleDepth
+kind: pluginParam
+param: 141
+title: Ensemble depth
+summary: How far the ensemble voices sway.
+keywords: [ensemble, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensembleMovement
+kind: pluginParam
+param: 142
+title: Ensemble movement
+summary: How much the input is panned across the ensemble lines.
+keywords: [ensemble, movement]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensembleMovementRate
+kind: pluginParam
+param: 143
+title: Ensemble movement rate
+summary: How fast the ensemble's movement runs.
+keywords: [ensemble, movement rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensembleLowPass
+kind: pluginParam
+param: 145
+title: Ensemble low-pass
+summary: Darkens the ensemble above this frequency.
+keywords: [ensemble, low-pass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensembleHighPass
+kind: pluginParam
+param: 146
+title: Ensemble high-pass
+summary: Removes lows from the ensemble.
+keywords: [ensemble, high-pass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensembleMix
+kind: pluginParam
+param: 147
+title: Ensemble mix
+summary: How much of the ensemble is heard.
+keywords: [ensemble, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensemblePhase
+kind: pluginParam
+param: 148
+title: Ensemble phase
+summary: Offsets the right side's sway from the left.
+keywords: [ensemble, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dcosynth]/params/ensembleLines
+kind: pluginParam
+param: 144
+title: Ensemble lines
+summary: How many delay lines the ensemble uses.
+keywords: [ensemble, lines]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference engine runs twice the lines shown.

@@ -13,6 +13,7 @@
 #   6. the Main view's boxes are evenly set at both sizes (within 1 px): the gaps between boxes and
 #      between their lines, a line's box tops, bottoms, headings and knob names level, the chips'
 #      middles level with their knobs', the lines' outer edges on the page's (the sample strip's);
+#   8. (K-549) the Main view's Cuts and Cut by knobs set the channel's cut groups, one undo step each;
 #   7. the Advanced view is the window as it was before the Main view: on each tab the same
 #      modules (ids, places and sizes) as the window drew them before it.
 #   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -P k078_clipview_app.cmake
@@ -154,6 +155,36 @@ run(channel 1440x900 "4 clipeditor reach on
 ")
 check("a sampler channel alone: the Main view has every control of the old window" "${out}" MATCHES "clipeditor checklist main reached [0-9]+ missing 0\n")
 check("a sampler channel alone: the page fits, nothing outside, over another or cut" "${out}" MATCHES "clipeditor mainpage frame [0-9]+ shown 1 [^\n]*${pagePattern} scroll 0")
+# ---- 8 (K-549): the cut group knobs on the Main view: a drag on Cuts sets the channel's group, a drag
+# on Cut by the group it is cut by; one undo each brings them back
+run(cut 1440x900 "6 clipeditor dbl 70
+12 save \"${OUT}/cut0.gridline.json\"
+14 sdlat cemaincuts
+16 sdldown 0
+18 sdlrel 0 -20
+20 sdlrel 0 -20
+22 sdlup 0
+26 save \"${OUT}/cut1.gridline.json\"
+28 sdlat cemaincutby
+30 sdldown 0
+32 sdlrel 0 -20
+34 sdlrel 0 -20
+36 sdlup 0
+40 save \"${OUT}/cut2.gridline.json\"
+42 undo
+44 undo
+46 save \"${OUT}/cut3.gridline.json\"
+50 quit discard
+")
+foreach(n 0 1 2 3)
+  file(READ "${OUT}/cut${n}.gridline.json" cut${n})
+  string(REGEX REPLACE "\"uid\": *\"[0-9a-f]*\"" "" cut${n} "${cut${n}}")  # (a changed song saved under another name is a song of its own)
+endforeach()
+check("no cut groups before" NOT cut0 MATCHES "\"cut(Group|By)\"")
+check("a drag on the Main view's Cuts sets the channel's cut group, nothing else" cut1 MATCHES "\"cutGroup\": *[1-9]" AND NOT cut1 MATCHES "\"cutBy\"")
+check("a drag on Cut by sets the group it is cut by" cut2 MATCHES "\"cutBy\": *[1-9]" AND cut2 MATCHES "\"cutGroup\": *[1-9]")
+check("one undo each brings both back" cut0 STREQUAL cut3)
+
 run(small 1024x700 "4 clipeditor reach on
 6 clipeditor dbl 70
 12 clipeditor menu
@@ -168,7 +199,7 @@ check("1024x700: the boxes are evenly set (${spacePattern})" "${out}" MATCHES "c
 # ---- 7: the Advanced view is the window as it stood before the Main view. On each tab, its modules
 # (id, left, top, width, height at 1440x900) as that window drew them (taken from it, this song).
 # (0.7.9: the Clip module holds Pan beside Gain (K-414) and the Channel module Transpose (K-411): both are wider)
-set(advancedModules "clip 62 560 532 262|fades 602 560 532 262|output 1146 560 232 262|warp 62 560 753 262|smpwarp 823 560 311 262|output 1146 560 232 262|sample 62 560 640 262|output 1146 560 232 262|playback 62 560 428 262|voice 498 560 636 262|output 1146 560 232 262|env 62 560 738 262|lfo 808 560 326 262|output 1146 560 232 262|filter 62 560 664 262|output 1146 560 232 262|fxshape 62 560 436 262|fxtone 506 560 436 262|fxspace 950 560 184 262|output 1146 560 232 262|channel 62 560 635 262|poly 705 560 429 262|output 1146 560 232 262|echo 62 560 618 262|notefx 688 560 446 262|output 1146 560 232 262|layer 62 560 391 262|macros 461 560 673 262|output 1146 560 232 262|clip 62 560 532 262|fades 602 560 532 262|output 1146 560 232 262|clip 62 560 532 262|fades 602 560 532 262|output 1146 560 232 262")
+set(advancedModules "clip 62 571 532 262|fades 602 571 532 262|output 1146 571 232 262|warp 62 571 753 262|smpwarp 823 571 311 262|output 1146 571 232 262|sample 62 571 640 262|output 1146 571 232 262|playback 62 571 428 262|voice 498 571 636 262|output 1146 571 232 262|env 62 571 738 262|lfo 808 571 326 262|output 1146 571 232 262|filter 62 571 664 262|output 1146 571 232 262|fxshape 62 571 436 262|fxtone 506 571 436 262|fxspace 950 571 184 262|output 1146 571 232 262|channel 62 571 635 262|poly 705 571 429 262|output 1146 571 232 262|echo 62 571 618 262|notefx 688 571 446 262|output 1146 571 232 262|layer 62 571 391 262|macros 461 571 673 262|output 1146 571 232 262|clip 62 571 532 262|fades 602 571 532 262|output 1146 571 232 262|clip 62 571 532 262|fades 602 571 532 262|output 1146 571 232 262")
 file(WRITE "${cfg}/gridline/settings.json"
      "{\"format\": \"gridline-settings\", \"values\": {\"ui.clipWindowView\": \"advanced\", \"ui.layoutChosen\": true, \"ui.layoutDev\": true, \"ui.layout\": \"studio\", \"keys.profile\": \"studio\", \"ui.menuStyle\": \"studio\"}}\n")
 set(s "6 clipeditor dbl 70\n")

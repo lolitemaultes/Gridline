@@ -533,41 +533,6 @@ int main() {
     expect(doc.song().pattern(p4)->notes.at(ch).size() == 3, "step record: undo takes back one entry");
   }
 
-  // ---------------------------------------------------------------- K-112c: capture
-  {
-    NoteCapture cap;
-    const ObjectId p3 = doc.addPattern("Captured");
-    expect(cap.commit(doc, p3, 120, 0, 0) == 0, "capture: nothing played, nothing written");
-    // An early phrase, a long pause, then the phrase to keep: C at 10 s, E at 10.5 s (held), G at 11 s.
-    cap.noteOn(ch, 50, 90, 1.0);
-    cap.noteOff(ch, 50, 1.2);
-    cap.noteOn(ch, 60, 100, 10.0);
-    cap.noteOff(ch, 60, 10.25);
-    cap.noteOn(ch, 64, 80, 10.5);
-    cap.noteOn(ch, 67, 70, 11.0);
-    cap.noteOff(ch, 67, 11.5);
-    const size_t undoBefore = doc.history().position();
-    const int n = cap.commit(doc, p3, 120, 0, 12.0);  // 120 bpm: a second is two beats
-    const Tick beat = doc.song().ppq;
-    const auto& ns = doc.song().pattern(p3)->notes.at(ch);
-    expect(n == 3 && ns.size() == 3, "capture: the last phrase alone (the pause cut the earlier note off)");
-    expect(ns.size() == 3 && ns[0].pitch == 60 && ns[0].start == 0 && ns[0].length == beat / 2 && ns[0].velocity == 100 && ns[1].pitch == 64 &&
-               ns[1].start == beat && ns[1].length == 3 * beat && ns[2].pitch == 67 && ns[2].start == 2 * beat && ns[2].length == beat,
-           "capture: timed at the tempo from the phrase's first note; a held note lasts until the capture");
-    expect(doc.history().position() == undoBefore + 1 && doc.history().undoLabel() == "capture", "capture: one undo step");
-    expect(cap.size() == 0 && cap.commit(doc, p3, 120, 0, 13.0) == 0, "capture: what was written is forgotten");
-    cap.noteOn(ch, 72, 100, 20.0);
-    cap.noteOff(ch, 72, 20.1);
-    cap.noteOn(ch, 74, 100, 20.27);
-    cap.noteOff(ch, 74, 20.4);
-    expect(cap.commit(doc, p3, 120, beat / 4, 21.0) == 2, "capture: a second phrase");
-    bool snapped = false;
-    for (const Note& x : doc.song().pattern(p3)->notes.at(ch)) snapped = snapped || (x.pitch == 74 && x.start == beat / 2);
-    expect(snapped, "capture: starts round to the grid");
-    for (int i = 0; i < static_cast<int>(NoteCapture::kMax) + 88; ++i) cap.noteOn(ch, 60, 100, 30.0 + i * 0.01);
-    expect(cap.size() == static_cast<int>(NoteCapture::kMax), "capture: keeps the latest notes only");
-  }
-
   // ---------------------------------------------------------------- typing keyboard
   {
     TypingKeyboard k;

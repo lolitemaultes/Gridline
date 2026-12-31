@@ -1,0 +1,178 @@
+--- topic
+id: plugin[gl.autopan]
+kind: window
+title: Auto Pan
+summary: Moves the sound left and right, or up and down in level, with an LFO.
+keywords: [pan, tremolo, lfo, stereo]
+tags: [plugins, effects]
+status: draft
+---
+The LFO has five shapes and runs free or in time with the song. There are two engines, each with its own controls: one moves pan and volume together, and the other moves one target you choose.
+
+--- topic
+id: plugin[gl.autopan]/params/shape
+kind: pluginParam
+param: 0
+title: Shape
+summary: The LFO's wave: sine, triangle, square or a rising or falling saw.
+keywords: [lfo, shape]
+tags: [plugins, effects]
+status: draft
+---
+The Reference engine plays the saws as square.
+
+--- topic
+id: plugin[gl.autopan]/params/tempoSync
+kind: pluginParam
+param: 1
+title: Tempo sync
+summary: Times the LFO to the song while it plays; stopped, it uses the free rate.
+keywords: [tempo, sync]
+tags: [plugins, effects]
+status: draft
+---
+Only the Morph Sync engine uses it.
+
+--- topic
+id: plugin[gl.autopan]/params/rate
+kind: pluginParam
+param: 2
+title: Rate
+summary: How long one LFO cycle lasts when synced, from a 16th to 4 bars.
+keywords: [rate, tempo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Morph Sync engine uses it.
+
+--- topic
+id: plugin[gl.autopan]/params/rateFree
+kind: pluginParam
+param: 3
+title: Rate (free)
+summary: How fast the LFO runs when not synced.
+keywords: [rate, free, lfo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Morph Sync engine uses it.
+
+--- topic
+id: plugin[gl.autopan]/params/panAmount
+kind: pluginParam
+param: 4
+title: Pan amount
+summary: How far the LFO moves the sound left and right.
+keywords: [pan, amount, depth]
+tags: [plugins, effects]
+status: draft
+---
+Only the Morph Sync engine uses it.
+
+--- topic
+id: plugin[gl.autopan]/params/volumeAmount
+kind: pluginParam
+param: 5
+title: Volume amount
+summary: How far the LFO moves the volume up and down.
+keywords: [volume, tremolo, depth]
+tags: [plugins, effects]
+status: draft
+---
+Only the Morph Sync engine uses it.
+
+--- topic
+id: plugin[gl.autopan]/params/phase
+kind: pluginParam
+param: 6
+title: Phase
+summary: Shifts where the LFO is in its cycle.
+keywords: [phase, offset]
+tags: [plugins, effects]
+status: draft
+---
+Shown in degrees. Only the Morph Sync engine uses it.
+
+--- topic
+id: plugin[gl.autopan]/params/pan
+kind: pluginParam
+param: 7
+title: Pan
+summary: Where the sound sits between left and right before the LFO moves it.
+keywords: [pan, static]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Static pan. You can also drag the pad.
+
+--- topic
+id: plugin[gl.autopan]/params/volume
+kind: pluginParam
+param: 8
+title: Volume
+summary: The level before the LFO moves it.
+keywords: [volume, static]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Static vol.
+
+--- topic
+id: plugin[gl.autopan]/params/lfoTarget
+kind: pluginParam
+param: 9
+title: LFO target
+summary: What the LFO moves: pan or volume, or off.
+keywords: [lfo, target]
+tags: [plugins, effects]
+status: draft
+---
+It starts off, so a new instance does not move. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.autopan]/params/lfoAmount
+kind: pluginParam
+param: 10
+title: LFO amount
+summary: How far the LFO moves its target.
+keywords: [lfo, amount, depth]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.autopan]/params/lfoSpeed
+kind: pluginParam
+param: 11
+title: LFO speed
+summary: How fast the LFO runs.
+keywords: [lfo, speed, rate]
+tags: [plugins, effects]
+status: draft
+---
+With law 1 the range is much faster and depends on the sample rate. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.autopan]/params/referenceEngine
+kind: pluginParam
+param: 12
+title: Reference engine
+summary: Chooses the Reference or Morph Sync engine; each uses its own controls.
+keywords: [engine, reference, morph]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.autopan]/params/lfoLaw
+kind: pluginParam
+param: 13
+title: LFO law
+summary: Law 1 or 2: two ways of timing and smoothing the LFO.
+keywords: [lfo, law]
+tags: [plugins, effects]
+status: draft
+---
+Law 2 is the newer, slower range. Only the Reference engine uses it.

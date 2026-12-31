@@ -3,6 +3,7 @@ studio	file.open	0	Ctrl+O;
 studio	file.save	0	Ctrl+S;
 studio	file.saveAs	0	Ctrl+Shift+S;
 studio	file.saveNewVersion	0	Ctrl+Alt+S;
+studio	file.versions	0	
 studio	file.render	0	Ctrl+R;
 studio	file.renderStems	0	Ctrl+Shift+R;
 studio	file.renderMarkerAreas	0	
@@ -21,6 +22,7 @@ studio	options.typingKeyboard	0	Ctrl+T;
 studio	options.metronome	0	Ctrl+M;
 studio	tools.stopSound	0	Ctrl+H;
 studio	transport.record	0	Ctrl+Alt+Shift+R;
+studio	transport.capture	0	Ctrl+Alt+R;
 studio	transport.toStart	0	Ctrl+Alt+Shift+Home;
 studio	transport.rewindBar	0	Ctrl+Alt+Shift+Left;
 studio	transport.forwardBar	0	Ctrl+Alt+Shift+Right;
@@ -40,6 +42,7 @@ studio	arrangement.next	0	Ctrl+Alt+Right;
 studio	view.playlist	0	F5;
 studio	view.channelRack	0	F6;
 studio	view.pianoRoll	0	F7;
+studio	view.score	0	
 studio	view.pluginPicker	0	F8;
 studio	view.browser	0	Alt+F8;
 studio	view.mixer	0	F9;
@@ -52,35 +55,18 @@ studio	view.closePlugins	0	Alt+F12;
 studio	view.hidePlugins	0	
 studio	window.close	0	
 studio	view.resetLayout	0	Ctrl+Shift+H;
-studio	help.shortcuts	0	F1;
+studio	a11y.nextPane	0	Ctrl+F6;
+studio	a11y.previousPane	0	Ctrl+Shift+F6;
+studio	a11y.menuBar	0	
+studio	help.shortcuts	0	Ctrl+/;
+studio	help.context	0	F1;
+studio	help.whatsThis	0	Shift+F1;
+studio	help.window	0	
 studio	view.commandPalette	0	Ctrl+K;Ctrl+Shift+P;
 studio	view.toggleMain	0	Ctrl+Alt+Shift+Tab;
 studio	view.editors	0	Ctrl+Alt+Shift+E;
-studio	view.library	0	
-studio	view.inspector	0	
-studio	view.quickHelp	0	
-studio	view.toolbar	0	
-studio	view.lists	0	
-studio	view.notes	0	
 studio	track.newAudio	0	
 studio	track.newMidi	0	
-studio	track.newReturn	0	
-studio	clips.insertMidiClip	0	
-studio	clips.captureScene	0	
-studio	clips.backToArrangement	0	
-studio	clips.gridNarrower	0	
-studio	clips.gridWider	0	
-studio	clips.gridTriplet	0	
-studio	clips.gridSnap	0	
-studio	clips.gridFixed	0	
-studio	clips.quant16	0	
-studio	clips.quant8	0	
-studio	clips.quant4	0	
-studio	clips.quantBar	0	
-studio	clips.quantNone	0	
-studio	view.detail	0	
-studio	view.io	0	
-studio	transport.sessionRecord	0	
 studio	playlist.delete	1	Del;Backspace;
 studio	playlist.selectAll	1	Ctrl+A;
 studio	playlist.deselect	1	Ctrl+D;
@@ -101,6 +87,7 @@ studio	playlist.toolPlay	1	Y;
 studio	playlist.toolWarp	1	W;
 studio	wave.warpMode	7	W;
 studio	wave.spectrum	7	Shift+W;
+studio	preview.toggle	9	Right;
 studio	playlist.marker	1	Alt+T;
 studio	playlist.loopMarkers	1	Shift+T;
 studio	playlist.meterChange	1	Alt+Shift+T;
@@ -127,6 +114,7 @@ studio	playlist.cancelDrag	1	Esc;
 studio	playlist.moveTrackUp	1	Alt+Up;
 studio	playlist.moveTrackDown	1	Alt+Down;
 studio	piano.delete	2	Del;Backspace;
+studio	piano.fitToChords	2	
 studio	piano.selectAll	2	Ctrl+A;
 studio	piano.deselect	2	Ctrl+D;
 studio	piano.copy	2	Ctrl+C;
@@ -202,6 +190,7 @@ studio	mixer.solo	4	S;
 studio	mixer.renderArmed	4	Alt+R;
 studio	mixer.renderSelected	4	Alt+Shift+R;
 studio	mixer.waveforms	4	Alt+W;
+studio	mixer.inspector	4	Ctrl+I;
 studio	mixer.selectAll	4	Ctrl+A;
 studio	mixer.deselect	4	Ctrl+D;
 studio	stage.left	6	Left;
@@ -237,8 +226,6 @@ studio	auto.toolDelete	5	D;
 studio	auto.lfo	5	L;
 studio	auto.quantize	5	Q;
 studio	auto.cancel	5	Esc;
-studio	track.newTracks	0	
-studio	track.duplicate	1	
 studio	track.delete	1	
 studio	track.mute	1	
 studio	track.solo	1	
@@ -253,530 +240,14 @@ studio	view.transposeBox	0
 studio	view.advancedEdit	0	
 studio	view.cleanUp	0	
 studio	help.trackerKeys	0	
-studio	view.smartControls	0	
-live	file.new	0	Ctrl+N;
-live	file.open	0	Ctrl+O;
-live	file.save	0	Ctrl+S;
-live	file.saveAs	0	Ctrl+Shift+S;
-live	file.saveNewVersion	0	Ctrl+Alt+S;
-live	file.render	0	Ctrl+Shift+R;
-live	file.renderStems	0	
-live	file.renderMarkerAreas	0	
-live	file.exportMidi	0	Ctrl+Shift+E;
-live	file.importUrl	0	Ctrl+Shift+U;
-live	file.projectInfo	0	F11;
-live	file.quit	0	Ctrl+Q;
-live	edit.undo	0	Ctrl+Z;
-live	edit.redo	0	Ctrl+Shift+Z;Ctrl+Y;
-live	edit.history	0	Ctrl+Alt+Z;
-live	edit.rename	0	Ctrl+R;F2;
-live	transport.play	0	Space;
-live	transport.songMode	0	
-live	transport.tapTempo	0	
-live	options.typingKeyboard	0	M;
-live	options.metronome	0	O;
-live	tools.stopSound	0	Ctrl+Alt+.;
-live	transport.record	0	F9;
-live	transport.toStart	0	Ctrl+Alt+Shift+Home;
-live	transport.rewindBar	0	Ctrl+Alt+Shift+Left;
-live	transport.forwardBar	0	Ctrl+Alt+Shift+Right;
-live	options.countIn	0	Ctrl+Alt+Shift+K;
-live	pattern.new	0	F4;
-live	pattern.findFirstEmpty	0	Shift+F4;
-live	pattern.findNextEmpty	0	Ctrl+F4;
-live	pattern.clone	0	Ctrl+Shift+C;
-live	pattern.insert	0	Ctrl+Shift+Ins;
-live	pattern.delete	0	Ctrl+Shift+Backspace;
-live	pattern.moveUp	0	Ctrl+Shift+Up;
-live	pattern.moveDown	0	Ctrl+Shift+Down;
-live	pattern.next	0	Num +;
-live	pattern.previous	0	Num -;
-live	arrangement.previous	0	Ctrl+Alt+Left;
-live	arrangement.next	0	Ctrl+Alt+Right;
-live	view.playlist	0	F5;
-live	view.channelRack	0	F6;
-live	view.pianoRoll	0	Ctrl+Alt+3;
-live	view.pluginPicker	0	F8;
-live	view.browser	0	Ctrl+Alt+B;
-live	view.mixer	0	Ctrl+Alt+M;
-live	view.lfoBoard	0	Alt+F9;
-live	view.stage	0	
-live	view.settings	0	Ctrl+,;
-live	view.backToPlaylist	0	Esc;
-live	view.closeAll	0	F12;
-live	view.closePlugins	0	Alt+F12;
-live	view.hidePlugins	0	Ctrl+Alt+P;
-live	window.close	0	Ctrl+W;
-live	view.resetLayout	0	Ctrl+Shift+H;
-live	help.shortcuts	0	F1;Ctrl+/;
-live	view.commandPalette	0	Ctrl+K;Ctrl+Shift+P;
-live	view.toggleMain	0	Tab;
-live	view.editors	0	Ctrl+Alt+E;
-live	view.library	0	
-live	view.inspector	0	
-live	view.quickHelp	0	Shift+/;
-live	view.toolbar	0	
-live	view.lists	0	
-live	view.notes	0	
-live	track.newAudio	0	Ctrl+T;
-live	track.newMidi	0	Ctrl+Shift+T;
-live	track.newReturn	0	Ctrl+Alt+T;
-live	clips.insertMidiClip	0	Ctrl+Shift+M;
-live	clips.captureScene	0	Ctrl+Shift+I;
-live	clips.backToArrangement	0	F10;
-live	clips.gridNarrower	0	Ctrl+1;
-live	clips.gridWider	0	Ctrl+2;
-live	clips.gridTriplet	0	Ctrl+3;
-live	clips.gridSnap	0	Ctrl+4;
-live	clips.gridFixed	0	Ctrl+5;
-live	clips.quant16	0	Ctrl+6;
-live	clips.quant8	0	Ctrl+7;
-live	clips.quant4	0	Ctrl+8;
-live	clips.quantBar	0	Ctrl+9;
-live	clips.quantNone	0	Ctrl+0;
-live	view.detail	0	Ctrl+Alt+L;
-live	view.io	0	Ctrl+Alt+I;
-live	transport.sessionRecord	0	Shift+F9;
-live	playlist.delete	1	Del;Backspace;
-live	playlist.selectAll	1	Ctrl+A;
-live	playlist.deselect	1	Ctrl+Shift+A;
-live	playlist.copy	1	Ctrl+C;
-live	playlist.paste	1	Ctrl+V;
-live	playlist.duplicate	1	Ctrl+D;
-live	playlist.merge	1	Ctrl+J;
-live	playlist.mute	1	0;
-live	playlist.toolDraw	1	B;
-live	playlist.toolPaint	1	
-live	playlist.toolDelete	1	
-live	playlist.toolMute	1	
-live	playlist.toolSlip	1	
-live	playlist.toolSlice	1	
-live	playlist.toolSelect	1	
-live	playlist.toolZoom	1	
-live	playlist.toolPlay	1	
-live	playlist.toolWarp	1	
-live	wave.warpMode	7	Alt+W;
-live	wave.spectrum	7	Shift+W;
-live	playlist.marker	1	Alt+T;
-live	playlist.loopMarkers	1	Ctrl+L;
-live	playlist.meterChange	1	Alt+Shift+T;
-live	playlist.stretchResize	1	Shift+M;
-live	playlist.fades	1	Shift+F;
-live	playlist.zeroCross	1	Shift+X;
-live	playlist.picker	1	Alt+P;
-live	playlist.quickZoom1	1	Shift+1;
-live	playlist.quickZoom2	1	Shift+2;
-live	playlist.quickZoom3	1	Shift+3;
-live	playlist.zoomSelection	1	Z;
-live	playlist.splitAtSongPos	1	Ctrl+E;
-live	playlist.chopWindow	1	Alt+C;
-live	playlist.sliceGrid	1	Shift+C;
-live	playlist.duplicateTime	1	Ctrl+Shift+D;
-live	playlist.insertSpace	1	Ctrl+I;
-live	playlist.deleteSpace	1	Ctrl+Shift+Del;
-live	playlist.consolidateTime	1	Ctrl+Alt+C;
-live	playlist.zoomIn	1	=;PgUp;
-live	playlist.zoomOut	1	-;PgDn;
-live	playlist.zoomFit	1	Home;
-live	playlist.uniqueCopy	1	Shift+V;
-live	playlist.cancelDrag	1	Esc;
-live	playlist.moveTrackUp	1	Alt+Up;
-live	playlist.moveTrackDown	1	Alt+Down;
-live	piano.delete	2	Del;Backspace;
-live	piano.selectAll	2	Ctrl+A;
-live	piano.deselect	2	Ctrl+Shift+A;
-live	piano.copy	2	Ctrl+C;
-live	piano.cut	2	Ctrl+X;
-live	piano.paste	2	Ctrl+V;
-live	piano.duplicate	2	Ctrl+D;
-live	piano.cancelDrag	2	Esc;
-live	piano.quickQuantize	2	Ctrl+U;
-live	piano.transposeUp	2	Up;
-live	piano.transposeDown	2	Down;
-live	piano.octaveUp	2	Shift+Up;
-live	piano.octaveDown	2	Shift+Down;
-live	piano.moveRight	2	Right;
-live	piano.moveLeft	2	Left;
-live	piano.legato	2	Ctrl+L;
-live	piano.chopSteps	2	
-live	piano.glue	2	Ctrl+J;
-live	piano.quantize	2	Alt+Q;
-live	piano.randomize	2	Alt+R;
-live	piano.chop	2	Alt+U;
-live	piano.strum	2	Alt+S;
-live	piano.arpeggiate	2	Alt+A;
-live	piano.articulate	2	Alt+L;
-live	piano.limit	2	Alt+K;
-live	piano.lfo	2	Alt+O;
-live	piano.scaleLevels	2	Alt+X;
-live	piano.flam	2	Alt+G;
-live	piano.properties	2	Alt+N;
-live	piano.humanize	2	Alt+Shift+R;
-live	piano.invertSelection	2	Shift+I;
-live	piano.selectRandom	2	Shift+R;
-live	piano.toolDraw	2	B;
-live	piano.toolPaint	2	
-live	piano.toolDelete	2	
-live	piano.toolSelect	2	
-live	piano.toolSlice	2	
-live	piano.toolMute	2	
-live	piano.toolPlay	2	
-live	piano.toolZoom	2	
-live	piano.toolDetune	2	
-live	piano.toolBend	2	
-live	piano.toolVibrato	2	
-live	piano.chordStamp	2	Alt+C;
-live	piano.slideMode	2	Shift+S;
-live	piano.zoomIn	2	=;PgUp;
-live	piano.zoomOut	2	-;PgDn;
-live	piano.zoomFit	2	Home;
-live	rack.clone	3	Alt+C;
-live	rack.cloneEmpty	3	Alt+Shift+C;
-live	rack.randomColours	3	Ctrl+Alt+C;
-live	rack.delete	3	Alt+Del;Shift+Del;
-live	rack.moveUp	3	Alt+Up;
-live	rack.moveDown	3	Alt+Down;
-live	rack.routeFree	3	Ctrl+L;
-live	rack.zip	3	Alt+Z;
-live	rack.unzipAll	3	Alt+U;
-live	rack.rotateLeft	3	Ctrl+Shift+Left;
-live	rack.rotateRight	3	Ctrl+Shift+Right;
-live	rack.copy	3	Ctrl+C;
-live	rack.cut	3	Ctrl+X;
-live	rack.paste	3	Ctrl+V;
-live	rack.selectAll	3	Ctrl+A;
-live	rack.graphEditor	3	Ctrl+K;
-live	rack.insertStep	3	Ins;
-live	rack.deleteStep	3	Del;
-live	mixer.routeHere	4	Ctrl+L;
-live	mixer.routeFromHere	4	Ctrl+Shift+L;
-live	mixer.selectRoutedChannels	4	Alt+L;
-live	mixer.selectRoutedTo	4	
-live	mixer.moveLeft	4	Alt+Left;
-live	mixer.moveRight	4	Alt+Right;
-live	mixer.solo	4	S;
-live	mixer.renderArmed	4	Alt+R;
-live	mixer.renderSelected	4	Alt+Shift+R;
-live	mixer.waveforms	4	Alt+W;
-live	mixer.selectAll	4	Ctrl+A;
-live	mixer.deselect	4	Ctrl+D;
-live	stage.left	6	Left;
-live	stage.right	6	Right;
-live	stage.up	6	Up;
-live	stage.roomsPanel	6	\;
-live	stage.down	6	Down;
-live	stage.levelUp	6	Alt+Up;
-live	stage.levelDown	6	Alt+Down;
-live	stage.narrower	6	[;
-live	stage.wider	6	];
-live	stage.next	6	
-live	stage.previous	6	Shift+Tab;
-live	stage.mute	6	
-live	stage.solo	6	S;
-live	stage.reset	6	0;
-live	stage.rename	6	
-live	stage.fromSelection	6	
-live	stage.fromMarkers	6	
-live	stage.selectAll	6	Ctrl+A;
-live	stage.deselect	6	Ctrl+D;
-live	auto.delete	5	Del;Backspace;
-live	auto.selectAll	5	Ctrl+A;
-live	auto.deselect	5	Ctrl+D;
-live	auto.invertSelection	5	Ctrl+I;
-live	auto.copy	5	Ctrl+C;
-live	auto.cut	5	Ctrl+X;
-live	auto.paste	5	Ctrl+V;
-live	auto.pasteReplace	5	
-live	auto.toolDraw	5	B;
-live	auto.toolSelect	5	
-live	auto.toolDelete	5	
-live	auto.lfo	5	L;
-live	auto.quantize	5	Q;
-live	auto.cancel	5	Esc;
-live	track.newTracks	0	
-live	track.duplicate	1	
-live	track.delete	1	
-live	track.mute	1	
-live	track.solo	1	
-live	transport.cycle	0	
-live	view.patternEditor	0	
-live	view.pads	0	
-live	view.channelSettings	0	
-live	view.audioEditor	0	
-live	view.files	0	
-live	view.headerBand	0	
-live	view.transposeBox	0	
-live	view.advancedEdit	0	
-live	view.cleanUp	0	
-live	help.trackerKeys	0	
-live	view.smartControls	0	
-logic	file.new	0	Ctrl+N;
-logic	file.open	0	Ctrl+O;
-logic	file.save	0	Ctrl+S;
-logic	file.saveAs	0	Ctrl+Shift+S;
-logic	file.saveNewVersion	0	Ctrl+Alt+S;
-logic	file.render	0	Ctrl+B;
-logic	file.renderStems	0	Ctrl+Shift+E;
-logic	file.renderMarkerAreas	0	
-logic	file.exportMidi	0	Ctrl+Alt+E;
-logic	file.importUrl	0	Ctrl+Shift+U;
-logic	file.projectInfo	0	F11;
-logic	file.quit	0	Ctrl+Q;
-logic	edit.undo	0	Ctrl+Z;
-logic	edit.redo	0	Ctrl+Shift+Z;Ctrl+Y;
-logic	edit.history	0	Alt+Z;
-logic	edit.rename	0	Shift+Enter;F2;
-logic	transport.play	0	Space;Num Enter;Num 0;
-logic	transport.songMode	0	
-logic	transport.tapTempo	0	Ctrl+Shift+T;
-logic	options.typingKeyboard	0	Ctrl+K;
-logic	options.metronome	0	K;
-logic	tools.stopSound	0	Ctrl+H;
-logic	transport.record	0	R;
-logic	transport.toStart	0	Enter;
-logic	transport.rewindBar	0	,;
-logic	transport.forwardBar	0	.;
-logic	options.countIn	0	Shift+K;
-logic	pattern.new	0	F4;
-logic	pattern.findFirstEmpty	0	Shift+F4;
-logic	pattern.findNextEmpty	0	Ctrl+F4;
-logic	pattern.clone	0	Ctrl+Shift+C;
-logic	pattern.insert	0	Ctrl+Shift+Ins;
-logic	pattern.delete	0	Ctrl+Shift+Del;
-logic	pattern.moveUp	0	Ctrl+Shift+Up;
-logic	pattern.moveDown	0	Ctrl+Shift+Down;
-logic	pattern.next	0	Num +;
-logic	pattern.previous	0	Num -;
-logic	arrangement.previous	0	Ctrl+Alt+Left;
-logic	arrangement.next	0	Ctrl+Alt+Right;
-logic	view.playlist	0	Ctrl+1;
-logic	view.channelRack	0	Ctrl+3;
-logic	view.pianoRoll	0	P;Ctrl+4;
-logic	view.pluginPicker	0	F8;
-logic	view.browser	0	
-logic	view.mixer	0	X;Ctrl+2;
-logic	view.lfoBoard	0	Alt+F9;
-logic	view.stage	0	
-logic	view.settings	0	Ctrl+,;
-logic	view.backToPlaylist	0	Esc;
-logic	view.closeAll	0	F12;
-logic	view.closePlugins	0	Alt+F12;
-logic	view.hidePlugins	0	V;
-logic	window.close	0	Ctrl+W;
-logic	view.resetLayout	0	Ctrl+Shift+H;
-logic	help.shortcuts	0	Alt+K;
-logic	view.commandPalette	0	Ctrl+Shift+P;
-logic	view.toggleMain	0	Ctrl+Alt+Shift+Tab;
-logic	view.editors	0	E;
-logic	view.library	0	B;
-logic	view.inspector	0	I;
-logic	view.quickHelp	0	Shift+/;
-logic	view.toolbar	0	Ctrl+Alt+Shift+T;
-logic	view.lists	0	D;Ctrl+7;
-logic	view.notes	0	Ctrl+Alt+P;
-logic	track.newAudio	0	
-logic	track.newMidi	0	
-logic	track.newReturn	0	
-logic	clips.insertMidiClip	0	
-logic	clips.captureScene	0	
-logic	clips.backToArrangement	0	
-logic	clips.gridNarrower	0	
-logic	clips.gridWider	0	
-logic	clips.gridTriplet	0	
-logic	clips.gridSnap	0	
-logic	clips.gridFixed	0	
-logic	clips.quant16	0	
-logic	clips.quant8	0	
-logic	clips.quant4	0	
-logic	clips.quantBar	0	
-logic	clips.quantNone	0	
-logic	view.detail	0	
-logic	view.io	0	
-logic	transport.sessionRecord	0	
-logic	playlist.delete	1	Del;Backspace;
-logic	playlist.selectAll	1	Ctrl+A;
-logic	playlist.deselect	1	Shift+D;
 studio	playlist.cut	1	Ctrl+X;
-live	playlist.cut	1	Ctrl+X;
-logic	playlist.cut	1	Ctrl+X;
 studio+cmd	playlist.cut	1	Ctrl+X;
-live+cmd	playlist.cut	1	Ctrl+X;
-logic+cmd	playlist.cut	1	Cmd+X;
-logic	playlist.copy	1	Ctrl+C;
-logic	playlist.paste	1	Ctrl+V;
-logic	playlist.duplicate	1	Ctrl+R;
-logic	playlist.merge	1	Ctrl+J;
-logic	playlist.mute	1	Ctrl+Alt+M;
-logic	playlist.toolDraw	1	
-logic	playlist.toolPaint	1	
-logic	playlist.toolDelete	1	
-logic	playlist.toolMute	1	
-logic	playlist.toolSlip	1	
-logic	playlist.toolSlice	1	
-logic	playlist.toolSelect	1	
-logic	playlist.toolZoom	1	
-logic	playlist.toolPlay	1	
-logic	playlist.toolWarp	1	
-logic	wave.warpMode	7	Alt+W;
-logic	wave.spectrum	7	Shift+W;
-logic	playlist.marker	1	Alt+';
-logic	playlist.loopMarkers	1	
-logic	playlist.meterChange	1	Alt+Shift+T;
-logic	playlist.stretchResize	1	Shift+M;
-logic	playlist.fades	1	Shift+F;
-logic	playlist.zeroCross	1	Shift+X;
-logic	playlist.picker	1	Alt+P;
-logic	playlist.quickZoom1	1	Shift+1;
-logic	playlist.quickZoom2	1	Shift+2;
-logic	playlist.quickZoom3	1	Shift+3;
-logic	playlist.zoomSelection	1	Shift+4;
-logic	playlist.splitAtSongPos	1	Ctrl+T;
-logic	playlist.chopWindow	1	Alt+C;
-logic	playlist.sliceGrid	1	Shift+C;
-logic	playlist.duplicateTime	1	Alt+B;
-logic	playlist.insertSpace	1	Ctrl+Ins;
-logic	playlist.deleteSpace	1	Ctrl+Del;
-logic	playlist.consolidateTime	1	Ctrl+Alt+C;
-logic	playlist.zoomIn	1	Ctrl+Right;PgUp;
-logic	playlist.zoomOut	1	Ctrl+Left;PgDn;
-logic	playlist.zoomFit	1	Z;
-logic	playlist.uniqueCopy	1	Shift+V;
-logic	playlist.cancelDrag	1	Esc;
-logic	playlist.moveTrackUp	1	Alt+Up;
-logic	playlist.moveTrackDown	1	Alt+Down;
-logic	piano.delete	2	Del;Backspace;
-logic	piano.selectAll	2	Ctrl+A;
-logic	piano.deselect	2	Shift+D;
-logic	piano.copy	2	Ctrl+C;
-logic	piano.cut	2	Ctrl+X;
-logic	piano.paste	2	Ctrl+V;
-logic	piano.duplicate	2	
-logic	piano.cancelDrag	2	Esc;
-logic	piano.quickQuantize	2	Q;
-logic	piano.transposeUp	2	Up;Alt+Up;
-logic	piano.transposeDown	2	Down;Alt+Down;
-logic	piano.octaveUp	2	Shift+Up;Alt+Shift+Up;
-logic	piano.octaveDown	2	Shift+Down;Alt+Shift+Down;
-logic	piano.moveRight	2	Right;
-logic	piano.moveLeft	2	Left;
-logic	piano.legato	2	Ctrl+L;
-logic	piano.chopSteps	2	
-logic	piano.glue	2	Ctrl+G;
-logic	piano.quantize	2	Alt+Q;
-logic	piano.randomize	2	Alt+R;
-logic	piano.chop	2	Alt+U;
-logic	piano.strum	2	Alt+S;
-logic	piano.arpeggiate	2	Alt+A;
-logic	piano.articulate	2	Alt+L;
-logic	piano.limit	2	
-logic	piano.lfo	2	Alt+O;
-logic	piano.scaleLevels	2	Alt+X;
-logic	piano.flam	2	Alt+G;
-logic	piano.properties	2	Alt+N;
-logic	piano.humanize	2	Alt+Shift+R;
-logic	piano.invertSelection	2	Shift+I;
-logic	piano.selectRandom	2	Shift+R;
-logic	piano.toolDraw	2	
-logic	piano.toolPaint	2	
-logic	piano.toolDelete	2	
-logic	piano.toolSelect	2	
-logic	piano.toolSlice	2	
-logic	piano.toolMute	2	
-logic	piano.toolPlay	2	
-logic	piano.toolZoom	2	
-logic	piano.toolDetune	2	
-logic	piano.toolBend	2	
-logic	piano.toolVibrato	2	
-logic	piano.chordStamp	2	Alt+C;
-logic	piano.slideMode	2	Shift+S;
-logic	piano.zoomIn	2	Ctrl+Right;PgUp;
-logic	piano.zoomOut	2	Ctrl+Left;PgDn;
-logic	piano.zoomFit	2	Home;
-logic	rack.clone	3	Alt+C;
-logic	rack.cloneEmpty	3	Alt+Shift+C;
-logic	rack.randomColours	3	Ctrl+Alt+C;
-logic	rack.delete	3	Alt+Del;Shift+Del;
-logic	rack.moveUp	3	Alt+Up;
-logic	rack.moveDown	3	Alt+Down;
-logic	rack.routeFree	3	Ctrl+L;
-logic	rack.zip	3	
-logic	rack.unzipAll	3	Alt+U;
-logic	rack.rotateLeft	3	Ctrl+Shift+Left;
-logic	rack.rotateRight	3	Ctrl+Shift+Right;
-logic	rack.copy	3	Ctrl+C;
-logic	rack.cut	3	Ctrl+X;
-logic	rack.paste	3	Ctrl+V;
-logic	rack.selectAll	3	Ctrl+A;
-logic	rack.graphEditor	3	
-logic	rack.insertStep	3	Ins;
-logic	rack.deleteStep	3	Del;
-logic	mixer.routeHere	4	Ctrl+L;
-logic	mixer.routeFromHere	4	Ctrl+Shift+L;
-logic	mixer.selectRoutedChannels	4	Alt+L;
-logic	mixer.selectRoutedTo	4	Ctrl+Alt+L;
-logic	mixer.moveLeft	4	Alt+Left;
-logic	mixer.moveRight	4	Alt+Right;
-logic	mixer.solo	4	S;
-logic	mixer.renderArmed	4	Alt+R;
-logic	mixer.renderSelected	4	Alt+Shift+R;
-logic	mixer.waveforms	4	Alt+W;
-logic	mixer.selectAll	4	Ctrl+A;
-logic	mixer.deselect	4	Ctrl+D;
-logic	stage.left	6	Left;
-logic	stage.right	6	Right;
-logic	stage.up	6	Up;
-logic	stage.roomsPanel	6	\;
-logic	stage.down	6	Down;
-logic	stage.levelUp	6	Alt+Up;
-logic	stage.levelDown	6	Alt+Down;
-logic	stage.narrower	6	[;
-logic	stage.wider	6	];
-logic	stage.next	6	Tab;
-logic	stage.previous	6	Shift+Tab;
-logic	stage.mute	6	M;
-logic	stage.solo	6	S;
-logic	stage.reset	6	0;
-logic	stage.rename	6	
-logic	stage.fromSelection	6	
-logic	stage.fromMarkers	6	
-logic	stage.selectAll	6	Ctrl+A;
-logic	stage.deselect	6	Ctrl+D;
-logic	auto.delete	5	Del;Backspace;
-logic	auto.selectAll	5	Ctrl+A;
-logic	auto.deselect	5	Ctrl+D;
-logic	auto.invertSelection	5	Ctrl+I;
-logic	auto.copy	5	Ctrl+C;
-logic	auto.cut	5	Ctrl+X;
-logic	auto.paste	5	Ctrl+V;
-logic	auto.pasteReplace	5	Ctrl+R;
-logic	auto.toolDraw	5	
-logic	auto.toolSelect	5	
-logic	auto.toolDelete	5	
-logic	auto.lfo	5	L;
-logic	auto.quantize	5	Q;
-logic	auto.cancel	5	Esc;
-logic	track.newTracks	0	Ctrl+Alt+N;
-logic	track.duplicate	1	Ctrl+D;
-logic	track.delete	1	Ctrl+Backspace;
-logic	track.mute	1	M;
-logic	track.solo	1	S;
-logic	transport.cycle	0	C;
-logic	view.patternEditor	0	
-logic	view.pads	0	
-logic	view.channelSettings	0	
-logic	view.audioEditor	0	W;Ctrl+6;
-logic	view.files	0	O;Ctrl+8;
-logic	view.headerBand	0	
-logic	view.transposeBox	0	
-logic	view.advancedEdit	0	
-logic	view.cleanUp	0	
-logic	help.trackerKeys	0	
-logic	view.smartControls	0	Y;
 studio+cmd	file.new	0	Ctrl+N;
 studio+cmd	file.open	0	Ctrl+O;
 studio+cmd	file.save	0	Ctrl+S;
 studio+cmd	file.saveAs	0	Ctrl+Shift+S;
 studio+cmd	file.saveNewVersion	0	Ctrl+Alt+S;
+studio+cmd	file.versions	0	
 studio+cmd	file.render	0	Ctrl+R;
 studio+cmd	file.renderStems	0	Ctrl+Shift+R;
 studio+cmd	file.renderMarkerAreas	0	
@@ -795,6 +266,7 @@ studio+cmd	options.typingKeyboard	0	Ctrl+T;
 studio+cmd	options.metronome	0	Ctrl+M;
 studio+cmd	tools.stopSound	0	Ctrl+H;
 studio+cmd	transport.record	0	Ctrl+Alt+Shift+R;
+studio+cmd	transport.capture	0	Ctrl+Alt+R;
 studio+cmd	transport.toStart	0	Ctrl+Alt+Shift+Home;
 studio+cmd	transport.rewindBar	0	Ctrl+Alt+Shift+Left;
 studio+cmd	transport.forwardBar	0	Ctrl+Alt+Shift+Right;
@@ -814,6 +286,7 @@ studio+cmd	arrangement.next	0	Ctrl+Alt+Right;
 studio+cmd	view.playlist	0	F5;
 studio+cmd	view.channelRack	0	F6;
 studio+cmd	view.pianoRoll	0	F7;
+studio+cmd	view.score	0	
 studio+cmd	view.pluginPicker	0	F8;
 studio+cmd	view.browser	0	Alt+F8;
 studio+cmd	view.mixer	0	F9;
@@ -826,35 +299,18 @@ studio+cmd	view.closePlugins	0	Alt+F12;
 studio+cmd	view.hidePlugins	0	
 studio+cmd	window.close	0	
 studio+cmd	view.resetLayout	0	Ctrl+Shift+H;
-studio+cmd	help.shortcuts	0	F1;
+studio+cmd	a11y.nextPane	0	Ctrl+F6;
+studio+cmd	a11y.previousPane	0	Ctrl+Shift+F6;
+studio+cmd	a11y.menuBar	0	
+studio+cmd	help.shortcuts	0	Ctrl+/;
+studio+cmd	help.context	0	F1;
+studio+cmd	help.whatsThis	0	Shift+F1;
+studio+cmd	help.window	0	
 studio+cmd	view.commandPalette	0	Ctrl+K;Ctrl+Shift+P;
 studio+cmd	view.toggleMain	0	Ctrl+Alt+Shift+Tab;
 studio+cmd	view.editors	0	Ctrl+Alt+Shift+E;
-studio+cmd	view.library	0	
-studio+cmd	view.inspector	0	
-studio+cmd	view.quickHelp	0	
-studio+cmd	view.toolbar	0	
-studio+cmd	view.lists	0	
-studio+cmd	view.notes	0	
 studio+cmd	track.newAudio	0	
 studio+cmd	track.newMidi	0	
-studio+cmd	track.newReturn	0	
-studio+cmd	clips.insertMidiClip	0	
-studio+cmd	clips.captureScene	0	
-studio+cmd	clips.backToArrangement	0	
-studio+cmd	clips.gridNarrower	0	
-studio+cmd	clips.gridWider	0	
-studio+cmd	clips.gridTriplet	0	
-studio+cmd	clips.gridSnap	0	
-studio+cmd	clips.gridFixed	0	
-studio+cmd	clips.quant16	0	
-studio+cmd	clips.quant8	0	
-studio+cmd	clips.quant4	0	
-studio+cmd	clips.quantBar	0	
-studio+cmd	clips.quantNone	0	
-studio+cmd	view.detail	0	
-studio+cmd	view.io	0	
-studio+cmd	transport.sessionRecord	0	
 studio+cmd	playlist.delete	1	Del;Backspace;
 studio+cmd	playlist.selectAll	1	Ctrl+A;
 studio+cmd	playlist.deselect	1	Ctrl+D;
@@ -875,6 +331,7 @@ studio+cmd	playlist.toolPlay	1	Y;
 studio+cmd	playlist.toolWarp	1	W;
 studio+cmd	wave.warpMode	7	W;
 studio+cmd	wave.spectrum	7	Shift+W;
+studio+cmd	preview.toggle	9	Right;
 studio+cmd	playlist.marker	1	Alt+T;
 studio+cmd	playlist.loopMarkers	1	Shift+T;
 studio+cmd	playlist.meterChange	1	Alt+Shift+T;
@@ -901,6 +358,7 @@ studio+cmd	playlist.cancelDrag	1	Esc;
 studio+cmd	playlist.moveTrackUp	1	Alt+Up;
 studio+cmd	playlist.moveTrackDown	1	Alt+Down;
 studio+cmd	piano.delete	2	Del;Backspace;
+studio+cmd	piano.fitToChords	2	
 studio+cmd	piano.selectAll	2	Ctrl+A;
 studio+cmd	piano.deselect	2	Ctrl+D;
 studio+cmd	piano.copy	2	Ctrl+C;
@@ -976,6 +434,7 @@ studio+cmd	mixer.solo	4	S;
 studio+cmd	mixer.renderArmed	4	Alt+R;
 studio+cmd	mixer.renderSelected	4	Alt+Shift+R;
 studio+cmd	mixer.waveforms	4	Alt+W;
+studio+cmd	mixer.inspector	4	Ctrl+I;
 studio+cmd	mixer.selectAll	4	Ctrl+A;
 studio+cmd	mixer.deselect	4	Ctrl+D;
 studio+cmd	stage.left	6	Left;
@@ -1011,8 +470,6 @@ studio+cmd	auto.toolDelete	5	D;
 studio+cmd	auto.lfo	5	L;
 studio+cmd	auto.quantize	5	Q;
 studio+cmd	auto.cancel	5	Esc;
-studio+cmd	track.newTracks	0	
-studio+cmd	track.duplicate	1	
 studio+cmd	track.delete	1	
 studio+cmd	track.mute	1	
 studio+cmd	track.solo	1	
@@ -1027,573 +484,38 @@ studio+cmd	view.transposeBox	0
 studio+cmd	view.advancedEdit	0	
 studio+cmd	view.cleanUp	0	
 studio+cmd	help.trackerKeys	0	
-studio+cmd	view.smartControls	0	
-live+cmd	file.new	0	Ctrl+N;
-live+cmd	file.open	0	Ctrl+O;
-live+cmd	file.save	0	Ctrl+S;
-live+cmd	file.saveAs	0	Ctrl+Shift+S;
-live+cmd	file.saveNewVersion	0	Ctrl+Alt+S;
-live+cmd	file.render	0	Ctrl+Shift+R;
-live+cmd	file.renderStems	0	
-live+cmd	file.renderMarkerAreas	0	
-live+cmd	file.exportMidi	0	Ctrl+Shift+E;
-live+cmd	file.importUrl	0	Ctrl+Shift+U;
-live+cmd	file.projectInfo	0	F11;
-live+cmd	file.quit	0	Ctrl+Q;
-live+cmd	edit.undo	0	Ctrl+Z;
-live+cmd	edit.redo	0	Ctrl+Shift+Z;Ctrl+Y;
-live+cmd	edit.history	0	Ctrl+Alt+Z;
-live+cmd	edit.rename	0	Ctrl+R;F2;
-live+cmd	transport.play	0	Space;
-live+cmd	transport.songMode	0	
-live+cmd	transport.tapTempo	0	
-live+cmd	options.typingKeyboard	0	M;
-live+cmd	options.metronome	0	O;
-live+cmd	tools.stopSound	0	Ctrl+Alt+.;
-live+cmd	transport.record	0	F9;
-live+cmd	transport.toStart	0	Ctrl+Alt+Shift+Home;
-live+cmd	transport.rewindBar	0	Ctrl+Alt+Shift+Left;
-live+cmd	transport.forwardBar	0	Ctrl+Alt+Shift+Right;
-live+cmd	options.countIn	0	Ctrl+Alt+Shift+K;
-live+cmd	pattern.new	0	F4;
-live+cmd	pattern.findFirstEmpty	0	Shift+F4;
-live+cmd	pattern.findNextEmpty	0	Ctrl+F4;
-live+cmd	pattern.clone	0	Ctrl+Shift+C;
-live+cmd	pattern.insert	0	Ctrl+Shift+Ins;
-live+cmd	pattern.delete	0	Ctrl+Shift+Backspace;
-live+cmd	pattern.moveUp	0	Ctrl+Shift+Up;
-live+cmd	pattern.moveDown	0	Ctrl+Shift+Down;
-live+cmd	pattern.next	0	Num +;
-live+cmd	pattern.previous	0	Num -;
-live+cmd	arrangement.previous	0	Ctrl+Alt+Left;
-live+cmd	arrangement.next	0	Ctrl+Alt+Right;
-live+cmd	view.playlist	0	F5;
-live+cmd	view.channelRack	0	F6;
-live+cmd	view.pianoRoll	0	Ctrl+Alt+3;
-live+cmd	view.pluginPicker	0	F8;
-live+cmd	view.browser	0	Ctrl+Alt+B;
-live+cmd	view.mixer	0	Ctrl+Alt+M;
-live+cmd	view.lfoBoard	0	Alt+F9;
-live+cmd	view.stage	0	
-live+cmd	view.settings	0	Ctrl+,;
-live+cmd	view.backToPlaylist	0	Esc;
-live+cmd	view.closeAll	0	F12;
-live+cmd	view.closePlugins	0	Alt+F12;
-live+cmd	view.hidePlugins	0	Ctrl+Alt+P;
-live+cmd	window.close	0	Ctrl+W;
-live+cmd	view.resetLayout	0	Ctrl+Shift+H;
-live+cmd	help.shortcuts	0	F1;Ctrl+/;
-live+cmd	view.commandPalette	0	Ctrl+K;Ctrl+Shift+P;
-live+cmd	view.toggleMain	0	Tab;
-live+cmd	view.editors	0	Ctrl+Alt+E;
-live+cmd	view.library	0	
-live+cmd	view.inspector	0	
-live+cmd	view.quickHelp	0	Shift+/;
-live+cmd	view.toolbar	0	
-live+cmd	view.lists	0	
-live+cmd	view.notes	0	
-live+cmd	track.newAudio	0	Ctrl+T;
-live+cmd	track.newMidi	0	Ctrl+Shift+T;
-live+cmd	track.newReturn	0	Ctrl+Alt+T;
-live+cmd	clips.insertMidiClip	0	Ctrl+Shift+M;
-live+cmd	clips.captureScene	0	Ctrl+Shift+I;
-live+cmd	clips.backToArrangement	0	F10;
-live+cmd	clips.gridNarrower	0	Ctrl+1;
-live+cmd	clips.gridWider	0	Ctrl+2;
-live+cmd	clips.gridTriplet	0	Ctrl+3;
-live+cmd	clips.gridSnap	0	Ctrl+4;
-live+cmd	clips.gridFixed	0	Ctrl+5;
-live+cmd	clips.quant16	0	Ctrl+6;
-live+cmd	clips.quant8	0	Ctrl+7;
-live+cmd	clips.quant4	0	Ctrl+8;
-live+cmd	clips.quantBar	0	Ctrl+9;
-live+cmd	clips.quantNone	0	Ctrl+0;
-live+cmd	view.detail	0	Ctrl+Alt+L;
-live+cmd	view.io	0	Ctrl+Alt+I;
-live+cmd	transport.sessionRecord	0	Shift+F9;
-live+cmd	playlist.delete	1	Del;Backspace;
-live+cmd	playlist.selectAll	1	Ctrl+A;
-live+cmd	playlist.deselect	1	Ctrl+Shift+A;
-live+cmd	playlist.copy	1	Ctrl+C;
-live+cmd	playlist.paste	1	Ctrl+V;
-live+cmd	playlist.duplicate	1	Ctrl+D;
-live+cmd	playlist.merge	1	Ctrl+J;
-live+cmd	playlist.mute	1	0;
-live+cmd	playlist.toolDraw	1	B;
-live+cmd	playlist.toolPaint	1	
-live+cmd	playlist.toolDelete	1	
-live+cmd	playlist.toolMute	1	
-live+cmd	playlist.toolSlip	1	
-live+cmd	playlist.toolSlice	1	
-live+cmd	playlist.toolSelect	1	
-live+cmd	playlist.toolZoom	1	
-live+cmd	playlist.toolPlay	1	
-live+cmd	playlist.toolWarp	1	
-live+cmd	wave.warpMode	7	Alt+W;
-live+cmd	wave.spectrum	7	Shift+W;
-live+cmd	playlist.marker	1	Alt+T;
-live+cmd	playlist.loopMarkers	1	Ctrl+L;
-live+cmd	playlist.meterChange	1	Alt+Shift+T;
-live+cmd	playlist.stretchResize	1	Shift+M;
-live+cmd	playlist.fades	1	Shift+F;
-live+cmd	playlist.zeroCross	1	Shift+X;
-live+cmd	playlist.picker	1	Alt+P;
-live+cmd	playlist.quickZoom1	1	Shift+1;
-live+cmd	playlist.quickZoom2	1	Shift+2;
-live+cmd	playlist.quickZoom3	1	Shift+3;
-live+cmd	playlist.zoomSelection	1	Z;
-live+cmd	playlist.splitAtSongPos	1	Ctrl+E;
-live+cmd	playlist.chopWindow	1	Alt+C;
-live+cmd	playlist.sliceGrid	1	Shift+C;
-live+cmd	playlist.duplicateTime	1	Ctrl+Shift+D;
-live+cmd	playlist.insertSpace	1	Ctrl+I;
-live+cmd	playlist.deleteSpace	1	Ctrl+Shift+Del;
-live+cmd	playlist.consolidateTime	1	Ctrl+Alt+C;
-live+cmd	playlist.zoomIn	1	=;PgUp;
-live+cmd	playlist.zoomOut	1	-;PgDn;
-live+cmd	playlist.zoomFit	1	Home;
-live+cmd	playlist.uniqueCopy	1	Shift+V;
-live+cmd	playlist.cancelDrag	1	Esc;
-live+cmd	playlist.moveTrackUp	1	Alt+Up;
-live+cmd	playlist.moveTrackDown	1	Alt+Down;
-live+cmd	piano.delete	2	Del;Backspace;
-live+cmd	piano.selectAll	2	Ctrl+A;
-live+cmd	piano.deselect	2	Ctrl+Shift+A;
-live+cmd	piano.copy	2	Ctrl+C;
-live+cmd	piano.cut	2	Ctrl+X;
-live+cmd	piano.paste	2	Ctrl+V;
-live+cmd	piano.duplicate	2	Ctrl+D;
-live+cmd	piano.cancelDrag	2	Esc;
-live+cmd	piano.quickQuantize	2	Ctrl+U;
-live+cmd	piano.transposeUp	2	Up;
-live+cmd	piano.transposeDown	2	Down;
-live+cmd	piano.octaveUp	2	Shift+Up;
-live+cmd	piano.octaveDown	2	Shift+Down;
-live+cmd	piano.moveRight	2	Right;
-live+cmd	piano.moveLeft	2	Left;
-live+cmd	piano.legato	2	Ctrl+L;
-live+cmd	piano.chopSteps	2	
-live+cmd	piano.glue	2	Ctrl+J;
-live+cmd	piano.quantize	2	Alt+Q;
-live+cmd	piano.randomize	2	Alt+R;
-live+cmd	piano.chop	2	Alt+U;
-live+cmd	piano.strum	2	Alt+S;
-live+cmd	piano.arpeggiate	2	Alt+A;
-live+cmd	piano.articulate	2	Alt+L;
-live+cmd	piano.limit	2	Alt+K;
-live+cmd	piano.lfo	2	Alt+O;
-live+cmd	piano.scaleLevels	2	Alt+X;
-live+cmd	piano.flam	2	Alt+G;
-live+cmd	piano.properties	2	Alt+N;
-live+cmd	piano.humanize	2	Alt+Shift+R;
-live+cmd	piano.invertSelection	2	Shift+I;
-live+cmd	piano.selectRandom	2	Shift+R;
-live+cmd	piano.toolDraw	2	B;
-live+cmd	piano.toolPaint	2	
-live+cmd	piano.toolDelete	2	
-live+cmd	piano.toolSelect	2	
-live+cmd	piano.toolSlice	2	
-live+cmd	piano.toolMute	2	
-live+cmd	piano.toolPlay	2	
-live+cmd	piano.toolZoom	2	
-live+cmd	piano.toolDetune	2	
-live+cmd	piano.toolBend	2	
-live+cmd	piano.toolVibrato	2	
-live+cmd	piano.chordStamp	2	Alt+C;
-live+cmd	piano.slideMode	2	Shift+S;
-live+cmd	piano.zoomIn	2	=;PgUp;
-live+cmd	piano.zoomOut	2	-;PgDn;
-live+cmd	piano.zoomFit	2	Home;
-live+cmd	rack.clone	3	Alt+C;
-live+cmd	rack.cloneEmpty	3	Alt+Shift+C;
-live+cmd	rack.randomColours	3	Ctrl+Alt+C;
-live+cmd	rack.delete	3	Alt+Del;Shift+Del;
-live+cmd	rack.moveUp	3	Alt+Up;
-live+cmd	rack.moveDown	3	Alt+Down;
-live+cmd	rack.routeFree	3	Ctrl+L;
-live+cmd	rack.zip	3	Alt+Z;
-live+cmd	rack.unzipAll	3	Alt+U;
-live+cmd	rack.rotateLeft	3	Ctrl+Shift+Left;
-live+cmd	rack.rotateRight	3	Ctrl+Shift+Right;
-live+cmd	rack.copy	3	Ctrl+C;
-live+cmd	rack.cut	3	Ctrl+X;
-live+cmd	rack.paste	3	Ctrl+V;
-live+cmd	rack.selectAll	3	Ctrl+A;
-live+cmd	rack.graphEditor	3	Ctrl+K;
-live+cmd	rack.insertStep	3	Ins;
-live+cmd	rack.deleteStep	3	Del;
-live+cmd	mixer.routeHere	4	Ctrl+L;
-live+cmd	mixer.routeFromHere	4	Ctrl+Shift+L;
-live+cmd	mixer.selectRoutedChannels	4	Alt+L;
-live+cmd	mixer.selectRoutedTo	4	
-live+cmd	mixer.moveLeft	4	Alt+Left;
-live+cmd	mixer.moveRight	4	Alt+Right;
-live+cmd	mixer.solo	4	S;
-live+cmd	mixer.renderArmed	4	Alt+R;
-live+cmd	mixer.renderSelected	4	Alt+Shift+R;
-live+cmd	mixer.waveforms	4	Alt+W;
-live+cmd	mixer.selectAll	4	Ctrl+A;
-live+cmd	mixer.deselect	4	Ctrl+D;
-live+cmd	stage.left	6	Left;
-live+cmd	stage.right	6	Right;
-live+cmd	stage.up	6	Up;
-live+cmd	stage.roomsPanel	6	\;
-live+cmd	stage.down	6	Down;
-live+cmd	stage.levelUp	6	Alt+Up;
-live+cmd	stage.levelDown	6	Alt+Down;
-live+cmd	stage.narrower	6	[;
-live+cmd	stage.wider	6	];
-live+cmd	stage.next	6	
-live+cmd	stage.previous	6	Shift+Tab;
-live+cmd	stage.mute	6	
-live+cmd	stage.solo	6	S;
-live+cmd	stage.reset	6	0;
-live+cmd	stage.rename	6	
-live+cmd	stage.fromSelection	6	
-live+cmd	stage.fromMarkers	6	
-live+cmd	stage.selectAll	6	Ctrl+A;
-live+cmd	stage.deselect	6	Ctrl+D;
-live+cmd	auto.delete	5	Del;Backspace;
-live+cmd	auto.selectAll	5	Ctrl+A;
-live+cmd	auto.deselect	5	Ctrl+D;
-live+cmd	auto.invertSelection	5	Ctrl+I;
-live+cmd	auto.copy	5	Ctrl+C;
-live+cmd	auto.cut	5	Ctrl+X;
-live+cmd	auto.paste	5	Ctrl+V;
-live+cmd	auto.pasteReplace	5	
-live+cmd	auto.toolDraw	5	B;
-live+cmd	auto.toolSelect	5	
-live+cmd	auto.toolDelete	5	
-live+cmd	auto.lfo	5	L;
-live+cmd	auto.quantize	5	Q;
-live+cmd	auto.cancel	5	Esc;
-live+cmd	track.newTracks	0	
-live+cmd	track.duplicate	1	
-live+cmd	track.delete	1	
-live+cmd	track.mute	1	
-live+cmd	track.solo	1	
-live+cmd	transport.cycle	0	
-live+cmd	view.patternEditor	0	
-live+cmd	view.pads	0	
-live+cmd	view.channelSettings	0	
-live+cmd	view.audioEditor	0	
-live+cmd	view.files	0	
-live+cmd	view.headerBand	0	
-live+cmd	view.transposeBox	0	
-live+cmd	view.advancedEdit	0	
-live+cmd	view.cleanUp	0	
-live+cmd	help.trackerKeys	0	
-live+cmd	view.smartControls	0	
-logic+cmd	file.new	0	Cmd+N;
-logic+cmd	file.open	0	Cmd+O;
-logic+cmd	file.save	0	Cmd+S;
-logic+cmd	file.saveAs	0	Cmd+Shift+S;
-logic+cmd	file.saveNewVersion	0	Cmd+Alt+S;
-logic+cmd	file.render	0	Cmd+B;
-logic+cmd	file.renderStems	0	Cmd+Shift+E;
-logic+cmd	file.renderMarkerAreas	0	
-logic+cmd	file.exportMidi	0	Cmd+Alt+E;
-logic+cmd	file.importUrl	0	Cmd+Shift+U;
-logic+cmd	file.projectInfo	0	F11;
-logic+cmd	file.quit	0	Cmd+Q;
-logic+cmd	edit.undo	0	Cmd+Z;
-logic+cmd	edit.redo	0	Cmd+Shift+Z;Cmd+Y;
-logic+cmd	edit.history	0	Ctrl+Cmd+Alt+Z;
-logic+cmd	edit.rename	0	Shift+Enter;F2;
-logic+cmd	transport.play	0	Space;Num Enter;Num 0;
-logic+cmd	transport.songMode	0	
-logic+cmd	transport.tapTempo	0	Cmd+Shift+T;
-logic+cmd	options.typingKeyboard	0	Cmd+K;
-logic+cmd	options.metronome	0	K;
-logic+cmd	tools.stopSound	0	Ctrl+Cmd+Alt+.;
-logic+cmd	transport.record	0	R;
-logic+cmd	transport.toStart	0	Enter;
-logic+cmd	transport.rewindBar	0	,;
-logic+cmd	transport.forwardBar	0	.;
-logic+cmd	options.countIn	0	Shift+K;
-logic+cmd	pattern.new	0	F4;
-logic+cmd	pattern.findFirstEmpty	0	Shift+F4;
-logic+cmd	pattern.findNextEmpty	0	Cmd+F4;
-logic+cmd	pattern.clone	0	Cmd+Shift+C;
-logic+cmd	pattern.insert	0	Cmd+Shift+Ins;
-logic+cmd	pattern.delete	0	Cmd+Shift+Del;
-logic+cmd	pattern.moveUp	0	Cmd+Shift+Up;
-logic+cmd	pattern.moveDown	0	Cmd+Shift+Down;
-logic+cmd	pattern.next	0	Num +;
-logic+cmd	pattern.previous	0	Num -;
-logic+cmd	arrangement.previous	0	Cmd+Alt+Left;
-logic+cmd	arrangement.next	0	Cmd+Alt+Right;
-logic+cmd	view.playlist	0	Cmd+1;
-logic+cmd	view.channelRack	0	Cmd+3;
-logic+cmd	view.pianoRoll	0	P;Cmd+4;
-logic+cmd	view.pluginPicker	0	F8;
-logic+cmd	view.browser	0	
-logic+cmd	view.mixer	0	X;Cmd+2;
-logic+cmd	view.lfoBoard	0	Alt+F9;
-logic+cmd	view.stage	0	
-logic+cmd	view.settings	0	Cmd+,;
-logic+cmd	view.backToPlaylist	0	Esc;
-logic+cmd	view.closeAll	0	F12;
-logic+cmd	view.closePlugins	0	Alt+F12;
-logic+cmd	view.hidePlugins	0	V;
-logic+cmd	window.close	0	Cmd+W;
-logic+cmd	view.resetLayout	0	Cmd+Shift+H;
-logic+cmd	help.shortcuts	0	Alt+K;
-logic+cmd	view.commandPalette	0	Cmd+Shift+P;
-logic+cmd	view.toggleMain	0	Cmd+Alt+Shift+Tab;
-logic+cmd	view.editors	0	E;
-logic+cmd	view.library	0	B;
-logic+cmd	view.inspector	0	I;
-logic+cmd	view.quickHelp	0	Shift+/;
-logic+cmd	view.toolbar	0	Ctrl+Cmd+Alt+T;
-logic+cmd	view.lists	0	D;Cmd+7;
-logic+cmd	view.notes	0	Cmd+Alt+P;
-logic+cmd	track.newAudio	0	
-logic+cmd	track.newMidi	0	
-logic+cmd	track.newReturn	0	
-logic+cmd	clips.insertMidiClip	0	
-logic+cmd	clips.captureScene	0	
-logic+cmd	clips.backToArrangement	0	
-logic+cmd	clips.gridNarrower	0	
-logic+cmd	clips.gridWider	0	
-logic+cmd	clips.gridTriplet	0	
-logic+cmd	clips.gridSnap	0	
-logic+cmd	clips.gridFixed	0	
-logic+cmd	clips.quant16	0	
-logic+cmd	clips.quant8	0	
-logic+cmd	clips.quant4	0	
-logic+cmd	clips.quantBar	0	
-logic+cmd	clips.quantNone	0	
-logic+cmd	view.detail	0	
-logic+cmd	view.io	0	
-logic+cmd	transport.sessionRecord	0	
-logic+cmd	playlist.delete	1	Del;Backspace;
-logic+cmd	playlist.selectAll	1	Cmd+A;
-logic+cmd	playlist.deselect	1	Shift+D;
-logic+cmd	playlist.copy	1	Cmd+C;
-logic+cmd	playlist.paste	1	Cmd+V;
-logic+cmd	playlist.duplicate	1	Cmd+R;
-logic+cmd	playlist.merge	1	Cmd+J;
-logic+cmd	playlist.mute	1	Ctrl+M;
-logic+cmd	playlist.toolDraw	1	
-logic+cmd	playlist.toolPaint	1	
-logic+cmd	playlist.toolDelete	1	
-logic+cmd	playlist.toolMute	1	
-logic+cmd	playlist.toolSlip	1	
-logic+cmd	playlist.toolSlice	1	
-logic+cmd	playlist.toolSelect	1	
-logic+cmd	playlist.toolZoom	1	
-logic+cmd	playlist.toolPlay	1	
-logic+cmd	playlist.toolWarp	1	
-logic+cmd	wave.warpMode	7	Alt+W;
-logic+cmd	wave.spectrum	7	Shift+W;
-logic+cmd	playlist.marker	1	Alt+';
-logic+cmd	playlist.loopMarkers	1	
-logic+cmd	playlist.meterChange	1	Alt+Shift+T;
-logic+cmd	playlist.stretchResize	1	Shift+M;
-logic+cmd	playlist.fades	1	Shift+F;
-logic+cmd	playlist.zeroCross	1	Shift+X;
-logic+cmd	playlist.picker	1	Alt+P;
-logic+cmd	playlist.quickZoom1	1	Shift+1;
-logic+cmd	playlist.quickZoom2	1	Shift+2;
-logic+cmd	playlist.quickZoom3	1	Shift+3;
-logic+cmd	playlist.zoomSelection	1	Shift+4;
-logic+cmd	playlist.splitAtSongPos	1	Cmd+T;
-logic+cmd	playlist.chopWindow	1	Alt+C;
-logic+cmd	playlist.sliceGrid	1	Shift+C;
-logic+cmd	playlist.duplicateTime	1	Alt+B;
-logic+cmd	playlist.insertSpace	1	Cmd+Ins;
-logic+cmd	playlist.deleteSpace	1	Cmd+Del;
-logic+cmd	playlist.consolidateTime	1	Cmd+Alt+C;
-logic+cmd	playlist.zoomIn	1	Cmd+Right;PgUp;
-logic+cmd	playlist.zoomOut	1	Cmd+Left;PgDn;
-logic+cmd	playlist.zoomFit	1	Z;
-logic+cmd	playlist.uniqueCopy	1	Shift+V;
-logic+cmd	playlist.cancelDrag	1	Esc;
-logic+cmd	playlist.moveTrackUp	1	Alt+Up;
-logic+cmd	playlist.moveTrackDown	1	Alt+Down;
-logic+cmd	piano.delete	2	Del;Backspace;
-logic+cmd	piano.selectAll	2	Cmd+A;
-logic+cmd	piano.deselect	2	Shift+D;
-logic+cmd	piano.copy	2	Cmd+C;
-logic+cmd	piano.cut	2	Cmd+X;
-logic+cmd	piano.paste	2	Cmd+V;
-logic+cmd	piano.duplicate	2	
-logic+cmd	piano.cancelDrag	2	Esc;
-logic+cmd	piano.quickQuantize	2	Q;
-logic+cmd	piano.transposeUp	2	Up;Alt+Up;
-logic+cmd	piano.transposeDown	2	Down;Alt+Down;
-logic+cmd	piano.octaveUp	2	Shift+Up;Alt+Shift+Up;
-logic+cmd	piano.octaveDown	2	Shift+Down;Alt+Shift+Down;
-logic+cmd	piano.moveRight	2	Right;
-logic+cmd	piano.moveLeft	2	Left;
-logic+cmd	piano.legato	2	Cmd+L;
-logic+cmd	piano.chopSteps	2	
-logic+cmd	piano.glue	2	Cmd+G;
-logic+cmd	piano.quantize	2	Alt+Q;
-logic+cmd	piano.randomize	2	Alt+R;
-logic+cmd	piano.chop	2	Alt+U;
-logic+cmd	piano.strum	2	Alt+S;
-logic+cmd	piano.arpeggiate	2	Alt+A;
-logic+cmd	piano.articulate	2	Alt+L;
-logic+cmd	piano.limit	2	
-logic+cmd	piano.lfo	2	Alt+O;
-logic+cmd	piano.scaleLevels	2	Alt+X;
-logic+cmd	piano.flam	2	Alt+G;
-logic+cmd	piano.properties	2	Alt+N;
-logic+cmd	piano.humanize	2	Alt+Shift+R;
-logic+cmd	piano.invertSelection	2	Shift+I;
-logic+cmd	piano.selectRandom	2	Shift+R;
-logic+cmd	piano.toolDraw	2	
-logic+cmd	piano.toolPaint	2	
-logic+cmd	piano.toolDelete	2	
-logic+cmd	piano.toolSelect	2	
-logic+cmd	piano.toolSlice	2	
-logic+cmd	piano.toolMute	2	
-logic+cmd	piano.toolPlay	2	
-logic+cmd	piano.toolZoom	2	
-logic+cmd	piano.toolDetune	2	
-logic+cmd	piano.toolBend	2	
-logic+cmd	piano.toolVibrato	2	
-logic+cmd	piano.chordStamp	2	Alt+C;
-logic+cmd	piano.slideMode	2	Shift+S;
-logic+cmd	piano.zoomIn	2	Cmd+Right;PgUp;
-logic+cmd	piano.zoomOut	2	Cmd+Left;PgDn;
-logic+cmd	piano.zoomFit	2	Home;
-logic+cmd	rack.clone	3	Alt+C;
-logic+cmd	rack.cloneEmpty	3	Alt+Shift+C;
-logic+cmd	rack.randomColours	3	Cmd+Alt+C;
-logic+cmd	rack.delete	3	Alt+Del;Shift+Del;
-logic+cmd	rack.moveUp	3	Alt+Up;
-logic+cmd	rack.moveDown	3	Alt+Down;
-logic+cmd	rack.routeFree	3	Cmd+L;
-logic+cmd	rack.zip	3	Alt+Z;
-logic+cmd	rack.unzipAll	3	Alt+U;
-logic+cmd	rack.rotateLeft	3	Cmd+Shift+Left;
-logic+cmd	rack.rotateRight	3	Cmd+Shift+Right;
-logic+cmd	rack.copy	3	Cmd+C;
-logic+cmd	rack.cut	3	Cmd+X;
-logic+cmd	rack.paste	3	Cmd+V;
-logic+cmd	rack.selectAll	3	Cmd+A;
-logic+cmd	rack.graphEditor	3	
-logic+cmd	rack.insertStep	3	Ins;
-logic+cmd	rack.deleteStep	3	Del;
-logic+cmd	mixer.routeHere	4	Cmd+L;
-logic+cmd	mixer.routeFromHere	4	Cmd+Shift+L;
-logic+cmd	mixer.selectRoutedChannels	4	Alt+L;
-logic+cmd	mixer.selectRoutedTo	4	Cmd+Alt+L;
-logic+cmd	mixer.moveLeft	4	Alt+Left;
-logic+cmd	mixer.moveRight	4	Alt+Right;
-logic+cmd	mixer.solo	4	S;
-logic+cmd	mixer.renderArmed	4	Alt+R;
-logic+cmd	mixer.renderSelected	4	Alt+Shift+R;
-logic+cmd	mixer.waveforms	4	Alt+W;
-logic+cmd	mixer.selectAll	4	Cmd+A;
-logic+cmd	mixer.deselect	4	Cmd+D;
-logic+cmd	stage.left	6	Left;
-logic+cmd	stage.right	6	Right;
-logic+cmd	stage.up	6	Up;
-logic+cmd	stage.roomsPanel	6	\;
-logic+cmd	stage.down	6	Down;
-logic+cmd	stage.levelUp	6	Alt+Up;
-logic+cmd	stage.levelDown	6	Alt+Down;
-logic+cmd	stage.narrower	6	[;
-logic+cmd	stage.wider	6	];
-logic+cmd	stage.next	6	Tab;
-logic+cmd	stage.previous	6	Shift+Tab;
-logic+cmd	stage.mute	6	M;
-logic+cmd	stage.solo	6	S;
-logic+cmd	stage.reset	6	0;
-logic+cmd	stage.rename	6	
-logic+cmd	stage.fromSelection	6	
-logic+cmd	stage.fromMarkers	6	
-logic+cmd	stage.selectAll	6	Cmd+A;
-logic+cmd	stage.deselect	6	Cmd+D;
-logic+cmd	auto.delete	5	Del;Backspace;
-logic+cmd	auto.selectAll	5	Cmd+A;
-logic+cmd	auto.deselect	5	Cmd+D;
-logic+cmd	auto.invertSelection	5	Cmd+I;
-logic+cmd	auto.copy	5	Cmd+C;
-logic+cmd	auto.cut	5	Cmd+X;
-logic+cmd	auto.paste	5	Cmd+V;
-logic+cmd	auto.pasteReplace	5	Cmd+R;
-logic+cmd	auto.toolDraw	5	
-logic+cmd	auto.toolSelect	5	
-logic+cmd	auto.toolDelete	5	
-logic+cmd	auto.lfo	5	L;
-logic+cmd	auto.quantize	5	Q;
-logic+cmd	auto.cancel	5	Esc;
-logic+cmd	track.newTracks	0	Cmd+Alt+N;
-logic+cmd	track.duplicate	1	Cmd+D;
-logic+cmd	track.delete	1	Cmd+Backspace;
-logic+cmd	track.mute	1	M;
-logic+cmd	track.solo	1	S;
-logic+cmd	transport.cycle	0	C;
-logic+cmd	view.patternEditor	0	
-logic+cmd	view.pads	0	
-logic+cmd	view.channelSettings	0	
-logic+cmd	view.audioEditor	0	W;Cmd+6;
-logic+cmd	view.files	0	O;Cmd+8;
-logic+cmd	view.headerBand	0	
-logic+cmd	view.transposeBox	0	
-logic+cmd	view.advancedEdit	0	
-logic+cmd	view.cleanUp	0	
-logic+cmd	help.trackerKeys	0	
-logic+cmd	view.smartControls	0	Y;
-studio	track.group	0	
-studio	track.ungroup	0	
-live	track.group	0	Ctrl+G;
-live	track.ungroup	0	Ctrl+Shift+G;
-logic	track.group	0	
-logic	track.ungroup	0	
-studio+cmd	track.group	0	
-studio+cmd	track.ungroup	0	
-live+cmd	track.group	0	Ctrl+G;
-live+cmd	track.ungroup	0	Ctrl+Shift+G;
-logic+cmd	track.group	0	
-logic+cmd	track.ungroup	0	
-studio	view.automation	0	
-live	view.automation	0	A;
-logic	view.automation	0	A;
-studio+cmd	view.automation	0	
-live+cmd	view.automation	0	A;
-logic+cmd	view.automation	0	A;
-studio	view.globalTracks	0	
-live	view.globalTracks	0	
-logic	view.globalTracks	0	G;
-studio+cmd	view.globalTracks	0	
-live+cmd	view.globalTracks	0	
-logic+cmd	view.globalTracks	0	G;
 studio	transport.cycleSelection	0	
-live	transport.cycleSelection	0	
-logic	transport.cycleSelection	0	Ctrl+U;
 studio+cmd	transport.cycleSelection	0	
-live+cmd	transport.cycleSelection	0	
-logic+cmd	transport.cycleSelection	0	Cmd+U;
 studio	transport.prevMarker	0	
-live	transport.prevMarker	0	
-logic	transport.prevMarker	0	Alt+,;
 studio+cmd	transport.prevMarker	0	
-live+cmd	transport.prevMarker	0	
-logic+cmd	transport.prevMarker	0	Alt+,;
 studio	transport.nextMarker	0	
-live	transport.nextMarker	0	
-logic	transport.nextMarker	0	Alt+.;
+studio	location.recall1	0	
+studio	location.recall2	0	
+studio	location.recall3	0	
+studio	location.recall4	0	
+studio	location.recall5	0	
+studio	location.recall6	0	
+studio	location.recall7	0	
+studio	location.recall8	0	
+studio	location.recall9	0	
+studio	location.store	0	
+studio	comp.next	0	
+studio	comp.previous	0	
 studio+cmd	transport.nextMarker	0	
-live+cmd	transport.nextMarker	0	
-logic+cmd	transport.nextMarker	0	Alt+.;
+studio+cmd	location.recall1	0	
+studio+cmd	location.recall2	0	
+studio+cmd	location.recall3	0	
+studio+cmd	location.recall4	0	
+studio+cmd	location.recall5	0	
+studio+cmd	location.recall6	0	
+studio+cmd	location.recall7	0	
+studio+cmd	location.recall8	0	
+studio+cmd	location.recall9	0	
+studio+cmd	location.store	0	
+studio+cmd	comp.next	0	
+studio+cmd	comp.previous	0	
 studio	transport.goToPosition	0	
-live	transport.goToPosition	0	
-logic	transport.goToPosition	0	/;
 studio+cmd	transport.goToPosition	0	
-live+cmd	transport.goToPosition	0	
-logic+cmd	transport.goToPosition	0	/;
-studio	playlist.toolMenu	0	
-live	playlist.toolMenu	0	
-logic	playlist.toolMenu	0	T;
-studio+cmd	playlist.toolMenu	0	
-live+cmd	playlist.toolMenu	0	
-logic+cmd	playlist.toolMenu	0	T;
 studio	view.paneNextTab	0	Ctrl+PgDn;
 studio	view.panePrevTab	0	Ctrl+PgUp;
 studio	view.reopenTab	0	Ctrl+Alt+T;
@@ -1608,34 +530,6 @@ studio	view.workspace8	0	Ctrl+8;
 studio	view.workspace9	0	Ctrl+9;
 studio	view.workspaceNext	0	Ctrl+Alt+PgDn;
 studio	view.workspacePrevious	0	Ctrl+Alt+PgUp;
-live	view.paneNextTab	0	Ctrl+PgDn;
-live	view.panePrevTab	0	Ctrl+PgUp;
-live	view.reopenTab	0	
-live	view.workspace1	0	Alt+1;
-live	view.workspace2	0	Alt+2;
-live	view.workspace3	0	Alt+3;
-live	view.workspace4	0	Alt+4;
-live	view.workspace5	0	Alt+5;
-live	view.workspace6	0	Alt+6;
-live	view.workspace7	0	Alt+7;
-live	view.workspace8	0	Alt+8;
-live	view.workspace9	0	Alt+9;
-live	view.workspaceNext	0	Ctrl+Alt+PgDn;
-live	view.workspacePrevious	0	Ctrl+Alt+PgUp;
-logic	view.paneNextTab	0	Ctrl+PgDn;
-logic	view.panePrevTab	0	Ctrl+PgUp;
-logic	view.reopenTab	0	Ctrl+Alt+T;
-logic	view.workspace1	0	
-logic	view.workspace2	0	
-logic	view.workspace3	0	
-logic	view.workspace4	0	
-logic	view.workspace5	0	Ctrl+5;
-logic	view.workspace6	0	
-logic	view.workspace7	0	
-logic	view.workspace8	0	
-logic	view.workspace9	0	Ctrl+9;
-logic	view.workspaceNext	0	Ctrl+Alt+PgDn;
-logic	view.workspacePrevious	0	Ctrl+Alt+PgUp;
 studio+cmd	view.paneNextTab	0	Ctrl+PgDn;
 studio+cmd	view.panePrevTab	0	Ctrl+PgUp;
 studio+cmd	view.reopenTab	0	Ctrl+Alt+T;
@@ -1650,88 +544,10 @@ studio+cmd	view.workspace8	0	Ctrl+8;
 studio+cmd	view.workspace9	0	Ctrl+9;
 studio+cmd	view.workspaceNext	0	Ctrl+Alt+PgDn;
 studio+cmd	view.workspacePrevious	0	Ctrl+Alt+PgUp;
-live+cmd	view.paneNextTab	0	Ctrl+PgDn;
-live+cmd	view.panePrevTab	0	Ctrl+PgUp;
-live+cmd	view.reopenTab	0	
-live+cmd	view.workspace1	0	Alt+1;
-live+cmd	view.workspace2	0	Alt+2;
-live+cmd	view.workspace3	0	Alt+3;
-live+cmd	view.workspace4	0	Alt+4;
-live+cmd	view.workspace5	0	Alt+5;
-live+cmd	view.workspace6	0	Alt+6;
-live+cmd	view.workspace7	0	Alt+7;
-live+cmd	view.workspace8	0	Alt+8;
-live+cmd	view.workspace9	0	Alt+9;
-live+cmd	view.workspaceNext	0	Ctrl+Alt+PgDn;
-live+cmd	view.workspacePrevious	0	Ctrl+Alt+PgUp;
-logic+cmd	view.paneNextTab	0	Cmd+PgDn;
-logic+cmd	view.panePrevTab	0	Cmd+PgUp;
-logic+cmd	view.reopenTab	0	Cmd+Alt+T;
-logic+cmd	view.workspace1	0	
-logic+cmd	view.workspace2	0	
-logic+cmd	view.workspace3	0	
-logic+cmd	view.workspace4	0	
-logic+cmd	view.workspace5	0	Cmd+5;
-logic+cmd	view.workspace6	0	
-logic+cmd	view.workspace7	0	
-logic+cmd	view.workspace8	0	
-logic+cmd	view.workspace9	0	Cmd+9;
-logic+cmd	view.workspaceNext	0	Cmd+Alt+PgDn;
-logic+cmd	view.workspacePrevious	0	Cmd+Alt+PgUp;
 studio	view.midiBox	0	
 studio	view.sampleTools	0	
-studio	playlist.prevRegion	1	
-studio	playlist.nextRegion	1	
-studio	playlist.prevTrack	1	
-studio	playlist.nextTrack	1	
-studio	playlist.nudgeLeft	1	
-studio	playlist.nudgeRight	1	
-studio	playlist.loopRegion	1	
-live	view.midiBox	0	
-live	view.sampleTools	0	
-live	playlist.prevRegion	1	
-live	playlist.nextRegion	1	
-live	playlist.prevTrack	1	
-live	playlist.nextTrack	1	
-live	playlist.nudgeLeft	1	
-live	playlist.nudgeRight	1	
-live	playlist.loopRegion	1	
-logic	view.midiBox	0	
-logic	view.sampleTools	0	
-logic	playlist.prevRegion	1	Left;
-logic	playlist.nextRegion	1	Right;
-logic	playlist.prevTrack	1	Up;
-logic	playlist.nextTrack	1	Down;
-logic	playlist.nudgeLeft	1	Alt+Left;
-logic	playlist.nudgeRight	1	Alt+Right;
-logic	playlist.loopRegion	1	L;
 studio+cmd	view.midiBox	0	
 studio+cmd	view.sampleTools	0	
-studio+cmd	playlist.prevRegion	1	
-studio+cmd	playlist.nextRegion	1	
-studio+cmd	playlist.prevTrack	1	
-studio+cmd	playlist.nextTrack	1	
-studio+cmd	playlist.nudgeLeft	1	
-studio+cmd	playlist.nudgeRight	1	
-studio+cmd	playlist.loopRegion	1	
-live+cmd	view.midiBox	0	
-live+cmd	view.sampleTools	0	
-live+cmd	playlist.prevRegion	1	
-live+cmd	playlist.nextRegion	1	
-live+cmd	playlist.prevTrack	1	
-live+cmd	playlist.nextTrack	1	
-live+cmd	playlist.nudgeLeft	1	
-live+cmd	playlist.nudgeRight	1	
-live+cmd	playlist.loopRegion	1	
-logic+cmd	view.midiBox	0	
-logic+cmd	view.sampleTools	0	
-logic+cmd	playlist.prevRegion	1	Left;
-logic+cmd	playlist.nextRegion	1	Right;
-logic+cmd	playlist.prevTrack	1	Up;
-logic+cmd	playlist.nextTrack	1	Down;
-logic+cmd	playlist.nudgeLeft	1	Alt+Left;
-logic+cmd	playlist.nudgeRight	1	Alt+Right;
-logic+cmd	playlist.loopRegion	1	L;
 studio	view.sampleEditor	0	
 studio	view.zoomTracksIn	0	
 studio	view.zoomTracksOut	0	
@@ -1753,48 +569,6 @@ studio	notes.insert	8	Ctrl+/;
 studio	notes.time	8	Ctrl+Shift+T;
 studio	notes.clear	8	Ctrl+\;
 studio	notes.mention	8	Ctrl+Shift+2;
-live	view.sampleEditor	0	
-live	view.zoomTracksIn	0	
-live	view.zoomTracksOut	0	
-live	view.zoomTracksFit	0	
-live	notes.bold	8	Ctrl+B;
-live	notes.italic	8	Ctrl+I;
-live	notes.strike	8	Ctrl+Shift+X;
-live	notes.highlight	8	Ctrl+Shift+H;
-live	notes.code	8	Ctrl+E;
-live	notes.link	8	Ctrl+K;
-live	notes.heading	8	Ctrl+Alt+1;
-live	notes.subheading	8	Ctrl+Alt+2;
-live	notes.text	8	Ctrl+Alt+0;
-live	notes.numbered	8	Ctrl+Shift+7;
-live	notes.bullets	8	Ctrl+Shift+8;
-live	notes.checklist	8	Ctrl+Shift+9;
-live	notes.tick	8	Ctrl+Enter;
-live	notes.insert	8	
-live	notes.time	8	
-live	notes.clear	8	Ctrl+\;
-live	notes.mention	8	Ctrl+Shift+2;
-logic	view.sampleEditor	0	
-logic	view.zoomTracksIn	0	
-logic	view.zoomTracksOut	0	
-logic	view.zoomTracksFit	0	
-logic	notes.bold	8	
-logic	notes.italic	8	Ctrl+I;
-logic	notes.strike	8	Ctrl+Shift+X;
-logic	notes.highlight	8	Ctrl+Shift+H;
-logic	notes.code	8	Ctrl+E;
-logic	notes.link	8	
-logic	notes.heading	8	Ctrl+Alt+1;
-logic	notes.subheading	8	Ctrl+Alt+2;
-logic	notes.text	8	Ctrl+Alt+0;
-logic	notes.numbered	8	Ctrl+Shift+7;
-logic	notes.bullets	8	Ctrl+Shift+8;
-logic	notes.checklist	8	Ctrl+Shift+9;
-logic	notes.tick	8	Ctrl+Enter;
-logic	notes.insert	8	Ctrl+/;
-logic	notes.time	8	Ctrl+Shift+T;
-logic	notes.clear	8	Ctrl+\;
-logic	notes.mention	8	Ctrl+Shift+2;
 studio+cmd	view.sampleEditor	0	
 studio+cmd	view.zoomTracksIn	0	
 studio+cmd	view.zoomTracksOut	0	
@@ -1816,53 +590,12 @@ studio+cmd	notes.insert	8	Ctrl+/;
 studio+cmd	notes.time	8	Ctrl+Shift+T;
 studio+cmd	notes.clear	8	Ctrl+\;
 studio+cmd	notes.mention	8	Ctrl+Shift+2;
-live+cmd	view.sampleEditor	0	
-live+cmd	view.zoomTracksIn	0	
-live+cmd	view.zoomTracksOut	0	
-live+cmd	view.zoomTracksFit	0	
-live+cmd	notes.bold	8	Ctrl+B;
-live+cmd	notes.italic	8	Ctrl+I;
-live+cmd	notes.strike	8	Ctrl+Shift+X;
-live+cmd	notes.highlight	8	Ctrl+Shift+H;
-live+cmd	notes.code	8	Ctrl+E;
-live+cmd	notes.link	8	Ctrl+K;
-live+cmd	notes.heading	8	Ctrl+Alt+1;
-live+cmd	notes.subheading	8	Ctrl+Alt+2;
-live+cmd	notes.text	8	Ctrl+Alt+0;
-live+cmd	notes.numbered	8	Ctrl+Shift+7;
-live+cmd	notes.bullets	8	Ctrl+Shift+8;
-live+cmd	notes.checklist	8	Ctrl+Shift+9;
-live+cmd	notes.tick	8	Ctrl+Enter;
-live+cmd	notes.insert	8	
-live+cmd	notes.time	8	
-live+cmd	notes.clear	8	Ctrl+\;
-live+cmd	notes.mention	8	Ctrl+Shift+2;
-logic+cmd	view.sampleEditor	0	
-logic+cmd	view.zoomTracksIn	0	
-logic+cmd	view.zoomTracksOut	0	
-logic+cmd	view.zoomTracksFit	0	
-logic+cmd	notes.bold	8	
-logic+cmd	notes.italic	8	Cmd+I;
-logic+cmd	notes.strike	8	Cmd+Shift+X;
-logic+cmd	notes.highlight	8	Cmd+Shift+H;
-logic+cmd	notes.code	8	Cmd+E;
-logic+cmd	notes.link	8	
-logic+cmd	notes.heading	8	Cmd+Alt+1;
-logic+cmd	notes.subheading	8	Cmd+Alt+2;
-logic+cmd	notes.text	8	Cmd+Alt+0;
-logic+cmd	notes.numbered	8	Cmd+Shift+7;
-logic+cmd	notes.bullets	8	Cmd+Shift+8;
-logic+cmd	notes.checklist	8	Cmd+Shift+9;
-logic+cmd	notes.tick	8	Cmd+Enter;
-logic+cmd	notes.insert	8	Cmd+/;
-logic+cmd	notes.time	8	Cmd+Shift+T;
-logic+cmd	notes.clear	8	Cmd+\;
-logic+cmd	notes.mention	8	Cmd+Shift+2;
 tracker	file.new	0	Ctrl+N;
 tracker	file.open	0	Ctrl+O;
 tracker	file.save	0	Ctrl+S;
 tracker	file.saveAs	0	Ctrl+Shift+S;
 tracker	file.saveNewVersion	0	Ctrl+Alt+S;
+tracker	file.versions	0	
 tracker	file.render	0	Ctrl+R;
 tracker	file.renderStems	0	Ctrl+Shift+R;
 tracker	file.renderMarkerAreas	0	
@@ -1881,6 +614,7 @@ tracker	options.typingKeyboard	0	Ctrl+T;
 tracker	options.metronome	0	Ctrl+M;
 tracker	tools.stopSound	0	Ctrl+H;
 tracker	transport.record	0	Ctrl+Alt+Shift+R;
+tracker	transport.capture	0	
 tracker	transport.toStart	0	Ctrl+Alt+Shift+Home;
 tracker	transport.rewindBar	0	Ctrl+Alt+Shift+Left;
 tracker	transport.forwardBar	0	Ctrl+Alt+Shift+Right;
@@ -1908,6 +642,7 @@ tracker	arrangement.next	0	Ctrl+Alt+Right;
 tracker	view.playlist	0	Ctrl+Alt+2;
 tracker	view.channelRack	0	Ctrl+Alt+4;
 tracker	view.pianoRoll	0	Ctrl+Alt+3;
+tracker	view.score	0	
 tracker	view.pluginPicker	0	Ctrl+Alt+F;
 tracker	view.browser	0	Ctrl+Alt+B;
 tracker	view.mixer	0	Ctrl+Alt+5;
@@ -1950,22 +685,16 @@ tracker	view.workspace8	0	Ctrl+Alt+Shift+8;
 tracker	view.workspace9	0	Ctrl+Alt+Shift+9;
 tracker	view.workspaceNext	0	Ctrl+Alt+PgDn;
 tracker	view.workspacePrevious	0	Ctrl+Alt+PgUp;
+tracker	a11y.nextPane	0	Ctrl+F6;
+tracker	a11y.previousPane	0	Ctrl+Shift+F6;
+tracker	a11y.menuBar	0	
 tracker	help.shortcuts	0	Ctrl+/;
+tracker	help.context	0	Ctrl+Shift+/;
+tracker	help.whatsThis	0	
+tracker	help.window	0	
 tracker	view.commandPalette	0	Ctrl+K;Ctrl+Shift+P;
 tracker	view.toggleMain	0	Ctrl+Alt+Shift+Tab;
 tracker	view.editors	0	Ctrl+Alt+Shift+E;
-tracker	view.library	0	
-tracker	view.inspector	0	
-tracker	view.quickHelp	0	
-tracker	view.smartControls	0	
-tracker	view.automation	0	
-tracker	view.globalTracks	0	
-tracker	playlist.toolMenu	0	
-tracker	view.toolbar	0	
-tracker	view.lists	0	
-tracker	view.notes	0	
-tracker	track.newTracks	0	
-tracker	track.duplicate	1	
 tracker	track.delete	1	
 tracker	track.mute	1	
 tracker	track.solo	1	
@@ -1973,35 +702,21 @@ tracker	transport.cycle	0
 tracker	transport.cycleSelection	0	
 tracker	transport.prevMarker	0	
 tracker	transport.nextMarker	0	
+tracker	location.recall1	0	
+tracker	location.recall2	0	
+tracker	location.recall3	0	
+tracker	location.recall4	0	
+tracker	location.recall5	0	
+tracker	location.recall6	0	
+tracker	location.recall7	0	
+tracker	location.recall8	0	
+tracker	location.recall9	0	
+tracker	location.store	0	
+tracker	comp.next	0	
+tracker	comp.previous	0	
 tracker	transport.goToPosition	0	
-tracker	playlist.prevRegion	1	
-tracker	playlist.nextRegion	1	
-tracker	playlist.prevTrack	1	
-tracker	playlist.nextTrack	1	
-tracker	playlist.nudgeLeft	1	
-tracker	playlist.nudgeRight	1	
-tracker	playlist.loopRegion	1	
 tracker	track.newAudio	0	
 tracker	track.newMidi	0	
-tracker	track.newReturn	0	
-tracker	clips.insertMidiClip	0	
-tracker	clips.captureScene	0	
-tracker	clips.backToArrangement	0	
-tracker	clips.gridNarrower	0	
-tracker	clips.gridWider	0	
-tracker	clips.gridTriplet	0	
-tracker	clips.gridSnap	0	
-tracker	clips.gridFixed	0	
-tracker	clips.quant16	0	
-tracker	clips.quant8	0	
-tracker	clips.quant4	0	
-tracker	clips.quantBar	0	
-tracker	clips.quantNone	0	
-tracker	track.group	0	
-tracker	track.ungroup	0	
-tracker	view.detail	0	
-tracker	view.io	0	
-tracker	transport.sessionRecord	0	
 tracker	playlist.delete	1	Del;Backspace;
 tracker	playlist.selectAll	1	Ctrl+A;
 tracker	playlist.deselect	1	Ctrl+D;
@@ -2023,6 +738,7 @@ tracker	playlist.toolPlay	1	Y;
 tracker	playlist.toolWarp	1	W;
 tracker	wave.warpMode	7	Alt+W;
 tracker	wave.spectrum	7	Shift+W;
+tracker	preview.toggle	9	Right;
 tracker	notes.bold	8	Ctrl+B;
 tracker	notes.italic	8	Ctrl+I;
 tracker	notes.strike	8	Ctrl+Shift+X;
@@ -2066,6 +782,7 @@ tracker	playlist.cancelDrag	1	Esc;
 tracker	playlist.moveTrackUp	1	Alt+Up;
 tracker	playlist.moveTrackDown	1	Alt+Down;
 tracker	piano.delete	2	Del;Backspace;
+tracker	piano.fitToChords	2	
 tracker	piano.selectAll	2	Ctrl+A;
 tracker	piano.deselect	2	Ctrl+D;
 tracker	piano.copy	2	Ctrl+C;
@@ -2139,6 +856,7 @@ tracker	mixer.solo	4	S;
 tracker	mixer.renderArmed	4	Alt+R;
 tracker	mixer.renderSelected	4	Alt+Shift+R;
 tracker	mixer.waveforms	4	Alt+W;
+tracker	mixer.inspector	4	
 tracker	mixer.selectAll	4	Ctrl+A;
 tracker	mixer.deselect	4	Ctrl+D;
 tracker	mixer.selectRoutedChannels	4	Alt+L;

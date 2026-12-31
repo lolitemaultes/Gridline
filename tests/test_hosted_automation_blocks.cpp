@@ -7,7 +7,11 @@
 //     what the export gives.
 //   - VST2 has no place for a frame: control blocks, as before.
 //   - A loop, a jump, and a lane held by hand play the same as in control blocks.
+//   - A value that is back where it was at the next block's start is sent again.
+//   - A surround song's Master effect and a plugin in its own process, whose block is handed over early,
+//     get the changes too.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <string>
@@ -24,6 +28,7 @@
 #include "host/HostedPlugins.h"
 #include "host/PluginPrefs.h"
 #include "host/PluginScan.h"
+#include "host/sandbox/Sandbox.h"
 #include "host/vst3/Vst3Scan.h"
 
 using namespace gl;
@@ -78,7 +83,7 @@ Song inControlBlocks(Song s) {
 
 struct Played {
   std::vector<float> left;
-  uint64_t blocks = 0;
+  uint64_t blocks = 0, early = 0;
 };
 using Step = std::function<void(AudioEngine&, int)>;
 Played play(const Song& s, int host, const Step& at = {}, bool loop = false) {
@@ -98,7 +103,7 @@ Played play(const Song& s, int host, const Step& at = {}, bool loop = false) {
     e.process(L.data(), R.data(), host);
     out.left.insert(out.left.end(), L.begin(), L.end());
   }
-  out.blocks = e.serialBlocks() + e.parallelBlocks();
+  out.blocks = e.serialBlocks() + e.parallelBlocks(), out.early = e.earlyBlocks();
   return out;
 }
 
@@ -166,6 +171,45 @@ int main() {
     expect(peak(file) > 0.05f, "last change only: heard");
     for (int host : {256, 512, 1024}) expect(same(play(s, host).left, file), "last change only: playback in buffers of " + std::to_string(host) + " is what the export writes");
     expect(same(render(s, 1024), file), "last change only: the export's block size does not matter");
+  }
+
+  for (const auto& [name, instrument, effect] : {std::array<std::string, 3>{"effect", kClapSynth, kClapGain}, {"instrument", kClapSynth, ""}}) {
+    Song s = song(instrument, effect);
+    std::vector<AutoPoint> pts{{0, 0.3f}};
+    for (int k = 0; k < 700; ++k)
+      for (const auto& [frame, value] : {std::pair<int, float>{56, 0.8f}, {248, 0.3f}}) {
+        const double tick = (k * 256 + frame) / 250.0;  // 120 BPM at 48 kHz: 250 frames a tick
+        AutoPoint q{static_cast<Tick>(tick), value};
+        q.frac = static_cast<float>(tick - std::floor(tick)), q.shape = AutoShape::Hold;
+        pts.push_back(q);
+      }
+    s.automations[0].points = std::move(pts);
+    const Played a = play(s, 1024), g = play(inControlBlocks(s), 1024);
+    expect(same(a.left, g.left) && peak(a.left) > 0.05f, name + ": a value back at each block's start: the samples of control blocks");
+    expect(a.blocks < g.blocks / 3, name + ": ... in blocks of 256");
+  }
+
+  {
+    Song s = song(kClapSynth, "");
+    s.surround.layout = SurroundLayout::S51;
+    s.mixer[0].slots[0].plugin = defaultPluginState(kClapGain);
+    s.automations[0].owner = slotParam(s.masterId(), 0, 0).owner;
+    s.automations[0].index = slotParam(s.masterId(), 0, 0).index;
+    const Played a = play(s, 1024), g = play(inControlBlocks(s), 1024);
+    expect(same(a.left, g.left) && peak(a.left) > 0.05f, "surround Master effect: the samples of control blocks");
+    expect(a.blocks < g.blocks / 3, "surround Master effect: in blocks of 256");
+  }
+
+  {
+    host::setChildExecutable(GRIDLINE_CLI_EXE);
+    host::sandboxTestWaitForAnswers(true);
+    host::setRunInSandbox(kClapSynth, true);
+    const Song s = song(kClapSynth, "");
+    const Played a = play(s, 1024), g = play(inControlBlocks(s), 1024);
+    host::setRunInSandbox(kClapSynth, false);
+    host::sandboxTestWaitForAnswers(false);
+    expect(a.early > 0, "own process: blocks handed over early");
+    expect(same(a.left, g.left) && peak(a.left) > 0.05f, "own process: the samples of control blocks");
   }
 
   {

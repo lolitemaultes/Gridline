@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include "plasma_dsp.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma {
 
@@ -87,7 +88,7 @@ int engineMatched(int t) {
   return engineOf(t);
 }
 double interp(const double* R, const double* K, int n, double r) {
-  r = std::clamp(r, R[0], R[n - 1]);
+  r = gl::clampSafe(r, R[0], R[n - 1]);
   int i = 0;
   while (i < n - 2 && r > R[i + 1]) ++i;
   return K[i] + (K[i + 1] - K[i]) * (r - R[i]) / (R[i + 1] - R[i]);
@@ -178,7 +179,7 @@ const MSvfDesc& msvf(int t) {
 struct SvfC {
   float g = 0, k = 1, a1 = 0, a2 = 0, a3 = 0;
   void set(double sr, double hz, double kk) {
-    g = static_cast<float>(std::tan(3.14159265358979 * std::clamp(hz, 5.0, sr * 0.49) / sr));
+    g = static_cast<float>(std::tan(3.14159265358979 * gl::clampSafe(hz, 5.0, sr * 0.49) / sr));
     k = static_cast<float>(kk);
     a1 = 1.f / (1.f + g * (g + k));
     a2 = g * a1;
@@ -202,7 +203,7 @@ struct SvfS {
 struct SvfCd {
   double a1 = 0, a2 = 0, a3 = 0, k = 2;
   void set(double sr, double hz, double kk) {
-    const double g = std::tan(3.14159265358979 * std::clamp(hz, 5.0, sr * 0.49) / sr);
+    const double g = std::tan(3.14159265358979 * gl::clampSafe(hz, 5.0, sr * 0.49) / sr);
     k = kk;
     a1 = 1.0 / (1.0 + g * (g + k));
     a2 = g * a1;
@@ -226,7 +227,7 @@ struct SvfSd {
 struct OpC {
   float G = 0;
   void set(double sr, double hz) {
-    const double g = std::tan(3.14159265358979 * std::clamp(hz, 5.0, sr * 0.49) / sr);
+    const double g = std::tan(3.14159265358979 * gl::clampSafe(hz, 5.0, sr * 0.49) / sr);
     G = static_cast<float>(g / (1 + g));
   }
 };
@@ -246,9 +247,9 @@ struct SatC {
   double f = 0.1, q = 2, bend = 0.05;
   // hz: resonance frequency; qMax: the damping the resonance asks for (capped for stability)
   void set(double sr, double hz, double qd) {
-    const double w = std::min(0.25, std::clamp(hz, 1.0, sr * 0.49) / (2.0 * sr));  // per half step
+    const double w = std::min(0.25, gl::clampSafe(hz, 1.0, sr * 0.49) / (2.0 * sr));  // per half step
     f = 2.0 * std::sin(3.14159265358979 * w);
-    q = std::clamp(qd, -0.2, 2.0 / f - f / 2);
+    q = gl::clampSafe(qd, -0.2, 2.0 / f - f / 2);
     bend = 0.5 * f;
   }
 };
@@ -311,7 +312,7 @@ struct BqS {
   }
 };
 Bq rbj(int kind, double sr, double hz, double q, double db) {  // 0 low shelf, 1 bell, 2 high shelf, 3 bandpass
-  const double A = std::pow(10.0, db / 40.0), w = kPi2 * std::clamp(hz, 10.0, sr * 0.49) / sr;
+  const double A = std::pow(10.0, db / 40.0), w = kPi2 * gl::clampSafe(hz, 10.0, sr * 0.49) / sr;
   const double cw = std::cos(w), sw = std::sin(w), al = sw / (2 * std::max(0.1, q));
   double b0, b1, b2, a0, a1, a2;
   if (kind == 1) {
@@ -476,13 +477,12 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
     // source's spread is cubic in the stereo offset, +-32 semitones at the ends and +-4 at 25 / 75 %
     // (the voice passes a linear +-24 semitones). J-203e: the same law holds for every type measured
     // (state-variable, ladder, comb, phaser, scream, EQ, DJ mixer: L / R peak frequencies at 75 / 100 %).
-    const double u = std::clamp(spreadSt / 24.0, -1.0, 1.0);
-    spreadSt = 32.0 * u * u * u;
+    spreadSt = filterBoostSpan(spreadSt);
   }
   for (int c = 0; c < 2; ++c) {
     Ch& h = ch_[c];
     h.eng = eng;
-    const double f = std::clamp(hz * std::pow(2.0, (c == 0 ? -spreadSt : spreadSt) / 12.0), 8.0, sr * 0.49);
+    const double f = gl::clampSafe(hz * std::pow(2.0, (c == 0 ? -spreadSt : spreadSt) / 12.0), 8.0, sr * 0.49);
     h.drv = static_cast<float>(1.0 + drive * 9.0);
     h.head = 0;
     if (boost) {
@@ -523,7 +523,7 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         } else if (d.form == 3) {
           // dual: VAR is the second response's own cutoff, 340 Hz x 2^(10.5 (VAR - 0.5)) (fitted
           // between 12 % and 100 %; it does not follow the cutoff)
-          const double f2 = std::clamp(340.0 * std::exp2(10.5 * (var - 0.5)) * f / std::max(1.0, hz), 8.0, sr * 0.49);
+          const double f2 = gl::clampSafe(340.0 * std::exp2(10.5 * (var - 0.5)) * f / std::max(1.0, hz), 8.0, sr * 0.49);
           // a notch after another response stays wide (no resonance); every other second response resonates
           h.d2.set(sr, f2, d.b == 'N' && d.a != 'N' ? 2.0 : k1);
           h.op2.set(sr, f2);
@@ -538,13 +538,13 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
       case EngMX: {
         if (type == 89) {
           const double k = svfDamping(res), a = std::exp2(rejectHalfGap(var));
-          h.d1.set(sr, std::clamp(f / a, 8.0, sr * 0.49), k);
-          h.d2.set(sr, std::clamp(f * a, 8.0, sr * 0.49), k);
+          h.d1.set(sr, gl::clampSafe(f / a, 8.0, sr * 0.49), k);
+          h.d2.set(sr, gl::clampSafe(f * a, 8.0, sr * 0.49), k);
           break;
         }
         const double k = mxK(type, res);
         const bool wsp = type == 96;
-        h.d1.set(sr, std::clamp(f * (wsp ? 1.01 : 1.18), 8.0, sr * 0.49), k);
+        h.d1.set(sr, gl::clampSafe(f * (wsp ? 1.01 : 1.18), 8.0, sr * 0.49), k);
         // weights: low-pass, band-pass, high-pass (VAR crossfades low to high; measured levels)
         const double gl = std::pow(10.0, (wsp ? -0.75 : -0.7) / 20), gh = std::pow(10.0, (wsp ? -3.45 : -0.85) / 20);
         h.w1 = type == 106 ? 0.f : static_cast<float>(gl * (1 - var));
@@ -581,8 +581,8 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         const double fv = 329.3 * std::exp(7.39357 * (var - 0.5));
         // K-398: DistComb2 (type 92/93) allpass sections use full-period sr/fv delay (measured exact
         // by autocorrelation lag across var=10..50%: 2804/1851/292 samples at 48 kHz) capped at 58.5 ms.
-        h.wD = one ? std::clamp(static_cast<int>(sr / (2 * fv) + 1.5), 1, std::min(kBuf / 2 - 2, static_cast<int>(0.0185 * sr)))
-                   : std::clamp(static_cast<int>(sr / fv + 1.5), 1, std::min(kBuf / 2 - 2, static_cast<int>(0.0585 * sr)));
+        h.wD = one ? gl::clampSafe(static_cast<int>(sr / (2 * fv) + 1.5), 1, std::min(kBuf / 2 - 2, static_cast<int>(0.0185 * sr)))
+                   : gl::clampSafe(static_cast<int>(sr / fv + 1.5), 1, std::min(kBuf / 2 - 2, static_cast<int>(0.0585 * sr)));
         h.wa = one ? 0.99 * res : 1 - 0.99 * res;
         h.wG = (one ? 0.0625 + 0.3 * drive * drive : 0.25 + 0.75 * drive * drive) * 4.0 / 3.0;
         h.wdc = 1 - std::exp(-kPi2 * 4.0 / sr);
@@ -615,7 +615,7 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         h.wg = std::pow(1.0 + drive, 4.0);
         h.drv = 1, h.head = 0;
         const double fm = 0.845 + 0.12 * std::max(0.0, (res - 0.75) / 0.25);
-        const double g = std::tan(3.14159265358979 * std::clamp(f * fm, 8.0, sr * 0.49) / sr);
+        const double g = std::tan(3.14159265358979 * gl::clampSafe(f * fm, 8.0, sr * 0.49) / sr);
         h.wa = g / (1 + g);
         h.wk = 7.762 * res * res * res;
         // VAR: each stage's memory is held a little above unity, 1 + 0.55 VAR^16 per 48 kHz sample (white noise
@@ -658,7 +658,7 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
           }
           if (wAct <= 1e-4 || btype == 2) continue;
           fp /= wAct, qp /= wAct;
-          const double fPole = std::clamp(f * std::exp2(11.4107 * (fp - 0.5)), 10.0, sr * 0.47);
+          const double fPole = gl::clampSafe(f * std::exp2(11.4107 * (fp - 0.5)), 10.0, sr * 0.47);
           const double qEff = std::clamp(qp + (2.0 * res - 1.0), 0.0, 1.0);
           double kp = svfDamping(std::clamp(qEff, 0.0, 0.97));
           double kz = kp;
@@ -690,7 +690,7 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         const MLadDesc& d = mlad(type);
         // the dirty ladder's cutoff rises toward its nominal value above 75 % resonance
         const double fm = d.fcMul + (d.kTable == 4 ? 0.12 * std::max(0.0, (res - 0.75) / 0.25) : 0.0);
-        const double g = std::tan(3.14159265358979 * std::clamp(f * fm, 8.0, sr * 0.49) / sr);
+        const double g = std::tan(3.14159265358979 * gl::clampSafe(f * fm, 8.0, sr * 0.49) / sr);
         const double k = mladK(d.kTable, res);
         h.lg = g;
         h.lk = k;
@@ -748,7 +748,7 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
           if (type >= 69) {
             // flange-phase (fitted to the measured curves): the HL6 flanger with the 2-stage phaser's
             // allpasses (at 0.51 x cutoff) inside the delay path
-            const double w = std::tan(3.14159265358979 * std::clamp(f * 0.51, 8.0, sr * 0.49) / sr);
+            const double w = std::tan(3.14159265358979 * gl::clampSafe(f * 0.51, 8.0, sr * 0.49) / sr);
             h.apA = static_cast<float>((w - 1) / (w + 1));
           }
           h.outGain = static_cast<float>(0.5 / (1 + res));
@@ -779,12 +779,12 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         // (heard in the mix and the feedback); L6 opens from f / 32 to 128 f, H6 closes from f / 64 to
         // 64 f, HL6 is a band from f / 16 .. f at VAR 0 that has opened fully by about VAR 50 %
         if (type == 63 || type == 64) h.damp.set(sr, std::min(sr * 0.45, f * std::exp2(12 * var - 5)));
-        else if (type == 65 || type == 66) h.damp.set(sr, std::clamp(f * std::exp2(16 * var - 9.5), 5.0, sr * 0.45));
+        else if (type == 65 || type == 66) h.damp.set(sr, gl::clampSafe(f * std::exp2(16 * var - 9.5), 5.0, sr * 0.45));
         else if (type == 67 || type == 68) {
           h.damp.set(sr, std::min(sr * 0.45, f * std::exp2(10 * var)));
           h.op2.set(sr, f * std::exp2(-4 - 10 * var));
         }
-        const double w = std::tan(3.14159265358979 * std::clamp(f * 0.51, 8.0, sr * 0.49) / sr);
+        const double w = std::tan(3.14159265358979 * gl::clampSafe(f * 0.51, 8.0, sr * 0.49) / sr);
         h.apA = static_cast<float>((w - 1) / (w + 1));
         h.fb = static_cast<float>(res);
         h.mix = static_cast<float>(1 + res);
@@ -862,7 +862,7 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         double tab[15];
         formantMeasured(type, pos, var, res, tab);
         for (int i = 0; i < 5; ++i) {
-          const double hz = std::clamp(tab[3 * i], 20.0, sr * 0.45), k = std::clamp(tab[3 * i + 1] / hz, 0.002, 4.0);
+          const double hz = gl::clampSafe(tab[3 * i], 20.0, sr * 0.45), k = std::clamp(tab[3 * i + 1] / hz, 0.002, 4.0);
           h.fc[i].set(sr, hz, k);
           h.fg[i] = k * tab[3 * i + 2];
         }
@@ -1009,7 +1009,7 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
         const double shift = f / 425.0 * (type == 87 ? 1.3 : type == 88 ? 0.8 : 1.0);
         for (int i = 0; i < 3; ++i) {
           const double fr = (V[a][i] + (V[a + 1][i] - V[a][i]) * t) * shift;
-          h.f[i].set(sr, std::clamp(fr, 50.0, sr * 0.45), 1.0 / (3.0 + res * 25.0));
+          h.f[i].set(sr, gl::clampSafe(fr, 50.0, sr * 0.45), 1.0 / (3.0 + res * 25.0));
           h.fGain[i] = i == 0 ? 1.f : i == 1 ? 0.7f : 0.45f;
         }
         h.op.set(sr, 6000);
@@ -1035,7 +1035,7 @@ void Filter::set(int type, double sr, double hz, double res, double drive, doubl
       }
       case EngPz:
         h.s1.set(sr, f, 2.0 * (1.0 - res * 0.985));
-        h.s2.set(sr, std::clamp(f * std::pow(4.0, var * 2 - 1), 8.0, sr * 0.49), 2.0);
+        h.s2.set(sr, gl::clampSafe(f * std::pow(4.0, var * 2 - 1), 8.0, sr * 0.49), 2.0);
         break;
       default: {  // exponential slopes: cascaded one-poles
         h.stages = 1 + static_cast<int>(std::lround(var * 7));
@@ -1083,12 +1083,12 @@ void Filter::setVital(int model, int style, double sr, double hz, double res, do
     h.drv = 1.f;
     h.inv = false;
 
-    const double f = std::clamp(hz * std::exp2((c ? spreadSt : -spreadSt) / 12.0), 8.0, sr * 0.485);
+    const double f = gl::clampSafe(hz * std::exp2((c ? spreadSt : -spreadSt) / 12.0), 8.0, sr * 0.485);
     switch (model) {
       case 0: {  // Analog: a 2-pole (12 dB) or two cascaded (24 dB) zero-delay stages, tanh at the
                  // resonant stage's input; resonance 0..2.15 by sqrt(res), the input scaled down by
                  // 1 + 2 res and the output brought back by 1 / sqrt(scale x drive)
-        const double w = 3.14159265358979 * std::clamp(f, 1.0, sr * 0.45) / sr;
+        const double w = 3.14159265358979 * gl::clampSafe(f, 1.0, sr * 0.45) / sr;
         h.lg = std::tan(std::min(0.499 * 3.14159265358979, w / (w + 1.0)));
         const double driveDbC = std::clamp(driveDb, 0.0, 36.0);
         h.lk = 2.15 * std::sqrt(res) + (driveDbC / 36.0) * res * 1.1;
@@ -1119,7 +1119,7 @@ void Filter::setVital(int model, int style, double sr, double hz, double res, do
       }
       case 3: {  // Digital: trapezoidal state-variable stages (k = 1 / Q, Q 0.5..16 by res^3), a soft
                  // clip after each stage, input / (1 + 2 res^3), output / sqrt(drive)
-        h.lg = std::tan(std::min(0.499, std::clamp(f, 1.0, sr * 0.45) / sr) * 3.14159265358979);
+        h.lg = std::tan(std::min(0.499, gl::clampSafe(f, 1.0, sr * 0.45) / sr) * 3.14159265358979);
         const double r3 = res * res * res;
         h.lk = 1.0 / (0.5 + 15.5 * r3);
         double drive = driveGain / (2.0 * r3 + 1.0);
@@ -1154,13 +1154,13 @@ void Filter::setVital(int model, int style, double sr, double hz, double res, do
         break;
       }
       case 2: {  // Ladder
-        h.lg = std::tan(3.14159265358979 * std::clamp(f, 8.0, sr * 0.47) / sr);
+        h.lg = std::tan(3.14159265358979 * gl::clampSafe(f, 8.0, sr * 0.47) / sr);
         h.lk = 3.92 * res;
         break;
       }
       case 4: {  // Diode (Vital's law: one-pole step = tan(min(0.499 pi, w / (w + 1))), w = pi f / sr)
         auto step = [sr](double hzv) {
-          const double w = 3.14159265358979 * std::clamp(hzv, 1.0, sr * 0.5) / sr;
+          const double w = 3.14159265358979 * gl::clampSafe(hzv, 1.0, sr * 0.5) / sr;
           return std::tan(std::min(0.499 * 3.14159265358979, w / (w + 1.0)));
         };
         h.lg = step(f);
@@ -1193,7 +1193,7 @@ void Filter::setVital(int model, int style, double sr, double hz, double res, do
         for (int i = 0; i < 4; ++i) {
           const double l0 = std::log(v00.f[i]) * (1.0 - fx) + std::log(v10.f[i]) * fx;
           const double l1 = std::log(v01.f[i]) * (1.0 - fx) + std::log(v11.f[i]) * fx;
-          const double fi = std::clamp(std::exp(l0 * (1.0 - fy) + l1 * fy) * shift, 40.0, sr * 0.47);
+          const double fi = gl::clampSafe(std::exp(l0 * (1.0 - fy) + l1 * fy) * shift, 40.0, sr * 0.47);
           const double g0 = v00.g[i] * (1.0 - fx) + v10.g[i] * fx;
           const double g1 = v01.g[i] * (1.0 - fx) + v11.g[i] * fx;
           h.fc[i].set(sr, fi, kk);
@@ -1204,7 +1204,7 @@ void Filter::setVital(int model, int style, double sr, double hz, double res, do
       case 6: {  // Comb (+/- blend morph + blendTranspose loop damping)
         h.delay = static_cast<float>(std::clamp(sr / std::max(8.0, f), 2.0, static_cast<double>(kBuf - 4)));
         h.vFb = static_cast<float>(0.96 * res);
-        const double dampHz = std::clamp(f * std::exp2(blendTranspose / 12.0), 40.0, sr * 0.48);
+        const double dampHz = gl::clampSafe(f * std::exp2(blendTranspose / 12.0), 40.0, sr * 0.48);
         h.damp.set(sr, dampHz);
         break;
       }
@@ -1213,7 +1213,7 @@ void Filter::setVital(int model, int style, double sr, double hz, double res, do
         const double spreadOct = 0.25 + 1.4 * blend;
         for (int p = 0; p < nPoles; ++p) {
           const double u = nPoles > 1 ? (static_cast<double>(p) / (nPoles - 1) - 0.5) : 0.0;
-          const double pf = std::clamp(f * std::exp2(u * spreadOct), 12.0, sr * 0.47);
+          const double pf = gl::clampSafe(f * std::exp2(u * spreadOct), 12.0, sr * 0.47);
           const double t = std::tan(3.14159265358979 * pf / sr);
           h.vApCoeff[p] = static_cast<float>((1.0 - t) / (1.0 + t));
         }
@@ -1486,7 +1486,7 @@ void Filter::process(float& l, float& r) {
       case EngWDirty: {
         const double G = h.wa, k = h.wk, hg = h.wh, xin = static_cast<double>(x) * h.wg;
         double* st = h.ls;
-        for (int s = 0; s < 4; ++s) st[s] = std::clamp(st[s] * h.wL, -2.0 * hg, 2.0 * hg);
+        for (int s = 0; s < 4; ++s) st[s] = gl::clampSafe(st[s] * h.wL, -2.0 * hg, 2.0 * hg);
         double u = h.wu, ys[4];
         for (int it = 0; it < 5; ++it) {
           double in = u, dp = 1;
@@ -2203,7 +2203,7 @@ void Filter::responseCurve(int type, double sr, double cutoffHz, double res, dou
   fft.init(N);
   fft.forward(x.data());
   for (int k = 0; k < n; ++k) {
-    const double b = std::clamp(static_cast<double>(hz[k]) / sr * N, 0.0, N / 2.0 - 1.001);
+    const double b = gl::clampSafe(static_cast<double>(hz[k]) / sr * N, 0.0, N / 2.0 - 1.001);
     const int i = static_cast<int>(b);
     const double fr = b - i;
     out[k] = static_cast<float>(std::abs(x[static_cast<size_t>(i)]) * (1 - fr) + std::abs(x[static_cast<size_t>(i + 1)]) * fr);

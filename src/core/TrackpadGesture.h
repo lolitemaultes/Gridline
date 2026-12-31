@@ -97,6 +97,7 @@ struct SmartZoomTimeline {
   float savedPx = 0.0f;
   float savedScroll = 0.0f;
   float targetPx = 0.0f;
+  double farPxPerTick = 0.0;  // K-519: the view's own far zoom (timeline::clampZoom's), set before toggle (0: the song's range)
 
   void toggle(const Song& s, float& pxPerTick, float& scrollX, float anchorPx, float fitPxPerTick, float fitScrollX, float minScrollX = 0.0f,
               double zoomMul = 2.5);

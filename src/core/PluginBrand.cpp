@@ -72,6 +72,7 @@ const std::vector<PluginBrand>& pluginBrands() {
       {"gl.keymap", F::None, "", "remap, key map, transpose, scale"},
       {"gl.split", F::None, "", "key splitter, split, keyboard split, zones"},
       {"gl.velscale", F::None, "", "velocity, scale, level"},
+      {"gl.furrow", F::None, "", "notch, notches, phaser, flanger, barber pole, comb, sweep, swirl"},
       {"gl.freefilter", F::None, "", "biquad, filter, eq"},
       {"gl.splinescratch", F::None, "", "spline, scratch, turntable, sampler"},
       // ---- everyday tools: extra search words

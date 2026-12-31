@@ -1,0 +1,157 @@
+--- topic
+id: plugin[gl.scratcher]
+kind: window
+title: Turntable FX (old)
+summary: An older scratch effect that holds the live sound on a record you can scratch.
+keywords: [scratch, turntable, old, record]
+tags: [plugins, effects]
+status: draft
+---
+It has a platter, motor start and stop times, ready-made scratch patterns and a crossfader. It is hidden from the plugin lists and opens only in older projects, because Turntable replaced it.
+
+--- topic
+id: plugin[gl.scratcher]/params/platter
+kind: pluginParam
+param: 0
+title: Platter
+summary: How far behind the live sound the held record sits.
+keywords: [platter, position, scratch]
+tags: [plugins, effects]
+status: draft
+---
+Drag the platter to scratch; double-click returns to live. It needs hold on and the pattern off.
+
+--- topic
+id: plugin[gl.scratcher]/params/holdPlatter
+kind: pluginParam
+param: 1
+title: Hold platter
+summary: Holds the record by hand.
+keywords: [hold, hand]
+tags: [plugins, effects]
+status: draft
+---
+A still hand plays a delayed copy at normal speed; moving it scratches.
+
+--- topic
+id: plugin[gl.scratcher]/params/motor
+kind: pluginParam
+param: 2
+title: Motor
+summary: Turns the motor on or off; off, the record slows to a stop.
+keywords: [motor, stop, brake]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratcher]/params/startTime
+kind: pluginParam
+param: 3
+title: Start time
+summary: How long the record takes to spin up again.
+keywords: [start, spin-up]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratcher]/params/stopTime
+kind: pluginParam
+param: 4
+title: Stop time
+summary: How long the record takes to slow to a stop.
+keywords: [stop, brake]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratcher]/params/range
+kind: pluginParam
+param: 5
+title: Range
+summary: How much of the recorded sound the platter's full travel covers.
+keywords: [range, time]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratcher]/params/smoothing
+kind: pluginParam
+param: 6
+title: Smoothing
+summary: How gently the record follows your hand.
+keywords: [smoothing]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratcher]/params/pattern
+kind: pluginParam
+param: 7
+title: Pattern
+summary: A ready-made scratch that plays in time with the song, or off.
+keywords: [pattern, scratch]
+tags: [plugins, effects]
+status: draft
+---
+Any pattern takes over the platter and hold.
+
+--- topic
+id: plugin[gl.scratcher]/params/rate
+kind: pluginParam
+param: 8
+title: Rate
+summary: How long one pattern cycle lasts, from half a beat to two beats.
+keywords: [rate, tempo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratcher]/params/crossfader
+kind: pluginParam
+param: 9
+title: Crossfader
+summary: Blends from the live sound to the record.
+keywords: [crossfader, mix]
+tags: [plugins, effects]
+status: draft
+---
+Where a pattern cuts the fader, the live sound is heard.
+
+--- topic
+id: plugin[gl.scratcher]/params/faderCurve
+kind: pluginParam
+param: 10
+title: Fader curve
+summary: How the crossfader blends: smooth, sharp, or a hard cut.
+keywords: [fader, curve]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratcher]/params/volume
+kind: pluginParam
+param: 11
+title: Volume
+summary: Boosts or cuts the output.
+keywords: [volume, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scratcher]/params/pan
+kind: pluginParam
+param: 12
+title: Pan
+summary: Moves the output left or right.
+keywords: [pan, balance]
+tags: [plugins, effects]
+status: draft
+---

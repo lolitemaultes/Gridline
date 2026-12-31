@@ -1,0 +1,22 @@
+--- topic
+id: plugin[gl.notes]
+kind: window
+title: Notes
+summary: A notebook of up to 100 pages of text kept in the project.
+keywords: [notes, text, notebook, project]
+tags: [plugins, effects]
+status: draft
+---
+Page picks which page is shown and only changes the display. The text is stored with the plugin, and it has no other settings.
+
+--- topic
+id: plugin[gl.notes]/params/page
+kind: pluginParam
+param: 0
+title: Page
+summary: Which page of notes is shown, up to 100.
+keywords: [page, notes]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display.

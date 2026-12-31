@@ -17,6 +17,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison::dock {
 
@@ -76,7 +77,7 @@ inline Layout floatingLayout(float width, float maxHeight) {
   l.yInfo = l.yMenus + l.btn + l.pad;
   l.headH = l.yInfo + l.fld + l.pad;
   l.minWaveH = px(250, s);
-  l.waveH = std::clamp(std::floor(maxHeight - l.headH - l.pad), px(250, s), px(600, s));
+  l.waveH = gl::clampSafe(std::floor(maxHeight - l.headH - l.pad), px(250, s), px(600, s));
   return l;
 }
 
@@ -137,11 +138,11 @@ inline Layout scaledLayout(float availW, float availH, float uiScale) {
   const float compactCutoff = kCompactW * std::min(sc, 1.0f);
   l.compact = W < compactCutoff;
   if (l.compact) {
-    l.scale = std::clamp(W / 400.0f, 0.7f, std::min(sc, 1.0f));
+    l.scale = gl::clampSafe(W / 400.0f, 0.7f, std::min(sc, 1.0f));
   } else if (W >= kDesignW * sc) {
     l.scale = sc;
   } else {
-    l.scale = std::clamp(W / kDesignW, 0.6f, sc);
+    l.scale = gl::clampSafe(W / kDesignW, 0.6f, sc);
   }
   const float s = l.scale;
   l.pad = px(kPad, s), l.btn = px(kBtn, s), l.fld = px(kField, s);

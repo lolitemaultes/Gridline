@@ -37,6 +37,7 @@ struct Route {
   int stallTimes = 0;
   long corruptAt = -1;         // flip this byte
   bool ignoreRange = false;    // answer 200 with the whole file even to a Range request
+  bool ignoreRangeEnd = false; // answer "bytes=a-b" with everything from a (K-484)
   long lieLength = -1;         // Content-Length to claim (truncated file: fewer bytes than claimed)
 };
 
@@ -183,26 +184,32 @@ class Server {
     std::string body = r.body;
     if (r.corruptAt >= 0 && r.corruptAt < static_cast<long>(body.size())) body[static_cast<size_t>(r.corruptAt)] ^= 0x5a;
     int status = r.status;
-    long from = 0;
+    long from = 0, to = -1;  // to: the last byte of a closed range "bytes=a-b" (K-484), -1 for "bytes=a-"
     if (!r.etag.empty() && s.ifNoneMatch == r.etag) status = 304, body.clear();
     if (status == 200 && !s.range.empty() && !r.ignoreRange) {
-      long a = -1;
-      if (std::sscanf(s.range.c_str(), "bytes=%ld-", &a) == 1 && a >= 0) {
+      long a = -1, b = -1;
+      const int got = std::sscanf(s.range.c_str(), "bytes=%ld-%ld", &a, &b);
+      if (got >= 1 && a >= 0) {
         if (a >= static_cast<long>(body.size())) {
           status = 416;
           body.clear();
         } else {
           status = 206;
           from = a;
+          if (got == 2 && b >= a && !r.ignoreRangeEnd) to = std::min<long>(b, static_cast<long>(body.size()) - 1);
         }
       }
     }
-    const std::string payload = status == 206 ? body.substr(static_cast<size_t>(from)) : body;
+    const std::string payload = status == 206 ? (to >= 0 ? body.substr(static_cast<size_t>(from), static_cast<size_t>(to - from + 1))
+                                                         : body.substr(static_cast<size_t>(from)))
+                                              : body;
     std::string h = "HTTP/1.1 " + std::to_string(status) + (status == 200 ? " OK" : status == 206 ? " Partial Content" : " Status") + "\r\n";
     h += "Content-Type: " + r.contentType + "\r\n";
     const long claimed = r.lieLength >= 0 ? r.lieLength - from : static_cast<long>(payload.size());
     h += "Content-Length: " + std::to_string(claimed) + "\r\n";
-    if (status == 206) h += "Content-Range: bytes " + std::to_string(from) + "-" + std::to_string(body.size() - 1) + "/" + std::to_string(body.size()) + "\r\n";
+    if (status == 206)
+      h += "Content-Range: bytes " + std::to_string(from) + "-" + std::to_string(to >= 0 ? to : static_cast<long>(body.size()) - 1) + "/" +
+           std::to_string(body.size()) + "\r\n";
     if (status == 416) h += "Content-Range: bytes */" + std::to_string(r.body.size()) + "\r\n";
     if (!r.etag.empty()) h += "ETag: " + r.etag + "\r\n";
     h += "Accept-Ranges: bytes\r\nConnection: close\r\n\r\n";

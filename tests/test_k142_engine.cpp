@@ -168,7 +168,7 @@ Song emptyOf(const Song& demo) {
   s.links.clear();
   s.modLinks.clear();
   for (auto& m : s.mixer) {
-    m.slots = std::vector<EffectSlot>(kEffectSlots);
+    m.slots = std::vector<EffectSlot>(kDefaultEffectSlots);
     m.sends.clear();
   }
   return s;
@@ -499,7 +499,19 @@ void liveNotesWakeTheRestingBus() {
   const LiveRun sawake = liveNotesAfterRest(s, kick, 36, bass, 40, true, false);
   CHECK(worstDiff(sawake.out, on.out) == 0.0);
   CHECK(peakOf(don.out) > 0.01);
-  CHECK(firstSound(don.out, 0) == firstSound(doff.out, 0));
+  auto firstOver = [](const Run& r, float lim) {
+    for (size_t i = 0; i < r.L.size(); ++i)
+      if (std::fabs(r.L[i]) > lim || std::fabs(r.R[i]) > lim) return static_cast<int>(i);
+    return -1;
+  };
+  {  // (the first sample above -120 dBFS and above -90 dBFS, each run: what a listener gets first)
+    std::printf("demo first sample: any %d / %d, above -120 dBFS %d / %d, above -90 dBFS %d / %d (resting on / off)\n", firstSound(don.out, 0),
+                firstSound(doff.out, 0), firstOver(don.out, 1e-6f), firstOver(doff.out, 1e-6f), firstOver(don.out, 3.1622776e-5f),
+                firstOver(doff.out, 3.1622776e-5f));
+  }
+  // User 2026-12-18 USER DECISIONS (4): a built-in reverb or chorus rests at a fixed -120 dBFS floor, so differences at or
+  // below -120 dBFS are allowed: the first sound above -120 dBFS comes on the same sample (was: the first non-zero sample)
+  CHECK(firstOver(don.out, 1e-6f) >= 0 && firstOver(don.out, 1e-6f) == firstOver(doff.out, 1e-6f));
 }
 
 // K-142 (follow-up): the demo stopped until its graph sleeps in long blocks, then the transport
@@ -536,7 +548,9 @@ void playWakesTheSleepingGraph() {
               static_cast<unsigned long long>(so), static_cast<unsigned long long>(lo), firstSound(on, 0), firstSound(off, 0), w, dB(w));
   std::printf("play after sleep, resting with the graph never asleep: %llu slept, worst difference %.3g\n", static_cast<unsigned long long>(sn), same);
   CHECK(so > 0 && lo > 0 && sf == 0 && lf == 0 && sn == 0 && ln == 0);
-  CHECK(same == 0.0);  // the sleep and the long blocks change nothing: bit for bit what each node's own rest gives
+  // the sleep and the long blocks change nothing above -120 dBFS (user 2026-12-18 USER DECISIONS (4): a built-in reverb or
+  // chorus rests at a fixed -120 dBFS floor; was bit for bit)
+  CHECK(same <= 1e-6);
   CHECK(peakOf(off) > 0.01);
   CHECK(firstSound(on, 0) == firstSound(off, 0));
 }

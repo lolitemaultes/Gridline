@@ -28,6 +28,8 @@ struct FrozenAudio {
 struct RenderOptions {
   int sampleRate = 44100;
   int channels = 2;
+  spatial::ListenOn listen = spatial::ListenOn::Speakers;  // K-480: Headphones / StereoFold: two ears or the fold-down, other planes silent
+  bool measuredHead = false;                                // Headphones through the measured head (engine/MeasuredHead.h) where its file is
   Tick tail = 0;         // extra ticks after the song end for release tails
   // Chunk size the renderer asks the engine for. The engine renders its own fixed
   // blocks offline (AudioEngine::setFixedBlock), so the output is identical for any size.
@@ -42,7 +44,12 @@ struct RenderOptions {
   const std::atomic<bool>* cancel = nullptr;
   FrozenAudio frozen;  // K-87
   const tap::Pass* tapPass = nullptr;  // K-322: the Track Receipt pass this render's reads go to (bound on its threads only)
+  bool videoSound = false;         // K-94: with the video's own sound (a song, not a pattern)
+  std::string* error = nullptr;    // K-94: where a render that asked for it and could not read it says so (its audio is empty then)
 };
+
+// The error of a render whose video's sound is not there or cannot be read.
+inline constexpr const char* kNoVideoSound = "The video's sound could not be read";
 
 // Renders the song (or one pattern) from the start, without looping.
 AudioBuffer renderSong(const Song& song, const RenderOptions& opt);
@@ -88,19 +95,31 @@ struct RenderJob {
   int blockSize = 512;
   int threads = 1;
   bool pdc = true;
+  // K-480 S7: output planes. 2 (the default) is the stereo render, unchanged. More than 2 with a surround
+  // layout and Listen on Speakers: the Master's bed in its channel order (engine/Spatial.h), planes past
+  // the layout's channel count silent; with no layout, L and R and the rest silent.
+  int channels = 2;
+  // Headphones: the two ears; StereoFold: the ITU fold-down (the stereo render with a layout). Both two planes.
+  spatial::ListenOn listen = spatial::ListenOn::Speakers;
+  bool measuredHead = false;  // Headphones through the measured head
   // Progress (0..1, called from the rendering thread) and cancel flag.
   std::function<void(double)> progress;
   const std::atomic<bool>* cancel = nullptr;
+  bool videoSound = false;  // K-94: with the video's own sound (whole mixes only; the parts of a split render never have it)
   FrozenAudio frozen;  // K-87: frozen units play their renders (the song is freeze::exportView's)
   // K-319: Leave / Wrap tails: when set, a block counts as "loud" when this returns true after it
   // (instead of when its output is over silenceDb). The Track Receipt's pass, which renders
   // only the sample voices, runs its tail while they still read their files.
   std::function<bool()> tailBusy;
   const tap::Pass* tapPass = nullptr;  // K-322: the Track Receipt pass this render's reads go to (bound on its threads only)
+  // K-321 c: split renders (renderStems, renderPlaylistTrack*): called with each part's song just
+  // before the part renders; the pass it returns is that part's tapPass (one provenance recorder
+  // per part). Null: every part takes tapPass.
+  std::function<const tap::Pass*(const Song& part)> partTap;
 };
 
 struct RenderResult {
-  AudioBuffer audio;          // stereo
+  AudioBuffer audio;          // job.channels planes (stereo by default)
   int64_t bodyFrames = 0;     // frames of the scope × loops (the rest is tail)
   int sampleRate = 44100;
   Tick start = 0, end = 0;    // scope in ticks (song ticks, or pattern ticks)

@@ -23,6 +23,7 @@
 #include "DialogLayout.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::s2mui {
 
@@ -129,11 +130,8 @@ struct DialogState {
 DialogState g;
 
 void stopAudition(App& a) {
-  if (g.auditionKind == 1 && g.midiPreviewSample && a.engine.previewingSample(g.midiPreviewSample.get())) {
-    a.engine.preview(nullptr);
-  } else if (g.auditionKind == 2 && g.sourcePreviewSample && a.engine.previewingSample(g.sourcePreviewSample.get())) {
-    a.engine.preview(nullptr);
-  }
+  if (g.auditionKind == 1) a.engine.stopPreviewOf(g.midiPreviewSample.get());
+  else if (g.auditionKind == 2) a.engine.stopPreviewOf(g.sourcePreviewSample.get());
   g.auditionKind = 0;
 }
 
@@ -284,7 +282,7 @@ bool applyResult(App& a) {
   }
 
   char msg[160];
-  std::snprintf(msg, sizeof msg, i18n::tr("Convert to MIDI: %zu notes written to the Piano roll"), ar.noteCount);
+  std::snprintf(msg, sizeof msg, "%s", i18n::plural(static_cast<long>(ar.noteCount), "Convert to MIDI: %d note written to the Piano roll", "Convert to MIDI: %d notes written to the Piano roll").c_str());
   a.setHint(msg);
   char devBuf[128];
   std::snprintf(devBuf, sizeof devBuf, "applied %zu ch %u pat %u", ar.noteCount, static_cast<unsigned>(ar.channel),
@@ -343,10 +341,10 @@ void drawPreviewCanvas(App& a, float width) {
   // Recessed plot backdrop: calibrated to Loupe's dark slate floor / clean Studio Light floor.
   const ImU32 plotBg = isSpectral ? (P.dark ? theme::mix(P.field, P.ink, 0.22f) : theme::mix(P.field, P.well, 0.16f))
                                   : (P.dark ? theme::mix(P.field, P.well, 0.25f) : theme::mix(P.field, P.well, 0.18f));
-  dl->AddRectFilled(p0, p1, plotBg, theme::kRadius);
+  dl->AddRectFilled(p0, p1, plotBg, theme::radius());
 
   // Top Beat/Bar ruler chrome + top-left corner cap.
-  dl->AddRectFilled(p0, ImVec2(p1.x, topRulerY1), P.surface800, theme::kRadius, ImDrawFlags_RoundCornersTop);
+  dl->AddRectFilled(p0, ImVec2(p1.x, topRulerY1), P.surface800, theme::radius(), ImDrawFlags_RoundCornersTop);
   dl->AddLine(ImVec2(p0.x, topRulerY1), ImVec2(p1.x, topRulerY1), P.line);
   dl->AddLine(ImVec2(rulerX, p0.y), ImVec2(rulerX, p1.y), P.line);
 
@@ -454,13 +452,13 @@ void drawPreviewCanvas(App& a, float width) {
   if (isSpectral) {
     if (g.result.lowestPitch >= 0 && g.result.highestPitch >= 0) {
       viewLo = std::clamp(g.result.lowestPitch - 2, 24, 94);
-      viewHi = std::clamp(std::max(g.result.highestPitch + 4, viewLo + 14), viewLo + 14, 108);
+      viewHi = gl::clampSafe(std::max(g.result.highestPitch + 4, viewLo + 14), viewLo + 14, 108);
       if (g.result.lowestPitch < viewLo) viewLo = std::max(0, g.result.lowestPitch - 1);
       if (g.result.highestPitch > viewHi) viewHi = std::min(127, g.result.highestPitch + 1);
     } else {
       const int mid = std::clamp((g.opts.minPitch + g.opts.maxPitch) / 2, 48, 72);
       viewLo = std::clamp(std::max(g.opts.minPitch, mid - 9), 24, 94);
-      viewHi = std::clamp(std::min(std::max(g.opts.maxPitch, viewLo + 14), viewLo + 20), viewLo + 14, 108);
+      viewHi = gl::clampSafe(std::min(std::max(g.opts.maxPitch, viewLo + 14), viewLo + 20), viewLo + 14, 108);
     }
   }
   const int span = std::max(15, viewHi - viewLo + 1);
@@ -678,9 +676,9 @@ void drawPreviewCanvas(App& a, float width) {
       const int bi = rhythmBandIdx(nt.pitch);
       cy = plotY0 + (static_cast<float>(bi) + 0.5f) * bandH;
     } else if (isSpectral) {
-      cy = pitchToY(std::clamp(nt.pitch, viewLo, viewHi)) + rowH * 0.5f;
+      cy = pitchToY(gl::clampSafe(nt.pitch, viewLo, viewHi)) + rowH * 0.5f;
     }
-    const float y0 = std::clamp(std::round(cy - noteH * 0.5f), plotY0 + 1.0f, plotY1 - noteH - 1.0f);
+    const float y0 = gl::clampSafe(std::round(cy - noteH * 0.5f), plotY0 + 1.0f, plotY1 - noteH - 1.0f);
     const float y1 = y0 + noteH;
 
     const ImU32 baseCol = noteBaseColor(nt);
@@ -710,13 +708,13 @@ void drawPreviewCanvas(App& a, float width) {
         std::vector<ImVec2> bpts;
         bpts.reserve(nt.bend.size());
         for (const BendPoint& bp : nt.bend) {
-          const float bx = std::clamp(x0 + (bp.tick / static_cast<float>(nt.length)) * (x1 - x0), x0 + 2.0f, x1 - 2.0f);
-          const float by = std::clamp(cy - bp.semis * rowH, y0 + 1.5f, y1 - 1.5f);
+          const float bx = gl::clampSafe(x0 + (bp.tick / static_cast<float>(nt.length)) * (x1 - x0), x0 + 2.0f, x1 - 2.0f);
+          const float by = gl::clampSafe(cy - bp.semis * rowH, y0 + 1.5f, y1 - 1.5f);
           bpts.emplace_back(bx, by);
         }
         if (bpts.size() >= 2) dl->AddPolyline(bpts.data(), static_cast<int>(bpts.size()), fineCol, ImDrawFlags_None, 1.25f);
       } else if (nt.fine != 0) {
-        const float fy = std::clamp(cy - (static_cast<float>(nt.fine) / 100.0f) * rowH, y0 + 2.0f, y1 - 2.0f);
+        const float fy = gl::clampSafe(cy - (static_cast<float>(nt.fine) / 100.0f) * rowH, y0 + 2.0f, y1 - 2.0f);
         dl->AddLine(ImVec2(x0 + 3.0f, fy), ImVec2(x1 - 3.0f, fy), fineCol, 1.0f);
       }
     }
@@ -771,8 +769,8 @@ void drawPreviewCanvas(App& a, float width) {
       const ImVec2 ts = ImGui::CalcTextSize(txt);
       const float bw = ts.x + 30.0f, bh = 22.0f;
       const ImVec2 ba(plotX1 - bw - 8.0f, plotY0 + 8.0f), bb(plotX1 - 8.0f, plotY0 + 8.0f + bh);
-      dl->AddRectFilled(ba, bb, theme::withAlpha(P.surface800, 0.92f), theme::kRadius);
-      dl->AddRect(ba, bb, P.line, theme::kRadius);
+      dl->AddRectFilled(ba, bb, theme::withAlpha(P.surface800, 0.92f), theme::radius());
+      dl->AddRect(ba, bb, P.line, theme::radius());
       ui::Spinner(dl, ImVec2(ba.x + 12.0f, (ba.y + bb.y) * 0.5f), 5.0f, P.accent);
       dl->AddText(ImVec2(ba.x + 22.0f, std::round((ba.y + bb.y - ts.y) * 0.5f)), P.text, txt);
     }
@@ -908,7 +906,7 @@ void drawPreviewCanvas(App& a, float width) {
 
   // Crisp divider between gutter & plot, and outer canvas frame.
   dl->AddLine(ImVec2(rulerX, p0.y), ImVec2(rulerX, p1.y), P.line);
-  dl->AddRect(p0, p1, P.line, theme::kRadius);
+  dl->AddRect(p0, p1, P.line, theme::radius());
 
   // Tooltip for hovered detected note.
   if (hoveredIdx >= 0 && static_cast<size_t>(hoveredIdx) < g.result.notes.size()) {
@@ -1009,9 +1007,8 @@ void draw(App& a) {
       } else if (g.result.notes.empty()) {
         std::snprintf(stats, sizeof stats, "%s", i18n::tr("0 notes"));
       } else {
-        std::snprintf(stats, sizeof stats, "%zu %s  ·  %s to %s", g.result.notes.size(),
-                      g.result.notes.size() == 1 ? i18n::tr("note") : i18n::tr("notes"),
-                      tools::pitchName(g.result.lowestPitch).c_str(), tools::pitchName(g.result.highestPitch).c_str());
+        std::snprintf(stats, sizeof stats, "%s", i18n::pluralf(static_cast<long>(g.result.notes.size()), "%zu note  ·  %s to %s", "%zu notes  ·  %s to %s", g.result.notes.size(),
+                                                           tools::pitchName(g.result.lowestPitch).c_str(), tools::pitchName(g.result.highestPitch).c_str()).c_str());
       }
       const ImVec2 stSize = ImGui::CalcTextSize(stats);
       const float stX = x0 + kDlgW - stSize.x;
@@ -1114,7 +1111,7 @@ void draw(App& a) {
         // Scale snap: Root + Scale
         ui::FormLabelFit(i18n::tr("Scale snap"), col, P.textDim);
         const auto& sc = tools::scales();
-        const int curScale = std::clamp(g.opts.scaleIndex, 0, static_cast<int>(sc.size()) - 1);
+        const int curScale = gl::clampSafe(g.opts.scaleIndex, 0, static_cast<int>(sc.size()) - 1);
         const float keyW = 74.0f;
         const float scaleW = std::max(140.0f, ctrlW - keyW - theme::kS2);
         ImGui::BeginDisabled(curScale == 0);
@@ -1141,7 +1138,7 @@ void draw(App& a) {
         ui::Hint("Snap detected pitches to a musical key and scale (Chromatic keeps every semitone)");
 
         if (g.opts.mode == a2m::Mode::Melody) {
-          ImGui::SetCursorPosX(ImGui::GetCursorPosX() + col);
+          ImGui::SetCursorPosX(col);  // the fields' left edge
           if (ImGui::Checkbox(i18n::tr("Capture fine pitch and vibrato"), &g.opts.captureFinePitch)) changed = true;
           ui::Hint("Store sub-semitone tuning in note fine pitch and pitch-bend contours");
         }
@@ -1201,7 +1198,7 @@ void draw(App& a) {
       }
       ui::Hint("Write MIDI into the active pattern or create a new pattern sized to the sample");
 
-      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + col);
+      ImGui::SetCursorPosX(col);  // the fields' left edge
       ImGui::Checkbox(i18n::tr("Open in Piano Roll"), &g.openPianoRoll);
       ui::Hint("Open and focus the Piano Roll on the extracted MIDI notes right away");
 
@@ -1219,7 +1216,8 @@ void draw(App& a) {
     const float srcW = std::max(102.0f, ui::TextButtonWidth("Play source"));
 
     ui::DialogFooter(kDlgW);
-    const float footerStartX = ImGui::GetCursorPosX();
+    const float footerStartX = ImGui::GetCursorPosX();  // for the two at the right; these start at the panels' left edge
+    ImGui::SetCursorPosX(ImGui::GetCursorStartPos().x);
 
     ImGui::BeginDisabled(!ready);
     const bool midiPlaying = (g.auditionKind == 1);

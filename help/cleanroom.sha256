@@ -1,0 +1,7 @@
+# help.cleanroom deny list: SHA-256 of normalised phrases (tools/help/cleanroom_hashes.py). Product and
+# company names here; the analysis machine appends the other product's UI strings. Never the phrases themselves.
+d004e3a0139c442de2f55e46796e106f7245ab9c61899e3f4798944eb9eb4666
+933d77432e34e76d481c4215615074200009ce5904804c43465ca82c29c6b1fe
+b538d7385821b52753b840bb71c506fa1107fea3f6c8485f8686849449542420
+9a7e938811af38b834d2dc46dc7a8ec7d03ab9b2be876257e0e9211392006114
+c877647d1eef4e2a539597841d24963407bb2d32fde8cb5cff82f19d9e973d8f

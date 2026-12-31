@@ -14,7 +14,9 @@
 //       Pad Envelope (Volume/Pan tabs, Multi-Pt Env toggle, live AHDSR or interactive spline, 5 AHDSR knobs)
 //     - 4-Layer Velocity Matrix (Create/Delete/Up/Down/Spread Even/Lock, 0-127 Audition Strip,
 //       scrollable 4-row matrix supporting L1-L4 param layers and L5-L64 data layers)
+#include "GsfLive.h"
 #include "DuskGridUi.h"
+#include "LayoutAudit.h"
 #include "KeyLight.h"
 #include <algorithm>
 #include <cmath>
@@ -29,10 +31,13 @@
 #include "../core/Platform.h"
 #include "../core/PluginParams.h"
 #include "../engine/Slicing.h"
+#include "HeaderPartsTable.h"
 #include "PluginEditorsB2.h"
 #include "PluginEditorsCommon.h"
 #include "../core/PluginBrand.h"
 #include "UrlImportUi.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl {
 
@@ -226,48 +231,51 @@ bool padButton(const dusk::Canvas& cv, const char* id, float x, float y, float w
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
-  const bool hov = ImGui::IsItemHovered();
-  const float r = cv.d(3.0f);
-  if (lit) {
-    const ImU32 top = theme::mix(P.surface800, ac, P.dark ? 0.24f : 0.16f);
-    const ImU32 bot = theme::mix(P.surface900, ac, P.dark ? 0.15f : 0.10f);
-    dusk::vgradRect(cv.dl, p0, p1, top, bot, r);
-    cv.dl->AddRect(p0, p1, theme::withAlpha(ac, P.dark ? 0.72f : 0.82f), r, 0, 1.0f);
-    cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(4.0f), p1.y - cv.d(3.0f)), ImVec2(p1.x - cv.d(4.0f), p1.y - cv.d(1.0f)), ac, 1.0f);
-  } else {
-    dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : C.raisedTop, C.raisedBot, r);
-    cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), C.cardSheen, 1.0f);
-    cv.dl->AddRect(p0, p1, hov ? C.onBorder : C.raisedBorder, r, 0, 1.0f);
+  const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+  if (a11ytree::collecting()) {  // K-475 A8f: named as it reads; an icon or arrow is named after the call
+    a11ytree::node(a11y::Role::Button, label ? i18n::tr(label) : "");
+    if (lit) a11ytree::states(a11y::state::Pressed);
   }
+  // K-542: the one switch face (a lit button is the soft tint; no lit edge, no underline, no LED dot)
+  const theme::FaceLook l = ui::face::toggle(cv.dl, p0, p1, cv.d(3.0f), lit, hov, held, false, ac, "pads::button");
+  (void)P, (void)withLed;
   const float fsz = cv.font(std::max(9.0f, fontPt));
   if (label && *label) {
     ImGui::PushFont(lit ? app().fontBold : nullptr, fsz);
-    if (withLed) {
-      const ImVec2 lc(p0.x + cv.d(9.5f), (p0.y + p1.y) * 0.5f);
-      const float lr = cv.d(2.8f);
-      if (lit) {
-        if (C.dark) cv.dl->AddCircleFilled(lc, lr * 2.0f, theme::withAlpha(ac, 0.25f), 12);
-        cv.dl->AddCircleFilled(lc, lr, ac, 12);
-      } else {
-        cv.dl->AddCircleFilled(lc, lr, C.fieldBg, 12);
-        cv.dl->AddCircle(lc, lr, C.textFaint, 12, 1.0f);
-      }
-      const float ty = theme::textTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y - (lit ? cv.d(1.5f) : 0.0f));
-      cv.dl->PushClipRect(ImVec2(p0.x + cv.d(16.0f), p0.y), ImVec2(p1.x - cv.d(4.0f), p1.y), true);
-      cv.dl->AddText(ImVec2(p0.x + cv.d(17.0f), ty), lit ? C.textHi : hov ? C.text : C.textDim, label);
-      cv.dl->PopClipRect();
-    } else {
-      theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (lit ? cv.d(1.5f) : 0.0f)),
-                        lit ? ac : hov ? C.text : C.textDim, label);
-    }
+    theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, l.text, label);
     ImGui::PopFont();
   }
+  return clicked;
+}
+
+// K-544: one segment of a row drawn inside its dusk::segTrack (Bank A | B, Volume Env | Pan Env), true when clicked.
+bool padSegButton(const dusk::Canvas& cv, const char* id, float x, float y, float w, float h, const char* label, bool lit, ImU32 litCol,
+                  float fontPt, const char* group) {
+  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
+  ImGui::SetCursorScreenPos(p0);
+  const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+  if (a11ytree::collecting()) {  // K-475: one of a row, named as it reads, with the row's name and whether it is the one shown
+    a11ytree::node(a11y::Role::Radio, i18n::tr(label), i18n::tr(group));
+    a11ytree::states(lit ? a11y::state::Selected : 0);
+  }
+  const bool hov = ImGui::IsItemHovered();
+  const theme::FaceLook l = dusk::segCell(cv, p0, p1, lit, hov, litCol ? litCol : cv.c.hot, "pads::seg");
+  const float fsz = cv.font(std::max(9.0f, fontPt));
+  ImGui::PushFont(lit ? app().fontBold : nullptr, fsz);
+  const std::string shown = theme::fitTextAt(ImGui::GetFont(), fsz, label, std::max(4.0f, p1.x - p0.x - cv.d(6.0f)));
+  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, l.text, shown.c_str());
+  ImGui::PopFont();
   return clicked;
 }
 
 // Theme-compliant illuminated toggle pill with custom active tint (e.g. Mute rose, Solo green, Vel Scale cyan).
 bool padTogglePill(App& a, const PluginTarget& t, const dusk::Canvas& cv, int param, float x, float y, float w, float h,
                    const char* label, ImU32 activeCol, bool withLed = false) {
+  if (withLed) {  // K-542 (user 2026-12-17): no LED-dot switch: an [Off | On] pair beside the name
+    dusk::OnOffOpts o;
+    o.accent = activeCol;
+    return dusk::onOff(a, t, cv, param, x, y, w, h, label, o);
+  }
   const Song& s = a.doc.song();
   const ParamId pid = t.pid(param);
   auto desc = describeParam(s, pid);
@@ -279,49 +287,23 @@ bool padTogglePill(App& a, const PluginTarget& t, const dusk::Canvas& cv, int pa
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton("##ptog", ImVec2(p1.x - p0.x, p1.y - p0.y));
-  const bool hov = ImGui::IsItemHovered();
+  const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
   pui::devItemHere(pid);
   pui::paramMenuItem(a, pid);  // automation, MIDI link and macro menu
   if (clicked) a.doc.setParam(pid, on ? 0.0 : 1.0, false);
-  const float r = cv.d(3.0f);
-  const ImU32 ac = activeCol ? activeCol : C.hot;
-  if (on) {
-    dusk::vgradRect(cv.dl, p0, p1, theme::mix(P.surface800, ac, P.dark ? 0.24f : 0.16f),
-                    theme::mix(P.surface900, ac, P.dark ? 0.15f : 0.10f), r);
-    cv.dl->AddRect(p0, p1, theme::withAlpha(ac, P.dark ? 0.72f : 0.82f), r, 0, 1.0f);
-    cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(4.0f), p1.y - cv.d(3.0f)), ImVec2(p1.x - cv.d(4.0f), p1.y - cv.d(1.0f)), ac, 1.0f);
-  } else {
-    dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : C.raisedTop, C.raisedBot, r);
-    cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), C.cardSheen, 1.0f);
-    cv.dl->AddRect(p0, p1, C.raisedBorder, r, 0, 1.0f);
-  }
+  // K-542: the one switch face (the tint in the section's colour when on; no lit edge, no underline)
+  const theme::FaceLook l = ui::face::toggle(cv.dl, p0, p1, cv.d(3.0f), on, hov, held, false, activeCol ? activeCol : C.hot, "pads::togglePill");
+  (void)P;
   const float fsz = cv.font(9.4f);
   ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
-  if (withLed) {
-    const ImVec2 lc(p0.x + cv.d(9.0f), (p0.y + p1.y) * 0.5f);
-    const float lr = cv.d(2.8f);
-    if (on) {
-      if (C.dark) cv.dl->AddCircleFilled(lc, lr * 2.0f, theme::withAlpha(ac, 0.25f), 12);
-      cv.dl->AddCircleFilled(lc, lr, ac, 12);
-    } else {
-      cv.dl->AddCircleFilled(lc, lr, C.fieldBg, 12);
-      cv.dl->AddCircle(lc, lr, C.textFaint, 12, 1.0f);
-    }
-    const float ty = theme::textTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y - (on ? cv.d(1.5f) : 0.0f));
-    cv.dl->PushClipRect(ImVec2(p0.x + cv.d(15.0f), p0.y), ImVec2(p1.x - cv.d(3.0f), p1.y), true);
-    cv.dl->AddText(ImVec2(p0.x + cv.d(16.0f), ty), on ? C.textHi : hov ? C.text : C.textDim, label);
-    cv.dl->PopClipRect();
-  } else {
-    theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (on ? cv.d(1.5f) : 0.0f)),
-                      on ? ac : hov ? C.text : C.textDim, label);
-  }
+  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, l.text, label);
   ImGui::PopFont();
-  if (hov) a.setHint(desc->name + ": " + (on ? "on" : "off") + "   (click to switch)");
+  if (hov) a.setHint(keycaps::fill(on ? i18n::N_("%s: on   (click to switch)") : i18n::N_("%s: off   (click to switch)"), {i18n::trParam(desc->name)}));
   ImGui::PopID();
   return clicked;
 }
 
-// Compact draggable value field for table cells (centered mono value + 2px bottom accent bar).
+// Compact draggable value field for table cells (centered mono value over its level).
 bool padCellParam(App& a, const PluginTarget& t, const dusk::Canvas& cv, int param, float x, float y, float w, float h,
                   ImU32 accentCol, bool activeRow, const std::function<std::string(double)>& fmt) {
   const Song& s = a.doc.song();
@@ -339,27 +321,12 @@ bool padCellParam(App& a, const PluginTarget& t, const dusk::Canvas& cv, int par
   const bool changed = pui::dragParamItem(a, pid, *desc, val, 130.0f, false);
   const double disp = changed ? val : shown;
   const float norm = static_cast<float>(std::clamp(desc->toNormalized(disp), 0.0, 1.0));
-  const bool bip = desc->min < 0.0 && desc->max > 0.0;
   const float r = cv.d(3.0f);
-  const auto& C = cv.c;
-  cv.dl->AddRectFilled(p0, p1, hov || act ? theme::mix(C.fieldBg, C.raisedTop, 0.28f) : C.fieldBg, r);
-  cv.dl->AddRect(p0, p1, act ? C.onBorder : C.fieldBorder, r, 0, 1.0f);
-  if (accentCol) {
-    const float bx0 = p0.x + cv.d(2.0f), bx1 = p1.x - cv.d(2.0f), bw = std::max(1.0f, bx1 - bx0);
-    const float by0 = p1.y - cv.d(2.8f), by1 = p1.y - cv.d(0.9f);
-    const float al = activeRow ? 0.85f : 0.30f;
-    if (bip) {
-      const float z = bx0 + bw * static_cast<float>(desc->toNormalized(0.0));
-      const float vx = bx0 + bw * norm;
-      cv.dl->AddRectFilled(ImVec2(std::min(z, vx), by0), ImVec2(std::max(z, vx) + 1.0f, by1), theme::withAlpha(accentCol, al), 1.0f);
-    } else if (norm > 0.002f) {
-      cv.dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw * norm, by1), theme::withAlpha(accentCol, al), 1.0f);
-    }
-  }
+  const theme::BarLook look = dusk::barField(cv, p0, p1, r, *desc, norm, accentCol, hov, act, !activeRow, 0, accentCol != 0, &fmt);
   const std::string vs = fmt ? fmt(disp) : desc->format(disp);
   ImGui::PushFont(app().fontMono, cv.font(9.0f));
-  theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.0f), p0, ImVec2(p1.x, p1.y - cv.d(1.5f)),
-                    act ? C.textHi : activeRow ? C.text : C.textFaint, vs.c_str());
+  theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.0f), p0, ImVec2(p1.x, p1.y),
+                    look.value, vs.c_str());
   ImGui::PopFont();
   ImGui::PopID();
   return changed;
@@ -372,7 +339,7 @@ void drawSampleWave(ImDrawList* dl, const Sample* smp, ImVec2 p0, ImVec2 p1, ImU
   if (midCol) dusk::dashedLine(dl, ImVec2(p0.x, midY), ImVec2(p1.x, midY), midCol, 2.5f, 3.0f);
   if (!smp || smp->frames() < 2 || w < 2.0f) return;
   const size_t n = smp->frames();
-  const int cols = std::clamp(static_cast<int>(w), 16, detailed ? 240 : 96);
+  const int cols = gl::clampSafe(static_cast<int>(w), 16, detailed ? 240 : 96);
   const float dx = w / static_cast<float>(cols);
   const ImU32 fillCol = theme::withAlpha(col, detailed ? 0.34f : 0.48f);
   std::vector<ImVec2> topPts(static_cast<size_t>(cols));
@@ -403,7 +370,7 @@ void drawSelectedWaveform(App& a, const PluginTarget& t, const dusk::Canvas& cv,
                           FpcUi& ui, int pad, const std::vector<LayerInfo>& ls) {
   const auto& C = cv.c;
   const ImU32 rose = theme::litRole(theme::role::kLfo[7]);
-  const int selL = std::clamp(ui.layer, 0, std::max(kPadLayers - 1, static_cast<int>(ls.size()) - 1));
+  const int selL = gl::clampSafe(ui.layer, 0, std::max(kPadLayers - 1, static_cast<int>(ls.size()) - 1));
   SamplePtr smp = layerSample(st, pad, selL);
 
   dusk::card(cv, 368, 172, 326, 216);
@@ -430,7 +397,7 @@ void drawSelectedWaveform(App& a, const PluginTarget& t, const dusk::Canvas& cv,
   double from = 0.0, to = 1.0;
   if (selL < kPadLayers) {
     from = std::clamp(static_cast<double>(ed::val(st, padL(pad, selL, LayStart), 0.0f)), 0.0, 0.99);
-    to = std::clamp(static_cast<double>(ed::val(st, padL(pad, selL, LayEnd), 1.0f)), from + 0.01, 1.0);
+    to = gl::clampSafe(static_cast<double>(ed::val(st, padL(pad, selL, LayEnd), 1.0f)), from + 0.01, 1.0);
   }
   const float sx = ip0.x + static_cast<float>(from) * pw;
   const float ex = ip0.x + static_cast<float>(to) * pw;
@@ -470,13 +437,14 @@ void drawSelectedWaveform(App& a, const PluginTarget& t, const dusk::Canvas& cv,
   // Interactive waveform: drag start/end markers, click to preview, drop GL_FILE to load
   ImGui::SetCursorScreenPos(wp0);
   ImGui::InvisibleButton("##ab_wave", ImVec2(ww, wh));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Waveform"), shortNm);  // K-475 A8f: the layer's sample (pointer edits)
   if (ImGui::IsItemActivated()) {
     const float mx = ImGui::GetIO().MousePos.x;
     if (selL < kPadLayers && std::fabs(mx - sx) < cv.d(10.0f)) ui.dragTrim = 1;
     else if (selL < kPadLayers && std::fabs(mx - ex) < cv.d(10.0f)) ui.dragTrim = 2;
     else {
       ui.dragTrim = 0;
-      if (smp) a.previewSample(smp->path);
+      if (smp) a.previewSample(smp->path, "pads");
     }
   }
   if (ImGui::IsItemActive() && ui.dragTrim != 0 && selL < kPadLayers) {
@@ -526,6 +494,7 @@ void drawSelectedWaveform(App& a, const PluginTarget& t, const dusk::Canvas& cv,
       const std::string label = std::string(pluginDisplayName("gl.pads")) + " (" + i18n::tr("Pad") + " " + std::to_string(pk + 1) + ")";
       urlimportui::openFor(a, urlimportui::Target{label, [loadInto](App& app, const std::string& p, const std::string&) { loadInto(app, p); }, false});
     }
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Import from URL"));  // K-475 A8f (an icon)
     if (ImGui::IsItemHovered()) a.setHint("Import from URL: a web link's audio into this layer");
     ui::drawIconFitC(cv.dl, ui::Icon::Download, cv.p(458, 364), cv.sz(11, 11), C.textDim);
   }
@@ -543,6 +512,7 @@ void drawSelectedWaveform(App& a, const PluginTarget& t, const dusk::Canvas& cv,
   std::snprintf(revLbl, sizeof revLbl, "L%d Rev", selL + 1);
   if (selL < kPadLayers) {
     padTogglePill(a, t, cv, padL(pad, selL, LayReverse), 620, 352, 64, 24, revLbl, C.hot, false);
+    pui::nameParamChild(t.pid(padL(pad, selL, LayReverse)), "sampleBar");  // GSF: the sample bar's L Rev (the layer row's R stays params/padNLayerMReverse)
   } else if (selL < static_cast<int>(ls.size())) {
     const bool rOn = ls[static_cast<size_t>(selL)].reverse;
     if (padButton(cv, "##ab_lrevx", 620, 352, 64, 24, revLbl, rOn, C.hot, 9.0f)) {
@@ -569,8 +539,9 @@ void drawEnvelopeCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, con
   dusk::caption(cv, 714, 180, 304, "PAD ENVELOPE (AHDSR \xC2\xB7 VOL / PAN)", modeTag, C.hot);
 
   // Tab switch: Volume Env | Pan Env
-  if (padButton(cv, "##env_vol", 714, 195, 78, 20, "Volume Env", ui.envTab == 0, C.hot, 8.9f)) ui.envTab = 0;
-  if (padButton(cv, "##env_pan", 793, 195, 76, 20, "Pan Env", ui.envTab == 1, C.mod, 8.9f)) ui.envTab = 1;
+  dusk::segTrack(cv, cv.p(714, 195), cv.p(869, 215));  // K-544: one joined control
+  if (padSegButton(cv, "##env_vol", 714, 195, 78, 20, i18n::N_("Volume Env"), ui.envTab == 0, C.hot, 8.9f, i18n::N_("Envelope"))) ui.envTab = 0;
+  if (padSegButton(cv, "##env_pan", 793, 195, 76, 20, i18n::N_("Pan Env"), ui.envTab == 1, C.mod, 8.9f, i18n::N_("Envelope"))) ui.envTab = 1;
   // Multi-Pt Env On/Off toggle
   auto toggleEnv = [&](bool nextOn) {
     PluginState ns = st;
@@ -646,7 +617,12 @@ void drawEnvelopeCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, con
     // Full interactive multi-point envelope editor (drag points, double-click add, right-click sustain/delete)
     double total = 0.0;
     for (int i = 1; i < e.n; ++i) total += e.t[i];
-    const double span = std::max(0.25, total * 1.1);
+    // K-538: fitted to the envelope, but frozen while a point is dragged (fitted every frame, the last point ran
+    // away from the pointer as the axis stretched under it); it fits again on release.
+    static std::map<ImGuiID, double> heldSpan;
+    const ImGuiID areaId = ImGui::GetID("##ab_envarea");
+    const auto held = heldSpan.find(areaId);
+    const double span = held != heldSpan.end() ? held->second : std::max(0.25, total * 1.1);
     auto X = [&](double s) { return ip0.x + static_cast<float>(s / span) * pw; };
     auto Y = [&](double v) { return ip1.y - static_cast<float>(v) * ph; };
     ImVec2 pts[PadEnvelope::kMax];
@@ -677,6 +653,7 @@ void drawEnvelopeCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, con
 
     ImGui::SetCursorScreenPos(ip0);
     ImGui::InvisibleButton("##ab_envarea", ImVec2(pw, ph));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Envelope"), i18n::plural(e.n, "%d point", "%d points"));  // K-475 A8f: pointer edits
     const bool hovArea = ImGui::IsItemHovered();
     const ImVec2 m = ImGui::GetIO().MousePos;
     int hovPt = -1;
@@ -690,7 +667,19 @@ void drawEnvelopeCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, con
         cv.dl->AddCircle(pts[i], cv.d(3.0f), drawCol, 14, cv.d(1.6f));
       }
     }
-    if (ImGui::IsItemActivated()) ui.dragPoint = hovPt;
+    if (ImGui::IsItemActivated()) ui.dragPoint = hovPt, heldSpan[areaId] = span;
+    if (!ImGui::IsItemActive()) heldSpan.erase(areaId);
+    {  // K-538 (--dev-input "sdlpt / pts / ptat pads.env"): the points where they are drawn
+      pui::DevPoints dp;
+      dp.x0 = ip0.x, dp.y0 = ip1.y - ph, dp.x1 = ip0.x + pw, dp.y1 = ip1.y, dp.span = span, dp.drag = ui.dragPoint, dp.hot = hovPt;
+      double tt = 0.0;
+      for (int i = 0; i < e.n; ++i) {
+        tt += i ? e.t[i] : 0.0;
+        dp.pts.push_back({tt, static_cast<double>(e.v[i]), static_cast<double>(e.ten[i])});
+        dp.at.push_back(pts[i]);
+      }
+      pui::devPointsSet("pads.env", dp);
+    }
     if (ImGui::IsItemActive() && ui.dragPoint >= 0 && on) {
       PadEnvelope ne = e;
       const int i = ui.dragPoint;
@@ -806,7 +795,7 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
   dusk::caption(cv, 378, 406, 640, "VELOCITY LAYERS (4 PARAM LAYERS \xC2\xB7 UP TO 64 DATA LAYERS)", matCap, C.hot);
 
   const int totalRows = std::max(kPadLayers, static_cast<int>(ls.size()));
-  ui.layer = std::clamp(ui.layer, 0, totalRows - 1);
+  ui.layer = gl::clampSafe(ui.layer, 0, totalRows - 1);
   auto commit = [&](const std::vector<LayerInfo>& nl, const char* label) {
     PluginState ns = st;
     writeLayers(ns, pad, nl);
@@ -827,7 +816,7 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
   }
   if (padButton(cv, "##ldelete", tx + 56, ty, 50, 20, "Delete", false, 0, 8.9f) && !ls.empty()) {
     std::vector<LayerInfo> nl = ls;
-    const int delIdx = std::clamp(ui.layer, 0, static_cast<int>(nl.size()) - 1);
+    const int delIdx = gl::clampSafe(ui.layer, 0, static_cast<int>(nl.size()) - 1);
     nl.erase(nl.begin() + delIdx);
     ui.layer = std::max(0, delIdx - 1);
     commit(nl, "delete layer");
@@ -838,6 +827,7 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
     --ui.layer;
     commit(nl, "move layer up");
   }
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Move layer up"));  // K-475 A8f (a triangle)
   {
     const ImVec2 c = cv.p(tx + 120, ty + 10);
     const float r = cv.d(3.2f);
@@ -849,6 +839,7 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
     ++ui.layer;
     commit(nl, "move layer down");
   }
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Move layer down"));  // K-475 A8f (a triangle)
   {
     const ImVec2 c = cv.p(tx + 142, ty + 10);
     const float r = cv.d(3.2f);
@@ -893,6 +884,7 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
 
     ImGui::SetCursorScreenPos(sp0);
     ImGui::InvisibleButton("##ab_vtest", ImVec2(sw, sp1.y - sp0.y));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Audition velocity"), std::to_string(ui.testVel));  // K-475 A8f: plays the pad while held
     static int testNote = -1;
     if (ImGui::IsItemActivated() && t.isChannel()) {
       const float v = std::clamp((ImGui::GetIO().MousePos.x - (sp0.x + cv.d(2.0f))) / std::max(1.0f, sw - cv.d(4.0f)), 0.01f, 1.0f);
@@ -910,7 +902,7 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
   // Column captions (y=447)
   const float hy = 447.0f;
   const int maxScroll = std::max(0, totalRows - kPadLayers);
-  ui.scroll = std::clamp(ui.scroll, 0, maxScroll);
+  ui.scroll = gl::clampSafe(ui.scroll, 0, maxScroll);
   const float rowW = maxScroll > 0 ? 628.0f : 640.0f;
   {
     ImGui::PushFont(a.fontMonoBold, cv.font(9.0f));
@@ -938,9 +930,10 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
   if (maxScroll > 0) {
     ImGui::SetCursorScreenPos(cv.p(tx, 460));
     ImGui::InvisibleButton("##ab_lscroll", cv.sz(rowW, 186), ImGuiButtonFlags_AllowOverlap);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::List, i18n::tr("Layers"));  // K-475 A8f: the wheel scrolls it; the rows lie on it
     ImGui::SetNextItemAllowOverlap();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem) && ImGui::GetIO().MouseWheel != 0.0f) {
-      ui.scroll = std::clamp(ui.scroll - static_cast<int>(ImGui::GetIO().MouseWheel), 0, maxScroll);
+      ui.scroll = gl::clampSafe(ui.scroll - static_cast<int>(ImGui::GetIO().MouseWheel), 0, maxScroll);
     }
   }
 
@@ -990,32 +983,38 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
       cv.dl->AddRect(rp0, rp1, isSel ? C.cardSelBorder : C.cardBorder, cv.d(4.0f), 0, isSel ? 1.2f : 1.0f);
     }
 
-    // On LED + L<n> select button
+    // K-542: the layer's switch is a power icon toggle (tinted in the layer's colour when on, as Plasma's layer switches;
+    // it was an LED dot inside the select button), then the L<n> select button
     {
-      const ImVec2 lp0 = cv.p(tx + 3, ry + 4), lp1 = cv.p(tx + 46, ry + rowH - 4);
+      if (isParamLayer) {
+        const ImVec2 ep0 = cv.p(tx + 3, ry + 8), ep1 = cv.p(tx + 21, ry + rowH - 8);
+        ImGui::SetCursorScreenPos(ep0);
+        ImGui::PushID("lon");
+        audit::nextJoined();  // K-544: the L<n> select beside it is the switch's own clickable name
+        if (ImGui::InvisibleButton("##lon", ImVec2(ep1.x - ep0.x, ep1.y - ep0.y))) a.doc.setParam(t.pid(padL(pad, l, LayEnabled)), lOn ? 0.0 : 1.0, false);
+        pui::nameParamItem(t.pid(padL(pad, l, LayEnabled)));  // K-482 H1: the layer's own Enabled path (one per layer)
+        const bool ehov = ImGui::IsItemHovered(), eheld = ImGui::IsItemActive();
+        pui::paramMenuItem(a, t.pid(padL(pad, l, LayEnabled)));
+        if (ehov) a.setHint(keycaps::fill(lOn ? i18n::N_("Layer %s: on (click to switch off)") : i18n::N_("Layer %s: off (click to switch on)"), {std::to_string(l + 1)}));
+        const ImU32 g = ui::face::iconToggle(cv.dl, ep0, ep1, cv.d(3.0f), lOn, ehov, eheld, lCol, C.textFaint, "pads::layerOn");
+        ui::drawIcon(cv.dl, ui::Icon::Power, ImVec2((ep0.x + ep1.x) * 0.5f, (ep0.y + ep1.y) * 0.5f), cv.d(11.0f), g);
+        ImGui::PopID();
+      }
+      const ImVec2 lp0 = cv.p(tx + 22, ry + 4), lp1 = cv.p(tx + 46, ry + rowH - 4);
       ImGui::SetCursorScreenPos(lp0);
-      if (ImGui::InvisibleButton("##lsel", ImVec2(lp1.x - lp0.x, lp1.y - lp0.y))) {
-        const float mx = ImGui::GetIO().MousePos.x;
-        if (isParamLayer && mx < cv.p(tx + 18, 0).x) {
-          a.doc.setParam(t.pid(padL(pad, l, LayEnabled)), lOn ? 0.0 : 1.0, false);
-        }
-        ui.layer = l;
+      const bool lselHit = ImGui::InvisibleButton("##lsel", ImVec2(lp1.x - lp0.x, lp1.y - lp0.y));
+      gsf::live::item(("layers/layer[#layer:" + std::to_string(l + 1) + "]/select").c_str());  // K-482 H1
+      if (a11ytree::collecting()) {  // K-475 A8f: picks the layer that the editor shows (it reads L1, L2 ...)
+        a11ytree::node(a11y::Role::Radio, keycaps::fill(i18n::N_("Layer %s"), {std::to_string(l + 1)}));
+        if (isSel) a11ytree::states(a11y::state::Selected);
       }
-      if (ImGui::IsItemHovered()) a.setHint(isParamLayer ? "Click LED to enable/disable layer · click label to select" : "Select data layer");
-      const ImVec2 lc = cv.p(tx + 11, ry + rowH * 0.5f);
-      const float lr = cv.d(3.0f);
-      if (lOn) {
-        if (C.dark) cv.dl->AddCircleFilled(lc, lr * 2.0f, theme::withAlpha(lCol, 0.25f), 12);
-        cv.dl->AddCircleFilled(lc, lr, lCol, 12);
-      } else {
-        cv.dl->AddCircleFilled(lc, lr, C.fieldBg, 12);
-        cv.dl->AddCircle(lc, lr, C.textFaint, 12, 1.0f);
-      }
+      if (lselHit) ui.layer = l;
+      if (ImGui::IsItemHovered()) a.setHint(isParamLayer ? "Select this layer (the power switch beside it turns it on or off)" : "Select data layer");
       char ln[16];
       std::snprintf(ln, sizeof ln, "L%d", l + 1);
       ImGui::PushFont(a.fontMonoBold, cv.font(9.2f));
       const float ly = theme::textTop(ImGui::GetFont(), cv.font(9.2f), lp0.y, lp1.y - lp0.y);
-      cv.dl->AddText(ImVec2(cv.p(tx + 20, 0).x, ly), isSel ? C.hot : lOn ? C.textHi : C.textFaint, ln);
+      cv.dl->AddText(ImVec2(cv.p(tx + 24, 0).x, ly), isSel ? C.hot : lOn ? C.textHi : C.textFaint, ln);
       ImGui::PopFont();
     }
 
@@ -1035,8 +1034,10 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
       if (smp) drawSampleWave(cv.dl, smp.get(), ImVec2(mp0.x + 2, mp0.y + 1), ImVec2(mp1.x - 2, mp1.y - 1), lCol, 0, false);
       ImGui::SetCursorScreenPos(cv.p(tx + 50, ry + 3));
       ImGui::InvisibleButton("##lwave", cv.sz(116, 34));
+      gsf::live::item(("layers/layer[#layer:" + std::to_string(l + 1) + "]/wave").c_str());  // K-482 H1
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Waveform"), nm);  // K-475 A8f: the layer's sample
       if (ImGui::IsItemClicked()) ui.layer = l;
-      if (ImGui::IsItemHovered()) a.setHint(nm + "   (click to select · drop an audio file to replace)");
+      if (ImGui::IsItemHovered()) a.setHint(keycaps::fill(i18n::N_("%s   (click to select · drop an audio file to replace)"), {nm}));
       if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("GL_FILE")) {
           std::string path(static_cast<const char*>(pl->Data), static_cast<size_t>(pl->DataSize));
@@ -1067,6 +1068,7 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
         auto dE = describeParam(a.doc.song(), pidE);
         double vS = getParam(a.doc.song(), pidS).value_or(0.0);
         double vE = getParam(a.doc.song(), pidE).value_or(1.0);
+        audit::track(sp0, sp1);  // K-544: one field (start-end) with two drag halves, not two butted buttons
         ImGui::SetCursorScreenPos(sp0);
         ImGui::InvisibleButton("##lse_s", ImVec2(sw * 0.5f, sh));
         const bool hovS = ImGui::IsItemHovered(), actS = ImGui::IsItemActive();
@@ -1091,6 +1093,8 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
         ImGui::SetCursorScreenPos(dp0);
         ImGui::InvisibleButton(id, ImVec2(dp1.x - dp0.x, dp1.y - dp0.y));
         const bool act = ImGui::IsItemActive();
+        if (a11ytree::collecting())  // K-475 A8f: a value of a layer kept in the data (no parameter)
+          a11ytree::node(a11y::Role::Slider, i18n::tr(field == 0 ? i18n::N_("Level") : field == 1 ? i18n::N_("Pan") : i18n::N_("Tune")), txt);
         cv.dl->AddRectFilled(dp0, dp1, C.fieldBg, cv.d(3.0f));
         cv.dl->AddRect(dp0, dp1, act ? C.onBorder : C.fieldBorder, cv.d(3.0f), 0, 1.0f);
         ImGui::PushFont(a.fontMono, cv.font(9.0f));
@@ -1100,7 +1104,7 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
           std::vector<LayerInfo> nl = ls;
           LayerInfo& M = nl[static_cast<size_t>(l)];
           float* f = field == 0 ? &M.level : field == 1 ? &M.pan : &M.tune;
-          *f = std::clamp(val - ImGui::GetIO().MouseDelta.y * (hi - lo) / 180.0f, lo, hi);
+          *f = gl::clampSafe(val - ImGui::GetIO().MouseDelta.y * (hi - lo) / 180.0f, lo, hi);
           PluginState ns = st;
           writeLayers(ns, pad, nl);
           setPluginState(a, t, ns, "edit layer", t.key() * 131 + static_cast<uint64_t>(l * 3 + field));
@@ -1147,6 +1151,8 @@ void drawLayerMatrixCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, 
 
       ImGui::SetCursorScreenPos(vp0);
       ImGui::InvisibleButton("##lrange", ImVec2(vw, vp1.y - vp0.y));
+      gsf::live::item(("layers/layer[#layer:" + std::to_string(l + 1) + "]/range").c_str());  // K-482 H1
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Slider, i18n::tr("Velocity range"), rb);  // K-475 A8f: both ends, shown as text
       if (ImGui::IsItemActivated()) {
         const float mx = ImGui::GetIO().MousePos.x;
         ui.dragRange = l * 2 + (std::fabs(mx - bx1) < std::fabs(mx - bx0) ? 1 : 0);
@@ -1221,8 +1227,9 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
   dusk::valueBar(a, t, cv, PadsVelocity, 330, 13, 126, 22, "Vel \xE2\x86\x92 Lvl", C.mod);
   dusk::valueBar(a, t, cv, PadsVolume, 462, 13, 114, 22, "Master", C.led);
   // Bank A / Bank B segmented switcher
-  if (padButton(cv, "##bankA", 590, 13, 72, 22, "Bank A", bank == 0, C.hot, 9.4f)) ui.pad = pad % kPads;
-  if (padButton(cv, "##bankB", 663, 13, 72, 22, "Bank B", bank == 1, C.hot, 9.4f)) ui.pad = kPads + pad % kPads;
+  dusk::segTrack(cv, cv.p(590, 13), cv.p(735, 35));  // K-544: one joined control
+  if (padSegButton(cv, "##bankA", 590, 13, 72, 22, i18n::N_("Bank A"), bank == 0, C.hot, 9.4f, i18n::N_("Pad bank"))) ui.pad = pad % kPads;
+  if (padSegButton(cv, "##bankB", 663, 13, 72, 22, i18n::N_("Bank B"), bank == 1, C.hot, 9.4f, i18n::N_("Pad bank"))) ui.pad = kPads + pad % kPads;
   const dusk::Canvas& cvBar = cv;
   const dusk::Canvas cv = b2ed::pulled(cvBar, 140);  // (the summary and meter next to the banks on the header row)
   dusk::caption(cv, 760, 19, 232, "", "32 PADS \xC2\xB7 4 LAYERS", C.textDim);
@@ -1274,6 +1281,11 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
     ImGui::PushID(pk);
     ImGui::SetCursorScreenPos(p0);
     ImGui::InvisibleButton("##ab_pad", ImVec2(p1.x - p0.x, p1.y - p0.y));
+    gsf::live::item(("pads/pad[#pad:" + std::to_string(i + 1) + "]").c_str());  // K-482 H1
+    if (a11ytree::collecting()) {  // K-475 A8f: plays the pad while held and shows it; its sound and its note as the value
+      a11ytree::node(a11y::Role::Button, keycaps::fill(i18n::N_("Pad %s"), {std::to_string(pk + 1)}), (nm.empty() ? std::string(i18n::tr("Empty")) : nm) + ", " + ed::noteName(note));
+      if (sel) a11ytree::states(a11y::state::Selected);
+    }
     const bool hov = ImGui::IsItemHovered();
     static int playingNote = -1;
     if (ImGui::IsItemActivated()) {
@@ -1338,10 +1350,9 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
     float badgeX = px + 5.0f;
     auto drawBadge = [&](const char* txt, float bw, ImU32 bCol) {
       const ImVec2 bp0 = cv.p(badgeX, py + ph - 15.0f), bp1 = cv.p(badgeX + bw, py + ph - 4.0f);
-      cv.dl->AddRectFilled(bp0, bp1, theme::withAlpha(bCol, C.dark ? 0.18f : 0.14f), cv.d(2.0f));
-      cv.dl->AddRect(bp0, bp1, theme::withAlpha(bCol, 0.55f), cv.d(2.0f), 0, 1.0f);
+      ui::face::plate(cv.dl, bp0, bp1, cv.d(2.0f));
       ImGui::PushFont(a.fontMonoBold, cv.font(9.0f));
-      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.0f), bp0, bp1, bCol, txt);
+      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.0f), bp0, bp1, dusk::plateInk(cv, bCol), txt);
       ImGui::PopFont();
       badgeX += bw + 3.0f;
     };
@@ -1350,7 +1361,10 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
       std::snprintf(cBuf, sizeof cBuf, "C%d", cutGrp);
       drawBadge(cBuf, 19.0f, C.mod);
     }
-    if (muted) drawBadge("M", 14.0f, C.danger);
+    if (muted) {
+      colourlog::keep(cv.p(badgeX, py + ph - 15.0f), cv.p(badgeX + 14.0f, py + ph - 4.0f), "mute");
+      drawBadge("M", 14.0f, C.danger);
+    }
     if (soloed) drawBadge("S", 14.0f, C.led);
 
     // Layer dots bottom-right (left of inline level bar)
@@ -1387,7 +1401,7 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
       }
       ImGui::EndDragDropTarget();
     }
-    if (hov) a.setHint("Pad " + std::to_string(pk + 1) + " (" + ntStr + ")   click: play (top = loud) · drop a sample");
+    if (hov) a.setHint(keycaps::fill(i18n::N_("Pad %s (%s)   click: play (top = loud) · drop a sample"), {std::to_string(pk + 1), ntStr}));
     ImGui::PopID();
   }
 
@@ -1416,6 +1430,13 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
     if (mutedPadIdx >= 0) std::snprintf(mCap, sizeof mCap, "P%d MUTED", mutedPadIdx + 1);
     else std::snprintf(mCap, sizeof mCap, "BANK %s", bank == 0 ? "A" : "B");
     dusk::caption(cv, 22, 500, 326, "16-PAD LEVELS (FLASH ON HIT) & CHOKE GROUPS", mCap, mutedPadIdx >= 0 ? C.danger : C.textDim);
+    if (mutedPadIdx >= 0) {
+      ImGui::PushFont(a.fontMono, cv.font(9.5f));
+      const ImVec2 cs = ui::TextSizeExact(mCap);
+      ImGui::PopFont();
+      const ImVec2 c1 = cv.p(348, 500);
+      colourlog::keep(ImVec2(c1.x - cs.x, c1.y), ImVec2(c1.x, c1.y + cs.y), "mute");
+    }
 
     auto [mp0, mp1] = dusk::well(cv, 22, 518, 326, 86);
     const float mw = mp1.x - mp0.x, mh = mp1.y - mp0.y;
@@ -1442,11 +1463,21 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
       char nBuf[6];
       std::snprintf(nBuf, sizeof nBuf, "%d", pk + 1);
       const ImVec2 nts = ui::TextSizeExact(nBuf);
+      if (muted && !sel) {
+        const ImVec2 n0(bx + (bw - nts.x) * 0.5f, mp1.y - cv.d(13.0f));
+        colourlog::keep(n0, ImVec2(n0.x + nts.x, n0.y + nts.y), "mute");
+      }
       cv.dl->AddText(ImVec2(bx + (bw - nts.x) * 0.5f, mp1.y - cv.d(13.0f)), sel ? C.hot : muted ? C.danger : C.textFaint, nBuf);
       // Clicking any meter strip selects that pad
       ImGui::PushID(pk + 800);
       ImGui::SetCursorScreenPos(ImVec2(bx - 1.0f, mp0.y));
-      if (ImGui::InvisibleButton("##pmtr", ImVec2(bw + 2.0f, mh))) ui.pad = pk;
+      const bool mtrHit = ImGui::InvisibleButton("##pmtr", ImVec2(bw + 2.0f, mh));
+      gsf::live::item(("meters/pad[#pad:" + std::to_string(pk + 1) + "]").c_str());  // K-482 H1
+      if (a11ytree::collecting()) {  // K-475 A8f: a pad's level strip; a click shows that pad
+        a11ytree::node(a11y::Role::Button, keycaps::fill(i18n::N_("Pad %s meter"), {std::to_string(pk + 1)}));
+        if (sel) a11ytree::states(a11y::state::Selected);
+      }
+      if (mtrHit) ui.pad = pk;
       ImGui::PopID();
     }
     ImGui::PopFont();
@@ -1496,8 +1527,8 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
     std::snprintf(hdrR, sizeof hdrR, "BANK %s \xC2\xB7 %d %s", bank == 0 ? "A" : "B",
                   static_cast<int>(ls.size()), ls.size() == 1 ? "ACTIVE LAYER" : "ACTIVE LAYERS");
     // Compact prev/next pad arrows + caption
-    if (padButton(cv, "##pprev", 378, 53, 16, 15, "<", false, 0, 8.6f)) ui.pad = (pad + kPadsAll - 1) % kPadsAll;
-    if (padButton(cv, "##pnext", 396, 53, 16, 15, ">", false, 0, 8.6f)) ui.pad = (pad + 1) % kPadsAll;
+    const bool pprevHit = padButton(cv, "##pprev", 378, 53, 16, 15, "<", false, 0, 8.6f); gsf::live::item("previousPad"); if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Previous pad")); if (pprevHit) ui.pad = (pad + kPadsAll - 1) % kPadsAll;
+    const bool pnextHit = padButton(cv, "##pnext", 396, 53, 16, 15, ">", false, 0, 8.6f); gsf::live::item("nextPad"); if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Next pad")); if (pnextHit) ui.pad = (pad + 1) % kPadsAll;
     dusk::caption(cv, 418, 56, 600, hdrL, hdrR, C.hot);
   }
   auto fmtPct = [](double v) {
@@ -1508,14 +1539,15 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
   dusk::knob(a, t, cv, padP(pad, PadLevel), 404, 75, 34, "Level", 56, C.hot, true, fmtPct);
   dusk::knob(a, t, cv, padP(pad, PadPan), 462, 75, 34, "Pan", 56, C.mod, false, fmtPanStr);
   dusk::knob(a, t, cv, padP(pad, PadTune), 520, 75, 34, "Tune", 58, purple, false, fmtTuneStr);
-  dusk::knob(a, t, cv, padE(pad, PadStart), 578, 75, 34, "Start", 54, C.led, false, fmtPct);
+  dusk::knob(a, t, cv, padE(pad, PadStart), 578, 75, 34, C_("start position", "Start"), 54, C.led, false, fmtPct);
 
   // Row 1 toggles + Note selector (y=77, h=22)
+  if (ed::bval(st, padE(pad, PadMute))) colourlog::keep(cv.p(620, 77), cv.p(674, 99), "mute");
   padTogglePill(a, t, cv, padE(pad, PadMute), 620, 77, 54, 22, "Mute", C.danger, false);
   padTogglePill(a, t, cv, padE(pad, PadSolo), 678, 77, 52, 22, "Solo", C.led, false);
   padTogglePill(a, t, cv, padP(pad, PadReverse), 734, 77, 64, 22, "Reverse", C.hot, false);
-  padTogglePill(a, t, cv, padE(pad, PadOneShot), 802, 77, 74, 22, "One Shot", C.hot, true);
-  padTogglePill(a, t, cv, padE(pad, PadVelScale), 880, 77, 76, 22, "Vel Scale", C.mod, true);
+  padTogglePill(a, t, cv, padE(pad, PadOneShot), 802, 77, 74, 22, "One Shot", C.hot, false);  // K-542: switch faces in one row (a pair did not fit)
+  padTogglePill(a, t, cv, padE(pad, PadVelScale), 880, 77, 76, 22, "Vel Scale", C.mod, false);
   // Pad MIDI Note draggable selector field (Auto shows "<Note>*")
   {
     const ParamId pid = t.pid(padE(pad, PadNote));
@@ -1541,7 +1573,7 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
   }
 
   // Row 2 routing & trigger mode combos (y=107, h=22)
-  dusk::comboField(a, t, cv, padP(pad, PadCut), 620, 107, 98, 22, "Cut");
+  dusk::comboField(a, t, cv, padP(pad, PadCut), 620, 107, 98, 22, C_("choke group", "Cut"));
   dusk::comboField(a, t, cv, padE(pad, PadCutBy), 724, 107, 108, 22, "Cut By");
   dusk::comboField(a, t, cv, padE(pad, PadLayerMode), 838, 107, 180, 22, "Layer Mode", C.hot);
   ImGui::PushFont(nullptr, cv.font(9.0f));
@@ -1561,9 +1593,13 @@ void editorFpc(App& a, const PluginTarget& t, float width) {
 }
 
 // B2: the top strip (base note, velocity, master, banks, meter) on the plugin header row (b2ed strip pass).
-const pui::HeaderPartsReg kHdrPads("gl.pads", b2ed::stripParts<editorFpc, 226, 1014, 24, 140>);
+constexpr pui::HeaderPartsEntry kHeaderParts[] = {
+    {"gl.pads", b2ed::stripParts<editorFpc, 226, 1014, 24, 140>},
+};
 
 }  // namespace
+
+pui::HeaderPartsFn padsHeaderParts(const std::string& type) { return pui::findParts(kHeaderParts, type); }
 
 bool padsLoadSample(App& a, const PluginTarget& t, const std::string& path, int pad, int layer) {
   const PluginState* cur = t.state(a.doc.song());
@@ -1574,7 +1610,7 @@ bool padsLoadSample(App& a, const PluginTarget& t, const std::string& path, int 
   std::vector<LayerInfo> nl = readLayers(*cur, pk);
   if (nl.empty()) nl.push_back(LayerInfo{});
   const int lk = layer >= 0 ? layer : ui.layer;
-  nl[static_cast<size_t>(std::clamp(lk, 0, static_cast<int>(nl.size()) - 1))].path = path;
+  nl[static_cast<size_t>(gl::clampSafe(lk, 0, static_cast<int>(nl.size()) - 1))].path = path;
   writeLayers(ns, pk, nl);
   setPluginState(a, t, ns, "load pad sample");
   return true;

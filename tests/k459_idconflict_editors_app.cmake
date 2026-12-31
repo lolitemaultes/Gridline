@@ -1,4 +1,4 @@
-# Gridline - K-459 (0.7.9): no "conflicting ID" error in any built-in plugin editor, in any layout,
+# Gridline - K-459 (0.7.9): no "conflicting ID" error in any built-in plugin editor, in Studio and the Tracker,
 # nor in the main windows, dialogs and menus. User report: hovering Isoline's OSC A / OSC B
 # wavetable graphs showed Dear ImGui's "Programmer error: 2 visible items with conflicting ID!"
 # popup (both graphs were one InvisibleButton "##table" under one ID stack).
@@ -8,7 +8,7 @@
 # ("static"); "idsweep <windows> scan" checks every item that way, the pointer only over what opens. Runs the app hidden (isolated config and HOME, SDL's dummy audio, a fixed frame time,
 # frames laid out, not drawn) and checks, every sweep finding no conflicting or doubled ID:
 #   0. the list of built-in plugin types ("plugwin types");
-#   1. (PART studio, live = Clips, logic = Smooth, tracker; one run) in that layout every built-in
+#   1. (PART studio or tracker; one run) in that layout every built-in
 #      instrument's editor (channel 0's instrument replaced, "plugwin inst"), the channel window's
 #      Misc and Envelope pages, every note processor ("plugwin notefx"), every effect's editor
 #      (mixer track 1, slot 0, "plugwin pick"), every window open, the dialogs (every settings page,
@@ -17,7 +17,7 @@
 #      nothing may be drawn outside any window (Dear ImGui's implicit "Debug##Default" window);
 #   2. (studio) Isoline's two graphs hovered for real (Dear ImGui's own check), a scan drag on OSC B
 #      is one undo step on OSC B only; the popup never shows with the users' setting.
-#   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -DPART=<studio|live|logic|tracker> -P k459_idconflict_editors_app.cmake
+#   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -DPART=<studio|tracker> -P k459_idconflict_editors_app.cmake
 cmake_minimum_required(VERSION 3.16)
 set(failures "")
 file(REMOVE_RECURSE "${OUT}")
@@ -45,7 +45,7 @@ set(SONG "${OUT}/song.gridline.json")
 file(WRITE "${SONG}" "${demo}")
 
 if(NOT DEFINED PART)
-  set(PART studio)  # studio | live | logic | tracker
+  set(PART studio)  # studio | tracker
 endif()
 
 set(ENV{GRIDLINE_QUIET_WINDOWS} "1")
@@ -152,8 +152,8 @@ if(wt LESS 0)
 endif()
 message(STATUS "ok - ${ng} instruments, ${nf} effects")
 
-# Where a channel's instrument shows (the sampler: the Audio clip window, Smooth's lower pane, Tracker's
-# device chain; the others: the channel window) and an insert's editor, in every layout.
+# Where a channel's instrument shows (the sampler: the Audio clip window, Loupe, Tracker's
+# device chain; the others: the channel window) and an insert's editor, in Studio and the Tracker.
 set(genWin "###channelsettings|Audio clip|Loupe|Device chain")
 set(fxWin "###fxeditor|Loupe")
 
@@ -162,7 +162,7 @@ set(fxWin "###fxeditor|Loupe")
 # every item of the windows checked for a doubled ID (two places, one ID: what Dear ImGui's popup
 # reports once one of them is hovered) and for items drawn outside any window, the pointer only over
 # what opens something (submenus), a few frames each.
-if(PART MATCHES "^(studio|live|logic|tracker)$")
+if(PART MATCHES "^(studio|tracker)$")
   set(layout ${PART})
   set(names "")
   set(f 10)

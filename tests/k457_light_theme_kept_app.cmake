@@ -1,0 +1,42 @@
+# Gridline - K-457: the light audit stays in Light. A press of Plasma's theme button during the crawl
+# (forced here with GL_PLASMA_THEME_AT) is named as Plasma's failure ("light audit theme: 1 click"), and
+# Light is put back, so the editor after it (Platter) is still checked in Light and passes.
+#   cmake -DAPP=<gridline-app> -DDEMO=<song.gridline.json> -DALLOW=<tsv> -DOUT=<dir> -P k457_light_theme_kept_app.cmake
+cmake_minimum_required(VERSION 3.16)
+file(REMOVE_RECURSE "${OUT}")
+file(MAKE_DIRECTORY "${OUT}/cfg/home")
+set(ENV{SDL_AUDIODRIVER} "dummy")
+set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
+set(ENV{GRIDLINE_HIDE_PLUGINS} "all")
+set(ENV{GRIDLINE_AUDIT_NOMARK} "1")
+set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/cfg")
+set(ENV{HOME} "${OUT}/cfg/home")
+set(ENV{GRIDLINE_AUDIT_ONLY} "gl.plasma,gl.platter")
+set(ENV{GL_PLASMA_THEME_AT} "300")
+file(READ "${DEMO}" demo)
+file(WRITE "${OUT}/fixture.gridline.json" "${demo}")
+execute_process(COMMAND "${APP}" "${OUT}/fixture.gridline.json" --hidden --no-ui-sounds --light --size 1800x1200 --frames 400000
+                        --screenshot "${OUT}/last.ppm" --hide playlist --hide browser --hide piano --hide mixer --hide rack
+                        --light-audit "${OUT}" "${ALLOW}"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 1200)
+file(WRITE "${OUT}/run.out" "${out}\n${err}")
+file(REMOVE "${OUT}/last.ppm")
+string(REGEX MATCH "light audit: [^\n]*" summary "${err}")
+if(summary STREQUAL "")
+  message(FATAL_ERROR "the light audit did not finish (exit ${rc}); see ${OUT}/run.out")
+endif()
+message(STATUS "${summary}")
+if(NOT err MATCHES "PLASMA_THEME press")
+  message(FATAL_ERROR "the forced theme press never happened; see ${OUT}/run.out")
+endif()
+string(REGEX MATCH "light audit theme: [^\n]*" tsum "${err}")
+message(STATUS "${tsum}")
+if(NOT tsum MATCHES "light audit theme: 1 clicks" OR NOT tsum MATCHES "gl\\.plasma \\(")
+  message(FATAL_ERROR "the theme switch inside Plasma was not named as Plasma's failure: '${tsum}'")
+endif()
+if(summary MATCHES "gl\\.platter")
+  message(FATAL_ERROR "Platter was checked after the switch without Light put back: ${summary}")
+endif()
+if(NOT summary MATCHES "1 editors with dark regions")
+  message(FATAL_ERROR "only Plasma should fail: ${summary}")
+endif()

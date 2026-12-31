@@ -1,0 +1,54 @@
+--- topic
+id: plugin[gl.miniweave]
+kind: window
+title: Weave
+summary: A channel mixer that sets how each input side feeds each output side.
+keywords: [channel mixer, stereo, routing, polarity]
+tags: [plugins, effects]
+status: draft
+---
+Four controls send the left and right inputs to the left and right outputs, and negative values flip the polarity. This lets it swap, blend or invert the sides.
+
+--- topic
+id: plugin[gl.miniweave]/params/leftToLeft
+kind: pluginParam
+param: 0
+title: Left to left
+summary: How much of the left input goes to the left output; negative flips it.
+keywords: [matrix, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniweave]/params/rightToLeft
+kind: pluginParam
+param: 1
+title: Right to left
+summary: How much of the right input goes to the left output; negative flips it.
+keywords: [matrix, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniweave]/params/leftToRight
+kind: pluginParam
+param: 2
+title: Left to right
+summary: How much of the left input goes to the right output; negative flips it.
+keywords: [matrix, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniweave]/params/rightToRight
+kind: pluginParam
+param: 3
+title: Right to right
+summary: How much of the right input goes to the right output; negative flips it.
+keywords: [matrix, stereo]
+tags: [plugins, effects]
+status: draft
+---

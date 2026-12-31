@@ -14,6 +14,11 @@
 // until a person changes it. Saved per person in settings.json as "layout.<id>.toolbar", never in a
 // project (a workspace may keep its own copy, core/Workspaces.h).
 //
+// K-499 (#93 item 6): extra parts a person adds from the bar list (none is on a bar as designed): a fixed
+// space (16 px, as many as wanted: the copies are "space:2", "space:3" ...), a flexible space (the parts
+// after it go to the far end of its side) and the chord readout. Studio's output meter may show its level
+// as a number too. (An output meter of their own for Clips and Smooth was left out: user scope 12-10.)
+//
 // Pure data and rules, no ImGui; tested alone (tests/test_k256_toolbar.cpp).
 #pragma once
 #include <functional>
@@ -31,6 +36,9 @@ struct PartInfo {
   int fitLevel;          // narrow windows: parts leave in rising levels (all of one level together); 0 = never leaves
   bool movable;          // may be reordered inside its section
   bool shown;            // on by default
+  bool extra = false;    // K-499: added by a person (not on the bar as designed); removed again rather than switched off
+  bool repeat = false;   // K-499: may stand on the bar several times (copies "<id>:2", "<id>:3" ...)
+  int number = -1;       // K-499: the level shown as a number too: -1 no such option, 0 off by default, 1 on
 };
 
 // The sections of a layout's bar in drawing order (English, translatable labels).
@@ -46,13 +54,27 @@ const PartInfo* part(layout::Preset p, const std::string& id);
 
 // The pins part: where the pinned commands stand on the bar.
 constexpr const char* kPins = "pins";
+// K-499: the extra parts (every layout's ids).
+constexpr const char* kSpace = "space";      // a fixed space
+constexpr const char* kFlex = "flex";        // a flexible space
+constexpr const char* kChord = "chord";      // the chord readout
+constexpr const char* kOutput = "output";    // (reserved: an output meter part; Studio's is its "monitor")
+constexpr float kSpaceW = 16;                // a fixed space's width (logical px)
+constexpr int kMaxCopies = 8;                // a repeatable part stands at most this many times
+
+// A part's kind: its id without a copy's number ("space:3" -> "space").
+std::string baseId(const std::string& id);
+// The output meter's part in a layout ("monitor" in Studio; "" elsewhere: the Tracker's menu row keeps its
+// own meter, not a part).
+const char* outputPart(layout::Preset p);
 
 struct Part {
   std::string id;
   bool shown = true;
   bool always = false;  // stays when the window is narrow
   std::string section;  // the side it was moved to ("" = its own, the default one)
-  bool operator==(const Part& o) const { return id == o.id && shown == o.shown && always == o.always && section == o.section; }
+  bool number = false;  // K-499: the output meter's level as a number too (parts with that option)
+  bool operator==(const Part& o) const { return id == o.id && shown == o.shown && always == o.always && section == o.section && number == o.number; }
 };
 
 enum class Where : int { Both = 0, Bar = 1, Palette = 2 };
@@ -104,14 +126,20 @@ bool moveBeside(layout::Preset p, Bar& b, const std::string& id, const std::stri
 // at the end of that section when `anchor` is empty or not in it. In its own section: moveBeside.
 bool moveInto(layout::Preset p, Bar& b, const std::string& id, const std::string& section, const std::string& anchor, bool after);
 
+// ---- K-499: extra parts ----
+// The extra parts that can be added now (each one not on the bar, and a repeatable one while it has room).
+std::vector<const PartInfo*> addable(layout::Preset p, const Bar& b);
+// Adds an extra part, shown, at the end of `section` ("" = its own), or right before / after `anchor`
+// there. Returns the id it got ("space:2" for a second space); "" when refused.
+std::string add(layout::Preset p, Bar& b, const std::string& kind, const std::string& section = "", const std::string& anchor = "", bool after = true);
+// Removes an extra part from the bar (a designed part cannot be removed, only switched off).
+bool remove(layout::Preset p, Bar& b, const std::string& id);
+// The output meter's level number on or off (false when the part has no such option or nothing changes).
+bool setNumber(layout::Preset p, Bar& b, const std::string& id, bool on);
+
 // The shown parts that may leave a narrow window, in the groups they leave in (rising fit level; a part
 // marked always shown and fit level 0 never leave).
 std::vector<std::vector<std::string>> leaveOrder(layout::Preset p, const Bar& b);
-// Narrow windows: which shown parts stay, given each part's width (`width(id)`, 0 for a part that draws
-// nothing) and `room`. Parts leave by rising fit level (a level leaves all together); a part marked
-// always shown, and fit level 0, never leave. `fixed` is width the bar needs whatever leaves.
-// Returns the ids that leave.
-std::vector<std::string> fit(layout::Preset p, const Bar& b, const std::function<float(const std::string&)>& width, float room, float fixed = 0);
 
 // ---- pins ----
 // A command can be pinned when it has an id that names a command or a menu item (not a setting, a
@@ -142,9 +170,5 @@ std::string toJson(layout::Preset p, const Model& m);  // "" for the defaults wi
 Model fromJson(layout::Preset p, const std::string& text);
 std::string settingsKey(layout::Preset p);  // "layout.<id>.toolbar"
 
-// Smooth's older show / hide switches (settings "ui.cbar.*" and their defaults), read once into its
-// bar. `value(key)` gives a switch the person had set (nullptr-like: false in `has` when never set).
-Bar migrateSmooth(const std::function<bool(const std::string& key, bool& value)>& value);
-const std::vector<std::string>& smoothLegacyKeys();
 
 }  // namespace gl::toolbar

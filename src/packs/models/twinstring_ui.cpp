@@ -40,7 +40,7 @@ void tuneSlot(App& a, const PluginTarget& t, const Canvas& cv, bool ref) {
     return fmt("%+.2f st", ref ? std::clamp(static_cast<int>(v * 198.0 - 99.0), -99, 99) * 0.01 : law::tsFineSemis(v));
   };
   k401fx::combo(a, t, cv, TsTranspose, kOctX, kTy, kOctW, kCtl);
-  hintOver(a, cv, kOctX, kTy, kOctW, kCtl, "Octave: transposes the instrument in octaves   (click for the list · right-click for menu)");
+  hintOver(a, cv, kOctX, kTy, kOctW, kCtl, i18n::tr("Octave: transposes the instrument in octaves   (click for the list · right-click for menu)"));
   lg::valueBar(a, t, cv, TsTune, kFineX, kTy, kFineW, kCtl, "Fine", outCol, fine);
 }
 // B2: Octave, Fine tune and the engine on the plugin header row.
@@ -100,15 +100,15 @@ void drawTwinString(App& a, const PluginTarget& t, float width) {
   const Fmt dlyT = [ref](double v) { return ref ? pctText(v) : secText(law::tsDelaySec(v)); };
   const Fmt revT = [ref](double v) { return ref ? pctText(v) : secText(law::tsReverbSec(v)); };
   const Fmt bandF = [ref](double v) { return ref ? pctText(v) : hzText(law::tsResHz(v)); };
-  const char* pctNote = ref ? "shown as a share of its travel on the reference engine" : nullptr;
+  const char* pctNote = ref ? i18n::N_("shown as a share of its travel on the reference engine") : nullptr;
 
   // ---- title band: Octave, Fine tune, engine switch
   k401fx::titleBand(a, cv, kType, kW, hdr ? 0 : kW - kOctX + 60);
   if (!hdr) {
     tuneSlot(a, t, cv, ref);
-    static const char* kEng[2] = {"Waveguide", "Reference"};
-    static const char* kEngHint[2] = {"two delay-line strings with their own filters (older projects and the factory presets)",
-                                      "the reference string model (new instances and imported files)"};
+    static const char* kEng[2] = {i18n::N_("Waveguide"), i18n::N_("Reference")};
+    static const char* kEngHint[2] = {i18n::N_("two delay-line strings with their own filters (older projects and the factory presets)"),
+                                      i18n::N_("the reference string model (new instances and imported files)")};
     engineSwitch(a, t, cv, TsEngine, kEngX, kTy, kEngW, kEng, kEngHint);
   }
 
@@ -120,7 +120,7 @@ void drawTwinString(App& a, const PluginTarget& t, float width) {
     float cx0 = kPad;
     auto next = [&](int n, const char* title, ImU32 col, const char* right = nullptr) {
       const float x0 = cx0, cw = n * c + 2 * pad;
-      card(cv, x0, y, cw, h, title, col, right);
+      card(cv, x0, y, cw, h, i18n::tr(title), col, right ? i18n::tr(right) : nullptr);
       cx0 += cw + kGap;
       return x0 + pad;
     };
@@ -140,31 +140,31 @@ void drawTwinString(App& a, const PluginTarget& t, float width) {
       knob(a, t, cv, TsHiSus, X(x0, 4), k1, "Sustain", c, excCol, {}, "where the high cut's envelope holds");
     }
     {
-      const float x0 = next(5, "STRINGS", strA, ref ? "A on top, B below" : "A on top, B below · ring time at A4");
+      const float x0 = next(5, "STRINGS", strA, ref ? i18n::N_("A on top, B below") : i18n::N_("A on top, B below · ring time at A4"));
       for (int s = 0; s < 2; ++s) {
         const int b = s ? TsS2Decay : TsS1Decay;
         const ImU32 col = s ? strB : strA;
         const float ky = s ? k1 : k0;
-        knob(a, t, cv, b, X(x0, 0), ky, s ? "B decay" : "A decay", c, col, ring, ref ? pctNote : "ring time of the string's fundamental");
-        knob(a, t, cv, b + 3, X(x0, 1), ky, "Damping", c, col, {}, "how much faster the upper harmonics die");
+        knob(a, t, cv, b, X(x0, 0), ky, s ? i18n::N_("B decay") : i18n::N_("A decay"), c, col, ring, ref ? pctNote : i18n::N_("ring time of the string's fundamental"));
+        knob(a, t, cv, b + 3, X(x0, 1), ky, C_("short label", "Damping"), c, col, {}, "how much faster the upper harmonics die");
         knob(a, t, cv, b + 4, X(x0, 2), ky, "Shape", c, col, {}, "how steeply the damping rises across the harmonics");
         knob(a, t, cv, b + 2, X(x0, 3), ky, "Offset", c, col, {}, "moves where the damping starts");
-        toggleCell(a, t, cv, b + 1, X(x0, 4), ky, c, s ? "\xC2\xB1 B" : "\xC2\xB1 A", col, "Invert");
+        toggleCell(a, t, cv, b + 1, X(x0, 4), ky, c, s ? "\xC2\xB1 B" : "\xC2\xB1 A", col, C_("flip", "Invert"));
         hintOver(a, cv, X(x0, 4) - c * 0.5f, ky, c, kKnob,
-                 std::string("Invert ") + (s ? "B" : "A") + ": the string's loop feeds back inverted (hollow, an octave down)   (click to switch · right-click for menu)");
+                 keycaps::fill(i18n::N_("Invert %s: the string's loop feeds back inverted (hollow, an octave down)   (click to switch · right-click for menu)"), {s ? "B" : "A"}));
       }
     }
     {
       const float x0 = next(3, "COMB", combCol, "between the strings");
       knob(a, t, cv, TsCombLevel, X(x0, 0), k0, "Level", c, combCol, {}, "how much of the comb is heard");
       knob(a, t, cv, TsCombFb, X(x0, 1), k0, "Fdbk", c, combCol, {}, "the comb's feedback");
-      knob(a, t, cv, TsCombRatio, X(x0, 2), k0, "Ratio", c, combCol, combP, ref ? pctNote : "comb delay in periods of the note");
+      knob(a, t, cv, TsCombRatio, X(x0, 2), k0, "Ratio", c, combCol, combP, ref ? pctNote : i18n::N_("comb delay in periods of the note"));
       toggleCell(a, t, cv, TsCombLevelInv, X(x0, 0), k1, c, "\xC2\xB1", combCol, "Invert lvl");
-      hintOver(a, cv, X(x0, 0) - c * 0.5f, k1, c, kKnob, "Comb level invert: the comb is mixed in with the opposite sign   (click to switch · right-click for menu)");
+      hintOver(a, cv, X(x0, 0) - c * 0.5f, k1, c, kKnob, i18n::tr("Comb level invert: the comb is mixed in with the opposite sign   (click to switch · right-click for menu)"));
       toggleCell(a, t, cv, TsCombFbInv, X(x0, 1), k1, c, "\xC2\xB1", combCol, "Invert fb");
-      hintOver(a, cv, X(x0, 1) - c * 0.5f, k1, c, kKnob, "Comb feedback invert: the comb feeds back with the opposite sign   (click to switch · right-click for menu)");
+      hintOver(a, cv, X(x0, 1) - c * 0.5f, k1, c, kKnob, i18n::tr("Comb feedback invert: the comb feeds back with the opposite sign   (click to switch · right-click for menu)"));
       comboCell(a, t, cv, TsS2Ratio, X(x0, 2), k1, c, "B tuning");
-      hintOver(a, cv, X(x0, 2) - c * 0.5f, k1, c, kKnob, "String B ratio: B's pitch against A's   (click for the list · right-click for menu)");
+      hintOver(a, cv, X(x0, 2) - c * 0.5f, k1, c, kKnob, i18n::tr("String B ratio: B's pitch against A's   (click for the list · right-click for menu)"));
     }
     {
       const float x0 = next(4, "OUTPUT", outCol, "amp envelope below");
@@ -182,15 +182,15 @@ void drawTwinString(App& a, const PluginTarget& t, float width) {
   // ---- row 2: body bands, eight columns of (on, frequency, feedback)
   {
     constexpr float y = 228, h = kCapH + kCtl + 6 + rowK + 4;
-    card(cv, kPad, y, kW - 2 * kPad, h, "BODY BANDS", bandCol, "eight resonant bands after the strings");
+    card(cv, kPad, y, kW - 2 * kPad, h, i18n::tr("BODY BANDS"), bandCol, i18n::tr("eight resonant bands after the strings"));
     const float bw = (kW - 2 * kPad - 2 * pad) / 8.0f, c = bw * 0.5f;
     for (int k = 0; k < kTsRes; ++k) {
       const float x0 = kPad + pad + bw * k;
       ImGui::PushID(k);
-      const std::string n = "Band " + std::to_string(k + 1);
+      const std::string n = keycaps::fill(i18n::N_("Band %s"), {std::to_string(k + 1)});
       lg::toggle(a, t, cv, TsResOn1 + k, x0 + 6, y + kCapH, bw - 12, kCtl, n.c_str(), bandCol);
       const float ky = y + kCapH + kCtl + 6;
-      knob(a, t, cv, TsResFreq1 + k, x0 + c * 0.5f, ky, "Freq", c, bandCol, bandF, ref ? pctNote : "centre of the band");
+      knob(a, t, cv, TsResFreq1 + k, x0 + c * 0.5f, ky, "Freq", c, bandCol, bandF, ref ? pctNote : i18n::N_("centre of the band"));
       knob(a, t, cv, TsResFb1 + k, x0 + c * 1.5f, ky, "Fdbk", c, bandCol, {}, "how long the band rings");
       ImGui::PopID();
     }
@@ -199,7 +199,7 @@ void drawTwinString(App& a, const PluginTarget& t, float width) {
   // ---- row 3: modulation slots
   {
     constexpr float y = 370, h = 182;
-    card(cv, kPad, y, kW - 2 * kPad, h, "MODULATION", modCol, "source, amount, negative, target");
+    card(cv, kPad, y, kW - 2 * kPad, h, i18n::tr("MODULATION"), modCol, i18n::tr("source, amount, negative, target"));
     const float sw = (kW - 2 * kPad - 2 * pad) / 8.0f;
     for (int k = 0; k < kTsMods; ++k) {
       const float x0 = kPad + pad + sw * k, w = sw - 12, xl = x0 + 6;
@@ -207,13 +207,13 @@ void drawTwinString(App& a, const PluginTarget& t, float width) {
       const std::string n = std::to_string(k + 1);
       lg::text(cv, app().fontMono, lg::kFCap, xl, y + kCapH - 2, cv.c.textDim, n.c_str());
       k401fx::combo(a, t, cv, tsMod(k, TmSource), xl, y + kCapH + 12, w, kCtl);
-      hintOver(a, cv, xl, y + kCapH + 12, w, kCtl, "Mod " + n + " source   (click for the list · right-click for menu)");
+      hintOver(a, cv, xl, y + kCapH + 12, w, kCtl, keycaps::fill(i18n::N_("Mod %s source   (click for the list · right-click for menu)"), {n}));
       const float ky = y + kCapH + 12 + kCtl + 6;
       lg::knob(a, t, cv, tsMod(k, TmAmount), xl + w * 0.3f, ky, 30, "Amount", w * 0.55f, modCol);
       lg::toggle(a, t, cv, tsMod(k, TmNegative), xl + w * 0.62f, ky + 2, w * 0.38f, kCtl, "Neg", modCol);
-      hintOver(a, cv, xl + w * 0.62f, ky + 2, w * 0.38f, kCtl, "Mod " + n + " negative: the source pushes the target down   (click to switch · right-click for menu)");
+      hintOver(a, cv, xl + w * 0.62f, ky + 2, w * 0.38f, kCtl, keycaps::fill(i18n::N_("Mod %s negative: the source pushes the target down   (click to switch · right-click for menu)"), {n}));
       k401fx::combo(a, t, cv, tsMod(k, TmDest), xl, y + h - 10 - kCtl, w, kCtl);
-      hintOver(a, cv, xl, y + h - 10 - kCtl, w, kCtl, "Mod " + n + " target   (click for the list · right-click for menu)");
+      hintOver(a, cv, xl, y + h - 10 - kCtl, w, kCtl, keycaps::fill(i18n::N_("Mod %s target   (click for the list · right-click for menu)"), {n}));
       ImGui::PopID();
     }
   }
@@ -225,7 +225,7 @@ void drawTwinString(App& a, const PluginTarget& t, float width) {
     float cx0 = kPad;
     auto next = [&](int n, const char* title, ImU32 col) {
       const float x0 = cx0, cw = n * c + 2 * pad;
-      card(cv, x0, y, cw, h, title, col);
+      card(cv, x0, y, cw, h, i18n::tr(title), col);
       cx0 += cw + kGap;
       return x0 + pad;
     };
@@ -242,26 +242,26 @@ void drawTwinString(App& a, const PluginTarget& t, float width) {
     {
       const float x0 = next(8, "DELAY", fxCol);
       toggleCell(a, t, cv, TsDlyOn, X(x0, 0), ky, c, "On", fxCol, "Delay");
-      knob(a, t, cv, TsDlyTime, X(x0, 1), ky, "Time", c, fxCol, dlyT, ref ? pctNote : "delay time when Sync is Free");
+      knob(a, t, cv, TsDlyTime, X(x0, 1), ky, C_("duration", "Time"), c, fxCol, dlyT, ref ? pctNote : i18n::N_("delay time when Sync is Free"));
       comboCell(a, t, cv, TsDlySync, X(x0, 2), ky, c, "Sync");
-      hintOver(a, cv, X(x0, 2) - c * 0.5f, ky, c, kKnob, "Delay sync: a note length, or Free to use Time   (click for the list · right-click for menu)");
+      hintOver(a, cv, X(x0, 2) - c * 0.5f, ky, c, kKnob, i18n::tr("Delay sync: a note length, or Free to use Time   (click for the list · right-click for menu)"));
       knob(a, t, cv, TsDlyFb, X(x0, 3), ky, "Fdbk", c, fxCol, {}, "delay feedback");
       knob(a, t, cv, TsDlySpeed, X(x0, 4), ky, "Rate", c, fxCol, {}, "rate of the delay's wobble");
-      knob(a, t, cv, TsDlyDepth, X(x0, 5), ky, "Depth", c, fxCol, {}, "depth of the delay's wobble");
+      knob(a, t, cv, TsDlyDepth, X(x0, 5), ky, C_("short label", "Depth"), c, fxCol, {}, "depth of the delay's wobble");
       knob(a, t, cv, TsDlyBlur, X(x0, 6), ky, "Blur", c, fxCol, {}, "smears the repeats");
       knob(a, t, cv, TsDlyWet, X(x0, 7), ky, "Wet", c, fxCol, {}, "delay level");
     }
     {
       const float x0 = next(4, "CHORUS", fxCol);
       toggleCell(a, t, cv, TsChoOn, X(x0, 0), ky, c, "On", fxCol, "Chorus");
-      knob(a, t, cv, TsChoDepth, X(x0, 1), ky, "Depth", c, fxCol, {}, "chorus depth");
+      knob(a, t, cv, TsChoDepth, X(x0, 1), ky, C_("short label", "Depth"), c, fxCol, {}, "chorus depth");
       knob(a, t, cv, TsChoRate, X(x0, 2), ky, "Rate", c, fxCol, {}, "chorus rate");
       knob(a, t, cv, TsChoWet, X(x0, 3), ky, "Wet", c, fxCol, {}, "chorus level");
     }
     {
       const float x0 = next(4, "REVERB", fxCol);
       toggleCell(a, t, cv, TsRevOn, X(x0, 0), ky, c, "On", fxCol, "Reverb");
-      knob(a, t, cv, TsRevDecay, X(x0, 1), ky, "Decay", c, fxCol, revT, ref ? pctNote : "reverb time");
+      knob(a, t, cv, TsRevDecay, X(x0, 1), ky, "Decay", c, fxCol, revT, ref ? pctNote : i18n::N_("reverb time"));
       knob(a, t, cv, TsRevColor, X(x0, 2), ky, "Tone", c, fxCol, {}, "darker to brighter");
       knob(a, t, cv, TsRevMix, X(x0, 3), ky, "Wet", c, fxCol, {}, "reverb level");
     }

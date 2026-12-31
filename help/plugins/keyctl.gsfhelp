@@ -1,0 +1,57 @@
+--- topic
+id: plugin[gl.keyctl]
+kind: window
+title: Keyboard Mod
+summary: Turns the keys played into controller values for other plugins.
+keywords: [keyboard, controller, keys, modulation]
+tags: [plugins, controls]
+status: draft
+---
+Each of the 128 keys holds its own value, sent alongside velocity, gate and note outputs. Attack and release smooth the value, and a set value can be sent when all keys are up.
+
+--- topic
+id: plugin[gl.keyctl]/params/attack
+kind: pluginParam
+param: 0
+title: Attack
+summary: How fast the key value rises.
+keywords: [attack, glide]
+tags: [plugins, instruments]
+status: draft
+---
+It applies to any rise, including moving to a higher key.
+
+--- topic
+id: plugin[gl.keyctl]/params/release
+kind: pluginParam
+param: 1
+title: Release
+summary: How fast the key value falls.
+keywords: [release, glide]
+tags: [plugins, instruments]
+status: draft
+---
+It applies to any fall, including moving to a lower key.
+
+--- topic
+id: plugin[gl.keyctl]/params/noteOffValue
+kind: pluginParam
+param: 2
+title: Note-off value
+summary: Sends a set value when all keys are up; off, the last value holds.
+keywords: [note off, hold]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keyctl]/params/noteOffLevel
+kind: pluginParam
+param: 3
+title: Note-off level
+summary: The value sent when all keys are up.
+keywords: [note off, level]
+tags: [plugins, instruments]
+status: draft
+---
+It needs note-off value on.

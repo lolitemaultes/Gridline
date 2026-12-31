@@ -1,9 +1,14 @@
 #include "Remote.h"
+#include "ClampSafe.h"
+#include "I18n.h"
+#include "KeyCaps.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
 namespace gl {
+
+using i18n::N_;
 
 namespace {
 double clamp01(double x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
@@ -155,21 +160,23 @@ const char* remoteButtonName(RemoteButton b) {
   return i >= 0 && i < static_cast<int>(RemoteButton::Count) ? n[i] : "?";
 }
 const char* remoteActionName(RemoteAction a) {
-  static const char* n[] = {"(parameter)", "Play / pause", "Stop", "Record", "Pattern / song mode", "Metronome",
-                            "Count-in", "Step record", "Loop record", "Next pattern", "Previous pattern", "Undo",
-                            "Redo", "Tap tempo", "Launch pad", "Launch scene", "Stop track", "Stop all clips",
-                            "Pads ring up", "Pads ring down", "Pads ring left", "Pads ring right", "Next scene",
-                            "Previous scene", "Record loop layer", "Undo loop layer", "Back to arrangement"};
+  static const char* n[] = {N_("(parameter)"), N_("Play / pause"), N_("Stop"), N_("Record"), N_("Pattern / song mode"), N_("Metronome"),
+                            N_("Count-in"), N_("Step record"), N_("Loop record"), N_("Next pattern"), N_("Previous pattern"), N_("Undo"),
+                            N_("Redo"), N_("Tap tempo"), N_("Launch pad"), N_("Launch scene"), N_("Stop track"), N_("Stop all clips"),
+                            N_("Pads ring up"), N_("Pads ring down"), N_("Pads ring left"), N_("Pads ring right"), N_("Next scene"),
+                            N_("Previous scene"), N_("Record loop layer"), N_("Undo loop layer"), N_("Back to arrangement"),
+                            N_("Capture what I just played")};
   static_assert(sizeof n / sizeof n[0] == static_cast<size_t>(RemoteAction::Count), "a name per action");
   int i = static_cast<int>(a);
   return i >= 0 && i < static_cast<int>(RemoteAction::Count) ? n[i] : "?";
 }
 
+// (shown only: in the interface's language)
 std::string remoteActionTarget(RemoteAction a, uint32_t arg) {
-  std::string n = remoteActionName(a);
-  if (a == RemoteAction::LaunchRingSlot) n += " (ring column " + std::to_string(arg % 8 + 1) + ", row " + std::to_string(arg / 8 % 8 + 1) + ")";
-  else if (a == RemoteAction::LaunchRingScene) n += " (ring row " + std::to_string(arg % 8 + 1) + ")";
-  else if (a == RemoteAction::StopRingTrack) n += " (ring column " + std::to_string(arg % 8 + 1) + ")";
+  const std::string n = i18n::tr(remoteActionName(a)), col = std::to_string(arg % 8 + 1), row = std::to_string(arg / 8 % 8 + 1);
+  if (a == RemoteAction::LaunchRingSlot) return keycaps::fill(N_("%s (ring column %s, row %s)"), {n, col, row});
+  if (a == RemoteAction::LaunchRingScene) return keycaps::fill(N_("%s (ring row %s)"), {n, col});
+  if (a == RemoteAction::StopRingTrack) return keycaps::fill(N_("%s (ring column %s)"), {n, col});
   return n;
 }
 
@@ -303,7 +310,7 @@ bool RemoteMapper::process(const ControllerLink& l, const MidiMessage& m, double
     double delta = d * static_cast<double>(l.sensitivity) / 128.0 * (hi - lo);
     if (remoteInverted(l)) delta = -delta;
     s.picked = true;
-    return write(std::clamp(cur + delta, lo, hi));
+    return write(gl::clampSafe(cur + delta, lo, hi));
   }
 
   // Notes, program changes and CC buttons.
@@ -335,7 +342,7 @@ bool RemoteMapper::process(const ControllerLink& l, const MidiMessage& m, double
           v = cur + st;
           if (v > hi + 1e-9) v = lo;
         }
-        return write(std::clamp(v, lo, hi));
+        return write(gl::clampSafe(v, lo, hi));
       }
       default: return false;
     }
@@ -366,7 +373,7 @@ bool RemoteMapper::absolute(const ControllerLink& l, State& s, double n, double 
       return write(n);
     }
     case RemoteTakeover::Scale: {
-      const double c = std::clamp(cur, lo, hi);
+      const double c = gl::clampSafe(cur, lo, hi);
       if (s.lastIn < 0 || std::fabs(n - c) <= kPickupTolerance) {
         bool first = s.lastIn < 0;
         s.lastIn = n;
@@ -427,7 +434,7 @@ bool RemoteMapper::processOsc(const ControllerLink& l, double value, bool impuls
     double delta = std::clamp(value, -1024.0, 1024.0) * static_cast<double>(l.sensitivity) / 128.0 * (hi - lo);
     if (remoteInverted(l)) delta = -delta;
     s.picked = true;
-    return write(std::clamp(cur + delta, lo, hi));
+    return write(gl::clampSafe(cur + delta, lo, hi));
   }
   // Buttons: 1 (or an impulse) presses, 0 releases.
   if (impulse || l.button != RemoteButton::Value) {
@@ -454,7 +461,7 @@ bool RemoteMapper::processOsc(const ControllerLink& l, double value, bool impuls
           v = cur + st;
           if (v > hi + 1e-9) v = lo;
         }
-        return write(std::clamp(v, lo, hi));
+        return write(gl::clampSafe(v, lo, hi));
       }
       default:  // an impulse on a value link: the top of the range
         return write(remoteRange(l, remoteCurve(l, 1.0, f)));

@@ -1,0 +1,29 @@
+--- topic
+id: settings/scribe/inspectorFolded
+kind: setting
+title: Scribe inspector folded
+summary: Scribe's inspector is folded to its rail.
+keywords: [scribe, inspector]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/scribe/inspectorOpen
+kind: setting
+title: Scribe inspector sections
+summary: Which sections of Scribe's inspector are open.
+keywords: [scribe, inspector]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/scribe/inspectorWidth
+kind: setting
+title: Scribe inspector width
+summary: The width of Scribe's inspector, 240 to 400 pixels.
+keywords: [scribe, inspector, width]
+tags: [settings]
+status: draft
+---

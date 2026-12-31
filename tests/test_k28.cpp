@@ -367,7 +367,7 @@ int main() {
     expect(flp::exportFlp(s, bytes, rep, opt) && importFlpBytes(bytes, back, ir, &err), "a plain pattern round trips (with its FL origin)");
     for (auto& p : back.patterns)
       for (auto& [c, ns] : p.notes)
-        for (Note& n : ns) n.bend = {{96, 4}};
+        for (Note& n : ns) n.bend.assign(1, BendPoint{96, 4});
     flp::ExportReport rep2;
     std::vector<uint8_t> again;
     Song third;

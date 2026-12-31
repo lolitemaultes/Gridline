@@ -7,6 +7,8 @@
 #include <iterator>
 #include <map>
 #include "Automation.h"
+#include "ClipLoop.h"
+#include "ClipPlayback.h"
 #include "Lanes.h"
 #include "NoteBend.h"
 #include "Params.h"
@@ -470,8 +472,21 @@ struct Collector {
   }
 
   // Pattern content [0, limit) placed at `offset`, skipping content before `from` (content ticks).
-  void addPattern(const Pattern& p, Tick offset, Tick from, Tick limit) {
+  // Notes that start before `limit` sound until `noteEnd` at most (a looping clip's go on over its loop
+  // point). `clip`: the clip it plays in, for its own transpose, velocity, delay and quantise, and its loop.
+  void addPattern(const Pattern& p, Tick offset, Tick from, Tick limit, Tick noteEnd, const Clip* clip = nullptr, Tick clipStart = 0) {
     Tick stepT = s.ticksPerStep(p);
+    const Tick loopFrom = clip ? clipLoopWindow(s, *clip).from : 0;
+    const bool shaped = clip && clipplay::active(*clip);
+    // A note's place, length, key and velocity as the clip plays it (K-112b3), ended with the clip.
+    auto shape = [&](Tick& at, Tick& len, int& pitch, int& velocity) {
+      if (!shaped) return;
+      Tick on = at, off = at + len;
+      float onFrac = 0, offFrac = 0, key = static_cast<float>(pitch), vel = static_cast<float>(velocity) / 127.0f;
+      clipplay::apply(*clip, clipStart, on, off, onFrac, offFrac, key, vel);
+      at = std::max<Tick>(0, on), len = std::max<Tick>(1, std::min(off, offset + noteEnd - from) - at);
+      pitch = static_cast<int>(std::lround(key)), velocity = std::clamp(static_cast<int>(std::lround(vel * 127.0f)), 1, 127);
+    };
     for (const auto& c : s.channels) {
       if (!wanted(c.id)) continue;
       MidiTrack& tr = tracks[c.id];
@@ -481,8 +496,11 @@ struct Collector {
         for (size_t k = 0; k < it->second.size(); ++k) {
           const Tick at = static_cast<Tick>(k) * stepT;
           if (!it->second[k] || at < from || at >= limit) continue;
-          if (mpe) addMpeNote(tr, c.id, Note(0, stepT, 60, it->second[k]), offset + at - from, stepT);
-          else tr.notes.push_back({offset + at - from, stepT, 60, it->second[k], 0});
+          Tick on = offset + at - from, len = stepT;
+          int pitch = 60, velocity = it->second[k];
+          shape(on, len, pitch, velocity);
+          if (mpe) addMpeNote(tr, c.id, Note(0, len, pitch, velocity), on, len);
+          else tr.notes.push_back({on, len, pitch, velocity, 0});
         }
       if (auto it = p.notes.find(c.id); it != p.notes.end()) {
         // K-144: MIDI has no slide notes: they become the pitch bend of the notes they glide.
@@ -490,15 +508,25 @@ struct Collector {
         for (const auto& n : it->second) slides = slides || n.slide;
         const std::vector<Note> played = slides ? bend::slidesAsBends(it->second, s.slidesAnyColour) : std::vector<Note>{};
         for (const auto& n : slides ? played : it->second)
-          if (n.start >= from && n.start < limit) {
-            const Tick len = std::min(n.length, limit - n.start);
+          if (!n.muted && n.start >= from && n.start < limit) {
+            Tick len = std::min(n.length, noteEnd - n.start), on = offset + n.start - from;
+            // Over the loop point: a MIDI note-off names only the key, so it ends where the next pass
+            // plays that key again (its own note-off would cut that note short).
+            if (!mpe && n.start + len > limit)
+              for (const auto& m : slides ? played : it->second)
+                if (!m.muted && m.pitch == n.pitch && m.start >= loopFrom && m.start < limit) len = std::min(len, limit - n.start + m.start - loopFrom);
+            int pitch = n.pitch, velocity = n.velocity;
+            shape(on, len, pitch, velocity);
             if (mpe) {
-              if (!n.slide) addMpeNote(tr, c.id, n, offset + n.start - from, len);
+              if (n.slide) continue;
+              Note x = n;
+              x.pitch = pitch, x.velocity = velocity;
+              addMpeNote(tr, c.id, x, on, len);
               continue;
             }
-            if (n.program >= 0) tr.programs.push_back({offset + n.start - from, kMidiProgram, n.program, 0});  // K-348
-            tr.notes.push_back({offset + n.start - from, len, n.pitch, n.velocity, 0});
-            if ((!n.bend.empty() || n.vib.active()) && !n.slide) addBend(tr, c.id, n, offset + n.start - from, len);  // K-262: vibrato too
+            if (n.program >= 0) tr.programs.push_back({on, kMidiProgram, n.program, 0});  // K-348
+            tr.notes.push_back({on, len, pitch, velocity, 0});
+            if ((!n.bend.empty() || n.vib.active()) && !n.slide) addBend(tr, c.id, n, on, len);  // K-262: vibrato too
           }
       }
       if (!o.automation) continue;
@@ -506,16 +534,22 @@ struct Collector {
         if (lane.owner != c.id || lane.points.empty()) continue;
         const bool vol = lane.index == static_cast<uint32_t>(ChannelParam::Volume);
         const bool pan = lane.index == static_cast<uint32_t>(ChannelParam::Pan);
-        if (!vol && !pan) continue;
+        const bool sent = isChannelCc(lane.index);
+        if (!vol && !pan && !sent) continue;
+        const int cc = vol ? 7 : pan ? 10 : static_cast<int>(lane.index - kChannelCcBase);
+        if (sent && (cc == 7 || cc == 10)) {  // the channel's own volume / pan has that controller, in any pattern
+          const uint32_t own = static_cast<uint32_t>(cc == 7 ? ChannelParam::Volume : ChannelParam::Pan);
+          if (std::any_of(s.patterns.begin(), s.patterns.end(), [&](const Pattern& x) { return findPatternLane(x, c.id, own) != nullptr; })) continue;
+        }
         auto desc = describeParam(s, {c.id, lane.index});
         if (!desc) continue;
         auto curve = patternLaneCurve(lane);
         auto ccAt = [&](double t) {
           const double v = desc->fromNormalized(automationToParam(*curve, automationValue(*curve, t)));  // J-173: through the range
+          if (sent) return std::clamp(static_cast<int>(std::lround(v)), 0, 127);
           return vol ? static_cast<int>(std::lround(std::clamp(v, 0.0, 1.0) * 127.0))
                      : std::clamp(static_cast<int>(std::lround(v * 64.0 + 64.0)), 0, 127);
         };
-        const int cc = vol ? 7 : 10;
         int last = -1;
         auto emit = [&](Tick t) {
           if (t < from || t >= limit) return;
@@ -525,6 +559,7 @@ struct Collector {
           tr.ctls.push_back({offset + t - from, cc, v, 0});
         };
         const Tick fine = std::max<Tick>(1, s.ppq / 16);
+        if (sent) emit(from);  // playback sends it where the pass begins, before its first point too
         const std::vector<AutoPoint> pts = patternClipParamPoints(lane, limit);  // J-173: a looping clip unrolled
         for (size_t k = 0; k < pts.size(); ++k) {
           const AutoPoint& pt = pts[k];
@@ -621,7 +656,7 @@ MidiFileData patternToMidi(const Song& song0, ObjectId pattern, const MidiExport
   const Song& song = burn ? burnt : song0;
   Collector c{song, o, {}, {}, {}, {}};
   const Pattern* p = song.pattern(pattern);
-  if (p) c.addPattern(*p, 0, 0, len0);  // (one pass: a lane that runs on is written out over many)
+  if (p) c.addPattern(*p, 0, 0, len0, len0);  // (one pass: a lane that runs on is written out over many)
   MidiFileData d = c.finish(-1, 0);
   if (p) {  // K-179: the pattern's own meter
     d.timeSigNum = song.patternMeterNum(*p);
@@ -641,18 +676,23 @@ MidiFileData songRangeToMidi(const Song& song0, Tick start, Tick end, const Midi
     if (c.track >= 0 && static_cast<size_t>(c.track) < song.tracks.size() && song.tracks[static_cast<size_t>(c.track)].muted) continue;
     const Pattern* p = song.pattern(c.pattern);
     if (!p) continue;
-    const Tick len = song.clipLength(c);
-    const Tick a = std::max(c.start, start), b = std::min(c.start + len, end);
-    if (b <= a) continue;
-    // Content ticks [from, limit) of this clip fall inside the range.
-    const Tick from = c.offset + (a - c.start), limit = c.offset + (b - c.start);
-    col.addPattern(*p, a - start, from, limit);
+    const Tick clipEnd = std::min(c.start + song.clipLength(c), end);
+    for (const ClipPass& ps : clipPasses(song, c)) {
+      const Tick at = c.start + ps.at;
+      const Tick a = std::max(at, start), b = std::min(at + ps.len, clipEnd);
+      if (b <= a) continue;
+      // Content ticks [from, limit) of this pass fall inside the range.
+      const Tick from = ps.content + (a - at), limit = ps.content + (b - at);
+      col.addPattern(*p, a - start, from, limit, ps.content + (clipEnd - at), &c, c.start - start);
+    }
   }
   return col.finish(start, end);
 }
 
 MidiFileData songToMidi(const Song& song, const MidiExportOptions& o) {
-  return songRangeToMidi(song, 0, std::max<Tick>(1, song.lengthTicks()), o);
+  // K-489: from the arrangement's start (after the clip grid's storage), as the song plays.
+  const Tick from = std::max<Tick>(0, song.live.areaEnd);
+  return songRangeToMidi(song, from, std::max<Tick>(from + 1, song.lengthTicks()), o);
 }
 
 const char* gmProgramName(int program) {

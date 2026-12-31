@@ -5,6 +5,7 @@
 #include <cstdio>
 #include "MixerHide.h"
 #include "Params.h"
+#include "ClampSafe.h"
 
 namespace gl::mackie {
 
@@ -111,12 +112,12 @@ void Surface::button(int strip, int what) {
 void Surface::moveBank(int by) {
   const int inserts = std::max(0, static_cast<int>(host_.doc.song().mixer.size()) - 1);
   if (opt_.singleStrip) {  // one strip: step the selection
-    host_.selectMixer(std::clamp(host_.selectedMixer() + (by > 0 ? 1 : -1), 0, inserts));
+    host_.selectMixer(gl::clampSafe(host_.selectedMixer() + (by > 0 ? 1 : -1), 0, inserts));
     return;
   }
   const std::vector<int> shown = mixhide::surfaceTracks(host_.doc.song());
   const int count = static_cast<int>(shown.size());
-  const int nb = std::clamp(bank_ + by, 0, std::max(0, count - strips()));
+  const int nb = gl::clampSafe(bank_ + by, 0, std::max(0, count - strips()));
   if (nb == bank_) return;
   bank_ = nb;
   for (auto& s : shown_) s = Shown{};
@@ -146,7 +147,7 @@ bool Surface::onMidi(int unit, const MidiMessage& m) {
 }
 
 bool Surface::onMcu(int unit, const MidiMessage& m) {
-  unit = std::clamp(unit, 0, units() - 1);
+  unit = gl::clampSafe(unit, 0, units() - 1);
   const int base = 8 * unit;
   const int kind = m.kind();
   if (kind == 0xE0) {  // fader: 14-bit pitch bend, channel = strip (8 = master on the main unit)

@@ -1,0 +1,334 @@
+--- topic
+id: plugin[gl.spectramorph]
+kind: window
+title: Spectra Morph
+summary: A synth that blends four resynthesized sounds from the corners of an X-Y pad.
+keywords: [morph, resynthesis, spectral, synth]
+tags: [plugins, instruments]
+status: draft
+---
+The morph position can stay still or move in a circle, a line or a figure eight. Each note plays through its frames at a set speed and loop mode. Noise, chorus, delay, reverb and drive are built in.
+
+--- topic
+id: plugin[gl.spectramorph]/params/volume
+kind: pluginParam
+param: 0
+title: Volume
+summary: The synth's output level.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/transpose
+kind: pluginParam
+param: 1
+title: Transpose
+summary: Shifts every note by up to 48 semitones.
+keywords: [transpose, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/fine
+kind: pluginParam
+param: 2
+title: Fine
+summary: Tunes the synth by up to 100 cents.
+keywords: [fine, tune, cents]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/glide
+kind: pluginParam
+param: 3
+title: Glide
+summary: How long the pitch slides from the last note to the new one.
+keywords: [glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+It works for chords too: each new note slides from the last one played.
+
+--- topic
+id: plugin[gl.spectramorph]/params/velocity
+kind: pluginParam
+param: 4
+title: Velocity
+summary: How much velocity changes the level.
+keywords: [velocity, dynamics]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 every note plays at full level.
+
+--- topic
+id: plugin[gl.spectramorph]/params/morphX
+kind: pluginParam
+param: 5
+title: Morph X
+summary: Blends from the left corners (A, C) to the right ones (B, D).
+keywords: [morph, x, blend]
+tags: [plugins, instruments]
+status: draft
+---
+You can also drag the dot on the morph pad. Empty corners are skipped.
+
+--- topic
+id: plugin[gl.spectramorph]/params/morphY
+kind: pluginParam
+param: 6
+title: Morph Y
+summary: Blends from the bottom corners (A, B) to the top ones (C, D).
+keywords: [morph, y, blend]
+tags: [plugins, instruments]
+status: draft
+---
+You can also drag the dot on the morph pad. Empty corners are skipped.
+
+--- topic
+id: plugin[gl.spectramorph]/params/morphRate
+kind: pluginParam
+param: 7
+title: Morph rate
+summary: How fast the morph motion moves, up to 10 Hz.
+keywords: [morph, rate, motion]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the morph stays still.
+
+--- topic
+id: plugin[gl.spectramorph]/params/morphMotion
+kind: pluginParam
+param: 8
+title: Morph motion
+summary: How the morph position moves: still, in a circle, along a line or in a figure eight.
+keywords: [morph, motion, circle]
+tags: [plugins, instruments]
+status: draft
+---
+It needs morph rate above 0. Circle and figure eight ignore X and Y; a line keeps the other one.
+
+--- topic
+id: plugin[gl.spectramorph]/params/speed
+kind: pluginParam
+param: 9
+title: Speed
+summary: How fast each note plays through its frames; 1 is the recorded speed.
+keywords: [speed, frames, time stretch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/loop
+kind: pluginParam
+param: 10
+title: Loop
+summary: What happens when a note reaches the end of its frames.
+keywords: [loop, one-shot, hold]
+tags: [plugins, instruments]
+status: draft
+---
+One-shot releases the note; sustain and ping-pong loop while the key is held; hold last stays on the last frame.
+
+--- topic
+id: plugin[gl.spectramorph]/params/attack
+kind: pluginParam
+param: 11
+title: Attack
+summary: How long the sound takes to rise after a note starts.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/decay
+kind: pluginParam
+param: 12
+title: Decay
+summary: How long the sound takes to fall to the sustain level.
+keywords: [decay, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/sustain
+kind: pluginParam
+param: 13
+title: Sustain
+summary: The level held while a key is down.
+keywords: [sustain, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/release
+kind: pluginParam
+param: 14
+title: Release
+summary: How long the sound fades after a key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/noise
+kind: pluginParam
+param: 15
+title: Noise
+summary: Adds noise to the sound.
+keywords: [noise]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/noiseColour
+kind: pluginParam
+param: 16
+title: Noise colour
+summary: How bright the noise is.
+keywords: [noise, colour, tone]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Colour.
+
+--- topic
+id: plugin[gl.spectramorph]/params/chorus
+kind: pluginParam
+param: 17
+title: Chorus
+summary: Turns the chorus on.
+keywords: [chorus, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/chorusDepth
+kind: pluginParam
+param: 18
+title: Chorus depth
+summary: How much chorus is heard.
+keywords: [chorus, depth, mix]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Depth.
+
+--- topic
+id: plugin[gl.spectramorph]/params/chorusRate
+kind: pluginParam
+param: 19
+title: Chorus rate
+summary: How fast the chorus sweeps.
+keywords: [chorus, rate]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Rate.
+
+--- topic
+id: plugin[gl.spectramorph]/params/delay
+kind: pluginParam
+param: 20
+title: Delay
+summary: Turns the delay on.
+keywords: [delay, echo, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/delayTime
+kind: pluginParam
+param: 21
+title: Delay time
+summary: The time between echoes.
+keywords: [delay, time]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Time.
+
+--- topic
+id: plugin[gl.spectramorph]/params/delayFeedback
+kind: pluginParam
+param: 22
+title: Delay feedback
+summary: How many echoes repeat.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Feedback.
+
+--- topic
+id: plugin[gl.spectramorph]/params/reverb
+kind: pluginParam
+param: 23
+title: Reverb
+summary: Turns the reverb on.
+keywords: [reverb, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spectramorph]/params/reverbDecay
+kind: pluginParam
+param: 24
+title: Reverb decay
+summary: How big the reverb's room is and how long it rings.
+keywords: [reverb, decay, room]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Decay.
+
+--- topic
+id: plugin[gl.spectramorph]/params/reverbMix
+kind: pluginParam
+param: 25
+title: Reverb mix
+summary: How loud the reverb is.
+keywords: [reverb, mix]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Mix.
+
+--- topic
+id: plugin[gl.spectramorph]/params/drive
+kind: pluginParam
+param: 26
+title: Drive
+summary: Drives the sound into soft distortion.
+keywords: [drive, saturation]
+tags: [plugins, instruments]
+status: draft
+---
+It gets a little quieter as drive goes up.
+
+--- topic
+id: plugin[gl.spectramorph]/params/voices
+kind: pluginParam
+param: 27
+title: Voices
+summary: How many notes can play at once.
+keywords: [voices, polyphony]
+tags: [plugins, instruments]
+status: draft
+---
+It currently plays at most 12.

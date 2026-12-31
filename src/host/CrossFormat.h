@@ -55,6 +55,9 @@ Json identityForSave(const PluginState& st);
 // The identity of a saved state: its record, else its registered class, else what its type says
 // (`hintName`, e.g. the channel's name, as a weak name).
 ident::Identity savedIdentity(const PluginState& st, const std::string& hintName = {});
+// What to call a plugin that is not installed: the name its record keeps, else the readable last part of its id
+// ("clap:com.maker.echo": "echo"), else empty (the caller says "Unknown plugin").
+std::string storedName(const PluginState& st);
 // Installed classes that may be the saved plugin, best first (preferred format order of the plugin
 // manager, hidden plugins left out).
 std::vector<ident::Candidate> candidatesFor(const ident::Identity& id);

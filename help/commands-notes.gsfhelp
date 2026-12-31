@@ -1,0 +1,170 @@
+--- topic
+id: cmd:notes.bold
+kind: command
+title: Bold
+summary: Makes the selection bold, or the word at the caret; again to undo it.
+keywords: [bold, format]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.bullets
+kind: command
+title: Bullet list
+summary: Turns the caret's or selected lines into a bullet list, or back into text.
+keywords: [bullets, list]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.checklist
+kind: command
+title: Checklist
+summary: Turns the caret's or selected lines into checklist tasks, or back into text.
+keywords: [checklist, tasks]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.clear
+kind: command
+title: Clear formatting
+summary: Removes bold, italic and other inline formatting from the selected text.
+keywords: [formatting, clear]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.code
+kind: command
+title: Code
+summary: Marks the selection, or the word at the caret, as code; again to undo it.
+keywords: [code, format]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.heading
+kind: command
+title: Heading
+summary: Turns the caret's or selected lines into a heading, or back into text.
+keywords: [heading]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.highlight
+kind: command
+title: Highlight in the last colour
+summary: Highlights the selection, or the word at the caret, in the last colour used.
+keywords: [highlight, colour]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.insert
+kind: command
+title: Insert menu
+summary: Opens the Insert menu at the caret: blocks, a mention, a time stamp or a link.
+keywords: [insert, menu]
+tags: [notes]
+status: draft
+---
+Typing a slash at the start of a line opens the same menu.
+
+--- topic
+id: cmd:notes.italic
+kind: command
+title: Italic
+summary: Makes the selection italic, or the word at the caret; again to undo it.
+keywords: [italic, format]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.link
+kind: command
+title: Link
+summary: Opens the link editor; selected text becomes the link's label.
+keywords: [link, url]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.mention
+kind: command
+title: Mention a track, pattern or marker
+summary: Inserts a reference to a track, pattern or marker at the caret.
+keywords: [mention, reference]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.numbered
+kind: command
+title: Numbered list
+summary: Turns the caret's or selected lines into a numbered list, or back into text.
+keywords: [numbered, list]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.strike
+kind: command
+title: Strikethrough
+summary: Strikes through the selection, or the word at the caret; again to undo it.
+keywords: [strikethrough, format]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.subheading
+kind: command
+title: Subheading
+summary: Turns the caret's or selected lines into a subheading, or back into text.
+keywords: [subheading]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.text
+kind: command
+title: Plain text line
+summary: Turns the caret's or selected lines back into plain text.
+keywords: [text, paragraph]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.tick
+kind: command
+title: Tick or untick a task
+summary: Ticks or unticks the checklist task on the caret's line.
+keywords: [checklist, tick]
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: cmd:notes.time
+kind: command
+title: Time stamp at the song position
+summary: Inserts a reference to the current song position at the caret.
+keywords: [time stamp, song position]
+tags: [notes]
+status: draft
+---

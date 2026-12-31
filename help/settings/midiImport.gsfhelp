@@ -1,0 +1,19 @@
+--- topic
+id: settings/midiImport/patchPlayer
+kind: setting
+title: MIDI import with a Patch Player
+summary: Whether MIDI import last played each track through a Patch Player and an SF2 file.
+keywords: [midi, import, sf2]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/midiImport/sf2
+kind: setting
+title: MIDI import SF2 file
+summary: The SF2 file last chosen for MIDI import's Patch Player.
+keywords: [midi, import, sf2]
+tags: [settings]
+status: draft
+---

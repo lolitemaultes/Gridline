@@ -9,6 +9,7 @@
 #include <cstring>
 #include "../Packs.h"
 #include "plasma.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma {
 
@@ -267,7 +268,7 @@ const std::vector<std::string>& scaleNames() {
 }
 const std::vector<int>& scaleSteps(int scale) {
   const auto& s = scales();
-  return s[static_cast<size_t>(std::clamp(scale, 0, static_cast<int>(s.size()) - 1))].steps;
+  return s[static_cast<size_t>(gl::clampSafe(scale, 0, static_cast<int>(s.size()) - 1))].steps;
 }
 
 // ------------------------------------------------------------------ divisions
@@ -420,12 +421,13 @@ const std::vector<std::vector<FxParamDef>>& fxTable() {
                    {"kParamSpinRate", "MOD RATE", 0, 100, 30, 0, 0, "%", {}},
                    {"kParamSpinDepth", "MOD DEPTH", 0, 100, 20, 0, 0, "%", {}},
                    {"glLaw", "LAW", 0, 1, 0, 2, 0, "", {"Classic", "Imported"}}};
-    v[FxEq] = {{"kParamFreq1", "FREQ", 20, 20000, 210, 0, 1, "Hz", {}},
-               {"kParamFreq2", "FREQ", 20, 20000, 2041, 0, 1, "Hz", {}},
-               {"kParamReso1", "Q", 0, 100, 60, 0, 0, "%", {}},
-               {"kParamReso2", "Q", 0, 100, 60, 0, 0, "%", {}},
-               {"kParamGain1", "GAIN", -24, 24, 0, 0, 0, "dB", {}},
-               {"kParamGain2", "GAIN", -24, 24, 0, 0, 0, "dB", {}},
+    // K-539: each band's controls named by band (the inspector showed "Frequency, Frequency, Q, Q")
+    v[FxEq] = {{"kParamFreq1", "LOW FREQ", 20, 20000, 210, 0, 1, "Hz", {}},
+               {"kParamFreq2", "HIGH FREQ", 20, 20000, 2041, 0, 1, "Hz", {}},
+               {"kParamReso1", "LOW Q", 0, 100, 60, 0, 0, "%", {}},
+               {"kParamReso2", "HIGH Q", 0, 100, 60, 0, 0, "%", {}},
+               {"kParamGain1", "LOW GAIN", -24, 24, 0, 0, 0, "dB", {}},
+               {"kParamGain2", "HIGH GAIN", -24, 24, 0, 0, 0, "dB", {}},
                {"kParamType1", "LOW TYPE", 0, 2, 0, 2, 0, "", {"Shelf", "Peak", "High-pass"}},
                {"kParamType2", "HIGH TYPE", 0, 2, 0, 2, 0, "", {"Shelf", "Peak", "Low-pass"}},
                lvl};
@@ -539,10 +541,10 @@ double fxNorm(int type, int p, double plain) {
   if (f.kind == 1) return plain >= 0.5 ? 1 : 0;
   if (f.kind == 2) {
     const double n = static_cast<double>(f.choices.size() - 1);
-    return n > 0 ? std::clamp(plain, 0.0, n) / n : 0;
+    return n > 0 ? gl::clampSafe(plain, 0.0, n) / n : 0;
   }
   if (f.max <= f.min) return 0;
-  plain = std::clamp(plain, f.min, f.max);
+  plain = gl::clampSafe(plain, f.min, f.max);
   if (f.curve == 1 && f.min > 0) return std::log(plain / f.min) / std::log(f.max / f.min);
   if (f.curve == 5) return std::sqrt((plain - f.min) / (f.max - f.min));
   return (plain - f.min) / (f.max - f.min);
@@ -675,7 +677,7 @@ std::string paramShortName(int k) {
 
 bool modulatable(int k) {
   const PluginInfo* info = selfInfo();
-  if (!info || k < 0 || k >= static_cast<int>(info->params.size())) return false;
+  if (!info || k < 0 || k >= kDestMax || k >= static_cast<int>(info->params.size())) return false;
   if (k >= kModBase && k < kFxBase) {
     const int p = (k - kModBase) % M_Count;
     return p == M_Amount || p == M_Out;
@@ -797,7 +799,7 @@ std::string paramText(int k, double v, const std::vector<float>* params) {
         return i < 0 ? def : pv(fxP(s, X_P0 + i), def);
       };
       if (type == FxChorus && fxv("glLaw", 0) >= 0.5) {
-        const char* key = fxParams(type)[static_cast<size_t>(std::clamp(q, 0, static_cast<int>(fxParams(type).size()) - 1))].key;
+        const char* key = fxParams(type)[static_cast<size_t>(gl::clampSafe(q, 0, static_cast<int>(fxParams(type).size()) - 1))].key;
         const double t = std::clamp(v, 0.0, 1.0);
         if (std::strcmp(key, "kParamRate") == 0) {
           if (fxv("kParamBeatSync", 0) >= 0.5) {
@@ -821,7 +823,7 @@ std::string paramText(int k, double v, const std::vector<float>* params) {
         }
       }
       if ((type == FxDelay || type == FxReverb || type == FxConvolve) && fxv("glLaw", 0) >= 0.5) {
-        const char* key = fxParams(type)[static_cast<size_t>(std::clamp(q, 0, static_cast<int>(fxParams(type).size()) - 1))].key;
+        const char* key = fxParams(type)[static_cast<size_t>(gl::clampSafe(q, 0, static_cast<int>(fxParams(type).size()) - 1))].key;
         const bool time = type == FxDelay ? (std::strcmp(key, "kParamTimeL") == 0 || std::strcmp(key, "kParamTimeR") == 0)
                           : type == FxReverb ? std::strcmp(key, "kParamPreDelay") == 0
                                              : std::strcmp(key, "kParamPredelay") == 0;
@@ -851,6 +853,20 @@ std::string paramText(int k, double v, const std::vector<float>* params) {
           }
           if (sync) std::snprintf(b, sizeof b, beats >= 1 ? "%.3g beats" : "1/%.3g beat", beats >= 1 ? beats : 1.0 / beats);
           else std::snprintf(b, sizeof b, sec < 1 ? "%.1f ms" : "%.2f s", sec < 1 ? sec * 1000 : sec);
+          return b;
+        }
+      }
+      if (type == FxDelay) {  // the classic law's echo times (as the DSP reads them): note values in sync, else 1 ms .. 2 s
+        const char* key = fxParams(type)[static_cast<size_t>(gl::clampSafe(q, 0, static_cast<int>(fxParams(type).size()) - 1))].key;
+        if (std::strcmp(key, "kParamTimeL") == 0 || std::strcmp(key, "kParamTimeR") == 0) {
+          const double t = std::clamp(v, 0.0, 1.0);
+          if (fxv("kParamBeatSync", 0) >= 0.5) {
+            static const char* const kNotes[16] = {"1/64", "1/32", "1/16T", "1/32D", "1/16", "1/8T", "1/16D", "1/8",
+                                                   "1/4T", "1/8D", "1/4",  "1/2T",  "1/4D",  "1/2",  "1/2D", "1 bar"};
+            return kNotes[std::clamp(static_cast<int>(std::lround(t * 15)), 0, 15)];
+          }
+          const double sec = 0.001 + 1.999 * t * t;
+          std::snprintf(b, sizeof b, sec < 1 ? "%.0f ms" : "%.2f s", sec < 1 ? sec * 1000 : sec);
           return b;
         }
       }
@@ -1130,6 +1146,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
   // centre and 384 below it, with Fine worth 0.96 semitones up to the centre and 0.6 above it
   // (measured against the source's output). Preset import selects Imported.
   set(tailP(T_NoiseLaw), ch("Noise Pitch Law", {"Classic", "Imported"}, 0));
+  // K-477 H5: the key of the scale quantiser and the arp: Key + Scale, or the song's key where it plays (song mode).
+  set(tailP(T_KeyFrom), ch("Key from", {"Own", "Song key"}, 0));
 
   // ---- filters
   for (int f = 0; f < kFilters; ++f) {
@@ -1140,7 +1158,9 @@ void appendInfos(std::vector<PluginInfo>& v) {
     set(filtP(f, F_Res), lin(n + "Res", "%", 0, 1, 0.1));
     set(filtP(f, F_Drive), lin(n + "Drive", "%", 0, 1, 0));
     set(filtP(f, F_Var), lin(n + "Var", "%", 0, 1, 0));
-    set(filtP(f, F_Stereo), lin(n + "Pan", "%", 0, 1, 0.5));
+    ParamDesc stereo = lin(n + "Stereo", "%", 0, 1, 0.5);  // K-583: not a pan; stored as before, shown -100 % .. +100 %
+    stereo.dispScale = 2.0, stereo.dispOffset = -0.5;
+    set(filtP(f, F_Stereo), stereo);
     set(filtP(f, F_Wet), lin(n + "Mix", "%", 0, 1, 1));
     set(filtP(f, F_Level), lin(n + "Level", "%", 0, 1, 0.5));
     set(filtP(f, F_KeyTrack), tog(n + "Key Track", 0));
@@ -1154,7 +1174,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
     std::vector<std::string> dests = r < RtF1 ? std::vector<std::string>{"Filter", "Main", "Direct", "None"}
                                                : std::vector<std::string>{r == RtF1 ? "Filter 2" : "Filter 1", "Main", "Direct", "None"};
     set(routeP(r, R_Dest), ch(n + "Output", dests, r == RtA ? RouteFilter : RouteMain));
-    set(routeP(r, R_Balance), lin(n + "Filter Balance", "%", -1, 1, -1));
+    set(routeP(r, R_Balance), lin(n + (r >= RtF1 ? "Balance" : "Filter Balance"), "%", -1, 1, -1));
+    if (r >= RtF1) P[static_cast<size_t>(routeP(r, R_Balance))].hidden = true;  // K-535: no meaning on a filter's own route
     set(routeP(r, R_Bus1), lin(n + "Bus 1 Send", "%", 0, 1, 0));
     set(routeP(r, R_Bus2), lin(n + "Bus 2 Send", "%", 0, 1, 0));
   }
@@ -1211,7 +1232,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     set(modP(s, M_Source), lin(n + "Source", "", 0, SourceCount - 1, 0));
     set(modP(s, M_Amount), lin(n + "Amount", "%", -1, 1, 0));
     set(modP(s, M_Bipolar), tog(n + "Bipolar", 0));
-    set(modP(s, M_Dest), lin(n + "Destination", "", 0, kParamCount, 0));
+    set(modP(s, M_Dest), lin(n + "Destination", "", 0, kDestMax, 0));
     set(modP(s, M_Aux), lin(n + "Aux Source", "", 0, SourceCount - 1, 0));
     set(modP(s, M_AuxInv), tog(n + "Aux Invert", 0));
     set(modP(s, M_Out), lin(n + "Output", "%", 0, 1, 1));
@@ -1231,6 +1252,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
   }
 
   p.editorWidth = 1280;
+  p.keyFromParam = tailP(T_KeyFrom);  // K-477 H5: a new instance in a song with a key: Song key
   p.ownPresetBar = true;  // its top bar has the name, the sound picker and Save as
   p.editorFullSize = true;  // opens at 100 % (its type sizes are set for it), smaller only on a small screen
 
@@ -1315,7 +1337,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
                               {osc(0, O_Level), 0.55f}, {subP(S_Enable), 1}, {subP(S_Octave), -1}, {subP(S_Level), 0.85f},
                               {routeP(RtSub, R_Dest), RouteMain}, {filtP(0, F_Enable), 1}, {filtP(0, F_Type), lpf24},
                               {filtP(0, F_Freq), 0.42f}, {G_Mono, 1}, {G_Legato, 1}, {G_PortaTime, 0.35f}},
-                             env(0, 0.002, 0.6, 0.9, 0.08), fxs(0, FxUtility, {{"kParamLFMono", 1}})})});
+                             env(0, 0.002, 0.6, 0.9, 0.08), fxs(0, FxUtility, {{"kParamLFMono", 1}, {"kParamHPF", 15}})})});  // K-481: 15 Hz high pass (DC)
   p.presets.push_back({"Acid Line",
                        join({{{osc(0, O_Table), tbl("Basic Shapes")}, {osc(0, O_WtPos), 0.0f}, {filtP(0, F_Enable), 1},
                               {filtP(0, F_Type), ft("Ladder Acid")}, {filtP(0, F_Freq), 0.38f}, {filtP(0, F_Res), 0.72f},
@@ -1323,7 +1345,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
                              env(0, 0.001, 0.4, 0.6, 0.06), env(1, 0.001, 0.22, 0.0, 0.1), mod(0, SrcEnv2, filtP(0, F_Freq), 0.5f),
                              mod(1, SrcVelo, filtP(0, F_Res), 0.15f),
                              fxs(0, FxDistortion, {{"kParamMode", 16}, {"kParamDrive", 30}, {"kParamWet", 50}}),
-                             fxs(1, FxDelay, {{"kParamWet", 20}, {"kParamMode", 1}})})});
+                             fxs(1, FxDelay, {{"kParamWet", 20}, {"kParamMode", 1}}),
+                             fxs(2, FxUtility, {{"kParamHPF", 20}})})});  // K-481: a 20 Hz high pass takes out its DC
   p.presets.push_back({"Bell Keys",
                        join({{{osc(0, O_Table), tbl("Glass Bells")}, {osc(0, O_WtPos), 0.6f}, {osc(1, O_Enable), 1},
                               {osc(1, O_Table), tbl("Basic Shapes")}, {osc(1, O_WtPos), 1.0f}, {osc(1, O_Octave), 2}, {osc(1, O_Level), 0.4f},
@@ -1339,10 +1362,10 @@ void appendInfos(std::vector<PluginInfo>& v) {
                              fxs(0, FxDistortion, {{"kParamDrive", 40}, {"kParamWet", 70}, {"kParamMode", 4}}),
                              fxs(1, FxComp, {{"kParamWet", 100}, {"kParamMultiband", 1}})})});
   p.presets.push_back({"Noise Riser",
-                       join({{{osc(0, O_Enable), 0}, {noiseP(N_Enable), 1}, {noiseP(N_Level), 0.8f}, {noiseP(N_Type), 1},
+                       join({{{osc(0, O_Enable), 0}, {noiseP(N_Enable), 1}, {noiseP(N_Level), 1.f}, {noiseP(N_Type), 1},
                               {routeP(RtNoise, R_Dest), RouteFilter}, {filtP(0, F_Enable), 1}, {filtP(0, F_Type), ft("Band 12")},
-                              {filtP(0, F_Res), 0.5f}, {filtP(0, F_Freq), 0.3f}},
-                             env(0, 4.0, 1.0, 1.0, 1.5), mod(0, SrcEnv1, filtP(0, F_Freq), 0.6f),
+                              {filtP(0, F_Res), 0.5f}, {filtP(0, F_Freq), 0.4f}},
+                             env(0, 2.0, 1.0, 1.0, 1.5), mod(0, SrcEnv1, filtP(0, F_Freq), 0.6f),
                              fxs(0, FxReverb, {{"kParamWet", 45}, {"kParamSize", 90}, {"kParamType", 3}})})});
   p.presets.push_back({"Hollow Organ",
                        join({{{osc(0, O_Table), tbl("Organ Drawbars")}, {osc(0, O_WtPos), 0.4f}, {osc(1, O_Enable), 1},
@@ -1370,7 +1393,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
                              fxs(0, FxDelay, {{"kParamWet", 25}, {"kParamMode", 1}}), fxs(1, FxReverb, {{"kParamWet", 15}})})});
   p.presets.push_back({"Spectral Choir",
                        join({{{osc(0, O_Type), OscSpectral}, {osc(0, O_Table), tbl("Vocal Formants")}, {osc(0, O_Unison), 3},
-                              {osc(0, O_UniDetune), 0.2f}, {osc(0, O_Warp1Mode), 72}, {osc(0, O_Warp1), 0.3f}, {G_Poly, 8}},
+                              {osc(0, O_UniDetune), 0.2f}, {osc(0, O_Warp1Mode), 72}, {osc(0, O_Warp1), 0.3f}, {osc(0, O_Level), 1.f}, {G_Poly, 8}},
                              env(0, 0.6, 1.5, 0.9, 2.0), mod(0, SrcLfo1, oscP(0, O_Position), 0.3f),
                              PV{{lfoP(0, L_Rate), 0.3f}, {lfoP(0, L_Mode), LfoFree}, {lfoP(0, L_Shape), 2}},
                              fxs(0, FxChorus, {{"kParamWet", 35}}), fxs(1, FxReverb, {{"kParamWet", 35}, {"kParamSize", 80}})})});
@@ -1380,11 +1403,11 @@ void appendInfos(std::vector<PluginInfo>& v) {
                              env(0, 0.0005, 0.35, 0.0, 0.1), env(1, 0.0005, 0.08, 0.0, 0.05),
                              mod(0, SrcEnv2, oscP(0, O_Coarse), 0.5f), fxs(0, FxDistortion, {{"kParamDrive", 30}, {"kParamWet", 50}})})});
   p.presets.push_back({"Snare Noise",
-                       join({{{osc(0, O_Table), tbl("Basic Shapes")}, {osc(0, O_WtPos), 1.0f}, {osc(0, O_Level), 0.5f},
-                              {noiseP(N_Enable), 1}, {noiseP(N_Level), 0.7f}, {noiseP(N_Type), 1}, {routeP(RtNoise, R_Dest), RouteFilter},
+                       join({{{osc(0, O_Table), tbl("Basic Shapes")}, {osc(0, O_WtPos), 1.0f}, {osc(0, O_Level), 0.35f},
+                              {noiseP(N_Enable), 1}, {noiseP(N_Level), 0.9f}, {noiseP(N_Type), 1}, {routeP(RtNoise, R_Dest), RouteFilter},
                               {filtP(0, F_Enable), 1}, {filtP(0, F_Type), ft("High 12")}, {filtP(0, F_Freq), 0.55f}},
-                             env(0, 0.0005, 0.18, 0.0, 0.12), env(1, 0.0005, 0.04, 0.0, 0.03), mod(0, SrcEnv2, oscP(0, O_Coarse), 0.3f),
-                             fxs(0, FxReverb, {{"kParamWet", 15}, {"kParamSize", 30}})})});
+                             env(0, 0.0005, 0.8, 0.0, 0.4), env(1, 0.0005, 0.04, 0.0, 0.03), mod(0, SrcEnv2, oscP(0, O_Coarse), 0.3f),
+                             fxs(0, FxReverb, {{"kParamWet", 30}, {"kParamSize", 30}})})});
   p.presets.push_back({"Hyper Stab",
                        join({{{osc(0, O_Table), tbl("Saw Stack")}, {osc(0, O_Unison), 5}, {osc(0, O_UniDetune), 0.3f},
                               {osc(1, O_Enable), 1}, {osc(1, O_Table), tbl("Square PWM")}, {osc(1, O_Octave), -1},
@@ -1402,7 +1425,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
                               {osc(0, O_Warp1), 0.3f}, {G_Mono, 1}, {G_Legato, 1}, {G_PortaTime, 0.35f}},
                              env(1, 0.001, 0.6, 0.2, 0.3), mod(0, SrcEnv2, oscP(0, O_Warp1), 0.5f),
                              mod(1, SrcModWheel, oscP(0, O_Warp1), 0.4f), fxs(0, FxDelay, {{"kParamWet", 22}}),
-                             fxs(1, FxReverb, {{"kParamWet", 18}})})});
+                             fxs(1, FxReverb, {{"kParamWet", 18}}), fxs(2, FxUtility, {{"kParamHPF", 20}})})});  // K-481: no DC
   p.presets.push_back({"Chaos Texture",
                        join({{{osc(0, O_Table), tbl("Digital Growl")}, {osc(1, O_Enable), 1}, {osc(1, O_Table), tbl("Vocal Formants")},
                               {routeP(RtB, R_Dest), RouteFilter}, {filtP(0, F_Enable), 1}, {filtP(0, F_Type), ft("Comb +")},
@@ -1428,6 +1451,191 @@ void appendInfos(std::vector<PluginInfo>& v) {
                              env(0, 0.01, 0.8, 0.6, 0.8),
                              fxs(0, FxBode, {{"kParamShift", 20}, {"kParamFeedback", 50}, {"kParamDelayTime", 0.12}, {"kParamWet", 60}}),
                              fxs(1, FxReverb, {{"kParamWet", 25}})})});
+  // K-481 batch 21 (2026-12-16): 24 more original sounds (target 48), levelled in the list below.
+  p.presets.push_back({"Soft Saw Pad",
+                       join({{{osc(0, O_Table), tbl("Saw Stack")}, {osc(0, O_Unison), 5}, {osc(0, O_UniDetune), 0.25f},
+                              {filtP(0, F_Enable), 1}, {filtP(0, F_Type), lpf24}, {filtP(0, F_Freq), 0.5f}, {G_Poly, 10}},
+                             env(0, 1.0, 2.0, 0.8, 2.5), fxs(0, FxChorus, {{"kParamWet", 40}}),
+                             fxs(1, FxReverb, {{"kParamWet", 40}, {"kParamSize", 80}}), fxs(2, FxUtility, {{"kParamHPF", 20}})})});
+  p.presets.push_back({"Detuned Lead",
+                       join({{{osc(0, O_Table), tbl("Saw Stack")}, {osc(0, O_Unison), 3}, {osc(0, O_UniDetune), 0.2f},
+                              {filtP(0, F_Enable), 1}, {filtP(0, F_Type), lpf24}, {filtP(0, F_Freq), 0.7f}, {filtP(0, F_Res), 0.2f},
+                              {G_Mono, 1}, {G_Legato, 1}, {G_PortaTime, 0.2f}},
+                             env(0, 0.003, 0.8, 0.8, 0.25), fxs(0, FxDelay, {{"kParamWet", 20}})})});
+  p.presets.push_back({"Pulse Lead",
+                       join({{{osc(0, O_Table), tbl("Square PWM")}, {osc(0, O_WtPos), 0.4f}, {G_Mono, 1}, {G_Legato, 1},
+                              {G_PortaTime, 0.15f}},
+                             env(0, 0.003, 0.8, 0.7, 0.2), mod(0, SrcLfo1, oscP(0, O_WtPos), 0.3f),
+                             PV{{lfoP(0, L_Rate), 0.35f}, {lfoP(0, L_Shape), 2}}, fxs(0, FxDelay, {{"kParamWet", 15}})})});
+  p.presets.push_back({"Saw Pluck",
+                       join({{{osc(0, O_Table), tbl("Saw Stack")}, {filtP(0, F_Enable), 1}, {filtP(0, F_Type), lpf24},
+                              {filtP(0, F_Freq), 0.35f}},
+                             env(0, 0.001, 0.6, 0.0, 0.3), env(1, 0.001, 0.2, 0.0, 0.1), mod(0, SrcEnv2, filtP(0, F_Freq), 0.55f),
+                             fxs(0, FxReverb, {{"kParamWet", 20}}), fxs(1, FxUtility, {{"kParamHPF", 20}})})});
+  p.presets.push_back({"Glass Pad",
+                       join({{{osc(0, O_Table), tbl("Glass Bells")}, {osc(0, O_WtPos), 0.5f}, {osc(0, O_Unison), 4},
+                              {osc(0, O_UniDetune), 0.2f}, {G_Poly, 10}},
+                             env(0, 0.8, 2.0, 0.8, 2.5), mod(0, SrcLfo1, oscP(0, O_WtPos), 0.3f),
+                             PV{{lfoP(0, L_Rate), 0.25f}, {lfoP(0, L_Mode), LfoFree}, {lfoP(0, L_Shape), 2}},
+                             fxs(0, FxReverb, {{"kParamWet", 45}, {"kParamSize", 85}})})});
+  p.presets.push_back({"Deep Sub",
+                       join({{{osc(0, O_Table), tbl("Basic Shapes")}, {osc(0, O_WtPos), 1.0f}, {osc(0, O_Octave), -1},
+                              {subP(S_Enable), 1}, {subP(S_Octave), -1}, {subP(S_Level), 0.6f}, {routeP(RtSub, R_Dest), RouteMain},
+                              {G_Mono, 1}},
+                             env(0, 0.002, 0.5, 1.0, 0.1), fxs(0, FxUtility, {{"kParamLFMono", 1}, {"kParamHPF", 15}})})});
+  p.presets.push_back({"Growl Bass",
+                       join({{{osc(0, O_Table), tbl("Digital Growl")}, {osc(0, O_Octave), -1}, {filtP(0, F_Enable), 1},
+                              {filtP(0, F_Type), lpf24}, {filtP(0, F_Freq), 0.5f}, {filtP(0, F_Res), 0.3f}, {filtP(0, F_Drive), 0.5f},
+                              {G_Mono, 1}},
+                             mod(0, SrcLfo1, oscP(0, O_WtPos), 0.4f), PV{{lfoP(0, L_Rate), 0.5f}, {lfoP(0, L_Shape), 2}},
+                             fxs(0, FxDistortion, {{"kParamDrive", 30}, {"kParamWet", 60}}), fxs(1, FxUtility, {{"kParamHPF", 20}})})});
+  p.presets.push_back({"Drawbar Keys",
+                       join({{{osc(0, O_Table), tbl("Organ Drawbars")}, {osc(0, O_WtPos), 0.7f}},
+                             env(0, 0.003, 0.2, 1.0, 0.1), fxs(0, FxChorus, {{"kParamWet", 30}}), fxs(1, FxReverb, {{"kParamWet", 15}})})});
+  p.presets.push_back({"Electric Bell",
+                       join({{{osc(0, O_Table), tbl("Electric Keys")}, {osc(0, O_WtPos), 0.6f}, {osc(1, O_Enable), 1},
+                              {osc(1, O_Table), tbl("Glass Bells")}, {osc(1, O_Octave), 1}, {osc(1, O_Level), 0.3f}},
+                             env(0, 0.002, 1.8, 0.2, 1.2), fxs(0, FxReverb, {{"kParamWet", 30}})})});
+  p.presets.push_back({"Vowel Pad",
+                       join({{{osc(0, O_Table), tbl("Vocal Formants")}, {osc(0, O_Unison), 4}, {osc(0, O_UniDetune), 0.2f},
+                              {G_Poly, 10}},
+                             env(0, 1.0, 2.0, 0.9, 3.0), mod(0, SrcLfo1, oscP(0, O_WtPos), 0.5f),
+                             PV{{lfoP(0, L_Rate), 0.2f}, {lfoP(0, L_Mode), LfoFree}, {lfoP(0, L_Shape), 2}},
+                             fxs(0, FxChorus, {{"kParamWet", 30}}), fxs(1, FxReverb, {{"kParamWet", 50}, {"kParamSize", 85}})})});
+  p.presets.push_back({"Pulse Strings",
+                       join({{{osc(0, O_Table), tbl("Square PWM")}, {osc(0, O_Unison), 4}, {osc(0, O_UniDetune), 0.3f},
+                              {filtP(0, F_Enable), 1}, {filtP(0, F_Type), lp12}, {filtP(0, F_Freq), 0.6f}, {G_Poly, 10}},
+                             env(0, 0.5, 1.5, 0.85, 1.5), fxs(0, FxChorus, {{"kParamWet", 50}}),
+                             fxs(1, FxReverb, {{"kParamWet", 35}})})});
+  p.presets.push_back({"Acid Pulse",
+                       join({{{osc(0, O_Table), tbl("Square PWM")}, {filtP(0, F_Enable), 1}, {filtP(0, F_Type), ft("Ladder Acid")},
+                              {filtP(0, F_Freq), 0.3f}, {filtP(0, F_Res), 0.75f}, {filtP(0, F_Drive), 0.3f}, {G_Mono, 1},
+                              {G_Legato, 1}, {G_PortaTime, 0.25f}},
+                             env(0, 0.001, 0.4, 0.6, 0.06), env(1, 0.001, 0.2, 0.0, 0.1), mod(0, SrcEnv2, filtP(0, F_Freq), 0.55f),
+                             fxs(0, FxDistortion, {{"kParamDrive", 30}, {"kParamWet", 50}}), fxs(1, FxUtility, {{"kParamHPF", 20}})})});
+  p.presets.push_back({"Noise Sweep",
+                       join({{{osc(0, O_Enable), 0}, {noiseP(N_Enable), 1}, {noiseP(N_Level), 1.f}, {noiseP(N_Type), 1},
+                              {routeP(RtNoise, R_Dest), RouteFilter}, {filtP(0, F_Enable), 1}, {filtP(0, F_Type), ft("Band 12")},
+                              {filtP(0, F_Res), 0.4f}, {filtP(0, F_Freq), 0.5f}},
+                             env(0, 0.3, 1.0, 1.0, 1.0), mod(0, SrcLfo1, filtP(0, F_Freq), 0.4f, true),
+                             PV{{lfoP(0, L_Rate), 0.3f}, {lfoP(0, L_Shape), 2}}, fxs(0, FxReverb, {{"kParamWet", 40}})})});
+  p.presets.push_back({"Chord Stab",
+                       join({{{osc(0, O_Table), tbl("Saw Stack")}, {osc(0, O_Unison), 4}, {osc(0, O_UniDetune), 0.25f},
+                              {filtP(0, F_Enable), 1}, {filtP(0, F_Type), lpf24}, {filtP(0, F_Freq), 0.55f}},
+                             env(0, 0.001, 0.4, 0.0, 0.25), env(1, 0.001, 0.25, 0.0, 0.2), mod(0, SrcEnv2, filtP(0, F_Freq), 0.4f),
+                             fxs(0, FxReverb, {{"kParamWet", 20}})})});
+  p.presets.push_back({"Hyper Lead",
+                       join({{{osc(0, O_Table), tbl("Saw Stack")}, {osc(0, O_Unison), 7}, {osc(0, O_UniDetune), 0.35f}, {G_Mono, 1}},
+                             env(0, 0.003, 0.8, 0.8, 0.3), fxs(0, FxHyper, {{"kParamWet", 50}}), fxs(1, FxDelay, {{"kParamWet", 20}})})});
+  p.presets.push_back({"Phased Keys",
+                       join({{{osc(0, O_Table), tbl("Electric Keys")}, {osc(0, O_WtPos), 0.35f}, {G_Poly, 16}},
+                             env(0, 0.002, 1.2, 0.35, 0.6), fxs(0, FxPhaser, {{"kParamWet", 50}}), fxs(1, FxReverb, {{"kParamWet", 20}})})});
+  p.presets.push_back({"Soft Mallet",
+                       join({{{osc(0, O_Table), tbl("Basic Shapes")}, {osc(0, O_WtPos), 1.0f}, {osc(1, O_Enable), 1},
+                              {osc(1, O_Table), tbl("Glass Bells")}, {osc(1, O_Octave), 2}, {osc(1, O_Level), 0.25f}},
+                             env(0, 0.001, 0.5, 0.0, 0.4), fxs(0, FxReverb, {{"kParamWet", 25}})})});
+  p.presets.push_back({"Square Bass",
+                       join({{{osc(0, O_Table), tbl("Square PWM")}, {osc(0, O_Octave), -1}, {filtP(0, F_Enable), 1},
+                              {filtP(0, F_Type), lpf24}, {filtP(0, F_Freq), 0.45f}, {filtP(0, F_Res), 0.2f}, {G_Mono, 1}},
+                             env(0, 0.002, 0.5, 0.8, 0.1), fxs(0, FxUtility, {{"kParamHPF", 20}})})});
+  p.presets.push_back({"Comb Pluck",
+                       join({{{osc(0, O_Table), tbl("Saw Stack")}, {filtP(0, F_Enable), 1}, {filtP(0, F_Type), ft("Comb +")},
+                              {filtP(0, F_Res), 0.7f}, {filtP(0, F_Freq), 0.5f}},
+                             env(0, 0.001, 0.5, 0.0, 0.3), env(1, 0.001, 0.25, 0.0, 0.1), mod(0, SrcEnv2, filtP(0, F_Freq), 0.4f),
+                             fxs(0, FxReverb, {{"kParamWet", 20}})})});
+  p.presets.push_back({"Lo-Fi Keys",
+                       join({{{osc(0, O_Table), tbl("Electric Keys")}, {osc(0, O_WtPos), 0.3f}, {filtP(0, F_Enable), 1},
+                              {filtP(0, F_Type), lp12}, {filtP(0, F_Freq), 0.55f}, {G_Poly, 12}},
+                             env(0, 0.003, 1.0, 0.4, 0.5), mod(0, SrcLfo1, oscP(0, O_Fine), 0.06f, true),
+                             PV{{lfoP(0, L_Rate), 0.3f}, {lfoP(0, L_Mode), LfoFree}, {lfoP(0, L_Shape), 2}},
+                             fxs(0, FxDistortion, {{"kParamMode", 15}, {"kParamDrive", 20}, {"kParamWet", 40}}),
+                             fxs(1, FxReverb, {{"kParamWet", 20}})})});
+  p.presets.push_back({"Spectral Pad",
+                       join({{{osc(0, O_Type), OscSpectral}, {osc(0, O_Table), tbl("Analog Morph")}, {osc(0, O_Unison), 3},
+                              {osc(0, O_UniDetune), 0.2f}, {G_Poly, 8}},
+                             env(0, 0.8, 2.0, 0.9, 2.5), fxs(0, FxReverb, {{"kParamWet", 45}, {"kParamSize", 80}})})});
+  p.presets.push_back({"Grain Texture",
+                       join({{{osc(0, O_Type), OscGranular}, {osc(0, O_Table), tbl("Glass Bells")}, {osc(0, O_GDensity), 0.5f},
+                              {osc(0, O_GLength), 0.5f}, {osc(0, O_GRndPan), 0.5f}, {G_Poly, 6}},
+                             env(0, 1.5, 2.0, 0.9, 3.0), fxs(0, FxReverb, {{"kParamWet", 50}, {"kParamSize", 90}}),
+                             fxs(1, FxUtility, {{"kParamHPF", 20}})})});
+  p.presets.push_back({"Sync Bass",
+                       join({{{osc(0, O_Table), tbl("Basic Shapes")}, {osc(0, O_WtPos), 0.0f}, {osc(0, O_Octave), -1},
+                              {osc(0, O_Warp1Mode), 1}, {osc(0, O_Warp1), 0.4f}, {G_Mono, 1}},
+                             env(0, 0.002, 0.6, 0.7, 0.1), env(1, 0.001, 0.3, 0.0, 0.1), mod(0, SrcEnv2, oscP(0, O_Warp1), 0.4f),
+                             fxs(0, FxUtility, {{"kParamHPF", 20}})})});
+  p.presets.push_back({"Bell Arp",
+                       join({{{osc(0, O_Table), tbl("Glass Bells")}, {osc(0, O_WtPos), 0.4f}, {G_ArpOn, 1}},
+                             env(0, 0.001, 0.3, 0.1, 0.2), fxs(0, FxDelay, {{"kParamWet", 30}, {"kParamMode", 1}}),
+                             fxs(1, FxReverb, {{"kParamWet", 20}})})});
+  // K-481 batch 2 (2026-12-12): each preset's level, fitted to -13 LUFS on its category phrase (true peak at
+  // most -0.5 dBTP): replaces the preset's own value, or adds one.
+  for (const auto& [name, level] : std::initializer_list<std::pair<const char*, float>>{
+      {"Init", 0.5794f},
+      {"Supersaw Lead", 0.7653f},
+      {"Reese Growl", 0.7822f},
+      {"Glass Pluck", 0.7715f},
+      {"Warm Pad", 0.6516f},
+      {"Sub Bass", 0.7267f},
+      {"Acid Line", 0.8921f},
+      {"Bell Keys", 0.5352f},
+      {"Wobble Bass", 0.6094f},
+      {"Hollow Organ", 0.5261f},
+      {"FM Bass", 0.7164f},
+      {"Granular Cloud", 0.8787f},
+      {"Arp Sequence", 0.9701f},
+      {"Kick Drum", 0.9408f},
+      {"Hyper Stab", 0.6981f},
+      {"Formant Talker", 0.6130f},
+      {"Sync Lead", 0.5593f},
+      {"Chaos Texture", 0.4694f},
+      {"Clean Keys", 0.5950f},
+      {"Tape Lo-Fi Chords", 0.4414f},
+      {"Frequency Shift FX", 0.4827f},
+      {"Noise Riser", 1.0000f},
+      {"Spectral Choir", 1.0000f},
+      {"Snare Noise", 0.4500f},
+      // K-481 batch 21: the new sounds.
+      {"Soft Saw Pad", 0.6776f},
+      {"Detuned Lead", 0.8893f},
+      {"Pulse Lead", 0.7105f},
+      {"Saw Pluck", 0.8434f},
+      {"Glass Pad", 0.5108f},
+      {"Deep Sub", 0.7575f},
+      {"Growl Bass", 0.8018f},
+      {"Drawbar Keys", 0.5213f},
+      {"Electric Bell", 0.5130f},
+      {"Vowel Pad", 0.5445f},
+      {"Pulse Strings", 0.4769f},
+      {"Acid Pulse", 0.9833f},
+      {"Noise Sweep", 0.3645f},
+      {"Chord Stab", 0.8529f},
+      {"Hyper Lead", 0.6284f},
+      {"Phased Keys", 0.5808f},
+      {"Soft Mallet", 0.6009f},
+      {"Comb Pluck", 0.6240f},
+      {"Lo-Fi Keys", 0.7034f},
+      {"Spectral Pad", 1.0000f},
+      {"Grain Texture", 0.8017f},
+      {"Sync Bass", 0.7575f},
+      {"Bell Arp", 0.8363f},
+      {"Square Bass", 1.0000f}})
+    for (auto& pr : p.presets)
+      if (pr.name == name) {
+        bool set = false;
+        for (auto& kv : pr.values)
+          if (kv.first == G_MasterVol) kv.second = level, set = true;
+        if (!set) pr.values.push_back({G_MasterVol, level});
+      }
+  // K-611: the shipped sound with a frequency shifter plays the clean pair (user 12-22).
+  for (auto& pr : p.presets)
+    if (pr.name == "Frequency Shift FX") {
+      Model m = defaultModel();
+      for (int s = 0; s < kFxSlots; ++s)
+        for (const auto& [param, value] : pr.values)
+          if (param == fxP(s, X_Type) && static_cast<int>(value) == FxBode) m.fxExtra[static_cast<size_t>(s)].v = 2;
+      pr.data = modelToData(m);
+    }
   v.push_back(std::move(p));
 }
 

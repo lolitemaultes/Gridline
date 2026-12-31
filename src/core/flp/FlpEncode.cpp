@@ -25,6 +25,7 @@
 #include "../../packs/spacefx/spacefx.h"
 #include "../../packs/synths/matrixfm.h"
 #include "../../packs/synths/mfmref.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::enc {
 
@@ -75,7 +76,7 @@ void writeField(Bytes& b, size_t at, Type t, double v) {
   if (at + typeSize(t) > b.size() || !std::isfinite(v)) return;
   double lo = 0, hi = 0;
   typeRange(t, lo, hi);
-  if (!isFloat(t)) v = std::clamp(std::round(v), lo, hi);
+  if (!isFloat(t)) v = gl::clampSafe(std::round(v), lo, hi);
   switch (t) {
     case Type::U8: case Type::I8: putU8(b, at, static_cast<uint32_t>(static_cast<int64_t>(v))); break;
     case Type::U16: case Type::I16: putU16(b, at, static_cast<uint32_t>(static_cast<int64_t>(v))); break;
@@ -419,7 +420,7 @@ struct Solver {
     if (f.type == Type::F64) return r;
     double lo = 0, hi = 0;
     typeRange(f.type, lo, hi);
-    return std::clamp(std::round(r), lo, hi);
+    return gl::clampSafe(std::round(r), lo, hi);
   }
   // Param f.gl as the decoder leaves it for the law's value x: stored as a
   // float (setp), then clamped to the parameter's range (normalizePluginState).
@@ -508,7 +509,7 @@ struct Solver {
       double r = f.inverse(want);
       // J-81: never past the stored range (FL's valid range): e.g. an FPC pad
       // tuned −24 semitones wrote −256 into a ±128 word.
-      if (f.hi >= f.lo) r = std::clamp(r, f.lo, f.hi);
+      if (f.hi >= f.lo) r = gl::clampSafe(r, f.lo, f.hi);
       if (std::isfinite(r)) hit = consider(r, at(r));
     }
     double lo = f.lo, hi = f.hi;

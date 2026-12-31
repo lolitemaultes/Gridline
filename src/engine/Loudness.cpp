@@ -44,6 +44,19 @@ double toLufs(double energy) { return energy > 1e-20 ? -0.691 + 10.0 * std::log1
 
 }  // namespace
 
+double bs1770Weight(size_t channels, size_t c) {
+  if (channels == 1) return c == 0 ? 2.0 : 0.0;  // mono counts as both sides
+  if (channels == 6) {                         // 5.1: L R C LFE Ls Rs (surrounds at +-110)
+    static const double w[6] = {1.0, 1.0, 1.0, 0.0, 1.41, 1.41};
+    return c < 6 ? w[c] : 0.0;
+  }
+  if (channels == 8) {  // 7.1: L R C LFE Lb Rb Ls Rs (rears at +-150, sides at +-90)
+    static const double w[8] = {1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.41, 1.41};
+    return c < 8 ? w[c] : 0.0;
+  }
+  return c < 2 ? 1.0 : 0.0;  // stereo, and any other count: its first two (as ever)
+}
+
 double integratedLoudness(const AudioBuffer& buf, int sampleRate) {
   if (buf.channels == 0 || buf.frames == 0 || sampleRate <= 0) return kSilentLufs;
   const double sr = sampleRate;
@@ -52,8 +65,9 @@ double integratedLoudness(const AudioBuffer& buf, int sampleRate) {
   if (nSub < 4) return kSilentLufs;
   // Mean square of the K-weighted signal per 100 ms sub-block, summed over channels.
   std::vector<double> subE(nSub, 0.0);
-  const size_t chans = std::min<size_t>(buf.channels, 2);
-  for (size_t c = 0; c < chans; ++c) {
+  for (size_t c = 0; c < buf.channels; ++c) {
+    const double w = bs1770Weight(buf.channels, c);
+    if (w <= 0) continue;
     Biquad shelf, hp;
     kWeighting(sr, shelf, hp);
     const float* x = buf.plane(c);
@@ -63,7 +77,7 @@ double integratedLoudness(const AudioBuffer& buf, int sampleRate) {
         const double y = hp.run(shelf.run(x[i]));
         acc += y * y;
       }
-      subE[b] += acc / static_cast<double>(sub) * (buf.channels == 1 ? 2.0 : 1.0);
+      subE[b] += acc / static_cast<double>(sub) * w;
     }
   }
   // 400 ms blocks every 100 ms.
@@ -80,6 +94,31 @@ double integratedLoudness(const AudioBuffer& buf, int sampleRate) {
   for (double e : blocks)
     if (toLufs(e) > -70.0 && toLufs(e) > relGate) sum += e, ++n;
   return n ? toLufs(sum / static_cast<double>(n)) : kSilentLufs;
+}
+
+double maxMomentaryLoudness(const AudioBuffer& buf, int sampleRate) {
+  if (buf.channels == 0 || buf.frames == 0 || sampleRate <= 0) return kSilentLufs;
+  const double sr = sampleRate;
+  const size_t sub = std::max<size_t>(1, static_cast<size_t>(std::llround(sr * 0.1)));  // 100 ms
+  const size_t nSub = std::max<size_t>(4, (buf.frames + sub - 1) / sub);
+  std::vector<double> subE(nSub, 0.0);
+  const size_t chans = std::min<size_t>(buf.channels, 2);
+  for (size_t c = 0; c < chans; ++c) {
+    Biquad shelf, hp;
+    kWeighting(sr, shelf, hp);
+    const float* x = buf.plane(c);
+    for (size_t b = 0; b < nSub; ++b) {
+      double acc = 0;
+      for (size_t i = b * sub, e = i + sub; i < e; ++i) {
+        const double y = hp.run(shelf.run(i < buf.frames ? x[i] : 0.0f));
+        acc += y * y;
+      }
+      subE[b] += acc / static_cast<double>(sub) * (buf.channels == 1 ? 2.0 : 1.0);
+    }
+  }
+  double best = 0;
+  for (size_t b = 0; b + 4 <= nSub; ++b) best = std::max(best, (subE[b] + subE[b + 1] + subE[b + 2] + subE[b + 3]) * 0.25);
+  return toLufs(best);
 }
 
 double samplePeakDb(const AudioBuffer& buf) {

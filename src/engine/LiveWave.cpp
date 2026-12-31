@@ -1,5 +1,6 @@
 // Gridline — the waveform of a recording in progress (K-145). See LiveWave.h.
 #include "LiveWave.h"
+#include "../core/ClampSafe.h"
 #include <algorithm>
 #include <cmath>
 
@@ -31,14 +32,14 @@ size_t LiveWave::buckets(int level) const {
 
 void LiveWave::bucket(int ch, int level, size_t b, float& mn, float& mx) const {
   const Level& L = lv_[static_cast<size_t>(level)];
-  const size_t c = static_cast<size_t>(std::clamp(ch, 0, channels_ - 1));
+  const size_t c = static_cast<size_t>(gl::clampSafe(ch, 0, channels_ - 1));
   mn = static_cast<float>(L.mn[c][b]) / 32767.0f;
   mx = static_cast<float>(L.mx[c][b]) / 32767.0f;
 }
 
 bool LiveWave::clipped(int ch, int level, size_t b) const {
   const Level& L = lv_[static_cast<size_t>(level)];
-  const size_t c = static_cast<size_t>(std::clamp(ch, 0, channels_ - 1));
+  const size_t c = static_cast<size_t>(gl::clampSafe(ch, 0, channels_ - 1));
   return L.mx[c][b] >= kClip || L.mn[c][b] <= -kClip;
 }
 
@@ -153,7 +154,7 @@ void LiveFit::step(double recorded, double dt) {
   // the recorded end, never back.
   const double target = recorded - vel * 0.02;
   double next = shown + vel * dt + (target - shown) * std::min(1.0, dt / 0.06);
-  next = std::clamp(next, shown, recorded);
+  next = gl::clampSafe(next, shown, recorded);
   if (recorded - next < 0.5) next = recorded;
   shown = next;
 }
@@ -223,7 +224,7 @@ int traceLiveWave(const LiveWave& w, int ch, const LiveWaveView& v, std::vector<
       const double pa = static_cast<double>(b / 2) * 2.0 * r, pc = (pa + std::min(total, pa + 2.0 * r)) * 0.5;
       c += (pc - c) * f;
     }
-    emit(std::clamp(c, startF, endF), lo, hi);
+    emit(gl::clampSafe(c, startF, endF), lo, hi);
     if (b + 1 == b1) emit(endF, lo, hi);
   }
   return k;

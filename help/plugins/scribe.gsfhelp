@@ -1,0 +1,106 @@
+--- topic
+id: plugin[gl.scribe]
+kind: window
+title: Scribe
+summary: Plays a recording as notes that you can move, retune and reshape one by one.
+keywords: [audio, notes, pitch, editing]
+tags: [plugins, instruments]
+status: draft
+---
+The take can follow the song or start from a note, and you set its start beat, file offset, end, level and fades. Bypass edits plays the original audio without the note edits.
+
+The key list starts with "From the song's key": snapping, Pull and Correct to scale then use the song's key where the take starts (the clip's start, or the start beat when it follows the song), and the key field shows it. One key per take: a key change later in the take is not followed. Your own key and scale stay saved and come back when you turn it off.
+
+--- topic
+id: plugin[gl.scribe]/params/bypassEdits
+kind: pluginParam
+param: 0
+title: Bypass edits
+summary: Plays the original audio instead of the edited take.
+keywords: [bypass, compare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scribe]/params/followSong
+kind: pluginParam
+param: 1
+title: Follow song
+summary: Plays in time with the song; off, a note starts playback.
+keywords: [follow, song, sync]
+tags: [plugins, instruments]
+status: draft
+---
+In time with the song it only plays in song mode.
+
+--- topic
+id: plugin[gl.scribe]/params/level
+kind: pluginParam
+param: 2
+title: Level
+summary: Boosts or cuts the take.
+keywords: [level, gain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scribe]/params/startBeat
+kind: pluginParam
+param: 3
+title: Start beat
+summary: The song beat where playback of the take starts.
+keywords: [start, beat]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Start.
+
+--- topic
+id: plugin[gl.scribe]/params/audioOffset
+kind: pluginParam
+param: 4
+title: Audio offset
+summary: How far into the audio file playback starts.
+keywords: [offset, start]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Offset.
+
+--- topic
+id: plugin[gl.scribe]/params/audioEnd
+kind: pluginParam
+param: 5
+title: Audio end
+summary: Where in the file playback stops; 0 plays to the end.
+keywords: [end]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as End.
+
+--- topic
+id: plugin[gl.scribe]/params/fadeIn
+kind: pluginParam
+param: 6
+title: Fade in
+summary: Fades the take in from its start.
+keywords: [fade in]
+tags: [plugins, instruments]
+status: draft
+---
+It has no control in the editor; Send to Scribe sets it.
+
+--- topic
+id: plugin[gl.scribe]/params/fadeOut
+kind: pluginParam
+param: 7
+title: Fade out
+summary: Fades the take out before its end.
+keywords: [fade out]
+tags: [plugins, instruments]
+status: draft
+---
+It needs an audio end set. It has no control in the editor; Send to Scribe sets it.

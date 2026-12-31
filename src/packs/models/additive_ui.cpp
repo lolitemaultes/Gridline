@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <map>
 #include "../../app/UrlImportUi.h"
+#include "../../app/A11yTree.h"
 #include "../../app/ContextMenus.h"
 #include "../../app/icons/Wordmark.h"
 #include "../../core/I18n.h"
@@ -21,6 +22,7 @@
 #include "../spacefx/hb2_row.h"
 #include "models_rt.h"
 #include "models_widgets.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models {
 
@@ -65,7 +67,7 @@ std::string choiceName(const PluginState& st, int k) {
   if (!info || k < 0 || static_cast<size_t>(k) >= info->params.size()) return {};
   const auto& ch = info->params[static_cast<size_t>(k)].choices;
   if (ch.empty()) return {};
-  return ch[static_cast<size_t>(std::clamp(ai(st, k, 0), 0, static_cast<int>(ch.size()) - 1))];
+  return ch[static_cast<size_t>(gl::clampSafe(ai(st, k, 0), 0, static_cast<int>(ch.size()) - 1))];
 }
 std::string fmtF(double v, const char* f) {
   char b[32];
@@ -268,7 +270,7 @@ void tableButtons(App& a, const PluginTarget& t, const PluginState& st, const du
   if (dusk::button(cv, "##loadCycle", x, y, 110, 22, "Analyse a cycle", false, "Analyse a single-cycle wave file into the custom table (sets timbre A to Custom)"))
     menus::fileDialog(a, "Analyse single-cycle wave", false, {".wav", ".flac", ".ogg", ".wv"}, "",
                       [&a, tc](const std::string& path) { loadAdditiveAudio(a, tc, path); });
-  if (dusk::button(cv, "##urlCycle", x + 114, y, 84, 22, "From URL", false, "Import from URL: a web link's audio, its first cycle analysed into the table"))
+  if (dusk::button(cv, "##urlCycle", x + 118, y, 84, 22, "From URL", false, "Import from URL: a web link's audio, its first cycle analysed into the table"))
     urlimportui::openForPlugin(a, t, 0);
   if (dusk::button(cv, "##clearCycle", x + w - 92, y, 92, 22, "Clear table", false, "Remove the custom table", 10.0f, !st.data.empty())) {
     PluginState ns = st;
@@ -318,7 +320,9 @@ void lfoPreview(const dusk::Canvas& cv, const PluginState& st, ImVec2 p0, ImVec2
   ImGui::PopFont();
 }
 
-std::string routesSummary(const PluginState& st) {
+// The LFO's routes in one line of at most `room` px in `font`: as many as fit whole, then how many more there are (K-539: the
+// line's start was cut). The LFO page shows them all.
+std::string routesSummary(const PluginState& st, ImFont* font, float size, float room) {
   struct R {
     int k;
     const char* n;
@@ -327,14 +331,14 @@ std::string routesSummary(const PluginState& st) {
   static const R kR[] = {{AdLfoPitch, "Pitch", "%+.1f st"}, {AdLfoCutoff, "Cutoff", "%+.1f"}, {AdLfoPhaser, "Phaser", "%+.2f"},
                          {AdLfoMorph, "Morph", "%+.2f"},     {AdMaskLfo, "Mask", "%+.2f"},     {AdPhWidthLfo, "Density", "%+.1f"},
                          {AdHzWidthLfo, "Harm", "%+.2f"},     {AdTremolo, "Tremolo", "%.2f"}};
-  std::string out;
-  for (const R& r : kR) {
-    const float v = av(st, r.k, 0);
-    if (std::fabs(v) < 1e-4f) continue;
-    if (!out.empty()) out += " · ";
-    out += std::string(r.n) + " " + fmtF(v, r.f);
+  std::vector<std::string> parts;
+  for (const R& r : kR)
+    if (const float v = av(st, r.k, 0); std::fabs(v) >= 1e-4f) parts.push_back(std::string(r.n) + " " + fmtF(v, r.f));
+  if (parts.empty()) return "none";
+  for (size_t n = parts.size();; --n) {
+    const std::string out = dusk::listLine(parts, " · ", n);
+    if (n == 0 || font->CalcTextSizeA(size, FLT_MAX, 0, out.c_str()).x <= room) return out;
   }
-  return out.empty() ? std::string("none") : out;
 }
 
 // ------------------------------------------------------------------ pages
@@ -363,7 +367,10 @@ void synthPage(App& a, const PluginTarget& t, const PluginState& st, const dusk:
     char mr[24];
     std::snprintf(mr, sizeof mr, "%d%% mix", static_cast<int>(std::lround(av(st, AdMaskMix, 0) * 100)));
     bars(a, t, cv, st, "drawn", AdDrawnBase, kAdDrawn, 644, 74, 232, 62, C.mod, "Partials 1-32", "Timbre A", "Partial");
+    gsf::live::item("drawnPartials");  // GSF: the drawn-partials bars, not "partials" (the header's page tab)
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Partials 1-32"));  // K-475 A8c: the drawn bars (pointer edits)
     bars(a, t, cv, st, "mask", AdMaskBase, kAdMask, 880, 74, 124, 62, C.hot, "Mask 1-12", mr, "Mask step (repeats every 12 partials)");
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Mask 1-12"), mr);  // K-475 A8c: the mask's steps (pointer edits), its mix as the value
     dx::comboFieldCompact(a, t, cv, AdSpectrumA, 644, 142, 118, 20, "A", C.mod, 9.6f);
     dx::comboFieldCompact(a, t, cv, AdSpectrumB, 766, 142, 118, 20, "B", C.hot, 9.6f);
     dx::valueBarCompact(a, t, cv, AdMorph, 888, 142, 116, 20, "Morph", C.hot, 9.4f, dx::fmtPct01);
@@ -400,13 +407,14 @@ void synthPage(App& a, const PluginTarget& t, const PluginState& st, const dusk:
   {
     static const char* kSc[2] = {"Oct", "Hz"};
     dusk::caption(cv, 278, 237, 388, "HARMONIC FILTER · RESONANCE · ENVELOPE");
-    dx::comboFieldCompact(a, t, cv, AdFltType, 278, 252, 128, 20, nullptr, C.led, 9.6f);
+    // K-544: each type box and its unit switch, a group gap (8 px) between them and between the two groups
+    dx::comboFieldCompact(a, t, cv, AdFltType, 278, 252, 124, 20, nullptr, C.led, 9.6f);
     ImGui::PushID("fsc");
-    dx::segSwitchTone(a, t, cv, AdFltScale, 410, 252, 62, 20, kSc, 2, C.led, 9.4f);
+    dx::segSwitchTone(a, t, cv, AdFltScale, 410, 252, 58, 20, kSc, 2, C.led, 9.4f);
     ImGui::PopID();
-    dx::comboFieldCompact(a, t, cv, AdResType, 478, 252, 124, 20, nullptr, rose, 9.6f);
+    dx::comboFieldCompact(a, t, cv, AdResType, 476, 252, 124, 20, nullptr, rose, 9.6f);
     ImGui::PushID("rsc");
-    dx::segSwitchTone(a, t, cv, AdResScale, 606, 252, 60, 20, kSc, 2, rose, 9.4f);
+    dx::segSwitchTone(a, t, cv, AdResScale, 608, 252, 58, 20, kSc, 2, rose, 9.4f);
     ImGui::PopID();
     const float cw = 388.0f / 7.0f, x0 = 278.0f + cw * 0.5f;
     dx::knobCompact(a, t, cv, AdFltCutoff, x0, 278, 24, "Cutoff", cw, C.led, true, false, fHz);
@@ -423,11 +431,12 @@ void synthPage(App& a, const PluginTarget& t, const PluginState& st, const dusk:
     dx::knobCompact(a, t, cv, AdFEnvRel, x0 + cw * 4, 334, 24, "Release", cw, C.led, false, false, fSec);
     dx::knobCompact(a, t, cv, AdFEnvAttSlope, x0 + cw * 5, 334, 24, "A slope", cw, C.led, false, false, fBip);
     dx::knobCompact(a, t, cv, AdFEnvDecSlope, x0 + cw * 6, 334, 24, "D slope", cw, C.led, false, false, fBip);
-    dx::toggleTone(a, t, cv, AdFEnvAdaptive, 278, 392, 94, 20, "Adaptive env", true, C.led, 9.2f);
-    dx::toggleTone(a, t, cv, AdVelFEnv, 376, 392, 94, 20, "Vel > env", true, C.led, 9.2f);
-    dx::toggleTone(a, t, cv, AdResAdaptive, 474, 392, 94, 20, "Adapt width", true, rose, 9.2f);
-    dx::toggleTone(a, t, cv, AdResTrack, 572, 392, 94, 20, "Track motion", true, rose, 9.2f);
-    dx::valueBarCompact(a, t, cv, AdSeed, 278, 416, 192, 20, "Random seed", C.hot, 9.4f, fInt);
+    // K-542: four short independent switches: worded switch faces (tinted when on), a group gap apart (K-544)
+    dx::toggleTone(a, t, cv, AdFEnvAdaptive, 278, 392, 91, 20, "Adaptive env", false, C.led, 9.2f);
+    dx::toggleTone(a, t, cv, AdVelFEnv, 377, 392, 91, 20, "Vel > env", false, C.led, 9.2f);
+    dx::toggleTone(a, t, cv, AdResAdaptive, 476, 392, 91, 20, "Adapt width", false, rose, 9.2f);
+    dx::toggleTone(a, t, cv, AdResTrack, 575, 392, 91, 20, "Track motion", false, rose, 9.2f);
+    dx::valueBarCompact(a, t, cv, AdSeed, 278, 416, 388, 20, "Random seed", C.hot, 9.4f, fInt);
   }
   dusk::card(cv, 680, 230, 332, 216);
   dusk::cardStripe(cv, 680, 230, 332, C.mod);
@@ -436,9 +445,10 @@ void synthPage(App& a, const PluginTarget& t, const PluginState& st, const dusk:
     std::snprintf(right, sizeof right, "Unison %d · %s", std::clamp(ai(st, AdUniOrder, 1), 1, 9), choiceName(st, AdUniType).c_str());
     dusk::caption(cv, 688, 237, 316, "UNISON · PITCH · AMP", right, C.mod);
     dx::valueBarCompact(a, t, cv, AdUniOrder, 688, 252, 70, 20, "Unison", C.mod, 9.4f, fInt);
-    dx::comboFieldCompact(a, t, cv, AdUniType, 762, 252, 92, 20, nullptr, C.mod, 9.6f);
-    dx::toggleTone(a, t, cv, AdVelUni, 858, 252, 70, 20, "Vel uni", true, C.mod, 9.2f);
-    dx::valueBarCompact(a, t, cv, AdPitch, 932, 252, 72, 20, "Pitch", C.mod, 9.4f, [](double v) { return fmtF(v, "%+.0f"); });
+    dx::comboFieldCompact(a, t, cv, AdUniType, 762, 252, 90, 20, nullptr, C.mod, 9.6f);
+    // K-542 / K-544: "Vel uni" is a worded switch face, a group gap from the fields beside it
+    dx::toggleTone(a, t, cv, AdVelUni, 860, 252, 62, 20, "Vel uni", false, C.mod, 9.2f);
+    dx::valueBarCompact(a, t, cv, AdPitch, 930, 252, 74, 20, "Pitch", C.mod, 9.4f, [](double v) { return fmtF(v, "%+.0f"); });
     const float cw = 316.0f / 6.0f, x0 = 688.0f + cw * 0.5f;
     dx::knobCompact(a, t, cv, AdUniSpread, x0, 278, 24, "Pan", cw, C.mod, false, false, dx::fmtPct01);
     dx::knobCompact(a, t, cv, AdUniDetune, x0 + cw, 278, 24, "Detune", cw, C.mod, false, false, [](double v) { return fmtF(v, "%.0f ct"); });
@@ -454,10 +464,11 @@ void synthPage(App& a, const PluginTarget& t, const PluginState& st, const dusk:
     dx::knobCompact(a, t, cv, AdPluckTime, x0 + cw * 5, 334, 24, "Pluck time", cw, rose, false, false, fSec);
     const int tg[6] = {AdVelAtt, AdVelRel, AdVelVol, AdPluckMask, AdPluckAlt, AdPluckRel};
     static const char* kT[6] = {"Vel att", "Vel rel", "Vel vol", "Masked", "Alt", "On rel"};
-    const float tw = (316.0f - 5 * 4.0f) / 6.0f;
-    for (int i = 0; i < 6; ++i) dx::toggleTone(a, t, cv, tg[i], 688 + i * (tw + 4.0f), 392, tw, 20, kT[i], true, i < 3 ? C.hot : rose, 9.0f);
-    dx::valueBarCompact(a, t, cv, AdFine, 688, 416, 100, 20, "Fine", C.mod, 9.4f, [](double v) { return fmtF(v, "%+.0f ct"); });
-    dx::valueBarCompact(a, t, cv, AdDetune, 792, 416, 124, 20, "Partial detune", C.mod, 9.4f, [](double v) { return fmtF(v, "%+.0f ct"); });
+    // K-542: six short independent switches as worded switch faces, a group gap apart (K-544)
+    const float tw = (316.0f - 5 * 8.0f) / 6.0f;
+    for (int i = 0; i < 6; ++i) dx::toggleTone(a, t, cv, tg[i], 688 + i * (tw + 8.0f), 392, tw, 20, kT[i], false, i < 3 ? C.hot : rose, 9.0f);
+    dx::valueBarCompact(a, t, cv, AdFine, 688, 416, 156, 20, "Fine", C.mod, 9.4f, [](double v) { return fmtF(v, "%+.0f ct"); });
+    dx::valueBarCompact(a, t, cv, AdDetune, 848, 416, 156, 20, "Partial detune", C.mod, 9.4f, [](double v) { return fmtF(v, "%+.0f ct"); });
   }
   // Row 3: phaser and harmonizer; LFO and glide; effects.
   dusk::card(cv, 8, 454, 332, 186);
@@ -468,12 +479,12 @@ void synthPage(App& a, const PluginTarget& t, const PluginState& st, const dusk:
     std::snprintf(right, sizeof right, "Phaser %d%% · Harm %d%%", static_cast<int>(std::lround(av(st, AdPhMix, 0) * 100)),
                   static_cast<int>(std::lround(av(st, AdHzMix, 0) * 100)));
     dusk::caption(cv, 16, 461, 316, "PHASER · HARMONIZER", right, violet);
-    dx::comboFieldCompact(a, t, cv, AdPhType, 16, 476, 96, 20, nullptr, violet, 9.6f);
+    dx::comboFieldCompact(a, t, cv, AdPhType, 16, 476, 86, 20, nullptr, violet, 9.6f);
     ImGui::PushID("psc");
-    dx::segSwitchTone(a, t, cv, AdPhScale, 116, 476, 56, 20, kSc, 2, violet, 9.4f);
+    dx::segSwitchTone(a, t, cv, AdPhScale, 110, 476, 57, 20, kSc, 2, violet, 9.4f);
     ImGui::PopID();
-    dx::comboFieldCompact(a, t, cv, AdHzType, 176, 476, 76, 20, nullptr, C.led, 9.6f);
-    dx::comboFieldCompact(a, t, cv, AdHzPos, 256, 476, 76, 20, nullptr, C.led, 9.6f);
+    dx::comboFieldCompact(a, t, cv, AdHzType, 175, 476, 70, 20, nullptr, C.led, 9.6f);
+    dx::comboFieldCompact(a, t, cv, AdHzPos, 253, 476, 79, 20, nullptr, C.led, 9.6f);
     const float cw = 316.0f / 6.0f, x0 = 16.0f + cw * 0.5f;
     dx::knobCompact(a, t, cv, AdPhMix, x0, 502, 24, "Phaser", cw, violet, false, false, dx::fmtPct01);
     dx::knobCompact(a, t, cv, AdPhDensity, x0 + cw, 502, 24, "Density", cw, violet, false, false, f2);
@@ -481,14 +492,15 @@ void synthPage(App& a, const PluginTarget& t, const PluginState& st, const dusk:
     dx::knobCompact(a, t, cv, AdPhSpeed, x0 + cw * 3, 502, 24, "Motion", cw, violet, false, false, f1);
     dx::knobCompact(a, t, cv, AdHzMix, x0 + cw * 4, 502, 24, "Harm", cw, C.led, false, false, dx::fmtPct01);
     dx::knobCompact(a, t, cv, AdHzWidth, x0 + cw * 5, 502, 24, "Width", cw, C.led, false, false, dx::fmtPct01);
-    dx::valueBarCompact(a, t, cv, AdPhKey, 16, 560, 76, 20, "Key", violet, 9.4f, fBip);
-    dx::valueBarCompact(a, t, cv, AdPhWidthLfo, 96, 560, 76, 20, "LFO dens", violet, 9.4f, f1);
-    dx::valueBarCompact(a, t, cv, AdHzStrength, 176, 560, 76, 20, "Strength", C.led, 9.4f, dx::fmtPct01);
-    dx::valueBarCompact(a, t, cv, AdHzWidthLfo, 256, 560, 76, 20, "LFO harm", C.led, 9.4f, fBip);
-    dx::valueBarCompact(a, t, cv, AdLfoPhaser, 16, 584, 76, 20, "LFO ph", violet, 9.4f, fBip);
-    dx::toggleTone(a, t, cv, AdVelHarm, 96, 584, 76, 20, "Vel harm", true, C.led, 9.2f);
-    dx::toggleTone(a, t, cv, AdVelPluck, 176, 584, 76, 20, "Vel pluck", true, rose, 9.2f);
-    dx::toggleTone(a, t, cv, AdVelPorta, 256, 584, 76, 20, "Vel glide", true, C.hot, 9.2f);
+    // K-544: one 4-column grid with group gaps, so the switch faces below line up with the fields above
+    dx::valueBarCompact(a, t, cv, AdPhKey, 16, 560, 70, 20, "Key", violet, 9.4f, fBip);
+    dx::valueBarCompact(a, t, cv, AdPhWidthLfo, 94, 560, 73, 20, "LFO dens", violet, 9.4f, f1);
+    dx::valueBarCompact(a, t, cv, AdHzStrength, 175, 560, 70, 20, "Strength", C.led, 9.4f, dx::fmtPct01);
+    dx::valueBarCompact(a, t, cv, AdHzWidthLfo, 253, 560, 79, 20, "LFO harm", C.led, 9.4f, fBip);
+    dx::valueBarCompact(a, t, cv, AdLfoPhaser, 16, 584, 70, 20, "LFO ph", violet, 9.4f, fBip);
+    dx::toggleTone(a, t, cv, AdVelHarm, 94, 584, 73, 20, "Vel harm", false, C.led, 9.2f);
+    dx::toggleTone(a, t, cv, AdVelPluck, 175, 584, 70, 20, "Vel pluck", false, rose, 9.2f);
+    dx::toggleTone(a, t, cv, AdVelPorta, 253, 584, 79, 20, "Vel glide", false, C.hot, 9.2f);
   }
   dusk::card(cv, 346, 454, 322, 186);
   dusk::cardStripe(cv, 346, 454, 322, C.hot);
@@ -496,8 +508,9 @@ void synthPage(App& a, const PluginTarget& t, const PluginState& st, const dusk:
     char right[48];
     std::snprintf(right, sizeof right, "%s · %s", choiceName(st, AdLfoShape).c_str(), fmtF(av(st, AdLfoRate, 5), "%.2f Hz").c_str());
     dusk::caption(cv, 354, 461, 306, "LFO · GLIDE · VOICES", right, C.hot);
-    dx::comboFieldCompact(a, t, cv, AdLfoShape, 354, 476, 130, 20, "Shape", C.hot, 9.6f);
-    dx::toggleTone(a, t, cv, AdLfoGlobal, 488, 476, 84, 20, "Global", true, C.hot, 9.4f);
+    // K-544: the shape box, then the two independent switches, a group gap apart
+    dx::comboFieldCompact(a, t, cv, AdLfoShape, 354, 476, 122, 20, "Shape", C.hot, 9.6f);
+    dx::toggleTone(a, t, cv, AdLfoGlobal, 484, 476, 84, 20, "Global", true, C.hot, 9.4f);
     dx::toggleTone(a, t, cv, AdLfoTempo, 576, 476, 84, 20, "Tempo", true, C.hot, 9.4f);
     const float cw = 306.0f / 5.0f, x0 = 354.0f + cw * 0.5f;
     dx::knobCompact(a, t, cv, AdLfoRate, x0, 502, 24, "Rate", cw, C.hot, false, false, [](double v) { return fmtF(v, "%.2f Hz"); });
@@ -506,7 +519,9 @@ void synthPage(App& a, const PluginTarget& t, const PluginState& st, const dusk:
     dx::knobCompact(a, t, cv, AdTremolo, x0 + cw * 3, 502, 24, "Tremolo", cw, violet, false, false, dx::fmtPct01);
     dx::knobCompact(a, t, cv, AdGlide, x0 + cw * 4, 502, 24, "Glide", cw, C.mod, false, false, fGlide);
     dx::valueBarCompact(a, t, cv, AdVoices, 354, 560, 306, 20, "Voices", C.mod, 9.4f, fInt);
-    const std::string routes = routesSummary(st);
+    // (the room beside the name, as dusk::readout lays the two out)
+    const float size = cv.font(9.4f), nameW = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, i18n::tr("LFO routes")).x;
+    const std::string routes = routesSummary(st, app().fontMono, size, cv.d(306.0f - 7.0f - 15.0f) - nameW - 1.0f);
     dusk::readout(cv, 354, 584, 306, 20, "LFO routes", routes.c_str(), 0.0f, 0, false, violet);
   }
   dusk::card(cv, 674, 454, 338, 186);
@@ -541,7 +556,10 @@ void partialsPage(App& a, const PluginTarget& t, const PluginState& st, const du
   char mr[24];
   std::snprintf(mr, sizeof mr, "%d%% mix", static_cast<int>(std::lround(av(st, AdMaskMix, 0) * 100)));
   bars(a, t, cv, st, "drawnBig", AdDrawnBase, kAdDrawn, 16, 74, 640, 170, C.mod, "Partials 1-32 (timbre A)", nullptr, "Partial");
+  gsf::live::item("drawnPartials");  // GSF: not "partials" (the page tab of that name)
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Partials 1-32"));  // K-475
   bars(a, t, cv, st, "maskBig", AdMaskBase, kAdMask, 664, 74, 340, 170, C.hot, "Mask 1-12 (repeats every 12 partials)", mr, "Mask step");
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Mask 1-12 (repeats every 12 partials)"));  // K-475
   dx::comboFieldCompact(a, t, cv, AdSpectrumA, 16, 252, 156, 20, "Timbre A", C.mod, 9.6f);
   dx::comboFieldCompact(a, t, cv, AdSpectrumB, 176, 252, 156, 20, "Timbre B", C.hot, 9.6f);
   dx::valueBarCompact(a, t, cv, AdMorph, 336, 252, 156, 20, "Morph", C.hot, 9.4f, dx::fmtPct01);
@@ -582,8 +600,8 @@ void modulationPage(App& a, const PluginTarget& t, const PluginState& st, const 
     auto [l0, l1] = dusk::well(cv, 16, 74, 300, 184);
     lfoPreview(cv, st, l0, l1, violet);
   }
-  dx::comboFieldCompact(a, t, cv, AdLfoShape, 324, 74, 200, 22, "Shape", violet, 9.6f);
-  dx::toggleTone(a, t, cv, AdLfoGlobal, 528, 74, 96, 22, "Global", true, violet, 9.4f);
+  dx::comboFieldCompact(a, t, cv, AdLfoShape, 324, 74, 192, 22, "Shape", violet, 9.6f);  // K-544: group gaps
+  dx::toggleTone(a, t, cv, AdLfoGlobal, 524, 74, 96, 22, "Global", true, violet, 9.4f);
   dx::toggleTone(a, t, cv, AdLfoTempo, 628, 74, 96, 22, "Tempo", true, violet, 9.4f);
   dx::knobCompact(a, t, cv, AdLfoRate, 370, 106, 32, "Rate", 92, violet, true, false, [](double v) { return fmtF(v, "%.2f Hz"); });
   dx::knobCompact(a, t, cv, AdLfoAttack, 470, 106, 32, "Fade", 92, violet, false, false, fSec);
@@ -602,7 +620,7 @@ void modulationPage(App& a, const PluginTarget& t, const PluginState& st, const 
   dusk::caption(cv, 16, 281, 482, "AMPLITUDE ENVELOPE");
   {
     auto [e0, e1] = dusk::well(cv, 16, 296, 482, 120);
-    auto n = [](double v, double lo, double hi) { return static_cast<float>(std::log(std::clamp(v, lo, hi) / lo) / std::log(hi / lo)); };
+    auto n = [](double v, double lo, double hi) { return static_cast<float>(std::log(gl::clampSafe(v, lo, hi) / lo) / std::log(hi / lo)); };
     dx::drawAdsrCurve(cv, e0, e1, n(av(st, AdAttack, 0.005f), 0.001, 10), n(av(st, AdDecay, 0.6f), 0.01, 20), av(st, AdSustain, 0.7f),
                       n(av(st, AdRelease, 0.4f), 0.005, 10), C.hot);
     const float kw = 482.0f / 4.0f, kx = 16.0f + kw * 0.5f;
@@ -616,7 +634,7 @@ void modulationPage(App& a, const PluginTarget& t, const PluginState& st, const 
   dusk::caption(cv, 522, 281, 482, "FILTER ENVELOPE", fSOct(av(st, AdFEnvAmt, 0)).c_str(), C.led);
   {
     auto [e0, e1] = dusk::well(cv, 522, 296, 482, 120);
-    auto n = [](double v, double lo, double hi) { return static_cast<float>(std::log(std::clamp(v, lo, hi) / lo) / std::log(hi / lo)); };
+    auto n = [](double v, double lo, double hi) { return static_cast<float>(std::log(gl::clampSafe(v, lo, hi) / lo) / std::log(hi / lo)); };
     dx::drawAdsrCurve(cv, e0, e1, n(av(st, AdFEnvAtt, 0.005f), 0.001, 10), n(av(st, AdFEnvDec, 0.5f), 0.01, 10), av(st, AdFEnvSus, 0.3f),
                       n(av(st, AdFEnvRel, 0.5f), 0.01, 10), C.led);
     const float kw = 482.0f / 7.0f, kx = 522.0f + kw * 0.5f;
@@ -634,8 +652,8 @@ void modulationPage(App& a, const PluginTarget& t, const PluginState& st, const 
   dusk::caption(cv, 16, 519, 988, "VELOCITY · VOICE");
   const int vel[8] = {AdVelAtt, AdVelRel, AdVelVol, AdVelFEnv, AdVelPluck, AdVelHarm, AdVelPorta, AdVelUni};
   static const char* kV[8] = {"Attack", "Release", "Volume", "Filter env", "Pluck", "Harmonizer", "Glide", "Unison"};
-  const float tw = (988.0f - 7 * 6.0f) / 8.0f;
-  for (int i = 0; i < 8; ++i) dx::toggleTone(a, t, cv, vel[i], 16 + i * (tw + 6.0f), 536, tw, 22, kV[i], true, rose, 9.6f);
+  const float tw = (988.0f - 7 * 8.0f) / 8.0f;  // K-544: eight independent switches, a group gap apart
+  for (int i = 0; i < 8; ++i) dx::toggleTone(a, t, cv, vel[i], 16 + i * (tw + 8.0f), 536, tw, 22, kV[i], true, rose, 9.6f);
   dx::valueBarCompact(a, t, cv, AdGlide, 16, 568, 490, 22, "Glide", C.hot, 9.6f, fGlide);
   dx::valueBarCompact(a, t, cv, AdVoices, 514, 568, 490, 22, "Voices", C.hot, 9.6f, fInt);
   ImGui::PushFont(nullptr, cv.font(10.0f));

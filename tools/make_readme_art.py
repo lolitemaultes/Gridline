@@ -358,14 +358,47 @@ def release_banner(root, out, version, headline, subline, w=1280, h=380, tag=Non
 
 def save_png(im, path, limit=600_000):
     """Optimised PNG; neutral images as grey (+ alpha), and a 256-colour palette
-    when the file would still be over `limit` bytes (README pages load fast)."""
+    when the file would still be over `limit` bytes (README pages load fast) and every colour survives it."""
     if im.mode in ("RGB", "RGBA"):
         r, g, b = im.split()[:3]
         if not ImageChops.difference(r, g).getbbox() and not ImageChops.difference(g, b).getbbox():
             im = im.convert("LA" if im.mode == "RGBA" else "L")
     im.save(path, optimize=True)
     if os.path.getsize(path) > limit and im.mode == "RGB":
-        im.quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG).save(path, optimize=True)
+        small = palette_image(im)
+        if palette_error(im, small) <= PALETTE_ERROR:  # otherwise the full colours stay
+            small.save(path, optimize=True)
+
+
+PALETTE_ERROR = 24  # the largest difference of a 4 x 4 pixel spot, of 255
+
+
+def palette_image(im):
+    """256 colours that keep the small coloured parts: every colour counts by the 0.35th power of its area, so an
+    LFO's dot or a lit switch has its own entries beside the large grey panels."""
+    sums = {}
+    for n, (r, g, b) in im.getcolors(im.width * im.height):
+        e = sums.setdefault((r >> 3, g >> 3, b >> 3), [0, 0, 0, 0])
+        for i, v in enumerate((n, r * n, g * n, b * n)):
+            e[i] += v
+    px = []
+    for n, r, g, b in sums.values():
+        if n >= 6:
+            px += [(r // n, g // n, b // n)] * max(1, round(n ** 0.35))
+    if not px:
+        px = [im.getpixel((0, 0))]
+    w = 512
+    h = (len(px) + w - 1) // w
+    chart = Image.new("RGB", (w, h))
+    chart.putdata(px + [px[-1]] * (w * h - len(px)))
+    palette = chart.quantize(256, method=Image.Quantize.MEDIANCUT, kmeans=4)
+    return im.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
+
+
+def palette_error(im, small):
+    size = (max(1, im.width // 4), max(1, im.height // 4))
+    d = ImageChops.difference(im.resize(size, Image.BOX), small.convert("RGB").resize(size, Image.BOX))
+    return max(hi for _, hi in d.getextrema())
 
 
 def _tint(W, H, rgb, mask, opacity):
@@ -423,7 +456,8 @@ def contact_sheet(root, shots, names, out, cols=3, cell_w=600, label_h=34, margi
 def window_rect(shots, capture, part=None):
     """The rectangle (in capture pixels) of a window the dev input "windows" listed in
     <capture>.win.txt: the first whose name holds `part`, else the largest named window
-    (names starting with ## are the app's own bars and the dock host)."""
+    (names starting with ## are the app's own bars and the dock host; a `part` starting with ##
+    finds one of those, e.g. "##Popup" for an open popover)."""
     import re
     p = os.path.join(shots, capture + ".win.txt")
     if not os.path.exists(p):
@@ -442,7 +476,7 @@ def window_rect(shots, capture, part=None):
         return None
     k = Image.open(img).width / main_w
     named = [w for w in wins if not w[0].startswith("##")]
-    pick = [w for w in named if part and part.lower() in w[0].lower()]
+    pick = [w for w in (wins if part and part.startswith("##") else named) if part and part.lower() in w[0].lower()]
     if not pick:
         if part:
             return None
@@ -557,10 +591,11 @@ WINDOW_SHOTS = [
     ("seltmann", None, "seltmann.png", 1600),
     ("edison", None, "audio-editor.png", 1600),
     ("plugins", None, "plugin-manager.png", 1600),
+    ("capture", "##Popup", "capture.png", 1600),
 ]
 # The instruments page: every instrument's window with its header (inst_<file name> captures).
 INSTRUMENTS = [
-    "plasma", "seltmann", "platter", "tideline", "chater", "edison", "terrace", "synth", "analog", "twinva",
+    "plasma", "seltmann", "platter", "tideline", "chater", "edison", "scribe", "terrace", "synth", "analog", "twinva",
     "sawswarm", "dcosynth", "warmsynth", "pocketsynth", "hexsynth", "acid", "stepbass", "wavetable", "gms",
     "matrixfm", "fm", "fmduo", "additive", "harmor", "spectramorph", "alloy", "imagesynth", "pixeltone",
     "string", "twinstring", "plucker", "pluck", "fingerbass", "keys", "samplekeys", "sampler", "multisampler",
@@ -568,33 +603,31 @@ INSTRUMENTS = [
     "pads", "drumkit", "membranepad", "membranekit", "kicksculpt", "sweepkick", "kick", "snare", "hat", "clap",
     "patcher", "midiout", "envctl", "keyctl", "cvctl", "cvin", "flex",
 ]
-# (sixty-two pictures on one page: 256 colours each, a page that loads fast)
+# (sixty-three pictures on one page: 256 colours each, a page that loads fast)
 WINDOW_SHOTS += [("inst_" + t, None, "instruments/" + t + ".png", 1200, 0) for t in INSTRUMENTS]
-# The four layouts, full window (3200x2000 captures, saved 1600 px wide).
-VIEWS += [("layout_" + l + ".png", "layouts/" + l + ".png", None) for l in ("studio", "clips", "smooth", "tracker")]
+# The two layouts, full window (3200x2000 captures, saved 1600 px wide).
+VIEWS += [("layout_" + l + ".png", "layouts/" + l + ".png", None) for l in ("studio", "tracker")]
 
 # The release banner and screenshots of this version.
-RELEASE = "0.7.9"
+RELEASE = "0.8.0"
 # The banner: version as set, headline, subline; a prerelease adds its tag and label.
-RELEASE_BANNER = ("0.7.9", "Tune it, chord it, play it live",
-                  "Autox, the chord lane, Pads, Platter as a turntable and one header on every plugin")
+RELEASE_BANNER = ("0.8.0", "Read it, tune it, surround it",
+                  "The Score, Scribe, surround, Furrow, and a clearer Mixer and Device chain")
 RELEASE_BANNER_OPTS = {}
 # Plugin editors on one sheet (none in this release).
 RELEASE_EDITORS = []
-# Release screenshots from 1600x1000 captures at UI scale 2 (3200x2000; Note Script 1440x900) of the demo song,
-# cropped to the part that shows the feature.
+# Release screenshots from 1600x1000 captures at UI scale 2 (3200x2000), cropped to the part that shows the feature
+# (None: the whole window).
 RELEASE_VIEWS = [
-    ("r_chords.png", "chord-lane.png", (780, 120, 3044, 1180)),  # the playlist's top: ruler, chord lane, a chord's inspector
-    ("r_pads.png", "pads.png", (0, 100, 3200, 2000)),  # the Pads tab in Studio, browser and mixer closed
+    ("r_surround.png", "surround.png", None),  # the Stage in 5.1
+    ("r_mixer.png", "mixer.png", None),  # the Mixer over the whole width
 ]
 # Release screenshots cropped by their window: (capture, window name part or None, file, widest width).
 RELEASE_WINDOWS = [
-    ("r_header", None, "plugin-header.png", 1600),  # Parametric EQ under the one-row header
-    ("r_autox", None, "autox.png", 1600),  # Autox's Needle view
-    ("platter", None, "platter.png", 1600),  # Platter, a track on each deck
-    ("r_notescript", "nfxpop", "note-script.png", 1600),  # Note Script's editor, popped out
-    ("r_export", "render", "export-audio.png", 1600),  # Export audio
-    ("r_braid", "Device chain", "braid.png", 1600),  # Braid in the Device chain
+    ("inst_scribe", None, "scribe.png", 1600),  # Scribe with a sung phrase, a note selected
+    ("r_score", "Score", "score.png", 1600),  # the lead as written music
+    ("r_furrow", None, "furrow.png", 1600),  # Furrow at work
+    ("r_chain", "Device chain", "device-chain.png", 1600),  # Studio's Device chain
 ]
 
 if __name__ == "__main__":

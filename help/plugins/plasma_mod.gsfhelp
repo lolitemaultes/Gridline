@@ -1,0 +1,1424 @@
+--- topic
+id: plugin[gl.plasma]/params/subEnable
+kind: pluginParam
+param: 347
+title: Root on
+summary: Turns on the Root: a plain wave under the layers.
+keywords: [root, sub, on, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subLevel
+kind: pluginParam
+param: 348
+title: Root level
+summary: How loud the Root is.
+keywords: [root, sub, level, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subPan
+kind: pluginParam
+param: 349
+title: Root pan
+summary: Places the Root left or right.
+keywords: [root, sub, pan, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subOctave
+kind: pluginParam
+param: 350
+title: Root octave
+summary: Shifts the Root by whole octaves, up to four either way.
+keywords: [root, sub, octave, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subCoarsePitch
+kind: pluginParam
+param: 351
+title: Root offset
+summary: Shifts the Root by up to ±64 semitones.
+keywords: [root, sub, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subPitchTrack
+kind: pluginParam
+param: 352
+title: Root follows keys
+summary: Makes the Root follow the note; off, it stays at middle C plus its offsets.
+keywords: [root, sub, key, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subShape
+kind: pluginParam
+param: 353
+title: Root shape
+summary: The Root's wave: sine, rounded square, triangle, saw, square or pulse.
+keywords: [root, sub, wave, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subPhase
+kind: pluginParam
+param: 354
+title: Root start phase
+summary: Where in its cycle the Root starts each note.
+keywords: [root, sub, phase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subContinuousPhase
+kind: pluginParam
+param: 355
+title: Root free running
+summary: Lets the Root run on between notes instead of restarting.
+keywords: [root, sub, phase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseEnable
+kind: pluginParam
+param: 356
+title: Texture on
+summary: Turns on the Texture: noise or a looping sound file.
+keywords: [texture, noise, on, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseLevel
+kind: pluginParam
+param: 357
+title: Texture level
+summary: How loud the Texture is.
+keywords: [texture, noise, level, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noisePan
+kind: pluginParam
+param: 358
+title: Texture pan
+summary: Places the Texture left or right.
+keywords: [texture, noise, pan, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noisePitchTrack
+kind: pluginParam
+param: 359
+title: Texture follows keys
+summary: Makes the Texture's pitch follow the note.
+keywords: [texture, noise, key, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noisePitch
+kind: pluginParam
+param: 360
+title: Texture pitch
+summary: Shifts the Texture's pitch by up to ±64 semitones.
+keywords: [texture, noise, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseFine
+kind: pluginParam
+param: 361
+title: Texture cents
+summary: Fine-tunes the Texture by up to a semitone.
+keywords: [texture, noise, fine, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noisePhase
+kind: pluginParam
+param: 362
+title: Texture start
+summary: Where in the Texture's sound each note starts.
+keywords: [texture, noise, start, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseRandPhase
+kind: pluginParam
+param: 363
+title: Texture start scatter
+summary: Starts each note at a random point after Start.
+keywords: [texture, noise, random, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseOneShot
+kind: pluginParam
+param: 364
+title: Texture play once
+summary: Plays the Texture's sound once instead of looping it.
+keywords: [texture, noise, one shot, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseType
+kind: pluginParam
+param: 365
+title: Texture source
+summary: The Texture's sound: white, pink or brown noise, crackle, vinyl, rain and more, or a file.
+keywords: [texture, noise, type, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Load audio file... in the source menu plays your own file.
+
+--- topic
+id: plugin[gl.plasma]/params/noiseColor
+kind: pluginParam
+param: 366
+title: Texture colour
+summary: Makes the Texture darker (negative) or brighter (positive).
+keywords: [texture, noise, colour, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseTone
+kind: pluginParam
+param: 2192
+title: Texture tone
+summary: A filter on the Texture: low pass below the middle, high pass above.
+keywords: [texture, noise, tone, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseKeyMin
+kind: pluginParam
+param: 2212
+title: Texture lowest key
+summary: The lowest key that plays the Texture.
+keywords: [texture, key range, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseKeyMax
+kind: pluginParam
+param: 2213
+title: Texture highest key
+summary: The highest key that plays the Texture.
+keywords: [texture, key range, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseKeyFold
+kind: pluginParam
+param: 2214
+title: Texture key fold
+summary: Folds the Texture's pitch back into its key range.
+keywords: [texture, key range, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noisePitchLaw
+kind: pluginParam
+param: 2215
+title: Texture pitch law
+summary: How the Texture's pitch is scaled: classic or imported.
+keywords: [texture, compatibility, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+A compatibility setting for imported sounds; new sounds keep the first choice.
+
+--- topic
+id: plugin[gl.plasma]/params/filter1On
+kind: pluginParam
+param: 367
+title: Filter 1 on
+summary: Turns filter 1 on; off, sound passes through it unfiltered.
+keywords: [filter, on, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Type
+kind: pluginParam
+param: 368
+title: Filter 1 type
+summary: Filter 1's type: analog, normal, multi, comb, phaser, EQ, formant and more.
+keywords: [filter, type, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Var changes what is special about each type: its morph, gain, spread, vowel or body.
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Freq
+kind: pluginParam
+param: 369
+title: Filter 1 cutoff
+summary: Filter 1's frequency.
+keywords: [cutoff, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the response well sideways.
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Res
+kind: pluginParam
+param: 370
+title: Filter 1 resonance
+summary: How much filter 1 emphasises its cutoff.
+keywords: [resonance, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the response well up or down.
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Drive
+kind: pluginParam
+param: 371
+title: Filter 1 drive
+summary: Drives filter 1 for saturation.
+keywords: [drive, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Var
+kind: pluginParam
+param: 372
+title: Filter 1 var
+summary: The setting special to filter 1's type: its morph, gain, spread, vowel or body.
+keywords: [var, character, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Stereo
+kind: pluginParam
+param: 373
+title: Filter 1 stereo
+summary: Moves filter 1's cutoff apart on left and right, for width.
+keywords: [stereo, width, pan, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+It is not a pan. Above 0 the right side's cutoff goes up and the left side's goes down; below 0 it is the other way round. At 100 % each side is 24 semitones from the set cutoff, or 32 when the filter drive is on Boost.
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Mix
+kind: pluginParam
+param: 374
+title: Filter 1 wet
+summary: Blends filter 1's input with its filtered sound.
+keywords: [wet, mix, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Level
+kind: pluginParam
+param: 375
+title: Filter 1 level
+summary: Filter 1's output level; the middle is unchanged.
+keywords: [level, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter1KeyTrack
+kind: pluginParam
+param: 376
+title: Filter 1 follows keys
+summary: Makes filter 1's cutoff follow the note, octave for octave.
+keywords: [key tracking, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Around the filter key centre.
+
+--- topic
+id: plugin[gl.plasma]/params/filter1X
+kind: pluginParam
+param: 377
+title: Filter 1 morph X
+summary: With leveled drive, raises filter 1's cutoff; with boost, morphs a pole-zero filter.
+keywords: [morph, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Y
+kind: pluginParam
+param: 378
+title: Filter 1 morph Y
+summary: With leveled drive, raises filter 1's resonance; with boost, morphs a pole-zero filter.
+keywords: [morph, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Pad
+kind: pluginParam
+param: 2200
+title: Filter 1 input pad
+summary: With boost drive, lets the drive raise the level without clipping.
+keywords: [pad, drive, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing with leveled drive.
+
+--- topic
+id: plugin[gl.plasma]/params/filter2On
+kind: pluginParam
+param: 379
+title: Filter 2 on
+summary: Turns filter 2 on; off, sound passes through it unfiltered.
+keywords: [filter, on, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Type
+kind: pluginParam
+param: 380
+title: Filter 2 type
+summary: Filter 2's type: analog, normal, multi, comb, phaser, EQ, formant and more.
+keywords: [filter, type, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Var changes what is special about each type: its morph, gain, spread, vowel or body.
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Freq
+kind: pluginParam
+param: 381
+title: Filter 2 cutoff
+summary: Filter 2's frequency.
+keywords: [cutoff, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the response well sideways.
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Res
+kind: pluginParam
+param: 382
+title: Filter 2 resonance
+summary: How much filter 2 emphasises its cutoff.
+keywords: [resonance, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the response well up or down.
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Drive
+kind: pluginParam
+param: 383
+title: Filter 2 drive
+summary: Drives filter 2 for saturation.
+keywords: [drive, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Var
+kind: pluginParam
+param: 384
+title: Filter 2 var
+summary: The setting special to filter 2's type: its morph, gain, spread, vowel or body.
+keywords: [var, character, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Stereo
+kind: pluginParam
+param: 385
+title: Filter 2 stereo
+summary: Moves filter 2's cutoff apart on left and right, for width.
+keywords: [stereo, width, pan, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+It is not a pan. Above 0 the right side's cutoff goes up and the left side's goes down; below 0 it is the other way round. At 100 % each side is 24 semitones from the set cutoff, or 32 when the filter drive is on Boost.
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Mix
+kind: pluginParam
+param: 386
+title: Filter 2 wet
+summary: Blends filter 2's input with its filtered sound.
+keywords: [wet, mix, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Level
+kind: pluginParam
+param: 387
+title: Filter 2 level
+summary: Filter 2's output level; the middle is unchanged.
+keywords: [level, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter2KeyTrack
+kind: pluginParam
+param: 388
+title: Filter 2 follows keys
+summary: Makes filter 2's cutoff follow the note, octave for octave.
+keywords: [key tracking, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Around the filter key centre.
+
+--- topic
+id: plugin[gl.plasma]/params/filter2X
+kind: pluginParam
+param: 389
+title: Filter 2 morph X
+summary: With leveled drive, raises filter 2's cutoff; with boost, morphs a pole-zero filter.
+keywords: [morph, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Y
+kind: pluginParam
+param: 390
+title: Filter 2 morph Y
+summary: With leveled drive, raises filter 2's resonance; with boost, morphs a pole-zero filter.
+keywords: [morph, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Pad
+kind: pluginParam
+param: 2201
+title: Filter 2 input pad
+summary: With boost drive, lets the drive raise the level without clipping.
+keywords: [pad, drive, filter, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing with leveled drive.
+
+--- topic
+id: plugin[gl.plasma]/params/filterDriveMode
+kind: pluginParam
+param: 2194
+title: Filter drive
+summary: How the filters drive: leveled (new sounds) or boost.
+keywords: [drive, filter, compatibility, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filterKeyCentre
+kind: pluginParam
+param: 2195
+title: Filter key centre
+summary: The key the filters' key following is centred on: C4 or G#1.
+keywords: [key, filter, centre, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aOutput
+kind: pluginParam
+param: 391
+title: Layer 1 goes to
+summary: Where Layer 1 goes: into the filters, the main effects, straight out, or nowhere.
+keywords: [routing, output, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aFilterBalance
+kind: pluginParam
+param: 392
+title: Layer 1 filter balance
+summary: How Layer 1 splits between filter 1 (left) and filter 2 (right).
+keywords: [routing, filter, balance, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aBus1Send
+kind: pluginParam
+param: 393
+title: Layer 1 send A
+summary: How much of Layer 1 goes to send A.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aBus2Send
+kind: pluginParam
+param: 394
+title: Layer 1 send B
+summary: How much of Layer 1 goes to send B.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/aSkipsEnv1
+kind: pluginParam
+param: 2205
+title: Layer 1 skips envelope 1
+summary: Lets Layer 1 play without Envelope 1 shaping its level.
+keywords: [envelope, routing, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bOutput
+kind: pluginParam
+param: 395
+title: Layer 2 goes to
+summary: Where Layer 2 goes: into the filters, the main effects, straight out, or nowhere.
+keywords: [routing, output, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bFilterBalance
+kind: pluginParam
+param: 396
+title: Layer 2 filter balance
+summary: How Layer 2 splits between filter 1 (left) and filter 2 (right).
+keywords: [routing, filter, balance, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bBus1Send
+kind: pluginParam
+param: 397
+title: Layer 2 send A
+summary: How much of Layer 2 goes to send A.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bBus2Send
+kind: pluginParam
+param: 398
+title: Layer 2 send B
+summary: How much of Layer 2 goes to send B.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bSkipsEnv1
+kind: pluginParam
+param: 2206
+title: Layer 2 skips envelope 1
+summary: Lets Layer 2 play without Envelope 1 shaping its level.
+keywords: [envelope, routing, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cOutput
+kind: pluginParam
+param: 399
+title: Layer 3 goes to
+summary: Where Layer 3 goes: into the filters, the main effects, straight out, or nowhere.
+keywords: [routing, output, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cFilterBalance
+kind: pluginParam
+param: 400
+title: Layer 3 filter balance
+summary: How Layer 3 splits between filter 1 (left) and filter 2 (right).
+keywords: [routing, filter, balance, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cBus1Send
+kind: pluginParam
+param: 401
+title: Layer 3 send A
+summary: How much of Layer 3 goes to send A.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cBus2Send
+kind: pluginParam
+param: 402
+title: Layer 3 send B
+summary: How much of Layer 3 goes to send B.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/cSkipsEnv1
+kind: pluginParam
+param: 2207
+title: Layer 3 skips envelope 1
+summary: Lets Layer 3 play without Envelope 1 shaping its level.
+keywords: [envelope, routing, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseOutput
+kind: pluginParam
+param: 403
+title: The Texture goes to
+summary: Where the Texture goes: into the filters, the main effects, straight out, or nowhere.
+keywords: [routing, output, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseFilterBalance
+kind: pluginParam
+param: 404
+title: The Texture filter balance
+summary: How the Texture splits between filter 1 (left) and filter 2 (right).
+keywords: [routing, filter, balance, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseBus1Send
+kind: pluginParam
+param: 405
+title: The Texture send A
+summary: How much of the Texture goes to send A.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseBus2Send
+kind: pluginParam
+param: 406
+title: The Texture send B
+summary: How much of the Texture goes to send B.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noiseSkipsEnv1
+kind: pluginParam
+param: 2208
+title: The Texture skips envelope 1
+summary: Lets the Texture play without Envelope 1 shaping its level.
+keywords: [envelope, routing, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subOutput
+kind: pluginParam
+param: 407
+title: The Root goes to
+summary: Where the Root goes: into the filters, the main effects, straight out, or nowhere.
+keywords: [routing, output, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subFilterBalance
+kind: pluginParam
+param: 408
+title: The Root filter balance
+summary: How the Root splits between filter 1 (left) and filter 2 (right).
+keywords: [routing, filter, balance, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subBus1Send
+kind: pluginParam
+param: 409
+title: The Root send A
+summary: How much of the Root goes to send A.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subBus2Send
+kind: pluginParam
+param: 410
+title: The Root send B
+summary: How much of the Root goes to send B.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/subSkipsEnv1
+kind: pluginParam
+param: 2209
+title: The Root skips envelope 1
+summary: Lets the Root play without Envelope 1 shaping its level.
+keywords: [envelope, routing, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Output
+kind: pluginParam
+param: 411
+title: Filter 1 goes to
+summary: Where filter 1 goes: into filter 2, the main effects, straight out, or nowhere.
+keywords: [routing, output, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Bus1Send
+kind: pluginParam
+param: 413
+title: Filter 1 send A
+summary: How much of filter 1 goes to send A.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter1Bus2Send
+kind: pluginParam
+param: 414
+title: Filter 1 send B
+summary: How much of filter 1 goes to send B.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter1SkipsEnv1
+kind: pluginParam
+param: 2210
+title: Filter 1 skips envelope 1
+summary: Lets filter 1 play without Envelope 1 shaping its level.
+keywords: [envelope, routing, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Output
+kind: pluginParam
+param: 415
+title: Filter 2 goes to
+summary: Where filter 2 goes: into filter 1, the main effects, straight out, or nowhere.
+keywords: [routing, output, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Bus1Send
+kind: pluginParam
+param: 417
+title: Filter 2 send A
+summary: How much of filter 2 goes to send A.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter2Bus2Send
+kind: pluginParam
+param: 418
+title: Filter 2 send B
+summary: How much of filter 2 goes to send B.
+keywords: [send, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/filter2SkipsEnv1
+kind: pluginParam
+param: 2211
+title: Filter 2 skips envelope 1
+summary: Lets filter 2 play without Envelope 1 shaping its level.
+keywords: [envelope, routing, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}Attack
+kind: pluginParam
+param: 419
+title: Envelope {n} attack
+summary: How long envelope {n} takes to rise.
+keywords: [attack, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Envelope 1 shapes each note's level; envelopes 2 to 4 move what links send them to. Drag the points on the graph.
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}Hold
+kind: pluginParam
+param: 420
+title: Envelope {n} hold
+summary: How long envelope {n} holds at the top.
+keywords: [hold, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}Decay
+kind: pluginParam
+param: 421
+title: Envelope {n} decay
+summary: How long envelope {n} takes to fall to its sustain.
+keywords: [decay, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}Sustain
+kind: pluginParam
+param: 422
+title: Envelope {n} sustain
+summary: The level envelope {n} holds while the key is down.
+keywords: [sustain, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}Release
+kind: pluginParam
+param: 423
+title: Envelope {n} release
+summary: How long envelope {n} takes to fall after release.
+keywords: [release, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}AtkCurve
+kind: pluginParam
+param: 424
+title: Envelope {n} attack curve
+summary: Bends envelope {n}'s attack; the middle is straight.
+keywords: [curve, attack, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the ring on the graph; double-click it to straighten.
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}DecCurve
+kind: pluginParam
+param: 425
+title: Envelope {n} decay curve
+summary: Bends envelope {n}'s decay.
+keywords: [curve, decay, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}RelCurve
+kind: pluginParam
+param: 426
+title: Envelope {n} release curve
+summary: Bends envelope {n}'s release.
+keywords: [curve, release, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}Start
+kind: pluginParam
+param: 427
+title: Envelope {n} start
+summary: The level envelope {n} starts each note from.
+keywords: [start, level, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}End
+kind: pluginParam
+param: 428
+title: Envelope {n} end
+summary: The level envelope {n} ends on after release.
+keywords: [end, level, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}TempoSync
+kind: pluginParam
+param: 429
+title: Envelope {n} tempo sync
+summary: Sets envelope {n}'s times in beats.
+keywords: [sync, tempo, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}LegatoInverted
+kind: pluginParam
+param: 430
+title: Envelope {n} restarts in legato
+summary: Restarts envelope {n} on legato notes too.
+keywords: [legato, restart, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/env{n}StealRestart
+kind: pluginParam
+param: 431
+title: Envelope {n} when stolen
+summary: When a note is stolen: carry on from its level, or restart from Start.
+keywords: [steal, restart, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Rate
+kind: pluginParam
+param: 471
+title: LFO {n} rate
+summary: How fast LFO {n} moves: a note division when synced, or up to 100 Hz.
+keywords: [lfo, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Smooth
+kind: pluginParam
+param: 472
+title: LFO {n} smooth
+summary: Smooths LFO {n}'s shape.
+keywords: [lfo, smooth, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Rise
+kind: pluginParam
+param: 473
+title: LFO {n} rise
+summary: Fades LFO {n} in after its delay.
+keywords: [lfo, rise, fade, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Delay
+kind: pluginParam
+param: 474
+title: LFO {n} delay
+summary: How long LFO {n} waits before it starts moving.
+keywords: [lfo, delay, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Phase
+kind: pluginParam
+param: 475
+title: LFO {n} start phase
+summary: Where in its shape LFO {n} starts.
+keywords: [lfo, phase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Mode
+kind: pluginParam
+param: 476
+title: LFO {n} each note
+summary: Keeps going, restarts with each note, or plays once like an envelope.
+keywords: [lfo, mode, retrigger, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Plays once holds at the end, or loops while the key is held if the shape has a loop point.
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Type
+kind: pluginParam
+param: 477
+title: LFO {n} kind
+summary: A drawn shape, a path, a chaotic attractor, or sample and hold.
+keywords: [lfo, type, chaos, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}TempoSync
+kind: pluginParam
+param: 478
+title: LFO {n} tempo sync
+summary: Locks LFO {n}'s rate to the song tempo.
+keywords: [lfo, sync, tempo, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}HostAnchor
+kind: pluginParam
+param: 479
+title: LFO {n} song lock
+summary: Keeps a free-running LFO {n} in time with the song while it plays.
+keywords: [lfo, song, sync, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Dotted
+kind: pluginParam
+param: 480
+title: LFO {n} dotted
+summary: Makes the synced rate dotted (one and a half times as long).
+keywords: [lfo, dotted, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Triplet
+kind: pluginParam
+param: 481
+title: LFO {n} triplet
+summary: Makes the synced rate a triplet.
+keywords: [lfo, triplet, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}GridX
+kind: pluginParam
+param: 482
+title: LFO {n} grid X
+summary: The drawing grid across LFO {n}'s shape; Phase snap uses it too.
+keywords: [lfo, grid, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}GridY
+kind: pluginParam
+param: 483
+title: LFO {n} grid Y
+summary: The drawing grid up LFO {n}'s shape; editor only.
+keywords: [lfo, grid, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Mono
+kind: pluginParam
+param: 484
+title: LFO {n} one for all notes
+summary: Runs one LFO {n} shared by every note.
+keywords: [lfo, mono, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Direction
+kind: pluginParam
+param: 485
+title: LFO {n} direction
+summary: Plays LFO {n}'s shape forwards, backwards or back and forth.
+keywords: [lfo, direction, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo1RateX10
+kind: pluginParam
+param: 486
+title: LFO 1 rate x 10
+summary: Lets the free rate reach 1000 Hz.
+keywords: [lfo, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo2RateX10
+kind: pluginParam
+param: 505
+title: LFO 2 rate x 10
+summary: Lets the free rate reach 1000 Hz.
+keywords: [lfo, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo3RateX10
+kind: pluginParam
+param: 524
+title: LFO 3 rate x 10
+summary: Lets the free rate reach 1000 Hz.
+keywords: [lfo, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo4RateX10
+kind: pluginParam
+param: 543
+title: LFO 4 rate x 10
+summary: Lets the free rate reach 1000 Hz.
+keywords: [lfo, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo5RateX10
+kind: pluginParam
+param: 562
+title: LFO 5 rate x 10
+summary: Lets the free rate reach 1000 Hz.
+keywords: [lfo, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo6RateX10
+kind: pluginParam
+param: 581
+title: LFO 6 rate x 10
+summary: Lets the free rate reach 1000 Hz.
+keywords: [lfo, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo7RateX10
+kind: pluginParam
+param: 600
+title: LFO 7 rate x 10
+summary: Lets the free rate reach 1000 Hz.
+keywords: [lfo, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo8RateX10
+kind: pluginParam
+param: 619
+title: LFO 8 rate x 10
+summary: Lets the free rate reach 1000 Hz.
+keywords: [lfo, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo9RateX10
+kind: pluginParam
+param: 638
+title: LFO 9 rate x 10
+summary: Lets the free rate reach 1000 Hz.
+keywords: [lfo, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo10RateX10
+kind: pluginParam
+param: 657
+title: LFO 10 rate x 10
+summary: Lets the free rate reach 1000 Hz.
+keywords: [lfo, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Swing
+kind: pluginParam
+param: 487
+title: LFO {n} swing
+summary: Stretches every second cycle by the groove amount.
+keywords: [lfo, swing, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}PhaseSnap
+kind: pluginParam
+param: 488
+title: LFO {n} phase snap
+summary: Snaps the start phase to grid X.
+keywords: [lfo, phase, snap, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}Shape
+kind: pluginParam
+param: 489
+title: LFO {n} shape
+summary: A ready-made shape for LFO {n}; drawing your own turns it to Custom.
+keywords: [lfo, shape, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+--- topic
+id: plugin[gl.plasma]/params/lfo{n}RateX{m}
+kind: pluginParam
+param: 486
+title: LFO {n} rate x{m}
+summary: Makes LFO {n}'s free rate ten times faster.
+keywords: [lfo, rate, fast]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the LFO's tempo sync off.

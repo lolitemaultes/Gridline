@@ -104,11 +104,17 @@ Tick tickAtPx(float px, float pxPerTick);  // (float maths, as the views use)
 
 // Clamps a zoom value to the song's range.
 double clampZoom(const Song& s, double pxPerTick);
+// K-519: the same with a view's own far end: `farPxPerTick` (when above 0 and below the song's
+// range) lets the zoom go further out, e.g. far enough to show a long song whole.
+double clampZoom(const Song& s, double pxPerTick, double farPxPerTick);
+// K-519: the far end of a timeline view showing `songTicks` across `widthPx`: the whole song with a
+// margin past its end, never nearer than minPxPerTick (short songs keep the usual range).
+double songFarZoom(const Song& s, Tick songTicks, float widthPx);
 // Zooms by `factor`, keeping the tick under `anchorPx` (pixels from the left
 // edge of the grid) in place. Updates zoom and horizontal scroll (pixels).
-void zoomAt(const Song& s, float& pxPerTick, float& scrollX, double factor, float anchorPx);
+void zoomAt(const Song& s, float& pxPerTick, float& scrollX, double factor, float anchorPx, double farPxPerTick = 0.0);
 // Zoom that fits `ticks` into `widthPx` (clamped).
-double fitZoom(const Song& s, Tick ticks, float widthPx);
+double fitZoom(const Song& s, Tick ticks, float widthPx, double farPxPerTick = 0.0);
 
 // Ruler label for a grid line at tick t: "5" (bar), "5.3" (beat), "5.3.2"
 // (step) or "5.3.2:12" (ticks into the step), depending on the grid spacing.

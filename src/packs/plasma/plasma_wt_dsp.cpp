@@ -15,6 +15,7 @@
 #include "../../engine/pitch/Kernel.h"
 #include "../../core/SfzText.h"
 #include "plasma_dsp.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma {
 
@@ -854,7 +855,7 @@ bool parseSfz(const std::string& path, std::vector<Zone>& zones, std::string* er
     z.egSustain = std::clamp(num("ampeg_sustain", 100) / 100.0, 0.0, 1.0);
     z.egRelease = std::max(0.0, num("ampeg_release", 0.5));
     z.seqLen = std::max(1, static_cast<int>(num("seq_length", 1)));
-    z.seqPos = std::clamp(static_cast<int>(num("seq_position", 1)), 1, z.seqLen);
+    z.seqPos = gl::clampSafe(static_cast<int>(num("seq_position", 1)), 1, z.seqLen);
     z.loRand = static_cast<float>(std::clamp(num("lorand", 0.0), 0.0, 1.0));
     z.hiRand = static_cast<float>(std::clamp(num("hirand", 1.0), 0.0, 1.0));
     z.releaseTrig = o.count("trigger") && (o["trigger"] == "release" || o["trigger"] == "release_key");

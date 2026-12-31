@@ -78,6 +78,7 @@ uint64_t fingerprintChannel(const Channel& c, const IndexMap& m) {
   if (!c.plugin.ins.empty() && c.plugin.type != "gl.sampler") h.s(c.plugin.ins);  // J-72: written as events 218 / 219
   h.i(static_cast<int64_t>(c.noteFx.size()));
   for (const auto& n : c.noteFx) h.plugin(n);
+  if (c.noteFxOff) h.s("off").i(static_cast<int64_t>(c.noteFxOff));  // K-630 (only when set: older fingerprints stay)
   h.i(c.fine).f(c.swingMix).f(c.timeShift).i(c.polyphony).i(c.mono).i(c.porta).f(c.portaTime).i(c.cutGroup).i(c.cutBy);
   h.i(c.echo.count).f(c.echo.feedback).f(c.echo.time).f(c.echo.pan).i(c.echo.pitch).i(c.echo.pingPong).f(c.echo.modX).f(c.echo.modY);
   h.i(static_cast<int64_t>(c.layer.size()));
@@ -202,6 +203,8 @@ uint64_t fingerprintModLinks(const Song& s, const IndexMap& m) {
         .s(l.formula).f(l.smoothMs).i(l.enabled);
   for (const auto& l : s.modLinks)  // 0.7.9 (as above)
     if (!l.curveShape.isDefault()) h.tag("curve").i(l.curveShape.steps).f(l.curveShape.bend).i(static_cast<int>(l.curveShape.points.size()));
+  for (const auto& l : s.modLinks)  // K-476: round the knob, turned over (as above: an imported link has neither, so older fingerprints stay)
+    if (l.mode != kModAbsolute || l.invert) h.tag("how").i(m.owner(l.owner)).i(l.index).i(l.mode).f(l.amount).i(l.direction).i(l.invert);
   return h.h;
 }
 

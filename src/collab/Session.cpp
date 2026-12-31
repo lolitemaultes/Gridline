@@ -8,23 +8,46 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <numeric>
 #include "../core/I18n.h"
 #include "../core/Log.h"
 #include "../core/PluginInfo.h"
 #include "../core/PluginStandIn.h"
 #include "../core/Project.h"
 #include "../core/ProjectInterop.h"
+#include "../core/ReceiptHashes.h"
+#include "../core/ReceiptOrigin.h"
 #include "../core/RemoteFs.h"
 #include "../core/TrackModes.h"
 #include "../core/TrackOrder.h"
 #include "../core/Update.h"
 #include "../engine/Sample.h"
+#include "../core/ClampSafe.h"
+#include "../packs/modulation/junction.h"
 
 namespace fs = std::filesystem;
 
 namespace gl::collab {
 
 namespace {
+
+// K-480 Q6: each entry of the song JSON's surround.foldFiles through `fn`, then sorted and unique again.
+void foldFilesJson(Json& song, const std::function<void(std::string&)>& fn) {
+  auto su = song.object.find("surround");
+  if (su == song.object.end() || !su->second.is(Json::Type::Object)) return;
+  auto ff = su->second.object.find("foldFiles");
+  if (ff == su->second.object.end() || !ff->second.is(Json::Type::Array)) return;
+  std::vector<std::string> v;
+  for (Json& e : ff->second.array)
+    if (e.is(Json::Type::String)) {
+      fn(e.str);
+      if (!e.str.empty()) v.push_back(e.str);
+    }
+  std::sort(v.begin(), v.end());
+  v.erase(std::unique(v.begin(), v.end()), v.end());
+  ff->second.array.clear();
+  for (auto& f : v) ff->second.array.push_back(Json::makeString(f));
+}
 
 constexpr const char* kDir = ".gridline-collab";
 
@@ -57,6 +80,37 @@ bool safeAudioName(const std::string& rel) {
     return false;
   const size_t dot = f.find('.');
   return isHexName(dot == std::string::npos ? f : f.substr(0, dot));
+}
+
+// K-643: only what a built-in plugin loads joins a shared project: sounds, sample banks and maps, pictures, the
+// manifest of a folder, and Gridline's own state and analysis files. A sound file under another name (or none) is
+// known by how it starts. The rest stays on this computer, named as a missing file to the others.
+bool joinsProject(const std::string& path) {
+  static const std::set<std::string> kinds = {".sf2", ".sf3", ".sfz", ".png", ".jpg", ".jpeg", ".jpe", ".bmp", ".gif", ".tga", ".psd", ".hdr",
+                                              kFolderManifestExt, ".glstate", ".glpitch"};
+  if (isAudioFile(path) || kinds.count(lowerExt(path))) return true;
+  char head[12] = {};
+  std::ifstream f(path, std::ios::binary);
+  if (!f.read(head, sizeof head)) return false;
+  const std::string h(head, sizeof head);
+  const auto starts = [&](const char* s) { return h.rfind(s, 0) == 0; };
+  const auto b = [&](size_t i) { return static_cast<unsigned char>(h[i]); };
+  if (b(0) == 0xFF && ((b(1) & 0xF6) == 0xF0 || (b(1) & 0xE6) == 0xE2)) return true;  // AAC or MP3 frames without a tag
+  return ((starts("RIFF") || starts("RIFX") || starts("RF64")) && h.compare(8, 4, "WAVE") == 0) || (starts("FORM") && h.compare(8, 3, "AIF") == 0) ||
+         starts("fLaC") || starts("OggS") || starts("wvpk") || starts("caff") || starts("ID3") || h.compare(4, 7, "ftypM4A") == 0 ||
+         (starts("CAT ") && h.compare(8, 4, "REX2") == 0);
+}
+
+// K-643: a file of the project itself, not a link to one somewhere else: in a shared folder another member could have put
+// a link there, and what it leads to would be sent.
+bool sendable(const std::string& path) {
+  std::error_code ec;
+  return fs::symlink_status(path, ec).type() == fs::file_type::regular;
+}
+
+// A plugin's state file holds what its name says (Audio/<sha256>.glstate).
+bool isItsName(const std::string& path) {
+  return update::sha256File(path) == fs::path(path).stem().string();
 }
 
 Json memberJson(const Member& m) {
@@ -96,6 +150,72 @@ void forEachPluginJson(Json& j, const std::function<void(Json&)>& fn, int depth 
   }
 }
 
+// ---- K-643: a path from the shared project is never a file here ----
+//
+// Only two kinds of name may come from the others: "Audio/<sha256>.<ext>", which is a file of the project, and a
+// bare name, which is a missing one. Anything else becomes its bare name before a song is made of it, without a
+// look at the disk (a look alone would already reach another computer when the path names a network place).
+bool foreignName(std::string& p) {
+  if (safeAudioName(p)) return false;
+  std::string n = nameInPath(p);
+  while (!n.empty() && (n.back() == '/' || n.back() == '\\')) n.pop_back();
+  if (n.size() >= 2 && std::isalpha(static_cast<unsigned char>(n[0])) && n[1] == ':') n.erase(0, 2);  // "C:name": the drive's current folder
+  if (!p.empty() && (n.empty() || n == "." || n == "..")) n = "file";
+  if (n == p) return false;
+  p = std::move(n);
+  return true;
+}
+
+// The same over every reference of a project's JSON. Wider than forEachPluginJson: a state counts with its type and
+// data alone, as the project reader takes it.
+void foreignRefs(Json& j, int depth = 0) {
+  if (depth > 40) {  // deeper than any project: nothing is read there
+    j = Json();
+    return;
+  }
+  if (j.is(Json::Type::Object)) {
+    const Json* t = j.find("type");
+    auto d = j.object.find("data");
+    if (t && t->is(Json::Type::String) && d != j.object.end() && d->second.is(Json::Type::String) && !d->second.str.empty()) {
+      PluginState st;
+      st.type = t->str;
+      st.data = d->second.str;
+      if (forEachStateRef(st, [](std::string& p, bool) { foreignName(p); })) d->second.str = st.data;
+    }
+    for (auto& [k, v] : j.object) foreignRefs(v, depth + 1);
+  } else if (j.is(Json::Type::Array)) {
+    for (auto& v : j.array) foreignRefs(v, depth + 1);
+  }
+}
+
+// The Track Receipt names files by their content or by a bare name; a path is never looked up.
+bool foreignReceipt(Json& receipt) {
+  const bool files = receipt::relinkSavedFiles(receipt, {}, [](const std::string& p) { return receipt::hashFromName(p); });
+  return receipt::dropPathsFromTrail(receipt) || files;
+}
+
+// A whole project's JSON: its references, its receipt and folded files, and the same inside its checkpoints
+// (`known`: checkpoint texts that have been through here).
+void foreignSong(Json& song, const std::vector<HistoryCheckpoint>* known = nullptr) {
+  foreignRefs(song);
+  foldFilesJson(song, [](std::string& p) { foreignName(p); });
+  if (auto r = song.object.find("trackReceipt"); r != song.object.end()) foreignReceipt(r->second);
+  auto cps = song.object.find("historyCheckpoints");
+  if (cps == song.object.end() || !cps->second.is(Json::Type::Array)) return;
+  for (Json& c : cps->second.array) {
+    auto t = c.is(Json::Type::Object) ? c.object.find("snapshotJson") : c.object.end();
+    if (t == c.object.end() || !t->second.is(Json::Type::String)) continue;
+    std::string& text = t->second.str;
+    if (known && std::any_of(known->begin(), known->end(), [&](const HistoryCheckpoint& k) { return k.snapshotJson() == text; })) continue;
+    Json then;
+    if (!jsonParse(text, then) || !then.is(Json::Type::Object)) continue;  // (nothing can be restored from it)
+    const std::string was = jsonCompact(then);
+    then.object.erase("historyCheckpoints");
+    foreignSong(then);
+    if (std::string now = jsonCompact(then); now != was) text = std::move(now);
+  }
+}
+
 Json floToJson(const FlOrigin& f) {
   Json j = Json::makeObject();
   for (const auto& [k, v] : f.blobs) j.object[k] = Json::makeString(crypto::toB64url(v));
@@ -110,6 +230,13 @@ FlOrigin floFromJson(const Json& j) {
     if (v.is(Json::Type::String) && crypto::fromB64url(v.str, bytes)) f.blobs[k] = std::move(bytes);
   }
   return f;
+}
+
+// K-566: what the others get instead ("a member holds it").
+Json floHeldJson(bool held) {
+  Json j = Json::makeObject();
+  if (held) j.object["held"] = Json::makeNumber(1);
+  return j;
 }
 
 std::string readCollabFileText(const std::string& folder) {
@@ -190,20 +317,25 @@ void copyRest(Song& t, const Song& c) {
   t.panLaw = c.panLaw;  // the Stage's pan law and room
   t.stage = c.stage;
   t.stageRooms = c.stageRooms;  // K-224
+  t.surround = c.surround;      // K-480: the surround layout (the tracks' places travel with the mixer list)
   // K-112B (checkpoint 52): the cycle area and the Project End marker are song data (Smooth writes
   // them); they were missing here, so they never reached a collaborator and a remote edit dropped them.
   t.cycleStart = c.cycleStart, t.cycleEnd = c.cycleEnd, t.cycleOn = c.cycleOn;
   t.projectEnd = c.projectEnd;
   t.smooth.controls = c.smooth.controls;  // K-112D D6 (R12-03): Smooth's Smart Control mappings (not its Library pane)
   t.trackReceipt = c.trackReceipt;  // K-322: the Track Receipt's typed fields (were missing: they stayed on one computer)
+  t.takeComps = c.takeComps;  // K-358 R4: comp versions are shared like the clips they comp
   t.flExportGridline = c.flExportGridline;  // K-314 B-01: how Gridline plugins go into FL exports
   t.strictXm = c.strictXm;                  // K-433 (GitHub #81): Strict .xm compatibility mode
   t.xmChannels = c.xmChannels;
   t.workspaceCopy = c.workspaceCopy;        // K-314 B-01: View > Workspaces > Keep a copy in the project
+  t.ownWords = c.ownWords;  // K-603: how words are sung
+  t.unknownParts = c.unknownParts;  // what a later Gridline put in and this one does not know: told on every computer
   t.rackAutoLanes = c.rackAutoLanes;  // the rack's song and mixer automation lanes kept across patterns
   t.historyCheckpoints = c.historyCheckpoints;  // K-98: named project checkpoints
   t.ara = c.ara;  // K-91: ARA documents (their archives travel as plugin states: araToReplica)
   t.harmony = c.harmony;  // K-102: key and chord tracks (id-keyed items: merged item by item, field by field)
+  t.video = c.video, t.timecode = c.timecode;  // K-94 (the places of the files stay here: LocalState)
 }
 
 Song restOf(const Song& c) {
@@ -361,11 +493,20 @@ Song withoutOrigin(const Song& s) {
 // ---------------------------------------------------------------- repair ----
 void repairProjectJson(Json& j) {
   if (!j.is(Json::Type::Object)) return;
+  // K-480 (found by its collab test): the shared project settings (restOf, which has no tracks) leave a
+  // plain Stage out, and a project with no "stage" whose tracks have a distance loads as one from an
+  // early Stage build, in the studio room. A computer rebuilding from the shared document then chose
+  // that room while the others had none. Say "no room" outright.
+  if (!j.find("stage")) {
+    Json st = Json::makeObject();
+    st.object["roomKind"] = Json::makeString("none");
+    j.object["stage"] = std::move(st);
+  }
   auto clampNum = [](Json& o, const char* key, double lo, double hi, double dflt) {
     Json* v = o.is(Json::Type::Object) ? &o.object[key] : nullptr;
     if (!v) return;
     if (!v->is(Json::Type::Number)) *v = Json::makeNumber(dflt);
-    v->number = std::clamp(v->number, lo, hi);
+    v->number = gl::clampSafe(v->number, lo, hi);
   };
   if (Json* p = j.find("ppq") ? &j.object["ppq"] : nullptr; p && (!p->is(Json::Type::Number) || !isValidPpq(static_cast<int>(p->number))))
     *p = Json::makeNumber(kDefaultPpq);
@@ -472,7 +613,7 @@ std::vector<std::pair<std::string, std::string>> foreignPlugins(const Json& song
       const std::string where = i18n::tr("Channel") + std::string(" '") + c.text("name") + "'";
       check(c.find("plugin"), where);
       if (const Json* nf = c.find("noteFx"); nf && nf->is(Json::Type::Array))
-        for (const auto& f : nf->array) check(&f, where + " " + i18n::tr("note processor"));
+        for (const auto& f : nf->array) check(&f, where + " " + i18n::tr("note effect"));
     }
   if (const Json* mx = song.find("mixer"); mx && mx->is(Json::Type::Array)) {
     int idx = 0;
@@ -485,6 +626,30 @@ std::vector<std::pair<std::string, std::string>> foreignPlugins(const Json& song
                                                  std::to_string(s + 1));
       ++idx;
     }
+  }
+  return out;
+}
+
+std::vector<std::pair<std::string, std::string>> foreignPlugins(const Song& song) {
+  std::vector<std::pair<std::string, std::string>> out;
+  auto check = [&](const PluginState& plug, const std::string& where) {
+    if (plug.type.empty() || !isHostedType(plug.type)) return;
+    std::string label = plug.type;
+    if (const PluginInfo* pi = findPlugin(plug.type)) label = pi->name;
+    out.emplace_back(label, where);
+  };
+  for (const Channel& c : song.channels) {
+    const std::string where = i18n::tr("Channel") + std::string(" '") + c.name + "'";
+    check(c.plugin, where);
+    for (const PluginState& f : c.noteFx) check(f, where + " " + i18n::tr("note effect"));
+  }
+  int idx = 0;
+  for (const MixerTrack& m : song.mixer) {
+    std::string name = m.name;
+    if (name.empty()) name = idx == 0 ? i18n::tr("Master") : i18n::tr("Insert") + std::string(" ") + std::to_string(idx);
+    for (size_t s = 0; s < m.slots.size(); ++s)
+      check(m.slots[s].plugin, i18n::tr("Mixer") + std::string(" '") + name + "' " + i18n::tr("slot") + " " + std::to_string(s + 1));
+    ++idx;
   }
   return out;
 }
@@ -815,6 +980,16 @@ std::string Session::projectFileOf(const std::string& folder) {
   return (dir / (plainFileName(rec) ? rec : projectFileStem(name.empty() ? std::string("Project") : name) + kProjectFileExt)).string();
 }
 
+// K-321e: the name an audio file was added by, by the hash collab stores it under (the Track
+// Receipt reads the file by that name on every computer).
+static void noteAddedName(std::map<std::string, std::string>& names, const std::string& stored, const std::string& original) {
+  const std::string h = receipt::hashFromName(stored);
+  if (h.empty()) return;
+  const auto& exts = audioFileExtensions();
+  if (std::find(exts.begin(), exts.end(), lowerExt(original)) == exts.end()) return;
+  names.emplace(h, fs::u8path(original).filename().u8string());
+}
+
 std::string Session::minAppVersionOf(const std::string& folder) {
   Json j;
   if (!jsonParse(readCollabFileText(folder), j)) return {};
@@ -878,13 +1053,13 @@ const std::vector<std::string>& Session::membersOf(const std::string& rel) {
 
 std::string Session::importStored(const std::string& absPath) {
   std::error_code ec;
-  if (!fs::is_regular_file(absPath, ec)) return {};
+  if (!fs::is_regular_file(absPath, ec) || !joinsProject(absPath)) return {};
   const std::string h = update::sha256File(absPath);
   if (h.empty()) return {};
   const std::string name = h + lowerExt(absPath);
   const fs::path dst = fs::path(cfg_.folder) / "Audio" / name;
   fs::create_directories(dst.parent_path(), ec);
-  if (!fs::exists(dst, ec)) {
+  if (!fs::exists(dst, ec) || (lowerExt(name) == ".glstate" && !isItsName(dst.string()))) {
     const fs::path tmp = dst.string() + ".tmp";
     fs::copy_file(absPath, tmp, fs::copy_options::overwrite_existing, ec);
     if (ec) return {};
@@ -921,22 +1096,49 @@ std::unique_ptr<Session> Session::create(Document& doc, Config cfg, std::string*
 }
 
 bool Session::bootstrap(std::string* err) {
+  // K-476 M6: the shared links start keyed (a project opened from a file saved before link ids has none), so the
+  // replica's modLinks list merges by link from its first op (an unkeyed list would stay positional for good).
+  {
+    Song keyed = doc_.song();
+    if (keyModLinks(keyed)) doc_.patchSong([&](Song& s) {
+        s.modLinks = keyed.modLinks;
+        s.nextId = keyed.nextId;
+      });
+  }
   // collect the project's files into Audio/ (content addressed)
-  std::map<std::string, std::string> moved;
+  std::map<std::string, std::string> moved, names;
   Song copy = doc_.song();
   forEachRef(copy, [&](std::string& p, bool folder) {
     if (p.empty() || !fs::path(p).is_absolute()) return;
     auto it = moved.find(p);
     if (it == moved.end()) {
       const std::string rel = importRef(p, folder);
+      if (!folder && !rel.empty()) noteAddedName(names, rel, p);
       it = moved.emplace(p, rel.empty() ? p : localPath(rel)).first;
     }
     p = it->second;
   });
-  if (!moved.empty()) doc_.patchSong([&](Song& s) { forEachRef(s, [&](std::string& p, bool) {
-      auto it = moved.find(p);
-      if (it != moved.end()) p = it->second;
-    }); });
+  if (!moved.empty()) doc_.patchSong([&](Song& s) {
+      forEachRef(s, [&](std::string& p, bool) {
+        auto it = moved.find(p);
+        if (it != moved.end()) p = it->second;
+      });
+      receipt::rememberNames(s, names);  // K-321e (in the same edit)
+    });
+  // K-321: what was typed for files in the Track Receipt goes by their hashes from here on (the others in the
+  // session never get this computer's folders).
+  {
+    Song named = doc_.song();
+    std::map<std::string, std::string> to = moved;
+    for (auto& [from, now] : to)
+      if (from == now) now = awayName(from);  // (K-566: it could not join the project)
+    const auto hashOf = [&to](const std::string& p) {
+      auto it = to.find(p);
+      return receipt::hashFromName(it == to.end() ? p : it->second);
+    };
+    if (receipt::relinkSavedFiles(named, to, hashOf)) doc_.patchSong([&](Song& s) { s.trackReceipt = named.trackReceipt; });
+  }
+  tidyLocalNames();
   // collab.json
   Json cj = Json::makeObject();
   cj.object["format"] = Json::makeString("gridline-collab");
@@ -991,9 +1193,14 @@ bool Session::bootstrap(std::string* err) {
   ops[2].kind = OpKind::Ins;
   ops[2].t = hlc_.tick();
   ops[2].path = {"flo"};
-  ops[2].value = floToJson(doc_.song().flOrigin);
+  ops[2].value = floHeldJson(!doc_.song().flOrigin.empty() || doc_.song().flOrigin.elsewhere);  // K-566
   floShadow_ = doc_.song().flOrigin;
   floCache_ = floShadow_;
+  floMine_ = !floCache_.empty();
+  if (floMine_ && !saveFlOrigin()) {
+    if (err) *err = "cannot start the collaboration log";
+    return false;
+  }
   floDirty_ = false;
   ready_ = true;
   if (!makeLocalBatch(std::move(ops), false, false)) {
@@ -1119,6 +1326,7 @@ bool Session::loadFromDisk(std::string* err) {
   floDirty_ = true;
   updateReady();
   refreshChat(false);
+  loadAway();
   // the plain project file may have been edited without collaboration since
   Json song = replica_.materialize({"song"});
   refsToLocal(song);
@@ -1131,9 +1339,9 @@ bool Session::loadFromDisk(std::string* err) {
     if (err) *err = i18n::tr("The collaborative project could not be read") + std::string(": ") + e;
     return false;
   }
-  floCache_ = floFromJson(replica_.materialize({"flo"}));
+  loadFlOrigin();
+  refreshFlOrigin();
   floShadow_ = floCache_;
-  floDirty_ = false;
   s.flOrigin = floCache_;
   s.collabChat = chatMessages_;
   const Member* m = member(me_);
@@ -1144,6 +1352,7 @@ bool Session::loadFromDisk(std::string* err) {
   shadowValid_ = true;
   remoteDirty_ = false;
   attach();
+  bringBackAway();
   // External edits of <name>.gridline (an older Gridline, a text editor): they become local changes.
   std::string written, cur;
   readFileText((fs::path(cfg_.folder) / kDir / "written.txt").string(), written, 1 << 10);
@@ -1155,6 +1364,7 @@ bool Session::loadFromDisk(std::string* err) {
       ext.idStride = kIdStride;
       ext.flOrigin = doc_.song().flOrigin;
       ext.collabChat = doc_.song().collabChat;
+      outsideRefs(ext);
       doc_.patchSong([&](Song& x) { x = std::move(ext); });
       flushLocal();
       if (onNotice) onNotice(i18n::tr("Changes made to the project file outside a collaboration session were added."), false);
@@ -1249,6 +1459,14 @@ bool Session::diffIncremental(std::vector<Op>& ops, std::string* bad) {
     for (const char* l : kLists) rest.object.erase(l);
     maskSessionJson(rest);
     araToReplica(rest);  // K-91
+    // K-480 Q6: the files played folded, named as the shared references are (Audio/...).
+    const std::string audioDir = (fs::path(cfg_.folder) / "Audio").lexically_normal().generic_string() + "/";
+    foldFilesJson(rest, [&](std::string& p) {
+      if (p.empty() || !fs::path(p).is_absolute()) return;
+      const std::string g = fs::path(p).lexically_normal().generic_string();
+      if (g.rfind(audioDir, 0) == 0) p = "Audio/" + g.substr(audioDir.size());
+      else nameHere(p);
+    });
   }
   const size_t opsFrom = ops.size();
   for (const auto& [path, j] : work) {
@@ -1293,6 +1511,7 @@ Json Session::localSongJson(FullStates* fullStates) {
 
 void Session::refsToReplica(Json& song) {
   std::map<std::string, std::string> fix;  // doc path -> new doc path (imports)
+  std::map<std::string, std::string> names;  // K-321e: hash -> the name each import was added by
   const std::string audioDir = (fs::path(cfg_.folder) / "Audio").lexically_normal().generic_string() + "/";
   forEachPluginJson(song, [&](Json& plug) {
     Json* data = plug.find("data") ? &plug.object["data"] : nullptr;
@@ -1301,7 +1520,13 @@ void Session::refsToReplica(Json& song) {
     st.type = plug.text("type");
     st.data = data->str;
     if (forEachStateRef(st, [&](std::string& p, bool folder) {
-          if (p.empty() || !fs::path(p).is_absolute()) return;
+          if (p.empty()) return;
+          if (!isFullPath(p)) {  // a shared name (from a restored checkpoint): the song here says where the file is
+            if (safeAudioName(p)) fix[p] = localPath(p);
+            else if (auto w = away_.find(p); w != away_.end()) fix[p] = w->second;
+            else if (p.find_first_of("/\\") != std::string::npos) p = awayName(p);  // (missing, below a folder of the project)
+            return;
+          }
           const std::string g = fs::path(p).lexically_normal().generic_string();
           if (g.rfind(audioDir, 0) == 0) {
             p = "Audio/" + g.substr(audioDir.size());
@@ -1313,11 +1538,28 @@ void Session::refsToReplica(Json& song) {
             return;
           }
           const std::string rel = importRef(p, folder);  // a new file from outside: it joins the project
-          if (rel.empty()) return;
+          if (rel.empty()) {
+            p = awayName(p);
+            return;
+          }
+          if (!folder) noteAddedName(names, rel, p);  // K-321e
           fix[p] = localPath(rel);
           p = rel;
         }))
       data->str = st.data;
+  });
+  // K-480 Q6: the files the project plays folded name them as the references do (Audio/...), so the choice
+  // means the same file on every computer.
+  foldFilesJson(song, [&](std::string& p) {
+    if (p.empty() || !fs::path(p).is_absolute()) return;
+    const std::string g = fs::path(p).lexically_normal().generic_string();
+    if (g.rfind(audioDir, 0) == 0) {
+      p = "Audio/" + g.substr(audioDir.size());
+    } else if (auto it = fix.find(p); it != fix.end()) {
+      p = "Audio/" + fs::path(it->second).filename().string();
+    } else {
+      nameHere(p);  // (a missing file of this computer: by its name, as its reference)
+    }
   });
   if (!fix.empty())
     doc_.patchSong([&](Song& s) {
@@ -1325,10 +1567,19 @@ void Session::refsToReplica(Json& song) {
         auto it = fix.find(p);
         if (it != fix.end()) p = it->second;
       });
+      for (std::string& f : s.surround.foldFiles)
+        if (auto it = fix.find(f); it != fix.end()) f = it->second;
+      std::sort(s.surround.foldFiles.begin(), s.surround.foldFiles.end());
+      receipt::rememberNames(s, names);  // K-321e (in the same edit)
     });
 }
 
 void Session::refsToLocal(Json& song) const {
+  foreignSong(song, shadowValid_ ? &shadow_.historyCheckpoints : nullptr);  // K-643: before anything here takes a name for a file
+  foldFilesJson(song, [&](std::string& p) {  // K-480 Q6
+    if (p.rfind("Audio/", 0) == 0 && safeAudioName(p)) p = localPath(p);
+    else if (auto w = away_.find(p); w != away_.end()) p = w->second;
+  });
   araToLocal(song);  // K-91
   forEachPluginJson(song, [&](Json& plug) {
     if (isHostedType(plug.text("type"))) {  // k078-collabplug
@@ -1342,8 +1593,236 @@ void Session::refsToLocal(Json& song) const {
     st.data = data->str;
     if (forEachStateRef(st, [&](std::string& p, bool) {
           if (p.rfind("Audio/", 0) == 0 && safeAudioName(p)) p = localPath(p);
+          else if (auto w = away_.find(p); w != away_.end()) p = w->second;  // K-566
         }))
       data->str = st.data;
+    if (packs::modulation::isJunction3(st.data))  // K-699: as pluginToLocal, for the installed plugins in a Junction
+      for (const packs::modulation::JNode& n : packs::modulation::junctionOf(st).nodes)
+        if (isHostedType(n.plugin.type)) noteRemotePluginData(n.plugin.data);
+  });
+}
+
+// K-643: the project file was changed outside this session, by whoever can write in its folder: it says which files of
+// the project it plays, and where this computer has the missing ones, but no other file here.
+void Session::outsideRefs(Song& song) const {
+  const std::string audioDir = (fs::path(cfg_.folder) / "Audio").lexically_normal().generic_string() + "/";
+  const auto clean = [&](std::string& p) {
+    const std::string g = fs::path(p).lexically_normal().generic_string();
+    if (g.rfind(audioDir, 0) == 0 && safeAudioName("Audio/" + g.substr(audioDir.size()))) return;
+    if (!isPlaceHere(p)) foreignName(p);
+  };
+  forEachRef(song, [&](std::string& p, bool) { clean(p); });
+  for (std::string& f : song.surround.foldFiles) clean(f);
+  std::sort(song.surround.foldFiles.begin(), song.surround.foldFiles.end());
+  // The rest goes by its text: what a stand-in keeps, the receipt and the checkpoints.
+  const auto standIn = [](PluginState& st) {
+    Json o;
+    if (st.original.empty() || !jsonParse(st.original, o)) return;
+    foreignRefs(o);
+    st.original = jsonCompact(o);
+  };
+  for (Channel& c : song.channels) {
+    standIn(c.plugin);
+    for (PluginState& f : c.noteFx) standIn(f);
+  }
+  for (MixerTrack& m : song.mixer)
+    for (EffectSlot& e : m.slots) standIn(e.plugin);
+  if (Json r; !song.trackReceipt.empty() && jsonParse(song.trackReceipt, r) && foreignReceipt(r)) song.trackReceipt = jsonCompact(r);
+  for (HistoryCheckpoint& cp : song.historyCheckpoints) {
+    Json then;
+    if (!jsonParse(cp.snapshotJson(), then) || !then.is(Json::Type::Object)) continue;
+    const std::string was = jsonCompact(then);
+    foreignSong(then);
+    if (std::string now = jsonCompact(then); now != was) cp.snapshot = std::make_shared<const std::string>(std::move(now));
+  }
+}
+
+// ---------------------------------------------------------- K-566: names, not folders ----
+std::string Session::awayName(const std::string& path) {
+  for (const auto& [name, where] : away_)
+    if (where == path) return name;
+  const std::string whole = nameInPath(path);
+  const size_t dot = whole.find_last_of('.');
+  const std::string stem = dot == std::string::npos || dot == 0 ? whole : whole.substr(0, dot), ext = whole.substr(stem.size());
+  std::string name = whole;
+  std::set<std::string> taken;  // a partner's missing file may have the same name: theirs is not ours
+  Song copy = doc_.song();
+  forEachRef(copy, [&](std::string& p, bool) {
+    if (!isFullPath(p)) taken.insert(p);
+  });
+  for (int n = 2; away_.count(name) || taken.count(name); ++n) name = stem + " (" + std::to_string(n) + ")" + ext;
+  if (name.empty()) return name;
+  away_[name] = path;
+  saveAway();
+  return name;
+}
+
+// K-643: the places are this computer's own and stay out of the project folder: with a shared folder (a web or network
+// drive) the others can write there, and a place is a file that joins the project as soon as it can be read.
+std::string Session::placesFile() const {
+  const bool plain = !projectId_.empty() && std::all_of(projectId_.begin(), projectId_.end(), [](unsigned char c) { return std::isalnum(c); });
+  return cfg_.placesDir.empty() || !plain ? std::string() : (fs::path(cfg_.placesDir) / (projectId_ + ".json")).string();
+}
+
+void Session::saveAway() const {
+  const std::string path = placesFile();
+  if (path.empty()) return;
+  Json j = Json::makeObject();
+  for (const auto& [name, where] : away_) j.object[name] = Json::makeString(where);
+  const std::string text = jsonCompact(j);
+  std::error_code ec;
+  fs::create_directories(cfg_.placesDir, ec);
+  if (disk_) disk_->post([path, text] { writeFileDurable(path, text); });  // (a slow drive never holds the window)
+  else writeFileDurable(path, text);
+}
+
+void Session::loadAway() {
+  std::string t;
+  Json j;
+  const std::string path = placesFile();
+  if (path.empty() || !readFileText(path, t, 16 << 20) || !jsonParse(t, j)) return;
+  for (const auto& [name, where] : j.object)
+    if (where.is(Json::Type::String) && !isFullPath(name) && !where.str.empty()) away_[name] = where.str;
+}
+
+bool Session::isPlaceHere(const std::string& path) const {
+  return std::any_of(away_.begin(), away_.end(), [&](const auto& a) { return a.second == path; });
+}
+
+// The song as the project file holds it: this computer's own missing files by their names. Others can read that file
+// when the folder is a shared one, and the names of folders here are not theirs to know.
+void Session::nameAway(Song& song) const {
+  forEachRef(song, [&](std::string& p, bool) { nameHere(p); });
+  for (std::string& f : song.surround.foldFiles) nameHere(f);
+  std::sort(song.surround.foldFiles.begin(), song.surround.foldFiles.end());
+}
+
+void Session::nameHere(std::string& p) const {
+  if (!isFullPath(p)) return;
+  for (const auto& [name, where] : away_)
+    if (where == p) {
+      p = name;
+      return;
+    }
+  foreignName(p);
+}
+
+void Session::bringBackAway() {
+  std::map<std::string, std::string> back, names;  // place here -> its copy in the project
+  const std::string base = fs::path(cfg_.folder).lexically_normal().generic_string() + "/";
+  Song copy = doc_.song();
+  forEachRef(copy, [&](std::string& p, bool folder) {
+    if (!isFullPath(p) || back.count(p) || fs::path(p).lexically_normal().generic_string().rfind(base, 0) == 0) return;
+    if (!isPlaceHere(p)) return;  // (K-643: refsToLocal lets no other through)
+    const std::string rel = importRef(p, folder);
+    if (rel.empty()) return;
+    if (!folder) noteAddedName(names, rel, p);
+    back[p] = localPath(rel);
+  });
+  if (back.empty()) return;
+  for (auto it = away_.begin(); it != away_.end();) it = back.count(it->second) ? away_.erase(it) : std::next(it);
+  saveAway();
+  doc_.patchSong([&](Song& s) {
+    forEachRef(s, [&](std::string& p, bool) {
+      if (auto it = back.find(p); it != back.end()) p = it->second;
+    });
+    receipt::rememberNames(s, names);
+  });
+}
+
+void Session::refreshFlOrigin() {
+  floDirty_ = false;
+  if (floMine_) return;
+  const Json shared = replica_.materialize({"flo"});
+  floCache_ = floFromJson(shared);
+  floCache_.elsewhere = floCache_.empty() && shared.is(Json::Type::Object) && shared.find("held");
+}
+
+bool Session::saveFlOrigin() const {
+  const std::string path = (fs::path(cfg_.folder) / kDir / "florigin.json").string(), text = jsonCompact(floToJson(floCache_));
+  if (!disk_) return writeFileDurable(path, text);
+  disk_->post([path, text] { writeFileDurable(path, text); });
+  return true;
+}
+
+void Session::loadFlOrigin() {
+  std::string t;
+  Json j;
+  if (!readFileText((fs::path(cfg_.folder) / kDir / "florigin.json").string(), t, 1ll << 30) || !jsonParse(t, j)) return;
+  floCache_ = floFromJson(j);
+  floMine_ = !floCache_.empty();
+}
+
+bool Session::tidyReceipt(Json& receipt) {
+  std::map<std::string, std::string> moved;
+  for (const auto& [name, where] : away_) moved[where] = name;
+  const auto hashOf = [](const std::string& p) {
+    std::error_code ec;
+    std::string h = receipt::hashFromName(p);
+    if (h.empty() && isFullPath(p) && fs::is_regular_file(p, ec)) h = update::sha256File(p);
+    return h;
+  };
+  const bool files = receipt::relinkSavedFiles(receipt, moved, hashOf);
+  return receipt::dropPathsFromTrail(receipt) || files;
+}
+
+void Session::tidyLocalNames() {
+  const Song& now = doc_.song();
+  std::string receiptText;
+  bool receiptChanged = false;
+  if (!now.trackReceipt.empty() && (!shadowValid_ || now.trackReceipt != shadow_.trackReceipt)) {
+    Json j;
+    if (jsonParse(now.trackReceipt, j) && tidyReceipt(j)) receiptText = jsonCompact(j), receiptChanged = true;
+  }
+  // A checkpoint holds the whole project as text: the same names as the shared song ("Audio/<hash>", a bare name).
+  std::vector<HistoryCheckpoint> checkpoints;
+  bool checkpointsChanged = false;
+  if (!now.historyCheckpoints.empty() && (!shadowValid_ || !(now.historyCheckpoints == shadow_.historyCheckpoints))) {
+    checkpoints = now.historyCheckpoints;
+    const std::string audioDir = (fs::path(cfg_.folder) / "Audio").lexically_normal().generic_string() + "/";
+    std::map<std::string, std::string> shared;
+    for (HistoryCheckpoint& cp : checkpoints) {
+      const auto had = std::find_if(shadow_.historyCheckpoints.begin(), shadow_.historyCheckpoints.end(),
+                                    [&](const HistoryCheckpoint& x) { return shadowValid_ && x.snapshot == cp.snapshot; });
+      Json j;
+      if (had != shadow_.historyCheckpoints.end() || !jsonParse(cp.snapshotJson(), j)) continue;
+      bool changed = false;
+      forEachPluginJson(j, [&](Json& plug) {
+        Json* data = plug.find("data") ? &plug.object["data"] : nullptr;
+        if (!data || !data->is(Json::Type::String) || data->str.empty()) return;
+        PluginState st;
+        st.type = plug.text("type");
+        st.data = data->str;
+        if (forEachStateRef(st, [&](std::string& p, bool folder) {
+              if (!isFullPath(p) && (safeAudioName(p) || p.find_first_of("/\\") == std::string::npos)) return;
+              auto it = shared.find(p);
+              if (it == shared.end()) {
+                const std::string g = fs::path(p).lexically_normal().generic_string();
+                std::string rel = g.rfind(audioDir, 0) == 0 ? "Audio/" + g.substr(audioDir.size()) : isFullPath(p) ? importRef(p, folder) : std::string();
+                it = shared.emplace(p, rel.empty() ? awayName(p) : rel).first;
+              }
+              p = it->second;
+            })) {
+          data->str = st.data;
+          changed = true;
+        }
+      });
+      foldFilesJson(j, [&](std::string& p) {  // named as the references are
+        const std::string was = p, g = fs::path(p).lexically_normal().generic_string();
+        if (auto it = shared.find(p); it != shared.end()) p = it->second;
+        else if (g.rfind(audioDir, 0) == 0) p = "Audio/" + g.substr(audioDir.size());
+        else nameHere(p);
+        changed = changed || p != was;
+      });
+      if (auto r = j.object.find("trackReceipt"); r != j.object.end()) changed = tidyReceipt(r->second) || changed;
+      changed = j.object.erase("flOrigin") > 0 || changed;
+      if (changed) cp.snapshot = std::make_shared<const std::string>(jsonCompact(j)), checkpointsChanged = true;
+    }
+  }
+  if (!receiptChanged && !checkpointsChanged) return;
+  doc_.patchSong([&](Song& s) {
+    if (receiptChanged) s.trackReceipt = receiptText;
+    if (checkpointsChanged) s.historyCheckpoints = checkpoints;
   });
 }
 
@@ -1359,14 +1838,22 @@ void Session::flushLocal() {
   const auto t0 = std::chrono::steady_clock::now();
   settleTracksShownHere(doc_, shadowValid_ ? &shadow_ : nullptr,
                         doc_.pushCount() != lastPush_ || doc_.history().stateSerial() != lastSerial_);  // K-314 B-03
+  tidyLocalNames();
   std::vector<Op> ops;
   std::string bad;
   auto next = [this] { return hlc_.tick(); };
   diffIncremental(ops, &bad);  // (installed plugins are shared since k078-collabplug: nothing refused)
   if (!(doc_.song().flOrigin == floShadow_)) {
-    replica_.diff({"flo"}, floToJson(doc_.song().flOrigin), me_, next, ops);
-    floShadow_ = doc_.song().flOrigin;
-    floCache_ = floShadow_;
+    if (doc_.song().flOrigin.empty()) {  // (a song that came without it: a version, an older checkpoint)
+      doc_.patchSong([&](Song& s) { s.flOrigin = floCache_; });
+    } else {  // K-566: held here, never sent
+      floCache_ = doc_.song().flOrigin;
+      floMine_ = true;
+      saveFlOrigin();
+      const Json shared = replica_.materialize({"flo"});
+      if (shared.is(Json::Type::Object) && shared.object.empty()) replica_.diff({"flo"}, floHeldJson(true), me_, next, ops);
+    }
+    floShadow_ = floCache_;
   }
   // K-141: the changes since the last flush belong to the newest step when the history moved on
   // (a new step, or the newest one grew: a merge, a gesture's later edits); they are filed on
@@ -1398,6 +1885,7 @@ void Session::flushLocal() {
   if (!ops.empty()) {
     if (gesture_)
       for (const auto& op : ops) gestureObjects_.insert(objectOf(op.path));
+    if (!changed && doc_.groupDepth() == 0) followInSteps(ops);
     makeLocalBatch(std::move(ops), true, changed);
   }
   lastFlushMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -1408,28 +1896,64 @@ bool Session::makeLocalBatch(std::vector<Op> ops, bool undoable, bool record) {
   // c080-clips-rdel: an undoable local change made inside a still open undo group: kept until the
   // group's step exists (flushLocal files it there), so undoing that step takes it back too.
   const bool hold = !record && undoable && doc_.groupDepth() > 0;
-  Batch b;
-  b.site = me_;
-  b.seq = mySeq_ + 1;
-  b.deps = vv_;
-  b.deps[me_] = mySeq_;
-  b.name = cleanName(cfg_.profile.name);
   std::vector<Json> before;
   if (record || hold) {
     before.reserve(ops.size());
     for (const auto& op : ops)
       before.push_back(op.kind == OpKind::Del || op.kind == OpKind::Ins ? replica_.materialize(op.path) : Json());
   }
-  b.ops = std::move(ops);
-  b.signWith(cfg_.identity);
-  if (!tryApply(b, true)) return false;
+  // K-106 (Q-18): a channel's first notes in a pattern: their list made at a low stamp (Replica::diff), after ops with
+  // later ones. Stamps strictly increase inside a batch (every Gridline checks it): those go first, in a batch of their
+  // own, in order; both batches are one step.
+  std::vector<std::vector<Op>> parts;
+  {
+    std::vector<Op> early, rest;
+    std::vector<Json> beforeEarly, beforeRest;
+    uint64_t top = 0;
+    for (size_t i = 0; i < ops.size(); ++i) {
+      const bool low = ops[i].t <= top;
+      if (!low) top = ops[i].t;
+      (low ? early : rest).push_back(std::move(ops[i]));
+      if (!before.empty()) (low ? beforeEarly : beforeRest).push_back(std::move(before[i]));
+    }
+    if (!early.empty()) {
+      std::vector<size_t> order(early.size());
+      for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+      std::stable_sort(order.begin(), order.end(), [&](size_t x, size_t y) { return early[x].t < early[y].t; });
+      std::vector<Op> e;
+      std::vector<Json> be;
+      for (size_t k : order) {
+        e.push_back(std::move(early[k]));
+        if (!beforeEarly.empty()) be.push_back(std::move(beforeEarly[k]));
+      }
+      for (size_t i = 1; i < e.size(); ++i) e[i].t = std::max(e[i].t, e[i - 1].t + 1);
+      parts.push_back(std::move(e));
+      before = std::move(be);
+      before.insert(before.end(), std::make_move_iterator(beforeRest.begin()), std::make_move_iterator(beforeRest.end()));
+    }
+    if (early.empty()) before = std::move(beforeRest);  // (all in order: as they came)
+    if (!rest.empty()) parts.push_back(std::move(rest));
+  }
+  std::vector<Op> all;
+  for (std::vector<Op>& part : parts) {
+    Batch b;
+    b.site = me_;
+    b.seq = mySeq_ + 1;
+    b.deps = vv_;
+    b.deps[me_] = mySeq_;
+    b.name = cleanName(cfg_.profile.name);
+    b.ops = std::move(part);
+    b.signWith(cfg_.identity);
+    if (!tryApply(b, true)) return false;
+    all.insert(all.end(), b.ops.begin(), b.ops.end());
+    broadcastBatch(batches_[me_][b.seq], 0);
+  }
   if (record) {
-    recordStep(b.ops, before);
+    recordStep(all, before);
   } else if (hold) {
-    unfiledOps_.insert(unfiledOps_.end(), b.ops.begin(), b.ops.end());
+    unfiledOps_.insert(unfiledOps_.end(), all.begin(), all.end());
     unfiledBefore_.insert(unfiledBefore_.end(), before.begin(), before.end());
   }
-  broadcastBatch(batches_[me_][b.seq], 0);
   return true;
 }
 
@@ -1440,6 +1964,17 @@ int classOf(OpKind k) { return k == OpKind::Set ? 0 : k == OpKind::Mov ? 1 : 2; 
 std::string regKey(const Path& p, int cls) { return joinPath(p) + "#" + static_cast<char>('0' + cls); }
 
 bool sameJson(const Json& a, const Json& b) { return jsonCompact(a) == jsonCompact(b); }
+
+// K-688: a Junction's modules, values and cables travel as one value (its data), so anything a collaborator does
+// in the same Junction (or the state their computer reads from a plugin in it) writes over all of it. Here the
+// change `from` -> `to` is made in `onto` part by part (junctionCarry). False: not a Junction's data.
+bool carryJunction(const Json& from, const Json& to, const Json& onto, bool strict, Json& out, packs::modulation::JCarry& n) {
+  if (!from.is(Json::Type::String) || !to.is(Json::Type::String) || !onto.is(Json::Type::String)) return false;
+  std::string text;
+  if (!packs::modulation::junctionCarry(from.str, to.str, onto.str, strict, text, n)) return false;
+  out = Json::makeString(text);
+  return true;
+}
 
 // K-141 (D4): fields that are undone together or not at all: a clip's placement, a note, an
 // automation point. "" = the register alone.
@@ -1477,7 +2012,7 @@ size_t CollabStep::approxBytes() const {
   size_t n = sizeof(*this);
   for (const auto& g : groups)
     n += sizeof(g) + g.key.size() * 2 + g.unit.size() + jsonCompact(g.backVal).size() + jsonCompact(g.fwdVal).size() +
-         jsonCompact(g.backContent).size();
+         jsonCompact(g.backContent).size() + jsonCompact(g.tookFrom).size() + jsonCompact(g.tookTo).size();
   return n + local.size() * sizeof(SessionChange);
 }
 
@@ -1486,7 +2021,9 @@ CollabStep* Session::topStep(bool create) {
   if (pos == 0) return nullptr;
   StepNote* n = doc_.stepNote(pos - 1, NoteSlot::Collab);
   if (!n && create) {
-    doc_.setStepNote(pos - 1, NoteSlot::Collab, std::make_shared<CollabStep>());
+    auto made = std::make_shared<CollabStep>();
+    made->followed = followSeq_;
+    doc_.setStepNote(pos - 1, NoteSlot::Collab, std::move(made));
     n = doc_.stepNote(pos - 1, NoteSlot::Collab);
   }
   return dynamic_cast<CollabStep*>(n);
@@ -1495,6 +2032,7 @@ CollabStep* Session::topStep(bool create) {
 void Session::recordStep(const std::vector<Op>& ops, const std::vector<Json>& before) {
   CollabStep* st = topStep(true);
   if (!st) return;
+  settleStep(*st);
   for (size_t i = 0; i < ops.size(); ++i) {
     const Op& op = ops[i];
     const int cls = classOf(op.kind);
@@ -1519,7 +2057,11 @@ void Session::recordStep(const std::vector<Op>& ops, const std::vector<Json>& be
       // C2: a collaborator wrote this register between two writes of this step (a long
       // merge): undoing the step gives back their value, not the one from before them.
       CollabStep::Group& g = st->groups[it->second];
-      if (cls == 0 && !sameJson(op.prev, g.fwdVal)) g.backVal = op.prev;
+      if (cls == 0 && !sameJson(op.prev, g.fwdVal)) {
+        // (in a Junction: what they changed goes into the value from before the step, the rest of it stays)
+        packs::modulation::JCarry n;
+        if (!carryJunction(g.fwdVal, op.prev, g.backVal, false, g.backVal, n)) g.backVal = op.prev;
+      }
       if (cls == 1 && op.prev.str != g.fwdPos) g.backPos = op.prev.str;
     }
     CollabStep::Group& g = st->groups[it->second];
@@ -1530,11 +2072,114 @@ void Session::recordStep(const std::vector<Op>& ops, const std::vector<Json>& be
       if (op.kind == OpKind::Ins) g.fwdVal = op.value;  // content to re-insert on redo
     }
     g.mine = Stamp{op.t, me_};
+    // Q-18: a channel's first notes' list is made at a low stamp (Replica::diff) so a list made elsewhere at the same
+    // moment keeps its notes; to undo it is as made now (others' writes from before it never count as after it).
+    if (op.kind == OpKind::Ins && op.value.is(Json::Type::Array) && op.value.array.empty() && op.path.size() >= 4 &&
+        op.path[op.path.size() - 2] == "notes" && op.path[op.path.size() - 4] == "patterns")
+      g.mine = Stamp{std::max(op.t, hlc_.last()), me_}, g.fwdVal = replica_.materialize(op.path);  // (with its notes)
     if (st->madeAt.zero()) st->madeAt = g.mine;
   }
   if (!st->madeAtMs) st->madeAtMs = wallNowMs();
   st->state = CollabStep::State::Done;
   doc_.touchStepNote(doc_.history().position() - 1);
+}
+
+// K-699: one write of a plugin's state without a step (followInSteps).
+struct Session::Follow {
+  uint64_t seq = 0;
+  std::string key;  // the register
+  Json from, to;    // as written; given up once read into `change`
+  bool read = false, parts = false;
+  packs::modulation::JChange change;  // parts: a Junction's
+  void readIn() {
+    if (read) return;
+    read = true;
+    parts = from.is(Json::Type::String) && to.is(Json::Type::String) && packs::modulation::junctionChange(from.str, to.str, change);
+    if (parts) from = to = Json();
+    else change = {};
+  }
+  Json text(bool after) const {
+    return parts ? Json::makeString(packs::modulation::serializeJunction(after ? change.to : change.from)) : after ? to : from;
+  }
+  size_t bytes() const {
+    size_t n = from.str.size() + to.str.size();
+    for (const packs::modulation::JGraph* g : {&change.from, &change.to})
+      for (const packs::modulation::JNode& m : g->nodes) n += m.plugin.data.size() + m.plugin.original.size() + m.flOrig.size() + m.flRaw.size();
+    return n;
+  }
+};
+
+// K-688: after an undo or redo this computer reads an installed plugin's state again and writes it into the project
+// without a step (HostedUi takeOver). The steps' records follow, so the next undo or redo does not take the plugin
+// for changed by someone since: a plugin added, undone and redone is taken away again by the next undo.
+void Session::followInSteps(const std::vector<Op>& ops) {
+  bool any = false;
+  for (const Op& op : ops) {
+    if (op.kind != OpKind::Set || op.path.size() < 5 || op.path.back() != "data" || !isTopObject(Path(op.path.begin(), op.path.begin() + 3)) ||
+        (op.path[3] != "plugin" && op.path[3] != "slots"))
+      continue;
+    if (!follows_.empty()) follows_.back()->readIn();  // (at most one is kept as written, whole)
+    auto f = std::make_shared<Follow>();
+    f->seq = ++followSeq_;
+    f->key = regKey(op.path, 0);
+    f->from = op.prev, f->to = op.value;
+    follows_.push_back(std::move(f));
+    any = true;
+  }
+  if (!any) return;
+  historySavedSize_ = ~size_t{0};  // the history on disk gets it too
+  pruneFollows();
+  const auto held = [&] { return std::accumulate(follows_.begin(), follows_.end(), size_t{0}, [](size_t n, const auto& f) { return n + f->bytes(); }); };
+  if (held() <= followMaxBytes || (follows_.back()->readIn(), held() <= followMaxBytes)) return;
+  for (size_t i = 0; i < doc_.history().size(); ++i)
+    if (auto* st = dynamic_cast<CollabStep*>(doc_.stepNote(i, NoteSlot::Collab))) settleStep(*st);
+  follows_.clear();
+}
+
+void Session::settleStep(CollabStep& st) {
+  const uint64_t since = std::exchange(st.followed, followSeq_);
+  for (CollabStep::Group& g : st.groups) {
+    if (g.cls != 0) continue;
+    std::vector<Follow*> due;
+    for (auto& f : follows_)
+      if (f->seq > since && f->key == g.key) f->readIn(), due.push_back(f.get());
+    if (due.empty()) continue;
+    const bool took = g.tookTo.is(Json::Type::String);
+    for (Json* v : {&g.backVal, &g.fwdVal, took ? &g.tookFrom : nullptr, took ? &g.tookTo : nullptr}) {
+      if (!v) continue;
+      std::vector<const packs::modulation::JChange*> run;
+      const auto make = [&] {
+        if (!run.empty() && v->is(Json::Type::String)) packs::modulation::junctionCarryAll(run, v->str);
+        run.clear();
+      };
+      for (const Follow* f : due) {
+        if (f->parts) {
+          run.push_back(&f->change);
+          continue;
+        }
+        make();
+        if (sameJson(*v, f->from)) *v = f->to;
+      }
+      make();
+    }
+  }
+}
+
+// Only what a step still has to get is kept.
+void Session::pruneFollows() {
+  if (follows_.empty()) return;
+  std::map<std::string, uint64_t> has;  // register -> the least any step that wrote it has
+  for (size_t i = 0; i < doc_.history().size(); ++i)
+    if (auto* st = dynamic_cast<const CollabStep*>(doc_.stepNote(i, NoteSlot::Collab)))
+      for (const auto& f : follows_)
+        if (st->index.count(f->key)) {
+          auto [it, fresh] = has.emplace(f->key, st->followed);
+          if (!fresh) it->second = std::min(it->second, st->followed);
+        }
+  follows_.erase(std::remove_if(follows_.begin(), follows_.end(), [&](const auto& f) {
+    const auto it = has.find(f->key);
+    return it == has.end() || f->seq <= it->second;
+  }), follows_.end());
 }
 
 // ------------------------------------------------------ others' writes ----
@@ -1573,7 +2218,14 @@ void Session::noteForeign(const Op& op, SiteId site, const Json& before) {
   // C2: someone wrote what our open (mergeable) step writes: our next write is a step of its own
   if (const size_t pos = doc_.history().position(); pos > 0 && pos == doc_.history().size())
     if (auto* top = dynamic_cast<CollabStep*>(doc_.stepNote(pos - 1, NoteSlot::Collab)))
-      if (top->index.count(regKey(op.path, classOf(op.kind)))) breakMerge_ = true;
+      if (auto it = top->index.find(regKey(op.path, classOf(op.kind))); it != top->index.end()) {
+        // (K-688: elsewhere in the same Junction: the step goes on)
+        settleStep(*top);
+        const CollabStep::Group& g = top->groups[it->second];
+        Json rest;
+        packs::modulation::JCarry n;
+        if (g.cls != 0 || !carryJunction(g.fwdVal, g.backVal, op.value, true, rest, n) || n.left > 0) breakMerge_ = true;
+      }
 }
 
 Stamp Session::foreignWithin(const Path& p) const {
@@ -1791,6 +2443,7 @@ bool Session::stepOnce(int dir, StepOutcome& out) {
   lastRev_ = doc_.revision();
   if (!st) return true;
   out.hadRecord = true;
+  settleStep(*st);
   const size_t n = st->groups.size();
   // 1. which registers are still ours to write (C1: our own later steps never count)
   std::vector<char> ok(n, 1);
@@ -1811,6 +2464,26 @@ bool Session::stepOnce(int dir, StepOutcome& out) {
       const bool want = dir < 0 ? g.fwdPres : g.backPres;
       if (replica_.visible(g.path) != want) ok[k] = 0;
     }
+  }
+  // K-688: a Junction changed since: what this step did in it, where that is still as the step left it
+  std::map<size_t, Json> partly;  // group -> the value to write
+  for (size_t k = 0; k < n; ++k) {
+    const CollabStep::Group& g = st->groups[k];
+    const Node* node = replica_.find(g.path);
+    const bool part = dir > 0 && g.tookTo.is(Json::Type::String);  // the undo took only a part: so does the redo
+    if ((ok[k] && !part) || g.cls != 0 || !node || !replica_.visible(g.path)) continue;
+    ok[k] = 0;
+    packs::modulation::JCarry c;
+    Json v;
+    if ((dir > 0) != g.undone) continue;  // its last undo took nothing: nothing to give back
+    const Json &from = dir < 0 ? g.fwdVal : part ? g.tookTo : g.backVal, &to = dir < 0 ? g.backVal : part ? g.tookFrom : g.fwdVal;
+    if (!carryJunction(from, to, node->val, true, v, c) || c.made == 0) continue;
+    ok[k] = 1;
+    if (c.left > 0) {
+      ++out.kept;
+      if (auto it = foreignAt_.find(g.key); it != foreignAt_.end()) out.keptFor.insert(it->second.site);
+    }
+    partly.emplace(k, std::move(v));
   }
   // 2. D4: a clip's placement, a note, an automation point: all of it or none
   std::map<std::string, bool> unitOk;
@@ -1864,7 +2537,16 @@ bool Session::stepOnce(int dir, StepOutcome& out) {
       op.kind = OpKind::Set;
       op.value = dir < 0 ? g.backVal : g.fwdVal;
       op.prev = node->val;
+      const auto it = partly.find(gi);
+      if (it != partly.end()) op.value = it->second;
+      if (g.fwdVal.is(Json::Type::String) && packs::modulation::isJunction3(g.fwdVal.str)) {
+        g.undone = dir < 0;
+        g.tookFrom = dir < 0 && it != partly.end() ? op.prev : Json();
+        g.tookTo = dir < 0 && it != partly.end() ? op.value : Json();
+      }
       if (op.value.is(Json::Type::Object) || op.value.is(Json::Type::Array)) continue;
+      if (g.path.size() > 4 && isTopObject(Path(g.path.begin(), g.path.begin() + 3)) && (g.path[3] == "plugin" || g.path[3] == "slots"))
+        undonePlugins_.insert(static_cast<ObjectId>(std::strtoull(g.path[2].c_str() + 1, nullptr, 10)));
     } else if (g.cls == 1) {
       op.kind = OpKind::Mov;
       op.pos = dir < 0 ? g.backPos : g.fwdPos;
@@ -1918,7 +2600,10 @@ bool Session::stepOnce(int dir, StepOutcome& out) {
         // node is gone); a create undone, or a delete, is brought back as it is (its place, its
         // elements and what others did in it since).
         const bool replace = dir < 0 ? !g.backContent.is(Json::Type::Null) && g.fwdPres : g.backPres && !g.fwdVal.is(Json::Type::Null);
-        if ((!node || replace) && !content.is(Json::Type::Null)) {
+        // Q-19: someone made the node again after this step (an insert, which clears older content: a channel's steps
+        // removed here, then set again elsewhere): bringing it back as it is would show their content, not this step's.
+        const bool remadeSince = node && node->clearS > g.mine;
+        if ((!node || replace || remadeSince) && !content.is(Json::Type::Null)) {
           op.kind = OpKind::Ins;
           op.value = content;
           if (node) op.pos = node->pos;
@@ -1958,6 +2643,12 @@ bool Session::stepOnce(int dir, StepOutcome& out) {
   return true;
 }
 
+std::vector<ObjectId> Session::takeUndonePlugins() {
+  std::vector<ObjectId> v(undonePlugins_.begin(), undonePlugins_.end());
+  undonePlugins_.clear();
+  return v;
+}
+
 void Session::tellOutcome(int dir, const StepOutcome& out, size_t skipped) {
   if (!onNotice) return;
   std::string names;
@@ -1987,9 +2678,10 @@ void Session::tellOutcome(int dir, const StepOutcome& out, size_t skipped) {
     text = buf;
   }
   if (skipped > 0) {
-    std::snprintf(buf, sizeof buf, dir < 0 ? i18n::tr("Skipped %zu steps with nothing left to undo.")
-                                           : i18n::tr("Skipped %zu steps with nothing left to redo."),
-                  skipped);
+    const long sk = static_cast<long>(skipped);
+    std::snprintf(buf, sizeof buf, "%s",
+                  (dir < 0 ? i18n::plural(sk, "Skipped %d step with nothing left to undo.", "Skipped %d steps with nothing left to undo.")
+                           : i18n::plural(sk, "Skipped %d step with nothing left to redo.", "Skipped %d steps with nothing left to redo.")).c_str());
     text = text.empty() ? std::string(buf) : text + " " + buf;
   }
   if (!text.empty()) onNotice(text, false);
@@ -2049,6 +2741,7 @@ Json boolJson(bool b) {
 void Session::writeHistory() {
   const UndoStack& h = doc_.history();
   if (h.stateSerial() == historySavedSerial_ && h.size() == historySavedSize_) return;
+  pruneFollows();
   Json j = Json::makeObject();
   j.object["format"] = Json::makeString("gridline-collab-history");
   j.object["version"] = Json::makeNumber(1);
@@ -2061,6 +2754,7 @@ void Session::writeHistory() {
       s.object["madeAt"] = stampJson(st->madeAt);
       s.object["ms"] = Json::makeNumber(static_cast<double>(st->madeAtMs));
       s.object["state"] = Json::makeNumber(static_cast<double>(static_cast<int>(st->state)));
+      if (!follows_.empty()) s.object["fol"] = Json::makeNumber(static_cast<double>(st->followed));
       Json gs = Json::makeArray();
       for (const auto& g : st->groups) {
         Json x = Json::makeObject();
@@ -2069,6 +2763,8 @@ void Session::writeHistory() {
         if (!g.unit.empty()) x.object["u"] = Json::makeString(g.unit);
         if (g.cls == 0 || (g.cls == 2 && !g.fwdVal.is(Json::Type::Null))) x.object["f"] = g.fwdVal;
         if (g.cls == 0) x.object["b"] = g.backVal;
+        if (g.undone) x.object["un"] = boolJson(true);  // K-688
+        if (g.tookTo.is(Json::Type::String)) x.object["tf"] = g.tookFrom, x.object["tt"] = g.tookTo;
         if (g.cls == 1) {
           x.object["bp"] = Json::makeString(g.backPos);
           x.object["fp"] = Json::makeString(g.fwdPos);
@@ -2087,6 +2783,18 @@ void Session::writeHistory() {
     steps.array.push_back(std::move(s));
   }
   j.object["steps"] = std::move(steps);
+  if (!follows_.empty()) {  // K-699 (older versions leave it out)
+    Json fs = Json::makeArray();
+    for (const auto& f : follows_) {
+      Json x = Json::makeObject();
+      x.object["s"] = Json::makeNumber(static_cast<double>(f->seq));
+      x.object["k"] = Json::makeString(f->key);
+      x.object["f"] = f->text(false);
+      x.object["t"] = f->text(true);
+      fs.array.push_back(std::move(x));
+    }
+    j.object["follows"] = std::move(fs);
+  }
   const std::string file = (fs::path(cfg_.folder) / kDir / ("history-" + siteHex(me_) + ".json")).string();
   if (disk_) {  // FRZ-1118 (0.7.8)
     std::string text = jsonCompact(j);
@@ -2114,6 +2822,7 @@ void Session::loadHistory() {
     st->madeAt = stampFrom(s.find("madeAt") ? *s.find("madeAt") : Json());
     st->madeAtMs = static_cast<uint64_t>(s.num("ms", 0));
     st->state = static_cast<CollabStep::State>(std::clamp(static_cast<int>(s.num("state", 0)), 0, 6));
+    if (const double n = s.num("fol", 0); n > 0 && n < 1e15) st->followed = static_cast<uint64_t>(n);
     if (const Json* gs = s.find("groups"); gs && gs->is(Json::Type::Array))
       for (const auto& x : gs->array) {
         CollabStep::Group g;
@@ -2124,6 +2833,8 @@ void Session::loadHistory() {
         g.unit = x.text("u");
         if (const Json* f = x.find("f")) g.fwdVal = *f;
         if (const Json* b = x.find("b")) g.backVal = *b;
+        if (const Json* u = x.find("un")) g.undone = u->boolean;
+        if (const Json *f = x.find("tf"), *t = x.find("tt"); f && t) g.tookFrom = *f, g.tookTo = *t;
         g.backPos = x.text("bp");
         g.fwdPos = x.text("fp");
         if (const Json* b = x.find("bv")) g.backPres = b->boolean;
@@ -2138,6 +2849,28 @@ void Session::loadHistory() {
       }
     notes.push_back(std::move(st));
   }
+  // K-699: all of them or, with one that cannot be right, none: undo then leaves such a plugin alone.
+  follows_.clear();
+  followSeq_ = 0;
+  if (const Json* fs = j.find("follows"); fs && fs->is(Json::Type::Array)) {
+    size_t bytes = 0;
+    for (const Json& x : fs->array) {
+      auto f = std::make_shared<Follow>();
+      const double seq = x.num("s", 0);
+      const Json *a = x.find("f"), *b = x.find("t");
+      f->key = x.text("k");
+      if (a && b) f->from = *a, f->to = *b;
+      bytes += f->bytes();
+      if (!(seq > static_cast<double>(followSeq_) && seq < 1e15) || f->key.empty() || !a || !b || !b->is(Json::Type::String) || bytes > 2 * followMaxBytes) {
+        follows_.clear();
+        break;
+      }
+      f->seq = followSeq_ = static_cast<uint64_t>(seq);
+      follows_.push_back(std::move(f));
+    }
+  }
+  for (const StepNotePtr& n : notes)
+    if (auto* st = static_cast<CollabStep*>(n.get())) st->followed = std::min(st->followed, followSeq_);
   const size_t pos = std::min(static_cast<size_t>(std::max(0.0, j.num("position", 0))), labels.size());
   doc_.restoreHistory(labels, pos, std::move(notes));
   lastSerial_ = doc_.history().stateSerial();
@@ -2453,10 +3186,7 @@ bool Session::buildFullSong(Song& s, std::string* err) {
   const NoRackLaneMigration sharedLanesOnly;  // (the lanes the shared document holds, the same on every computer)
   if (!songFromJson(song, s, err)) return false;
   keepSessionState(s, doc_.song());  // this computer's solo, arm, listen toggles ... stay as they are
-  if (floDirty_) {
-    floCache_ = floFromJson(replica_.materialize({"flo"}));
-    floDirty_ = false;
-  }
+  if (floDirty_) refreshFlOrigin();
   s.flOrigin = floCache_;
   s.collabChat = chatMessages_;
   const Member* m = member(me_);
@@ -3214,6 +3944,7 @@ void Session::writeProjectFile() {
     const std::string g = fs::path(p).lexically_normal().generic_string();
     if (g.rfind(base, 0) == 0) p = g.substr(base.size());
   });
+  nameAway(copy);
   const std::string text = projectToText(copy);
   if (disk_) {  // FRZ-1118 (0.7.8): the disk thread renames, writes and updates collab.json, in that order
     postFileWrite(&text);
@@ -4087,6 +4818,7 @@ std::vector<std::pair<std::string, uint64_t>> Session::unusedAudio() const {
         audioRefsIn(jsonCompact(g.fwdVal), refs);
         audioRefsIn(jsonCompact(g.backContent), refs);
       }
+  for (const auto& f : follows_) audioRefsIn(jsonCompact(f->text(true)), refs);
   audioRefsIn(jsonCompact(conflicts_.toJson()), refs);
   for (const auto& [name, inc] : incoming_) refs.insert(name);
   // What a map or a folder manifest in use names beside it is in use too.
@@ -4153,7 +4885,7 @@ void scanMedia(const std::string& folder, const std::vector<std::string>& rels, 
   auto local = [&](const std::string& rel) { return (fs::path(folder) / fs::path(rel)).lexically_normal().string(); };
   for (const std::string& rel : rels) {
     std::error_code ec;
-    if (!fs::exists(local(rel), ec)) {
+    if (!fs::exists(local(rel), ec) || (lowerExt(rel) == ".glstate" && !isItsName(local(rel)))) {  // (only states not loaded yet are listed)
       wanted.insert(rel);
     } else {  // a map or a folder: what it names beside it comes too
       for (const auto& m : members(rel))
@@ -4190,6 +4922,22 @@ void Session::scanFiles() {
     if (!safeAudioName(rel)) return;
     rels.push_back(rel);
   });
+  // K-470 K0: Scribe's shared analysis files (Audio/<sha256>.glpitch) are named by project-relative text inside a
+  // Scribe instrument's model and an audio clip's Scribe link, not by a file path, so forEachRef does not see them:
+  // without this a collaborator never asks for them (test_scribe_collab_files).
+  {
+    std::set<std::string> scribeRefs;
+    for (const Channel& ch : copy.channels)
+      if (!ch.plugin.model.empty()) audioRefsIn(ch.plugin.model, scribeRefs);
+    auto clips = [&](const std::vector<Clip>& v) {
+      for (const Clip& c : v)
+        if (!c.scribe.empty()) audioRefsIn(c.scribe, scribeRefs);
+    };
+    clips(copy.playlist);
+    for (const Arrangement& ar : copy.arrangements) clips(ar.playlist);
+    for (const std::string& rel : scribeRefs)
+      if (safeAudioName(rel)) rels.push_back(rel);
+  }
   // k078-collabplug: big plugin states still on their way
   for (const std::string& d : pendingStates(copy))
     if (const std::string rel = d.substr(std::char_traits<char>::length(kPendingStatePrefix)); safeAudioName(rel)) rels.push_back(rel);
@@ -4264,7 +5012,7 @@ void Session::onFileWant(SiteId from, const Message& m) {
   if (!safeAudioName(name)) return;
   std::error_code ec;
   const std::string p = localPath(name);
-  if (!fs::is_regular_file(p, ec)) {
+  if (!sendable(p)) {
     Message r;
     r.head.object["m"] = Json::makeString("fnone");
     r.head.object["f"] = Json::makeString(name);
@@ -4299,7 +5047,7 @@ void Session::pumpFileSends() {
       break;
     }
     std::ifstream f(localPath(o.name), std::ios::binary);
-    if (!f) {
+    if (!f || !sendable(localPath(o.name))) {
       outgoing_.pop_front();
       continue;
     }

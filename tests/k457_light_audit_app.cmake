@@ -11,7 +11,8 @@
 # Text contrast: every glyph is measured against the pixels behind it; a run of text under 3:1
 # (the floor for disabled text) fails, runs under 4.5:1 are listed (light_contrast.tsv, pictures
 # in light_contrast/).
-#   cmake -DAPP=<gridline-app> -DDEMO=<song.gridline.json> -DALLOW=<tsv> -DOUT=<dir> -P k457_light_audit_app.cmake
+#   cmake -DAPP=<gridline-app> -DDEMO=<song.gridline.json> -DALLOW=<tsv> -DOUT=<dir> [-DSHARD=i/n] -P k457_light_audit_app.cmake
+# SHARD: every n-th editor from the i-th, so that the whole catalogue runs as n shorter tests.
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}/cfg/home")
@@ -19,6 +20,9 @@ set(ENV{SDL_AUDIODRIVER} "dummy")
 set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
 set(ENV{GRIDLINE_HIDE_PLUGINS} "all")
 set(ENV{GRIDLINE_AUDIT_NOMARK} "1")
+if(SHARD)
+  set(ENV{GRIDLINE_AUDIT_SHARD} "${SHARD}")
+endif()
 set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/cfg")
 set(ENV{HOME} "${OUT}/cfg/home")
 file(READ "${DEMO}" demo)

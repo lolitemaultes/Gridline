@@ -1,5 +1,7 @@
 // Gridline - the Stage (see StageView.h): the stage, its tokens and groups, the gestures and the toolbar.
 // The control panel, Arrange and the popovers are in StagePanel.cpp.
+#include "ButtonFace.h"
+#include "GsfLive.h"
 #include "StageView.h"
 #include <algorithm>
 #include <chrono>
@@ -19,7 +21,10 @@
 #include "../core/StageRoomOps.h"
 #include "../core/StageSelect.h"
 #include "../core/StageRooms.h"
+#include "../core/SurroundOps.h"
 #include "../core/TrackerGrid.h"
+#include "../engine/Binaural.h"
+#include "../engine/Spatial.h"
 #include "App.h"
 #include "CollabUi.h"
 #include "ContextMenus.h"
@@ -33,6 +38,7 @@
 #include "TrackerView.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::stageui {
 
@@ -92,7 +98,7 @@ const StageSettings& shownStage(App& a) { return roomops::roomAt(a.doc.song(), s
 
 void showRoom(App& a, int room) {
   const Song& s = a.doc.song();
-  room = std::clamp(room, 0, roomops::roomCount(s) - 1);
+  room = gl::clampSafe(room, 0, roomops::roomCount(s) - 1);
   if (room == shownRoom(a)) return;
   gView.room = roomops::roomIdAt(s, room);
   a.mixerView.sel.clear();  // the choice was on the other room's stage
@@ -215,6 +221,7 @@ struct Local {
   Drag drag;
   std::map<ObjectId, Ease> ease;
   ObjectId menuTrack = kNoId;
+  ObjectId openToken = kNoId;  // K-480 S6a (dev "stage open token <i>"): open this track's token menu next frame
   int menuGroup = -1;   // the "+N" list
   uint64_t keySerial = 0;
   bool focused = false;
@@ -232,6 +239,7 @@ struct Local {
   int peekChip = -1;
   double peekSince = 0;       // when the pointer came to rest on that chip (its peek after a moment)
   bool menuAll = false;       // the "+N" list shows every member (a chip's right-click)
+  st::Rect layoutSw;          // K-480 dev report: the toolbar's surround switch this frame (empty: not shown)
 };
 Local L;
 
@@ -391,7 +399,7 @@ void clearTray(st::Tray& tr, st::Pt ring, const std::vector<size_t>& members, fl
   }
   for (float y : ys)
     for (float x : xs) {
-      if (lo <= hi) x = std::clamp(x, lo, hi);
+      if (lo <= hi) x = gl::clampSafe(x, lo, hi);
       x = std::round(x);
       const float c = cost(x, y), d = std::fabs(x - tr.box.x0) + std::fabs(y - bestY0);
       if (c < best - 1.0f || (std::fabs(c - best) <= 1.0f && d < dist)) best = c, dist = d, bx = x, by = y;
@@ -401,12 +409,6 @@ void clearTray(st::Tray& tr, st::Pt ring, const std::vector<size_t>& members, fl
   tr.box = {tr.box.x0 + dx, tr.box.y0 + dy, tr.box.x1 + dx, tr.box.y1 + dy};
   for (st::Rect& c : tr.cells) c = {c.x0 + dx, c.y0 + dy, c.x1 + dx, c.y1 + dy};
   tr.above = tr.box.y1 <= ring.y;
-}
-
-// The listener on screen (the head, its nose and the cups), for keeping trays off it.
-st::Rect listenerRect(const st::Geo& g) {
-  const float s = g.scale, r = 15.0f * s;
-  return {g.cx - r - 9.0f * s, g.listenerY - r - 7.0f * s, g.cx + r + 9.0f * s, g.listenerY + r + 1.0f * s};
 }
 
 // K-270: a tray that hangs over the floor's front edge or onto the listener (a short stage, where the
@@ -576,8 +578,8 @@ void drawListener(App& a, ImDrawList* dl) {
   const ImVec2 c(g.cx, g.listenerY);
   const float r = 15.0f * s;
   const ImU32 cup = theme::mix(P.text, gView.bg, 0.12f);
-  // The headset seen from above: the head with the nose toward the stage, a cup on each side.
-  dl->AddTriangleFilled(ImVec2(c.x, c.y - r - 6 * s), ImVec2(c.x - 6 * s, c.y - r + 3 * s), ImVec2(c.x + 6 * s, c.y - r + 3 * s), P.accent);
+  // K-480 (Q8): the headset seen from above, a round head and a cup on each side, no beak: where the
+  // listener faces is the stage (or, round, the "Front" word and the speaker marks).
   dl->AddCircleFilled(c, r, P.accent, 32);
   for (float sx : {-1.0f, 1.0f}) {
     const ImVec2 mn(c.x + sx * (r + 1 * s) - (sx < 0 ? 7 * s : 0), c.y - 8 * s);
@@ -610,21 +612,31 @@ Foot footOf(const Tok& t) {
 bool onlyOneSelected(App& a) { return selection(a).size() <= 1; }
 
 // A flat tooltip beside a point (no delay: it follows a drag or a hover on the stage).
-void floatTip(App& a, ImVec2 at, const std::string& l1, const std::string& l2) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetForegroundDrawList();
+// Its size, and drawn with its top left corner exactly at mn (floatTip keeps it on screen).
+ImVec2 floatTipSize(App& a, const std::string& l1, const std::string& l2) {
   const float fs = theme::kFontCaption, pad = 10;
   const ImVec2 s1 = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, l1.c_str());
   const ImVec2 s2 = l2.empty() ? ImVec2(0, 0) : a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, l2.c_str());
-  const float w = std::max(s1.x, s2.x) + pad * 2, h = s1.y + (l2.empty() ? 0 : s2.y + 3) + 14;
+  return ImVec2(std::max(s1.x, s2.x) + pad * 2, s1.y + (l2.empty() ? 0 : s2.y + 3) + 14);
+}
+void floatTipAt(App& a, ImVec2 mn, const std::string& l1, const std::string& l2) {
+  const auto& P = pal();
+  ImDrawList* dl = ImGui::GetForegroundDrawList();
+  const float fs = theme::kFontCaption, pad = 10;
+  const ImVec2 sz = floatTipSize(a, l1, l2);
+  const float h1 = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, l1.c_str()).y;
+  dl->AddRectFilled(mn, ImVec2(mn.x + sz.x, mn.y + sz.y), theme::popupBg(P), 6);
+  dl->AddRect(mn, ImVec2(mn.x + sz.x, mn.y + sz.y), P.lineStrong, 6);
+  dl->AddText(a.fontRegular, fs, ImVec2(mn.x + pad, mn.y + 7), P.text, l1.c_str());
+  if (!l2.empty()) dl->AddText(a.fontRegular, fs, ImVec2(mn.x + pad, mn.y + 10 + h1), P.textDim, l2.c_str());
+}
+void floatTip(App& a, ImVec2 at, const std::string& l1, const std::string& l2) {
+  const ImVec2 sz = floatTipSize(a, l1, l2);
   ImVec2 mn(std::round(at.x), std::round(at.y));
   const ImVec2 vp = ImGui::GetMainViewport()->Pos, vs = ImGui::GetMainViewport()->Size;
-  if (mn.x + w > vp.x + vs.x - 4) mn.x = std::round(vp.x + vs.x - 4 - w);
-  if (mn.y + h > vp.y + vs.y - 4) mn.y = std::round(vp.y + vs.y - 4 - h);
-  dl->AddRectFilled(mn, ImVec2(mn.x + w, mn.y + h), theme::popupBg(P), 6);
-  dl->AddRect(mn, ImVec2(mn.x + w, mn.y + h), P.lineStrong, 6);
-  dl->AddText(a.fontRegular, fs, ImVec2(mn.x + pad, mn.y + 7), P.text, l1.c_str());
-  if (!l2.empty()) dl->AddText(a.fontRegular, fs, ImVec2(mn.x + pad, mn.y + 10 + s1.y), P.textDim, l2.c_str());
+  if (mn.x + sz.x > vp.x + vs.x - 4) mn.x = std::round(vp.x + vs.x - 4 - sz.x);
+  if (mn.y + sz.y > vp.y + vs.y - 4) mn.y = std::round(vp.y + vs.y - 4 - sz.y);
+  floatTipAt(a, mn, l1, l2);
 }
 
 // Lower-case place words for the join tooltip: "centre, near", "40% left, far".
@@ -637,6 +649,13 @@ std::string placeWords(double pan, double depth) {
   if (pc == 0) p = i18n::tr("centre");
   else std::snprintf(b, sizeof b, pan < 0 ? i18n::tr("%d%% left") : i18n::tr("%d%% right"), pc), p = b;
   return p + ", " + i18n::tr(kD[k]);
+}
+
+// K-480: the same for the round stage: "in front, near", "40° right, far", "behind, back".
+std::string roundPlaceWords(double az, double depth) {
+  static const char* kD[] = {i18n::N_("front"), i18n::N_("near"), i18n::N_("middle"), i18n::N_("far"), i18n::N_("back")};
+  const int k = std::clamp(static_cast<int>(std::lround(depth * 4.0)), 0, 4);
+  return std::string(i18n::tr(surround::directionWords(az).c_str())) + ", " + i18n::tr(kD[k]);
 }
 
 void drawTile(App& a, ImDrawList* dl, const Tok& t, const st::Rect& r, bool hovered, bool focused) {
@@ -669,7 +688,7 @@ void drawChip(App& a, ImDrawList* dl, const std::string& name, float cx, float y
   const ImVec2 ts = a.fontBold->CalcTextSizeA(fs, 1e9f, 0, name.c_str());
   const float w = ts.x + 12, h = ts.y + 4;
   float x = std::round(cx - w * 0.5f);
-  x = std::clamp(x, minX, std::max(minX, maxX - w));
+  x = gl::clampSafe(x, minX, std::max(minX, maxX - w));
   const ImVec2 mn(x, std::round(y - 2)), mx(x + w, std::round(y - 2) + h);
   dl->AddRectFilled(mn, mx, v.bg, corner(3));
   dl->AddRect(mn, mx, P.lineStrong, corner(3));
@@ -897,7 +916,7 @@ void drawPeek(App& a, size_t gi) {
   ImDrawList* dl = ImGui::GetForegroundDrawList();
   const float fs = theme::kFontCaption, pad = 10, row = fs + 7, sw = 9;
   char title[64];
-  std::snprintf(title, sizeof title, i18n::tr("%zu tracks at this spot"), gr.toks.size());
+  std::snprintf(title, sizeof title, "%s", i18n::plural(static_cast<long>(gr.toks.size()), "%d track at this spot", "%d tracks at this spot").c_str());
   const char* foot = i18n::tr("Click to open \xC2\xB7 drag to move them all");
   const size_t cap = gr.toks.size() > 8 ? 7 : gr.toks.size();
   float w = std::max(a.fontBold->CalcTextSizeA(fs, 1e9f, 0, title).x, a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, foot).x);
@@ -925,7 +944,7 @@ void drawPeek(App& a, size_t gi) {
   }
   if (gr.toks.size() > cap) {
     char b[48];
-    std::snprintf(b, sizeof b, i18n::tr("and %zu more"), gr.toks.size() - cap);
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(gr.toks.size() - cap), "and %d more", "and %d more").c_str());
     dl->AddText(a.fontRegular, fs, ImVec2(mn.x + pad + sw + 7, y), P.textDim, b);
     y += row;
   }
@@ -989,7 +1008,7 @@ void drawTrays(App& a, ImDrawList* dl, bool closedOnly) {
     dl->AddCircleFilled(rc, 2.0f * s, P.textDim, 8);
     // The tray and its stem.
     const ImVec2 b0(tr.box.x0, tr.box.y0), b1(tr.box.x1, tr.box.y1);
-    const float sx = std::clamp(gr.ring.x, b0.x + 20 * s, b1.x - 20 * s);
+    const float sx = gl::clampSafe(gr.ring.x, b0.x + 20 * s, b1.x - 20 * s);
     const float rad = corner(14 * s);
     dl->AddRectFilled(b0, b1, v.tray, rad);
     if (v.trk) trackerBevel(dl, b0, b1);
@@ -999,7 +1018,7 @@ void drawTrays(App& a, ImDrawList* dl, bool closedOnly) {
       dl->AddLine(ImVec2(sx - 7 * s, b1.y), ImVec2(sx, b1.y + 8 * s), P.lineStrong);
       dl->AddLine(ImVec2(sx + 7 * s, b1.y), ImVec2(sx, b1.y + 8 * s), P.lineStrong);
     } else {
-      dl->AddTriangleFilled(ImVec2(sx - 7 * s, b0.y + 1), ImVec2(sx + 7 * s, b0.y + 1), ImVec2(sx, b0.y - 8 * s), v.tray);
+      dl->AddTriangleFilled(ImVec2(sx + 7 * s, b0.y + 1), ImVec2(sx - 7 * s, b0.y + 1), ImVec2(sx, b0.y - 8 * s), v.tray);
       dl->AddLine(ImVec2(sx - 7 * s, b0.y), ImVec2(sx, b0.y - 8 * s), P.lineStrong);
       dl->AddLine(ImVec2(sx + 7 * s, b0.y), ImVec2(sx, b0.y - 8 * s), P.lineStrong);
     }
@@ -1093,7 +1112,7 @@ void drawDrag(App& a, ImDrawList* dl) {
       floatTip(a, ImVec2(tipX, m.y + 8), i18n::tr("Already in this room"), i18n::tr("Drop on another room to move them there"));
     } else {
       if (d.ids.size() == 1) std::snprintf(b, sizeof b, i18n::tr("Move 1 track to %s"), roomops::roomName(sg, d.dropRoom).c_str());
-      else std::snprintf(b, sizeof b, i18n::tr("Move %zu tracks to %s"), d.ids.size(), roomops::roomName(sg, d.dropRoom).c_str());
+      else std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(d.ids.size()), "Move %d track to %s", "Move %d tracks to %s", roomops::roomName(sg, d.dropRoom)).c_str());
       const float tipX = railRows().empty() ? m.x + 28 : std::max(m.x + 28, railRows().front().x1 + 10);  // beside the list, not over the next room
       floatTip(a, ImVec2(tipX, m.y + 8), b, i18n::tr("They keep their places and take on its sound"));
     }
@@ -1228,7 +1247,7 @@ void drawBand(App& a, ImDrawList* dl) {
   char c[48];
   const char* how = d.bandMode == stagesel::BandMode::Add ? "+ " : d.bandMode == stagesel::BandMode::Toggle ? "\xC2\xB1 " : "";
   if (n == 1) std::snprintf(c, sizeof c, "%s%s", how, i18n::tr("1 track"));
-  else std::snprintf(c, sizeof c, i18n::tr("%s%zu tracks"), how, n);
+  else std::snprintf(c, sizeof c, "%s", i18n::pluralf(static_cast<long>(n), "%s%zu track", "%s%zu tracks", how, n).c_str());
   const float fs = theme::kFontCaption;
   const ImVec2 ts = a.fontBold->CalcTextSizeA(fs, 1e9f, 0, c);
   // The count sits by the pointer's corner, inside the stage.
@@ -1554,6 +1573,15 @@ void setPlace(App& a, const std::vector<ObjectId>& ids, const std::function<void
 }
 
 // ---------------------------------------------------------------- menus
+// K-480 S6a (dev rows): a rect in the main viewport's coordinates, as the mixer's rows give them.
+std::string devRect(ImVec2 p0, ImVec2 p1) {
+  const ImVec2 o = ImGui::GetMainViewport()->Pos;
+  char b[64];
+  std::snprintf(b, sizeof b, "%.0f %.0f %.0f %.0f", static_cast<double>(p0.x - o.x), static_cast<double>(p0.y - o.y), static_cast<double>(p1.x - o.x),
+                static_cast<double>(p1.y - o.y));
+  return b;
+}
+
 void tokenMenu(App& a, ObjectId id) {
   const Song& s = song(a);
   const int i = s.mixerIndex(id);
@@ -1582,6 +1610,26 @@ void tokenMenu(App& a, ObjectId id) {
   }
   if (ImGui::MenuItem(i18n::tr("Mute"), keys::label("stage.mute"), t.muted)) toggleMute(a, scope);
   if (ImGui::MenuItem(i18n::tr("Solo"), keys::label("stage.solo"), t.solo)) toggleSolo(a, scope);
+  if (s.surround.on()) {  // K-480 S6a: the Sub send (as the mixer puck's menu), for every track it acts on
+    const bool open = ImGui::BeginMenu(i18n::tr("Sub send"));
+    mixerSurroundDevRow("stagetoken subsend " + devRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()));
+    ui::Hint("How much of the track also goes to the LFE (the subwoofer), through its low-pass");
+    if (open) {
+      const struct {
+        const char* name;
+        double v;
+      } subs[] = {{i18n::N_("Off"), 0.0}, {"-12 dB", 0.25}, {"-6 dB", 0.5}, {"0 dB", 1.0}};
+      for (const auto& sb : subs) {
+        if (ImGui::MenuItem(i18n::tr(sb.name), nullptr, std::fabs(t.sub - sb.v) < 1e-3)) {
+          a.doc.beginGroup("Sub send");
+          for (ObjectId x : scope) surround::setSubSend(a.doc, x, sb.v);
+          a.doc.endGroup();
+        }
+        mixerSurroundDevRow(std::string("stagetoken sub ") + (sb.v == 0.0 ? "off" : sb.name) + " " + devRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()));
+      }
+      ImGui::EndMenu();
+    }
+  }
   {
     const int r = shownRoom(a);
     const MixerTrack* room = mixops::stageRoom(s, r);
@@ -1633,6 +1681,19 @@ void tokenMenu(App& a, ObjectId id) {
   }
 }
 
+// The token's menu (stereo and round stage alike; the dev "stage open token <i>" opens it too).
+void tokenPopup(App& a) {
+  if (L.openToken != kNoId) {
+    L.menuTrack = L.openToken;
+    L.openToken = kNoId;
+    ImGui::OpenPopup("##stagetoken");
+  }
+  if (ImGui::BeginPopup("##stagetoken")) {
+    tokenMenu(a, L.menuTrack);
+    ImGui::EndPopup();
+  }
+}
+
 void viewItems(App& a) {
   auto toggleSetting = [&](const char* label, const char* key, const char* hint) {
     if (ImGui::MenuItem(i18n::tr(label), nullptr, a.settings.getBool(key))) a.settings.set(key, !a.settings.getBool(key));
@@ -1671,6 +1732,16 @@ void floorMenu(App& a) {
 }
 
 // The ≡ menu's Stage part.
+// K-480: the project's surround layout (Off, 5.1, 7.1): the toolbar's switch and the Stage menu's items.
+// Each change is one undo step (surround::setLayout: turning on seeds places from the pans; off gives the
+// stereo mix back).
+const char* const kLayoutHints[3] = {"Stereo: the stage as before", "Surround 5.1: a round stage, the listener in the middle",
+                                     "Surround 7.1: a round stage with side and back speakers"};
+void setLayoutIndex(App& a, int idx) {
+  const SurroundLayout l = idx == 1 ? SurroundLayout::S51 : idx == 2 ? SurroundLayout::S71 : SurroundLayout::Off;
+  if (l != song(a).surround.layout) surround::setLayout(a.doc, l);
+}
+
 void stageMenu(App& a) {
   if (!ImGui::BeginMenu(i18n::tr("Stage"))) return;
   viewItems(a);
@@ -1681,6 +1752,15 @@ void stageMenu(App& a) {
   }
   if (ImGui::BeginMenu(i18n::tr("Tracks from playlist"))) {  // also on the toolbar when the mixer is wide
     pickMenu(a);
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu(i18n::tr("Surround"))) {  // K-480: also on the toolbar when it has room
+    const char* names[3] = {"Off", "5.1", "7.1"};
+    const int cur = static_cast<int>(song(a).surround.layout);
+    for (int i = 0; i < 3; ++i) {
+      if (ImGui::MenuItem(i == 0 ? i18n::tr(names[i]) : names[i], nullptr, cur == i)) setLayoutIndex(a, i);
+      ui::Hint(kLayoutHints[i]);
+    }
     ImGui::EndMenu();
   }
   const Song& s = song(a);
@@ -1940,10 +2020,7 @@ void stageInput(App& a) {
       ImGui::OpenPopup("##stagefloor");
     }
   }
-  if (ImGui::BeginPopup("##stagetoken")) {
-    tokenMenu(a, L.menuTrack);
-    ImGui::EndPopup();
-  }
+  tokenPopup(a);
   if (ImGui::BeginPopup("##stagefloor")) {
     floorMenu(a);
     ImGui::EndPopup();
@@ -1978,9 +2055,11 @@ void keyboard(App& a) {
   const bool fine = io.KeyShift, coarse = io.KeyCtrl || io.KeySuper;
   bool any = false;
   if (!ids.empty()) {
-    // The level keys share the arrows (with Alt): pressedHeld ignores modifiers, so Alt tells them apart.
-    if (io.KeyAlt && (keys::pressedHeld("stage.levelUp") || keys::pressedHeld("stage.levelDown"))) {
-      levelStep(a, ids, keys::pressedHeld("stage.levelUp") ? 1.0 : -1.0);
+    // The level keys come first: they share the arrows with the moves, their own modifier (Alt) tells them apart.
+    // (K-563: Alt itself was asked for, so the command palette and keys chosen without Alt did nothing.)
+    const bool louder = keys::pressedIncluding("stage.levelUp");
+    if (louder || keys::pressedIncluding("stage.levelDown")) {
+      levelStep(a, ids, louder ? 1.0 : -1.0);
       any = true;
     } else if (!io.KeyAlt && (keys::pressedHeld("stage.up") || keys::pressedHeld("stage.down"))) {
       const double dir = keys::pressedHeld("stage.up") ? 1.0 : -1.0;
@@ -2036,7 +2115,8 @@ bool toolButton(App& a, const char* id, ui::Icon icon, bool useIcon, int lamp, c
   const float fs = ImGui::GetFontSize();
   ImFont* f = ImGui::GetFont();
   float w = pad * 2;
-  if (useIcon || lamp >= 0) w += 14 + gap;
+  const bool only = useIcon && !caption && !value && !chevron;  // K-673: only its picture
+  if (useIcon || lamp >= 0) w += 14 + (only ? 0 : gap);
   const float cw = caption ? f->CalcTextSizeA(fs, 1e9f, 0, caption).x : 0, vw = value ? f->CalcTextSizeA(fs, 1e9f, 0, value).x : 0;
   w += cw + (caption && value ? gap : 0) + vw;
   if (chevron) w += gap + 8;
@@ -2044,19 +2124,23 @@ bool toolButton(App& a, const char* id, ui::Icon icon, bool useIcon, int lamp, c
   ImGui::InvisibleButton(id, ImVec2(w, h));
   const bool hov = ImGui::IsItemHovered(), clicked = ImGui::IsItemClicked();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  if (on || hov) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), on ? theme::mix(P.dark ? P.surface700 : P.surface800, P.hot, 0.14f) : P.surface700, theme::kRadius);
+  // K-628: the shared lit face while its menu is open; a quiet lift on hover, nothing at rest (a toolbar's button)
+  const theme::FaceLook lit = theme::switchLook(P, true, hov, ImGui::IsItemActive());
+  if (on) ui::face::segmentFace(dl, p, ImVec2(p.x + w, p.y + h), lit, theme::radius());
+  else if (hov) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), P.surface700, theme::radius());
   float x = p.x + pad;
   const float cy = p.y + h * 0.5f;
-  const ImU32 fg = on ? P.hot : P.text;
+  const ImU32 fg = on ? lit.text : P.text;
   if (useIcon) {
-    ui::drawIcon(dl, icon, ImVec2(x + 7, cy), 14, fg);
+    if (only) ui::drawIconFit(dl, icon, ImVec2(p.x + pad, cy - 7), ImVec2(p.x + pad + 14, cy + 7), fg);  // (its ink as wide as Mix and Stage beside it, in the middle)
+    else ui::drawIcon(dl, icon, ImVec2(x + 7, cy), 14, fg);
     x += 14 + gap;
   } else if (lamp >= 0) {
     dl->AddCircleFilled(ImVec2(x + 7, cy), 3.5f, lamp ? P.led : P.textFaint, 12);
     x += 14 + gap;
   }
   if (caption) {
-    dl->AddText(ImVec2(x, std::round(cy - fs * 0.5f)), value ? (on ? P.hot : P.textDim) : fg, caption);
+    dl->AddText(ImVec2(x, std::round(cy - fs * 0.5f)), value ? (on ? lit.text : P.textDim) : fg, caption);
     x += cw + (value ? gap : 0);
   }
   if (value) {
@@ -2065,16 +2149,45 @@ bool toolButton(App& a, const char* id, ui::Icon icon, bool useIcon, int lamp, c
   }
   if (chevron) {
     x += gap;
-    dl->AddTriangleFilled(ImVec2(x, cy - 2.5f), ImVec2(x + 8, cy - 2.5f), ImVec2(x + 4, cy + 2.5f), on ? P.hot : P.textDim);
+    ui::drawIconFitC(dl, ui::Icon::Down, ImVec2(x + 4, cy), ImVec2(8, 5), on ? lit.text : P.textDim);
   }
   if (hint) ui::Hint(hint);
   (void)a;
   return clicked;
 }
 
+bool layoutSwitch(App& a, float roomTo) {
+  const char* labels[3] = {"Off", "5.1", "7.1"};  // Segmented translates them, and the hints
+  const char* hints[3] = {kLayoutHints[0], kLayoutHints[1], kLayoutHints[2]};
+  const float fs = ImGui::GetFontSize(), segW = std::round(fs * 2.6f);
+  const char* caption = i18n::tr("Surround");
+  const float capW = ImGui::CalcTextSize(caption).x;
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  if (p.x + capW + 6 + segW * 3 + 4 > roomTo) return false;  // no room: the Stage menu has it
+  const float h = ImGui::GetFrameHeight();
+  ImGui::GetWindowDrawList()->AddText(ImVec2(p.x, std::round(p.y + (h - fs) * 0.5f)), pal().textDim, caption);
+  ImGui::SetCursorScreenPos(ImVec2(p.x + capW + 6, p.y));
+  int idx = static_cast<int>(song(a).surround.layout);
+  if (ui::Segmented("##surroundsw", labels, 3, &idx, segW, h, hints)) setLayoutIndex(a, idx);
+  L.layoutSw = {p.x + capW + 6, p.y, p.x + capW + 6 + segW * 3 + 4, p.y + h};
+  return true;
+}
+
+// K-673: the toolbar's right end, the width of the Space button with its name only, and a dev report of the last item.
+float toolbarRight() { return ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x; }
+float spaceNameWidth(App& a) { return ImGui::CalcTextSize(i18n::tr(mixops::roomTypeName(shownStage(a).roomType))).x + 50; }
+std::string barRow(const char* what) {
+  const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+  char b[128];
+  std::snprintf(b, sizeof b, "%s %.1f %.1f %.1f %.1f %s", what, static_cast<double>(mn.x), static_cast<double>(mn.y), static_cast<double>(mx.x), static_cast<double>(mx.y),
+                mx.x <= toolbarRight() + 0.5f ? "whole" : "cut");
+  return b;
+}
+
 void toolbar(App& a) {
   const auto& P = pal();
   View& v = gView;
+  v.barItems.clear();
   ui::BeginToolbar("##stagetb");
   menuButton("stagemenu", "Mixer menu: the stage's options, pan law, room extras, tracks", [&a]() {
     stageMenu(a);
@@ -2082,7 +2195,8 @@ void toolbar(App& a) {
     mixerOptionsMenu(a);
   });
   ImGui::SameLine(0, 6);
-  viewSwitch(a);
+  viewSwitch(a, 0);
+  v.barItems.push_back(barRow("switch"));
   // A narrow mixer (docked as a side column): the presets stay in the menu, the room shows its name only.
   const bool narrow = ImGui::GetWindowWidth() < 46.0f * ImGui::GetFontSize();
   ImGui::SameLine(0, 8);
@@ -2108,21 +2222,35 @@ void toolbar(App& a) {
   const bool roomOn = shownStage(a).hasRoom() && room && !room->muted;
   const std::string type = i18n::tr(mixops::roomTypeName(shownStage(a).roomType));
   pp = ImGui::GetCursorScreenPos();
-  if (toolButton(a, "##roombtn", ui::Icon::Stage, false, roomOn ? 1 : 0, narrow ? nullptr : i18n::tr("Space"), type.c_str(), true,
-                 ImGui::IsPopupOpen("##stageroom"), "The space this room plays in: distance and focus are heard once a space is picked") ||
+  // K-673: where its name does not fit, an icon with the same menu (lit while a space is on, its name in the tooltip).
+  const bool named = !narrow || pp.x + spaceNameWidth(a) <= toolbarRight() + 0.5f;
+  const bool spaceOpen = ImGui::IsPopupOpen("##stageroom");
+  if (toolButton(a, "##roombtn", ui::Icon::ReverbTail, !named, named ? (roomOn ? 1 : 0) : -1, narrow ? nullptr : i18n::tr("Space"), named ? type.c_str() : nullptr, named,
+                 spaceOpen || (!named && roomOn), "The space this room plays in: distance and focus are heard once a space is picked") ||
       L.openRoom)
     ImGui::OpenPopup("##stageroom"), L.openRoom = false;
+  if (!named) ui::Tooltip((std::string(i18n::tr("Space")) + ": " + type).c_str());
+  v.barItems.push_back(barRow(named ? "space" : "space-icon"));
   const float usedX = ImGui::GetItemRectMax().x;
   if (L.roomHintUntil > now()) {
     if (ImGui::IsPopupOpen("##stageroom") || roomOn) L.roomHintUntil = 0;
     else floatTip(a, ImVec2(pp.x, pp.y + ImGui::GetFrameHeight() + 8), i18n::tr("Pick a space to hear depth"),
                   i18n::tr("Distance is kept, but with no space it changes nothing yet"));
   }
-  ImGui::SetNextWindowPos(ImVec2(std::max(ImGui::GetWindowPos().x, pp.x - 50), pp.y + ImGui::GetFrameHeight() + 4));
+  {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float most = vp->Pos.x + vp->Size.x - 8 - kRoomPopoverW - 2 * ImGui::GetStyle().WindowPadding.x;  // (whole on the screen)
+    ImGui::SetNextWindowPos(ImVec2(std::min(most, std::max(ImGui::GetWindowPos().x, pp.x - 50)), pp.y + ImGui::GetFrameHeight() + 4));
+  }
   v.roomOpen = false;
   if (ImGui::BeginPopup("##stageroom")) {
     v.roomOpen = true;
     roomPopover(a);
+    const ImVec2 mn = ImGui::GetWindowPos(), mx(mn.x + ImGui::GetWindowWidth(), mn.y + ImGui::GetWindowHeight()), vs = ImGui::GetMainViewport()->Size;
+    char b[96];
+    std::snprintf(b, sizeof b, "menu %.1f %.1f %.1f %.1f %s", static_cast<double>(mn.x), static_cast<double>(mn.y), static_cast<double>(mx.x), static_cast<double>(mx.y),
+                  mn.x >= 0 && mn.y >= 0 && mx.x <= vs.x && mx.y <= vs.y ? "whole" : "cut");
+    v.barItems.push_back(b);
     ImGui::EndPopup();
   }
   // Tracks from the playlist (StagePickUi.cpp): the selection's or a marker area's tracks, and what to do with them.
@@ -2142,6 +2270,15 @@ void toolbar(App& a) {
       ImGui::EndPopup();
     }
   }
+  // K-480: the surround switch, when the toolbar has room for it beside Routing.
+  L.layoutSw = {};
+  if (!narrow) {
+    ImGui::SameLine(0, 14);
+    const ImGuiStyle& st0 = ImGui::GetStyle();
+    const float roomTo = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - st0.WindowPadding.x -
+                         (ImGui::CalcTextSize(i18n::tr("Routing")).x + st0.FramePadding.x * 2) - 12;
+    if (layoutSwitch(a, roomTo)) usedX2 = ImGui::GetItemRectMax().x;
+  }
   // Right: the solo chip, Routing.
   const Song& s = song(a);
   std::vector<ObjectId> solos;
@@ -2155,7 +2292,7 @@ void toolbar(App& a) {
     if (solos.size() == 1) chip = mixerTrackName(s, static_cast<size_t>(s.mixerIndex(solos.front())));
     else {
       char b[48];
-      std::snprintf(b, sizeof b, i18n::tr("%zu tracks"), solos.size());
+      std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(solos.size()), "%d track", "%d tracks").c_str());
       chip = b;
     }
   }
@@ -2170,7 +2307,7 @@ void toolbar(App& a) {
       ImGui::InvisibleButton("##solochip", ImVec2(chipW, h));
       const bool hovc = ImGui::IsItemHovered();
       ImDrawList* dl = ImGui::GetWindowDrawList();
-      dl->AddRectFilled(p, ImVec2(p.x + chipW, p.y + h), theme::mix(P.dark ? P.surface700 : P.surface800, P.solo, hovc ? 0.22f : 0.14f), theme::kRadius);
+      dl->AddRectFilled(p, ImVec2(p.x + chipW, p.y + h), theme::mix(P.dark ? P.surface700 : P.surface800, P.solo, hovc ? 0.22f : 0.14f), theme::radius());
       const float fs = ImGui::GetFontSize(), cy = p.y + (h - fs) * 0.5f;
       dl->AddText(a.fontBold, fs, ImVec2(p.x + 9, cy), P.solo, "S");
       dl->AddText(ImVec2(p.x + 24, cy), P.solo, chip.c_str());
@@ -2248,7 +2385,13 @@ namespace detail {
 void nudgeParam(App& a, const std::vector<ObjectId>& ids, int p, double delta, double lo, double hi, const char* label) {
   if (ids.empty()) return;
   if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || !ImGui::IsMouseDown(ImGuiMouseButton_Left)) L.keySerial = 0;  // a click or the wheel: its own step
-  nudge(a, ids, static_cast<MixerParam>(p), [&](double x) { return std::clamp(x + delta, lo, hi); }, label);
+  nudge(a, ids, static_cast<MixerParam>(p), [&](double x) { return gl::clampSafe(x + delta, lo, hi); }, label);
+}
+
+void nudgeTurn(App& a, const std::vector<ObjectId>& ids, double deg) {
+  if (ids.empty()) return;
+  if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || !ImGui::IsMouseDown(ImGuiMouseButton_Left)) L.keySerial = 0;
+  nudge(a, ids, MixerParam::Azimuth, [&](double x) { return st::turnAzimuth(x, deg); }, "Turn on stage");
 }
 void stepLevel(App& a, const std::vector<ObjectId>& ids, double notches) {
   if (ids.empty()) return;
@@ -2283,16 +2426,14 @@ void toggle(App& a) { setView(a, !a.showStage); }
 int currentRoom(App& a) { return shownRoom(a); }
 
 void sync(App& a) {
-  static bool loaded = false, last = false;
-  if (!loaded) {
-    loaded = true;
+  if (a.stageSeen < 0) {  // (kept in the App: a host can hold several Gridline windows)
     const bool asked = a.showStage;  // --show stage, a layout
     if (a.settings.getNumber("ui.mixerView") >= 0.5) a.showStage = true;
     if (asked) a.showMixer = true;
-    last = a.showStage;
+    a.stageSeen = a.showStage;
   }
-  if (a.showStage != last) {  // asked for elsewhere (View menu, palette, keys): the mixer shows it
-    last = a.showStage;
+  if (a.showStage != (a.stageSeen != 0)) {  // asked for elsewhere (View menu, palette, keys): the mixer shows it
+    a.stageSeen = a.showStage;
     a.settings.set("ui.mixerView", a.showStage ? 1 : 0);
     if (a.showStage) {
       a.showMixer = true;
@@ -2305,7 +2446,7 @@ void sync(App& a) {
   if (gView.frame < ImGui::GetFrameCount() - 1) gView.open = false;
 }
 
-void viewSwitch(App& a) {
+void viewSwitch(App& a, float keep) {
   const auto& P = pal();
   const float h = ImGui::GetFrameHeight(), fs = ImGui::GetFontSize();
   const char* labels[2] = {i18n::tr("Mix"), i18n::tr("Stage")};
@@ -2314,28 +2455,580 @@ void viewSwitch(App& a) {
   float segW = 0;
   for (const char* l : labels) segW = std::max(segW, ImGui::CalcTextSize(l).x + 14 + 6 + 20);
   const ImVec2 p = ImGui::GetCursorScreenPos();
+  // K-673: only the icons (the names in the tooltips) where the words leave no room for the Stage's Space button; the
+  // same in both views, so the switch stays as it is while it is used.
+  const bool words = p.x + segW * 2 + 4 + std::max(keep, 8 + spaceNameWidth(a)) <= toolbarRight() + 0.5f;
+  if (!words) segW = 28;
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(p, ImVec2(p.x + segW * 2 + 4, p.y + h), P.field, theme::kRadius);
-  if (!P.dark) dl->AddRect(p, ImVec2(p.x + segW * 2 + 4, p.y + h), P.line, theme::kRadius);
+  ui::face::hairBox(dl, p, ImVec2(p.x + segW * 2 + 4, p.y + h), theme::trackFill(P), theme::trackEdge(P), theme::radius());
   const int cur = a.showStage ? 1 : 0;
   for (int i = 0; i < 2; ++i) {
     ImGui::PushID(i);
     const ImVec2 q(p.x + 2 + segW * static_cast<float>(i), p.y + 2);
     ImGui::SetCursorScreenPos(q);
-    if (ImGui::InvisibleButton("##view", ImVec2(segW, h - 4)) && cur != i) setView(a, i == 1);
+    const bool viewHit = ImGui::InvisibleButton("##view", ImVec2(segW, h - 4));
+    gsf::live::item(i == 1 ? "view[#option:stage]" : "view[#option:mix]");  // K-482 H1
+    if (viewHit && cur != i) setView(a, i == 1);
     const bool hov = ImGui::IsItemHovered(), on = cur == i;
     ui::Hint(hints[i]);
-    if (on) dl->AddRectFilled(q, ImVec2(q.x + segW, q.y + h - 4), theme::mix(P.dark ? P.surface700 : P.surface800, P.hot, 0.14f), std::max(1.0f, theme::kRadius - 1));
-    else if (hov) dl->AddRectFilled(q, ImVec2(q.x + segW, q.y + h - 4), P.surface700, std::max(1.0f, theme::kRadius - 1));
-    const ImU32 fg = on ? P.hot : hov ? P.text : P.textDim;
-    const float tw = ImGui::CalcTextSize(labels[i]).x, x0 = std::round(q.x + (segW - (14 + 6 + tw)) * 0.5f);
+    if (!words) ui::Tooltip(hints[i]);
+    const theme::FaceLook seg = theme::segmentLook(P, on, hov, ImGui::IsItemActive());  // K-628: the shared segment face
+    ui::face::segmentFace(dl, q, ImVec2(q.x + segW, q.y + h - 4), seg, std::max(1.0f, theme::radius() - 1));
+    const ImU32 fg = seg.text;
+    const float tw = ImGui::CalcTextSize(labels[i]).x, x0 = std::round(q.x + (segW - (words ? 14 + 6 + tw : 14)) * 0.5f);
     ui::drawIcon(dl, icons[i], ImVec2(x0 + 7, q.y + (h - 4) * 0.5f), 14, fg);
-    dl->AddText(ImVec2(x0 + 20, std::round(q.y + (h - 4 - fs) * 0.5f)), fg, labels[i]);
+    if (words) dl->AddText(ImVec2(x0 + 20, std::round(q.y + (h - 4 - fs) * 0.5f)), fg, labels[i]);
     ImGui::PopID();
   }
   ImGui::SetCursorScreenPos(p);
   ImGui::Dummy(ImVec2(segW * 2 + 4, h));
 }
+
+// ---------------------------------------------------------------- K-480: the round stage
+// With surround on, the stage is a circle seen from above, the listener in its middle (core/StageMap.h
+// RoundGeo): a track stands at its angle round the listener (MixerTrack::az) and its distance. Calm at
+// rest: one circle, three faint rings, the tokens and the listener; the angle, distance and level show
+// on hover, select or drag. Drag to place (Shift: fine, Ctrl: 15 degree steps), arrows turn (5 degrees)
+// and move near / far, Tab cycles, a double-click opens the track's effects.
+namespace {
+
+struct RoundState {
+  st::RoundGeo g;
+  std::vector<double> az;     // per View::toks: its angle (live while automation plays, or the drag's)
+  std::vector<double> shown;  // per View::toks: where its token is drawn (turned apart from close neighbours)
+  bool pressed = false, moving = false;
+  ObjectId anchor = kNoId;
+  ImVec2 press{0, 0};
+  double pressAz = 0, pressD = 0;  // the pointer at the press, less the anchor token's shown place (a grab offset)
+  bool selectOnRelease = false;
+  std::vector<ObjectId> ids;
+  std::vector<double> az0, d0;
+  double dAz = 0, dD = 0;  // the drag's turn and move (after Shift / Ctrl)
+  ObjectId join = kNoId;   // the token under the pointer while moving: the drop takes its exact place
+  int joinMates = 0;       // how many tracks already stand on that spot (1: the token alone)
+  int tags = 0;            // angle tags drawn beside tokens last frame (dev report)
+  std::vector<st::Rect> names;  // the names drawn under the tokens this frame (the join tooltip keeps off them)
+  std::vector<int> nameOf;      // and whose (mixer index; dev report)
+  st::Rect tip{};               // the join tooltip as last drawn, and how many faces / names it covers (dev report)
+  int tipCover = 0;
+};
+RoundState R;
+
+bool roundStage(App& a) { return song(a).surround.on(); }
+
+spatial::Layout roundLayout(App& a) { return song(a).surround.layout == SurroundLayout::S71 ? spatial::Layout::S71 : spatial::Layout::S51; }
+
+// Where the drag puts track k of R.ids.
+void roundDragged(size_t k, double& az, double& d) {
+  az = st::wrapAzimuth(R.az0[k] + R.dAz);
+  d = std::clamp(R.d0[k] + R.dD, 0.0, 1.0);
+}
+
+// K-480 S9: st::fitRound, remembered: the same places, depths, gap and geometry give the same answer, so
+// the stage at rest (and the second pass of a frame with nothing moved) does not work it out again. With 128
+// tokens a fresh fit is milliseconds; a frame at rest needs it never.
+std::vector<double> fitRoundMemo(st::RoundGeo& g, const std::vector<double>& az, const std::vector<double>& depth, float gap) {
+  struct Memo {
+    bool valid = false;
+    std::vector<double> az, depth, out;
+    float gap = 0, cx = 0, cy = 0, radius = 0, rNear = 0, rFar = 0, scale = 0, tsIn = 0, tsOut = 0;
+    unsigned used = 0;
+  };
+  static Memo memo[2];  // a frame fits twice (before and after its input), from different token scales
+  static unsigned clock = 0;
+  ++clock;
+  for (Memo& m : memo)
+    if (m.valid && m.az == az && m.depth == depth && m.gap == gap && m.cx == g.cx && m.cy == g.cy && m.radius == g.radius && m.rNear == g.rNear &&
+        m.rFar == g.rFar && m.scale == g.scale && m.tsIn == g.tokenScale) {
+      m.used = clock;
+      g.tokenScale = m.tsOut;
+      return m.out;
+    }
+  Memo& m = memo[0].used <= memo[1].used ? memo[0] : memo[1];
+  m.az = az, m.depth = depth, m.gap = gap, m.cx = g.cx, m.cy = g.cy, m.radius = g.radius, m.rNear = g.rNear, m.rFar = g.rFar, m.scale = g.scale;
+  m.tsIn = g.tokenScale;
+  m.out = st::fitRound(g, az, depth, gap);
+  m.tsOut = g.tokenScale;
+  m.valid = true;
+  m.used = clock;
+  return m.out;
+}
+
+void roundToks(App& a) {
+  View& v = gView;
+  const Song& s = song(a);
+  R.az.assign(v.toks.size(), 0.0);
+  for (size_t i = 0; i < v.toks.size(); ++i) {
+    Tok& t = v.toks[i];
+    const MixerTrack& m = s.mixer[t.index];
+    double az = liveOr(a, mixerParam(m.id, MixerParam::Azimuth), m.az, t.live), d = t.depth;
+    if (R.moving)
+      for (size_t k = 0; k < R.ids.size(); ++k)
+        if (R.ids[k] == t.id) roundDragged(k, az, d);
+    R.az[i] = az;
+    t.az = az;
+    t.depth = d;
+    t.group = -1;
+  }
+  // Display only: tokens placed close together are turned apart round their rings. Tokens being moved
+  // stay out of it (drawn where the drag puts them), so they never push a join target from under the pointer.
+  std::vector<double> depth(v.toks.size()), restAz, restDepth;
+  std::vector<size_t> rest;
+  for (size_t i = 0; i < v.toks.size(); ++i) {
+    depth[i] = v.toks[i].depth;
+    if (R.moving && std::find(R.ids.begin(), R.ids.end(), v.toks[i].id) != R.ids.end()) continue;
+    rest.push_back(i), restAz.push_back(R.az[i]), restDepth.push_back(depth[i]);
+  }
+  // At least 4 px between faces, and room for a selection ring (3 px out, 2 px wide: 4 px) beside any of
+  // them; a circle too small for that (a narrow mixer, a crowded ring) shrinks the tokens instead.
+  const std::vector<double> sep = fitRoundMemo(R.g, restAz, restDepth, 4.0f * R.g.scale + 4.0f);
+  R.shown = R.az;
+  for (size_t k = 0; k < rest.size(); ++k) R.shown[rest[k]] = sep[k];
+  for (size_t i = 0; i < v.toks.size(); ++i) v.toks[i].r = R.g.token(R.shown[i], depth[i]);
+}
+
+std::string roundTag(size_t i) {
+  const Tok& t = gView.toks[i];
+  return i18n::tr(st::aroundShort(R.az[i]).c_str()) + std::string(" \xC2\xB7 ") + i18n::tr(st::distanceWord(t.depth)) + " \xC2\xB7 " + levelText(t.volume);
+}
+
+void roundInput(App& a) {
+  View& v = gView;
+  if (v.preview.active()) {  // Spread out / Arrange by sound / a preset waits for Apply or Cancel (as on the stereo stage)
+    v.hovered = kNoId;
+    R.pressed = R.moving = false;
+    return;
+  }
+  const ImGuiIO& io = ImGui::GetIO();
+  const ImVec2 m = io.MousePos;
+  const bool over = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && m.x >= v.body0.x && m.x < v.body1.x && m.y >= v.body0.y && m.y < v.panel0.y;
+  v.hovered = kNoId;
+  int hit = -1;
+  if (over && !R.moving)
+    for (size_t i = v.toks.size(); i-- > 0;)
+      if (v.toks[i].r.grown(2.0f).contains(m.x, m.y)) {
+        hit = static_cast<int>(i);
+        break;
+      }
+  if (hit >= 0) v.hovered = v.toks[static_cast<size_t>(hit)].id;
+  if (over && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hit >= 0) {
+    v.fxTrack = v.toks[static_cast<size_t>(hit)].id;
+    v.wantFx = true;
+    R.pressed = false;
+    return;
+  }
+  if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (hit < 0) {
+      if (!io.KeyCtrl && !io.KeyShift && !R.g.onListener(m.x, m.y)) setChoice(a, {});
+    } else {
+      const Tok& t = v.toks[static_cast<size_t>(hit)];
+      R.selectOnRelease = isSelected(a, t.id) && !io.KeyShift;
+      if (!R.selectOnRelease) clickSelect(a, t.id);
+      R.pressed = !locked(a, t.id);
+      R.anchor = t.id;
+      R.press = m;
+      R.g.polarOf(m.x, m.y, R.pressAz, R.pressD);
+      R.pressAz = surround::arcDelta(R.shown[static_cast<size_t>(hit)], R.pressAz);  // grab offsets: the drop follows the pointer
+      R.pressD -= t.depth;
+      R.ids.clear(), R.az0.clear(), R.d0.clear();
+      const Song& s = song(a);
+      for (ObjectId id : scopeOf(a, t.id))
+        if (const MixerTrack* mt = s.mixerTrack(id); mt && !mt->locked) {
+          R.ids.push_back(id);
+          R.az0.push_back(mt->az);
+          R.d0.push_back(mt->depth);
+        }
+      // Tracks that share a spot move together: dragging any of them takes every track on that spot.
+      std::vector<double> azs, ds;
+      for (size_t i = 0; i < v.toks.size(); ++i) azs.push_back(i < R.az.size() ? R.az[i] : 0.0), ds.push_back(v.toks[i].depth);
+      for (size_t n = R.ids.size(), k = 0; k < n; ++k)
+        for (size_t i = 0; i < v.toks.size(); ++i) {
+          if (v.toks[i].id != R.ids[k]) continue;
+          for (size_t j : st::spotMatesRound(azs, ds, i)) {
+            const ObjectId id = v.toks[j].id;
+            const MixerTrack* mt = s.mixerTrack(id);
+            if (!mt || mt->locked || std::find(R.ids.begin(), R.ids.end(), id) != R.ids.end()) continue;
+            R.ids.push_back(id);
+            R.az0.push_back(mt->az);
+            R.d0.push_back(mt->depth);
+          }
+        }
+      R.dAz = R.dD = 0;
+      R.join = kNoId;
+    }
+  }
+  if (R.pressed && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    if (!R.moving && std::hypot(m.x - R.press.x, m.y - R.press.y) > 3.0f) R.moving = true;
+    if (R.moving) {
+      double az = 0, d = 0;
+      R.g.polarOf(m.x, m.y, az, d);
+      // The anchor goes where the pointer is (less the grab offsets); the others keep their places to it.
+      const auto ai = static_cast<size_t>(std::find(R.ids.begin(), R.ids.end(), R.anchor) - R.ids.begin());
+      const double a0 = ai < R.ids.size() ? R.az0[ai] : 0.0, dd0 = ai < R.ids.size() ? R.d0[ai] : 0.0;
+      double turn = surround::arcDelta(a0, az - R.pressAz), move = std::clamp(d - R.pressD, 0.0, 1.0) - dd0;
+      if (io.KeyShift) turn *= 0.25, move *= 0.25;
+      if (io.KeyCtrl && ai < R.ids.size()) {  // the anchor on whole 15 degree steps and the five distances
+        turn = surround::arcDelta(R.az0[ai], st::snapAzimuth(R.az0[ai] + turn, 15.0));
+        move = st::snapDepth(std::clamp(R.d0[ai] + move, 0.0, 1.0)) - R.d0[ai];
+      }
+      R.dAz = turn, R.dD = move;
+      // Over another token (not one being moved): the drop takes its exact place, as on the stereo stage.
+      R.join = kNoId, R.joinMates = 0;
+      for (size_t i = v.toks.size(); i-- > 0 && ai < R.ids.size();) {
+        const Tok& t = v.toks[i];
+        if (std::find(R.ids.begin(), R.ids.end(), t.id) != R.ids.end() || !t.r.grown(2.0f).contains(m.x, m.y)) continue;
+        const MixerTrack* mt = song(a).mixerTrack(t.id);
+        if (!mt) break;
+        R.join = t.id;
+        R.dAz = surround::arcDelta(R.az0[ai], mt->az), R.dD = mt->depth - R.d0[ai];
+        for (const Tok& o : v.toks)
+          if (const MixerTrack* om = song(a).mixerTrack(o.id); om && std::find(R.ids.begin(), R.ids.end(), o.id) == R.ids.end() &&
+                                                               st::sameSpotRound(om->az, om->depth, mt->az, mt->depth))
+            ++R.joinMates;
+        break;
+      }
+      v.dragId = R.anchor;
+    }
+  }
+  if (R.pressed && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    if (R.moving && !R.ids.empty()) {
+      a.doc.beginGroup(R.ids.size() == 1 ? "Place track" : "Place " + std::to_string(R.ids.size()) + " tracks");
+      for (size_t k = 0; k < R.ids.size(); ++k) {
+        double az = 0, d = 0;
+        roundDragged(k, az, d);
+        surround::place(a.doc, R.ids[k], az, d);
+      }
+      a.doc.endGroup();
+    } else if (R.selectOnRelease) {
+      clickSelect(a, R.anchor);
+    }
+    R.pressed = R.moving = false;
+    R.ids.clear();
+    R.join = kNoId;
+  }
+  if (R.moving && ImGui::IsKeyPressed(ImGuiKey_Escape)) R.pressed = R.moving = false, R.ids.clear(), R.join = kNoId;
+  // K-480 S6a: right-click a token: its menu, as on the stereo stage (Sub send among it).
+  if (over && hit >= 0 && !R.moving && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    const ObjectId id = v.toks[static_cast<size_t>(hit)].id;
+    L.menuTrack = id;
+    if (!isSelected(a, id)) selectOnly(a, id);
+    a.selMixer = id;
+    ImGui::OpenPopup("##stagetoken");
+  }
+  tokenPopup(a);
+}
+
+// The arrow keys turn (left / right, 5 degrees; Shift 1) and move near / far (up: further); Tab cycles.
+void roundKeys(App& a) {
+  View& v = gView;
+  if (ImGui::GetIO().WantTextInput || v.toks.empty()) return;
+  const bool fine = ImGui::GetIO().KeyShift;
+  if (ImGui::IsKeyPressed(ImGuiKey_Tab)) {
+    size_t at = 0;
+    for (size_t i = 0; i < v.toks.size(); ++i)
+      if (v.toks[i].id == a.selMixer) at = i + 1;
+    selectOnly(a, v.toks[at % v.toks.size()].id);
+    return;
+  }
+  double turn = 0, move = 0;
+  if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) turn = fine ? -1 : -5;
+  if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) turn = fine ? 1 : 5;
+  if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) move = 0.25;
+  if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) move = -0.25;
+  if (turn == 0 && move == 0) return;
+  const Song& s = song(a);
+  std::vector<ObjectId> ids;
+  for (ObjectId id : selection(a))
+    if (tokOf(id) && !locked(a, id)) ids.push_back(id);
+  if (ids.empty()) return;
+  a.doc.beginGroup(turn != 0 ? "Turn" : move > 0 ? "Move further" : "Move nearer");
+  for (ObjectId id : ids)
+    if (const MixerTrack* m = s.mixerTrack(id))
+      surround::place(a.doc, id, st::turnAzimuth(m->az, turn), move != 0 ? st::snapDepth(std::clamp(m->depth + move, 0.0, 1.0)) : m->depth);
+  a.doc.endGroup();
+}
+
+const char* speakerName(spatial::Layout l, int c) {
+  static const char* const k51[] = {"L", "R", "C", "LFE", "Ls", "Rs"};
+  static const char* const k71[] = {"L", "R", "C", "LFE", "Lb", "Rb", "Ls", "Rs"};
+  return l == spatial::Layout::S71 ? k71[c] : k51[c];
+}
+
+// The room's walls round the circle: this far outside it (as much as the body leaves, 4..10 px at 100 %).
+float roundWallGap(const st::RoundGeo& g) {
+  const View& v = gView;
+  const float room = std::min({g.cy - g.radius - v.body0.y, v.body1.y - g.cy - g.radius, g.cx - g.radius - v.body0.x, v.body1.x - g.cx - g.radius});
+  return std::max(0.0f, std::min(10.0f * g.scale, room - 2.0f));
+}
+
+void roundFloor(App& a, ImDrawList* dl) {
+  const auto& P = pal();
+  const View& v = gView;
+  const st::RoundGeo& g = R.g;
+  const float s = g.scale;
+  const ImVec2 c(g.cx, g.cy);
+  // K-480 S4: with a space the room's walls stand round the circle: a rounded square, its floor a step
+  // between the window and the stage (no space: the open disc, as the stereo stage's open front).
+  const float wall = g.radius + roundWallGap(g);
+  if (shownStage(a).hasRoom()) {
+    dl->AddRectFilled(ImVec2(c.x - wall, c.y - wall), ImVec2(c.x + wall, c.y + wall), theme::mix(v.bg, v.stage, 0.55f), wall * 0.32f);
+    dl->AddRect(ImVec2(c.x - wall, c.y - wall), ImVec2(c.x + wall, c.y + wall), P.lineStrong, wall * 0.32f, 0, 1.5f);
+  }
+  dl->AddCircleFilled(c, g.radius, v.stage, 96);
+  dl->AddCircle(c, g.radius, P.lineStrong, 96, 1.5f);
+  for (double d : {0.0, 0.5, 1.0}) dl->AddCircle(c, g.rOf(d), theme::withAlpha(P.text, 0.07f), 96, 1.0f);
+  if (v.roomOpen) {
+    if (shownStage(a).hasRoom()) dl->AddRect(ImVec2(c.x - wall - 3 * s, c.y - wall - 3 * s), ImVec2(c.x + wall + 3 * s, c.y + wall + 3 * s), P.hot, wall * 0.32f + 3 * s, 0, 1.5f);
+    else dl->AddCircle(c, g.radius + 8.0f * s, P.hot, 96, 1.5f);
+  }
+  const float fs = ImGui::GetFontSize();
+  auto word = [&](const char* w, double az, float inset) {
+    const char* t = i18n::tr(w);
+    const ImVec2 ts = ImGui::CalcTextSize(t);
+    const double r = g.radius - inset, ar = az * 3.14159265358979323846 / 180.0;
+    const ImVec2 at(g.cx + static_cast<float>(r * std::sin(ar)), g.cy - static_cast<float>(r * std::cos(ar)));
+    dl->AddText(ImVec2(std::round(at.x - ts.x * 0.5f), std::round(at.y - ts.y * 0.5f)), P.textFaint, t);
+  };
+  word(i18n::N_("Front"), 0, fs * 0.9f + 4.0f * s);
+  const spatial::ListenOn hear = spatial::listenOnFromName(a.settings.getString("audio.listenOn"));
+  if (hear == spatial::ListenOn::Speakers) {
+    // The speakers: small rounded ticks on the outer ring (named on hover).
+    const spatial::Layout lay = roundLayout(a);
+    const ImVec2 m = ImGui::GetIO().MousePos;
+    for (int ch = 0; ch < spatial::channels(lay); ++ch) {
+      double deg = 0;
+      if (ch == spatial::kLfe || !spatial::speakerAngle(lay, ch, deg)) continue;
+      const double ar = deg * 3.14159265358979323846 / 180.0;
+      const ImVec2 p(g.cx + static_cast<float>(g.radius * std::sin(ar)), g.cy - static_cast<float>(g.radius * std::cos(ar)));
+      dl->AddCircleFilled(p, 4.5f * s, P.textFaint, 16);
+      if (std::hypot(m.x - p.x, m.y - p.y) < 9.0f * s) ui::Tooltip(speakerName(lay, ch));
+    }
+  } else {
+    word(i18n::N_("Left"), -90, fs * 1.6f);
+    word(i18n::N_("Right"), 90, fs * 1.6f);
+    word(i18n::N_("Behind"), 180, fs * 0.9f + 4.0f * s);
+  }
+}
+
+void roundTokens(App& a, ImDrawList* dl) {
+  const auto& P = pal();
+  View& v = gView;
+  const st::RoundGeo& g = R.g;
+  const float s = g.scale;
+  const Song& so = song(a);
+  // Spread: a soft arc under the token, as wide round the circle as the track is.
+  for (size_t i = 0; i < v.toks.size(); ++i) {
+    const Tok& t = v.toks[i];
+    const double sp = so.mixer[t.index].spread;
+    if (sp < 0.01) continue;
+    const float r = g.rOf(t.depth), half = static_cast<float>(sp * 45.0 * 3.14159265358979323846 / 180.0);
+    const float mid = static_cast<float>((R.az[i] - 90.0) * 3.14159265358979323846 / 180.0);
+    dl->PathArcTo(ImVec2(g.cx, g.cy), r, mid - half, mid + half, 24);
+    dl->PathStroke(theme::withAlpha(t.selected ? P.hot : P.text, 0.12f), 0, 8.0f * s);
+  }
+  for (size_t i = 0; i < v.toks.size(); ++i) drawTile(a, dl, v.toks[i], v.toks[i].r, v.toks[i].id == v.hovered, L.focused);
+  // Names under the tokens: the selected first, then in order; a name that would cover a token or another
+  // name is left out (the hover tag shows it).
+  std::vector<st::Rect> taken;
+  R.names.clear(), R.nameOf.clear();
+  R.tip = {}, R.tipCover = 0;
+  for (const Tok& t : v.toks) taken.push_back(t.r);
+  std::vector<size_t> order;
+  for (size_t i = 0; i < v.toks.size(); ++i)
+    if (v.toks[i].selected) order.push_back(i);
+  for (size_t i = 0; i < v.toks.size(); ++i)
+    if (!v.toks[i].selected) order.push_back(i);
+  for (size_t i : order) {
+    const Tok& t = v.toks[i];
+    const std::string name = st::cutLabel(t.name, t.r.w() * 1.8f, [](const std::string& x) { return ImGui::CalcTextSize(x.c_str()).x; });
+    const ImVec2 ts = ImGui::CalcTextSize(name.c_str());
+    // Under the token, else above it, else beside it on the side away from the listener.
+    // A selected token's name keeps its gap from the ring (3 px out, 2 px wide), not from the face.
+    const float cxT = (t.r.x0 + t.r.x1) * 0.5f, cyT = (t.r.y0 + t.r.y1) * 0.5f, gap = 2.0f * s + (t.selected ? 4.0f : 0.0f);
+    const float outX = cxT >= R.g.cx ? t.r.x1 + 4.0f * s : t.r.x0 - 4.0f * s - ts.x;
+    const ImVec2 at[] = {ImVec2(cxT - ts.x * 0.5f, t.r.y1 + gap), ImVec2(cxT - ts.x * 0.5f, t.r.y0 - gap - ts.y), ImVec2(outX, cyT - ts.y * 0.5f)};
+    for (const ImVec2& p0 : at) {
+      const st::Rect box{std::round(p0.x), std::round(p0.y), std::round(p0.x) + ts.x, std::round(p0.y) + ts.y};
+      bool clear = box.x0 >= v.body0.x && box.x1 <= v.body1.x;
+      for (size_t k = 0; k < taken.size() && clear; ++k)
+        if (k != i && st::overlapArea(box.grown(1.0f), taken[k]) > 0) clear = false;
+      if (!clear) continue;
+      taken.push_back(box);
+      R.names.push_back(box), R.nameOf.push_back(static_cast<int>(t.index));
+      dl->AddText(ImVec2(box.x0, box.y0), t.dim ? P.textFaint : P.textDim, name.c_str());
+      break;
+    }
+  }
+  // A drop that will join: the target lit as on the stereo stage, and what the drop does.
+  if (R.moving && R.join != kNoId)
+    if (const Tok* tt = tokOf(R.join)) {
+      const st::Rect& r = tt->r;
+      dl->AddRect(ImVec2(r.x0 - 3, r.y0 - 3), ImVec2(r.x1 + 3, r.y1 + 3), P.hot, corner(r.w() * 0.25f + 3), 0, 2.0f);
+      const MixerTrack& jm = so.mixer[tt->index];
+      char b[160];
+      std::string l1, l2;
+      if (R.joinMates > 1) {
+        std::snprintf(b, sizeof b, i18n::tr("Join the group: %s"), roundPlaceWords(jm.az, jm.depth).c_str());
+        l1 = b;
+        std::snprintf(b, sizeof b, i18n::tr("Same spot as the other %d. Drop to join."), R.joinMates);
+        l2 = b;
+      } else {
+        std::snprintf(b, sizeof b, i18n::tr("Join %s: %s"), tt->name.c_str(), roundPlaceWords(jm.az, jm.depth).c_str());
+        l1 = b;
+        l2 = i18n::tr("Takes its exact spot. Drop to join.");
+      }
+      // Radially outward from the listener, beyond the target's ring, over no other token's face or name;
+      // else beside, above or below the target, whichever covers least.
+      const ImVec2 ts = floatTipSize(a, l1, l2);
+      std::vector<st::Rect> keep;
+      for (const Tok& o : v.toks)
+        if (o.id != R.join && std::find(R.ids.begin(), R.ids.end(), o.id) == R.ids.end()) keep.push_back(o.r);
+      keep.insert(keep.end(), R.names.begin(), R.names.end());
+      const st::Rect ring = r.grown(4.0f + 6.0f * g.scale);  // the target's ring and a gap
+      const float b0x = v.body0.x + 4, b0y = v.body0.y + 4, b1x = v.body1.x - 4, b1y = v.body1.y - 4;
+      auto boxAt = [&](float cx, float cy) {
+        float x0 = std::round(cx - ts.x * 0.5f), y0 = std::round(cy - ts.y * 0.5f);
+        x0 = std::max(b0x, std::min(x0, b1x - ts.x)), y0 = std::max(b0y, std::min(y0, b1y - ts.y));
+        return st::Rect{x0, y0, x0 + ts.x, y0 + ts.y};
+      };
+      auto cover = [&](const st::Rect& bx) {
+        int c = st::overlapArea(bx, ring) > 0 ? 1 : 0;
+        for (const st::Rect& k : keep) c += st::overlapArea(bx, k) > 0 ? 1 : 0;
+        return c;
+      };
+      const float tcx = (r.x0 + r.x1) * 0.5f, tcy = (r.y0 + r.y1) * 0.5f;
+      float ux = tcx - g.cx, uy = tcy - g.cy;
+      const float len = std::hypot(ux, uy);
+      if (len < 1.0f) ux = 0, uy = -1;
+      else ux /= len, uy /= len;
+      st::Rect best = boxAt(tcx + ux * (ring.w() * 0.5f + ts.x * 0.5f), tcy + uy * (ring.h() * 0.5f + ts.y * 0.5f));
+      int bestC = cover(best);
+      for (float k = 0; bestC > 0 && k < g.radius * 2.0f; k += 2.0f) {  // outward until clear
+        const st::Rect bx = boxAt(tcx + ux * k, tcy + uy * k);
+        if (st::overlapArea(bx, ring) > 0) continue;
+        if (const int c = cover(bx); c == 0) best = bx, bestC = 0;
+      }
+      if (bestC > 0) {
+        const st::Rect side[] = {boxAt(ring.x1 + ts.x * 0.5f, tcy), boxAt(ring.x0 - ts.x * 0.5f, tcy), boxAt(tcx, ring.y0 - ts.y * 0.5f),
+                                 boxAt(tcx, ring.y1 + ts.y * 0.5f)};
+        for (const st::Rect& bx : side)
+          if (const int c = cover(bx); c < bestC) best = bx, bestC = c;
+      }
+      R.tip = best, R.tipCover = bestC;
+      floatTipAt(a, ImVec2(best.x0, best.y0), l1, l2);
+    }
+  // The angle, distance and level beside the hovered or dragged token (calm at rest); not while a drop
+  // would join: the join's tooltip names the spot (the two would overlap).
+  R.tags = 0;
+  for (size_t i = 0; i < v.toks.size() && !(R.moving && R.join != kNoId); ++i) {
+    const Tok& t = v.toks[i];
+    if (t.id != v.hovered && !(R.moving && t.id == R.anchor)) continue;
+    ++R.tags;
+    const std::string tag = roundTag(i);
+    const ImVec2 ts = ImGui::CalcTextSize(tag.c_str());
+    const bool right = (t.r.x1 + 8.0f * s + ts.x + 8.0f * s) < v.body1.x;
+    const float x = right ? t.r.x1 + 8.0f * s : t.r.x0 - 8.0f * s - ts.x - 8.0f * s, y = std::round((t.r.y0 + t.r.y1 - ts.y) * 0.5f) - 2.0f * s;
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + ts.x + 8.0f * s, y + ts.y + 4.0f * s), P.surface700, 4.0f * s);
+    dl->AddText(ImVec2(x + 4.0f * s, y + 2.0f * s), P.text, tag.c_str());
+  }
+}
+
+void roundListener(App& a, ImDrawList* dl) {
+  const auto& P = pal();
+  const st::RoundGeo& g = R.g;
+  const float s = g.scale, r = 15.0f * s;
+  const ImVec2 c(g.cx, g.cy);
+  dl->AddCircleFilled(c, r, P.accent, 32);
+  const ImU32 cup = theme::mix(P.text, gView.bg, 0.12f);
+  for (float sx : {-1.0f, 1.0f}) {
+    const ImVec2 mn(c.x + sx * (r + 1 * s) - (sx < 0 ? 7 * s : 0), c.y - 8 * s);
+    dl->AddRectFilled(mn, ImVec2(mn.x + 7 * s, mn.y + 16 * s), cup, 3 * s);
+  }
+  const ImVec2 m = ImGui::GetIO().MousePos;
+  if (gView.hovered == kNoId && !R.moving && g.onListener(m.x, m.y) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows))
+    ui::Tooltip(i18n::N_("You: you hear the stage from here, all round"));
+  (void)a;
+}
+
+// Spread out, Arrange by sound or a preset on the round stage, before Apply: dashed outlines where each
+// track would go (with its icon and name), or only the outlines for a preset row under the pointer.
+void roundPreview(App& a, ImDrawList* dl, const Preview& pv, bool hoverOnly) {
+  const auto& P = pal();
+  const st::RoundGeo& g = R.g;
+  std::vector<double> az, depth;
+  for (size_t k = 0; k < pv.ids.size() && k < pv.az.size() && k < pv.to.size(); ++k) az.push_back(pv.az[k]), depth.push_back(pv.to[k].depth);
+  const std::vector<double> shown = st::separateRound(g, az, depth, 4.0f * g.scale);
+  auto measure = [&](const std::string& t) { return a.fontBold->CalcTextSizeA(12.0f, 1e9f, 0, t.c_str()).x; };
+  std::vector<st::Rect> taken;
+  for (size_t k = 0; k < az.size(); ++k) taken.push_back(g.token(shown[k], depth[k]));
+  for (size_t k = 0; k < az.size(); ++k) {
+    const Tok* t = tokOf(pv.ids[k]);
+    if (!t) continue;
+    const st::Rect r = taken[k];
+    const ImU32 col = theme::content(song(a).mixer[t->index].color);
+    dashedRect(dl, ImVec2(r.x0, r.y0), ImVec2(r.x1, r.y1), theme::withAlpha(col, hoverOnly ? 0.7f : 0.9f), 1.2f);
+    if (hoverOnly) continue;
+    const ImVec2 c((r.x0 + r.x1) * 0.5f, (r.y0 + r.y1) * 0.5f);
+    if (t->icon > 0) trackicons::draw(dl, t->icon, c, std::round(r.w() * 0.4f), col);
+    const std::string lab = st::cutLabel(t->name, r.w() * 2.6f, measure);
+    const float lw = measure(lab), lh = 14.0f;
+    // Under the outline, else above it, else beside it away from the listener; a name that would cover
+    // another outline or name is left out.
+    const float outX = c.x >= g.cx ? r.x1 + 4 : r.x0 - 4 - lw;
+    const ImVec2 at[] = {ImVec2(c.x - lw * 0.5f, r.y1 + 4), ImVec2(c.x - lw * 0.5f, r.y0 - 3 - lh), ImVec2(outX, c.y - lh * 0.5f)};
+    for (const ImVec2& p0 : at) {
+      const st::Rect box{std::round(p0.x), std::round(p0.y), std::round(p0.x) + lw, std::round(p0.y) + lh};
+      bool clear = true;
+      for (size_t j = 0; j < taken.size() && clear; ++j)
+        if (j != k && st::overlapArea(box.grown(1.0f), taken[j]) > 0) clear = false;
+      if (!clear) continue;
+      taken.push_back(box);
+      dl->AddText(a.fontBold, 12.0f, ImVec2(box.x0, box.y0), P.textDim, lab.c_str());
+      break;
+    }
+    if (k < pv.why.size() && pv.why[k].source == 0) {  // not sure: "?" on the tile's corner
+      const ImVec2 q(r.x1 - 1, r.y0 + 1);
+      dl->AddCircleFilled(q, 7.0f, P.surface600, 16);
+      const ImVec2 ts = a.fontBold->CalcTextSizeA(10.0f, 1e9f, 0, "?");
+      dl->AddText(a.fontBold, 10.0f, ImVec2(std::round(q.x - ts.x * 0.5f), std::round(q.y - ts.y * 0.5f)), P.text, "?");
+    }
+  }
+}
+
+// The round stage's body: its geometry, gestures and picture (drawBody's middle when surround is on).
+void roundBody(App& a, const std::vector<size_t>& shown, float stageY1, float wellY1) {
+  View& v = gView;
+  const float in = v.trk ? 4.0f : 0.0f;  // the Tracker look: inside its sunken well
+  R.g = st::layoutRound(v.body0.x + in, v.body0.y + in, v.body1.x - in, stageY1, 1.0f, static_cast<int>(shown.size()));
+  buildToks(a, shown);
+  v.groups.clear();
+  roundToks(a);
+  roundInput(a);
+  roundToks(a);  // this frame's drag
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  if (v.trk) {
+    trackerview::bevelBox(dl, v.body0, ImVec2(v.body1.x, wellY1), true);
+    dl->PushClipRect(ImVec2(v.body0.x + 1, v.body0.y + 1), ImVec2(v.body1.x - 1, wellY1 - 1), true);
+    trackerRoundFloor(a, dl, R.g);
+  } else {
+    dl->PushClipRect(v.body0, ImVec2(v.body1.x, v.panel0.y - 1), true);
+    roundFloor(a, dl);
+  }
+  if (v.preview.active() && !v.preview.az.empty()) {
+    roundPreview(a, dl, v.preview, false);
+  } else {
+    roundTokens(a, dl);
+    if (v.hoverPreview.active() && !v.hoverPreview.az.empty() && v.hoverPresetFrame >= ImGui::GetFrameCount() - 1) roundPreview(a, dl, v.hoverPreview, true);
+  }
+  if (v.trk) trackerListenerAt(dl, ImVec2(R.g.cx, R.g.cy), R.g.scale);
+  else roundListener(a, dl);
+  if (v.toks.empty())
+    ui::EmptyState(dl, ImVec2(v.body0.x, v.body0.y + 40), ImVec2(v.body1.x, R.g.cy - 40), i18n::tr("No tracks on the stage yet"),
+                   i18n::tr("Route a channel to a mixer track, or show every insert track from the stage menu."));
+  dl->PopClipRect();
+}
+
+}  // namespace
 
 void drawBody(App& a) {
   const auto& P = pal();
@@ -2343,6 +3036,7 @@ void drawBody(App& a) {
   v.open = true;
   v.frame = ImGui::GetFrameCount();
   v.dragId = kNoId;
+  v.panelLead.clear(), v.spaceCell.clear();
   v.compact = compactOn(a);
   const Song& s = song(a);
   if (!s.mixerTrack(a.selMixer) && !s.mixer.empty()) a.selMixer = s.masterId();
@@ -2369,9 +3063,10 @@ void drawBody(App& a) {
     v.panel0 = ImVec2(v.body0.x, bottom + 1);
     trackerColours();
   } else {
-    const float gut = theme::kS4;
+    const bool slim = avail.x - 2 * theme::kS4 < kSlimPanel;
+    const float gut = slim ? 8.0f : theme::kS4;
     v.panel1 = ImVec2(v.body1.x - gut, v.body1.y - gut);
-    v.panel0 = panel ? ImVec2(v.body0.x + gut, v.panel1.y - 136.0f) : ImVec2(v.body0.x + gut, v.body1.y);
+    v.panel0 = panel ? ImVec2(v.body0.x + gut, v.panel1.y - (slim ? v.slimH : 136.0f)) : ImVec2(v.body0.x + gut, v.body1.y);
     v.bg = ImGui::GetColorU32(ImGuiCol_WindowBg);
     // The floor: a little lighter than the window, in dark themes toward the text, in light ones toward white.
     v.stage = P.dark ? theme::mix(v.bg, P.text, 0.045f) : theme::mix(v.bg, P.paper, 0.6f);
@@ -2390,6 +3085,12 @@ void drawBody(App& a) {
   roomPopups(a);
   pickPopups(a);
   const std::vector<size_t> shown = shownTracks(a);
+  const bool round = roundStage(a);  // K-480: surround on: the round stage (in either look)
+  if (round) {
+    L.drag.mode = Drag::None;
+    const float well = v.trk ? (panel ? v.panel0.y - trackerview::space::kGap : bottom) : 0.0f;
+    roundBody(a, shown, v.trk ? well - 6 : panel ? v.panel0.y - 12 : v.body1.y - 8, well);
+  } else {
   // While a track is dragged the stage keeps the size it had when the drag began (it never jumps
   // under the pointer).
   const bool held = L.drag.mode != Drag::None;
@@ -2462,11 +3163,12 @@ void drawBody(App& a) {
     ui::EmptyState(dl, ImVec2(v.body0.x, v.body0.y + 40), ImVec2(v.body1.x, v.g.frontY - 40), i18n::tr("No tracks on the stage yet"),
                    i18n::tr("Route a channel to a mixer track, or show every insert track from the stage menu."));
   dl->PopClipRect();
+  }  // the trapezoid
   drawRailTab(a);
   if (panel) drawPanel(a);
   if (v.trk) trackerSide(a);
   if (!v.preview.active() && !a.settings.getBool("ui.stage.welcomed") && !v.toks.empty()) firstRunCard(a);
-  else v.cardOpen = false;
+  else v.cardOpen = false, v.cardItems.clear();
   if (v.wantFx) {
     ImGui::OpenPopup("##stagefx");
     v.wantFx = false;
@@ -2475,7 +3177,10 @@ void drawBody(App& a) {
     effectsPopover(a, v.fxTrack);
     ImGui::EndPopup();
   }
-  if (L.focused) keyboard(a);
+  if (L.focused) {
+    if (round) roundKeys(a);
+    else keyboard(a);
+  }
   ImGui::SetCursorScreenPos(ImVec2(c0.x, v.body1.y - 1));
   ImGui::Dummy(ImVec2(1, 1));
 }
@@ -2626,6 +3331,10 @@ void devCommand(App& a, int frame, const std::vector<std::string>& args) {
       if (a1 == "presets") L.openPresets = true;
       else if (a1 == "room") L.openRoom = true;
       else if (a1 == "fx") openEffects(a, a.selMixer);
+      else if (a1 == "token" && args.size() > 2) {  // K-480 S6a
+        const int i = std::atoi(args[2].c_str());
+        if (i > 0 && i < static_cast<int>(s.mixer.size())) L.openToken = s.mixer[static_cast<size_t>(i)].id;
+      }
     }
     return;
   }
@@ -2660,6 +3369,40 @@ void devCommand(App& a, int frame, const std::vector<std::string>& args) {
               v.soloRooms.size(), v.dropRoom, L.drag.mode == Drag::Band && L.drag.bandLive ? 1 : 0, railShown(a) ? 1 : 0, railShown(a) ? railMenuRoom() : -1,
               railSlim(a) ? 1 : 0, static_cast<double>(railFits(a) ? v.body0.x - v.fullX : 0.0f), static_cast<double>((tab.x0 + tab.x1) * 0.5f),
               static_cast<double>((tab.y0 + tab.y1) * 0.5f), static_cast<double>(railAnim()));
+  if (roundStage(a)) {  // K-480: the round stage, its listener and each token's angle
+    const st::Rect rl = R.g.listener();
+    std::printf("  round 1 cx %.1f cy %.1f radius %.1f near %.1f far %.1f listener %.0f %.0f %.0f %.0f moving %d\n", static_cast<double>(R.g.cx),
+                static_cast<double>(R.g.cy), static_cast<double>(R.g.radius), static_cast<double>(R.g.rNear), static_cast<double>(R.g.rFar),
+                static_cast<double>(rl.x0), static_cast<double>(rl.y0), static_cast<double>(rl.x1), static_cast<double>(rl.y1), R.moving ? 1 : 0);
+    for (size_t i = 0; i < v.toks.size() && i < R.az.size(); ++i) {
+      const MixerTrack* m = s.mixerTrack(v.toks[i].id);
+      std::printf("  around %zu az %.2f shown %.2f placed %d\n", v.toks[i].index, m ? static_cast<double>(m->az) : 0.0, R.az[i], m && m->placed ? 1 : 0);
+    }
+    for (size_t k = 0; k < R.names.size() && k < R.nameOf.size(); ++k)
+      std::printf("  roundname %d %.0f %.0f %.0f %.0f\n", R.nameOf[k], static_cast<double>(R.names[k].x0), static_cast<double>(R.names[k].y0),
+                  static_cast<double>(R.names[k].x1), static_cast<double>(R.names[k].y1));
+  } else {
+    std::printf("  round 0\n");
+  }
+  std::printf("  surround %s switch %.0f %.0f %.0f %.0f\n", surround::layoutKey(s.surround.layout), static_cast<double>(L.layoutSw.x0),
+              static_cast<double>(L.layoutSw.y0), static_cast<double>(L.layoutSw.x1), static_cast<double>(L.layoutSw.y1));
+  if (v.preview.active() && !v.preview.az.empty())
+    for (size_t k = 0; k < v.preview.ids.size() && k < v.preview.az.size(); ++k)
+      std::printf("  previewto %d az %.2f depth %.4f\n", s.mixerIndex(v.preview.ids[k]), v.preview.az[k], v.preview.to[k].depth);
+  if (R.moving)
+    std::printf("  roundjoin %d mates %d moving %zu tags %d tip %.0f %.0f %.0f %.0f cover %d\n", R.join != kNoId ? s.mixerIndex(R.join) : -1, R.joinMates,
+                R.ids.size(), R.tags, static_cast<double>(R.tip.x0), static_cast<double>(R.tip.y0), static_cast<double>(R.tip.x1),
+                static_cast<double>(R.tip.y1), R.tipCover);
+  std::printf("  panel lead %s\n", v.panelLead.empty() ? "-" : v.panelLead.c_str());
+  if (!v.spaceCell.empty()) std::printf("  panel space %s\n", v.spaceCell.c_str());
+  std::printf("  body %.1f %.1f %.1f %.1f\n", static_cast<double>(v.body0.x), static_cast<double>(v.body0.y), static_cast<double>(v.body1.x), static_cast<double>(v.body1.y));
+  for (const std::string& t : v.cellTexts) std::printf("  cell %s\n", t.c_str());
+  std::printf("  panel-rect %.1f %.1f %.1f %.1f\n", static_cast<double>(v.panel0.x), static_cast<double>(v.panel0.y), static_cast<double>(v.panel1.x), static_cast<double>(v.panel1.y));
+  for (const std::string& t : v.barItems) std::printf("  bar %s\n", t.c_str());
+  for (const std::string& t : v.cellNames) std::printf("  name %s\n", t.c_str());
+  for (const std::string& t : v.slimItems) std::printf("  slim %s\n", t.c_str());
+  for (const std::string& t : v.cardItems) std::printf("  card %s\n", t.c_str());
+
   const st::Rect lis = listenerRect(v.g);
   std::printf("  listener %.0f %.0f %.0f %.0f scale %.2f front %.0f\n", static_cast<double>(lis.x0), static_cast<double>(lis.y0), static_cast<double>(lis.x1),
               static_cast<double>(lis.y1), static_cast<double>(v.g.scale), static_cast<double>(v.g.frontY));

@@ -10,6 +10,8 @@ namespace gl::snapmenu {
 // The snap's name in the interface language ("1/5 beat"); `smart` names Line "Smart" (the calm
 // toolbars call the zoom-following grid that).
 const char* label(Snap s, bool smart = false);
+// timeline::gridName's text ("step", "1/4 step", "2 bars", "free") in the interface language.
+std::string gridText(const std::string& english);
 // A short line on what the snap does, for a hover hint ("Five notes to a beat (quintuplets)").
 const char* hint(Snap s);
 

@@ -26,9 +26,17 @@ class App;
 
 namespace gl::lfoui {
 
+// K-615: a host can hold several Gridline windows: the chosen source, link and "Pick on screen" from here on are `a`'s.
+void useWindow(const App& a);
 void drawBoard(App& a);
+// K-476 M9(5): Pick on screen is waiting for a control (Tab, Enter and Esc are the pick's then: A11yKeys).
+bool picking();
 // c080: selects an LFO on the board (and in its window), e.g. from a note reference.
 void select(App& a, ObjectId id);
+// K-476 M4: a channel's (or mixer track's) Misc page: the sources made from it (SongLfo::home), one button
+// each with its colour, to drag onto any knob or click to show on the Modulation board. Draws nothing
+// when there are none.
+void homeRow(App& a, ObjectId owner, float width);
 void drawDetail(App& a);
 // The knob menu's Modulate submenu (packs/modulation drawLinkMenu) draws these:
 // True when a board source (LFO, Chaos, Random) can move `pid`.
@@ -48,11 +56,11 @@ bool knobToggle(App& a, ParamId pid, ObjectId source);
 bool linkedSettingsItems(App& a, ParamId pid);
 // Removes every board source's link to `pid` (call inside an undo group); how many.
 int removeLinks(App& a, ParamId pid);
-// "Open the LFO board" (its shortcut), in every layout.
+// "Open the Modulation board" (its shortcut), in every layout.
 void openBoardItem(App& a);
 // On a Knob of parameter `pid` centred at `c` with `radius`, right after its item: the marks, the
-// drop target and the Alt-drag. `active`: the knob's item is held.
-void knobOverlay(App& a, ParamId pid, ImVec2 c, float radius, bool active);
+// drop target and the Alt-drag. `active`: the knob's item is held. `ring`: a flat knob's own value ring (ModRing.h).
+void knobOverlay(App& a, ParamId pid, ImVec2 c, float radius, bool active, float ring = 0);
 // The same on any control rectangle (a plugin editor's knob or slider), right after its item.
 void controlOverlay(App& a, ParamId pid, ImVec2 mn, ImVec2 mx, bool active);
 // True when an Alt gesture on the knob of `pid` belongs to the LFO amount (an LFO moves it).

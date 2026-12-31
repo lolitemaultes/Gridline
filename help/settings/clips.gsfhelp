@@ -1,0 +1,31 @@
+--- topic
+id: settings/clips/followActions
+kind: setting
+title: Follow actions
+summary: Lets the follow actions of clips and scenes run in Clips; off stops all of them.
+keywords: [clips, follow actions]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/clips/returnTracks
+kind: setting
+title: Return tracks in Clips
+summary: Shows the return tracks beside Main in the Clips grid.
+keywords: [clips, returns]
+tags: [settings]
+status: draft
+---
+No control sets it now.
+
+--- topic
+id: settings/clips/tileSize
+kind: setting
+title: Clip tile size
+summary: The size of the Clips grid's tiles: compact, normal or large.
+keywords: [clips, tiles]
+tags: [settings]
+status: draft
+---
+No control sets it now.

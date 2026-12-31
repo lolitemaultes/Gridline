@@ -8,6 +8,7 @@
 #include "../../engine/pitch/Kernel.h"
 #include "plasma_dsp.h"
 #include "../../engine/SampleTap.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma {
 
@@ -259,7 +260,7 @@ void OscVoice::start(const OscSet& s, float phase, float randPhase, float randSt
           st = s.src->slices[static_cast<size_t>(si)];
         }
       } else {
-        const int si = std::clamp(s.slice - 1, 0, static_cast<int>(s.src->slices.size()) - 1);
+        const int si = gl::clampSafe(s.slice - 1, 0, static_cast<int>(s.src->slices.size()) - 1);
         st = s.src->slices[static_cast<size_t>(si)];
       }
     }
@@ -284,11 +285,11 @@ void OscVoice::start(const OscSet& s, float phase, float randPhase, float randSt
     // places the head in manual position mode
     const double gpos = s.granLaw && !s.manualPos ? 0.0 : static_cast<double>(s.position);
     if (s.manualPos) {
-      granPos_ = std::clamp(lo + gpos * (hi - lo), lo, hi);
+      granPos_ = gl::clampSafe(lo + gpos * (hi - lo), lo, hi);
     } else if ((s.reverse || s.scan < 0.f) && gpos <= 1e-6) {
       granPos_ = hi;
     } else {
-      granPos_ = std::clamp(lo + gpos * (hi - lo), lo, hi);
+      granPos_ = gl::clampSafe(lo + gpos * (hi - lo), lo, hi);
     }
     // K-398: imported stationary-position Free / Grains granular clouds (manualPos) pre-seed overlapping grains
     // evenly across the grain window at note-on so steady-state cloud level begins immediately rather than fading in
@@ -316,7 +317,7 @@ void OscVoice::start(const OscSet& s, float phase, float randPhase, float randSt
           const double lenMs = s.lengthMs * (1.0 + rngBi(rng_) * rl * 0.9);
           g.len = std::max(16, static_cast<int>(lenMs * 0.001 * s.srv));
           const double fracT = static_cast<double>(k) / static_cast<double>(preN);
-          const int doneSmp = std::clamp(static_cast<int>(std::lround(g.len * fracT)), 1, g.len - 1);
+          const int doneSmp = gl::clampSafe(static_cast<int>(std::lround(g.len * fracT)), 1, g.len - 1);
           g.left = g.len - doneSmp;
           const double semis = s.pitch - 60.0 + s.det[u] + rngBi(rng_) * rpi * 12.0;
           double inc = std::exp2(semis / 12.0) * srcRate / s.srv;
@@ -354,7 +355,7 @@ void OscVoice::start(const OscSet& s, float phase, float randPhase, float randSt
     } else if ((s.reverse || s.scan < 0.f) && spos <= lo + 1e-6) {
       specPos_ = hi;
     } else {
-      specPos_ = std::clamp(std::max(lo, spos), lo, hi);
+      specPos_ = gl::clampSafe(std::max(lo, spos), lo, hi);
     }
   }
   specStarted_ = false;
@@ -384,7 +385,7 @@ void OscVoice::updateVitalSpecFrame(const OscSet& s) {
   const MipTable& t = *s.mip;
   cpx* spec = vitalSpec_.get();
   const double fpos = wt * std::max(0, t.frames - 1);
-  const int f0 = std::clamp(static_cast<int>(fpos), 0, t.frames - 1);
+  const int f0 = gl::clampSafe(static_cast<int>(fpos), 0, t.frames - 1);
   const int f1 = std::min(t.frames - 1, f0 + 1);
   const float fr = static_cast<float>(fpos - f0);
   // Build source harmonic spectrum directly from MipTable's pre-analyzed mag/phs (avoids an extra forward FFT!)
@@ -892,7 +893,7 @@ void OscVoice::samplePlay(const OscSet& s, const float* fm, float& l, float& r, 
         return;
       }
     } else {
-      si = std::clamp(s.slice - 1, 0, static_cast<int>(s.src->slices.size()) - 1);
+      si = gl::clampSafe(s.slice - 1, 0, static_cast<int>(s.src->slices.size()) - 1);
     }
     a = s.src->slices[static_cast<size_t>(si)];
     if (s.sliceMode == 0 && si + 1 < static_cast<int>(s.src->slices.size())) b = s.src->slices[static_cast<size_t>(si + 1)];
@@ -912,7 +913,7 @@ void OscVoice::samplePlay(const OscSet& s, const float* fm, float& l, float& r, 
     ls = s.loopStart * n, le = s.loopEnd * n;
   }
   if (b <= a + 2) b = a + 2;
-  ls = std::clamp(ls, a, b - 1), le = std::clamp(le, ls + 1, b);
+  ls = gl::clampSafe(ls, a, b - 1), le = gl::clampSafe(le, ls + 1, b);
   if (loopMode == 4 && released_) loopMode = 0;  // tailed: play out after the release
   const double rootRate = smp->sampleRate / s.srv;
   const double center = zn ? zn->center - zn->tune / 100.0 : 60.0;
@@ -1052,8 +1053,8 @@ void OscVoice::samplePlay(const OscSet& s, const float* fm, float& l, float& r, 
       const double eb = std::max(ea + 2.0, ezZn.end > 0 ? static_cast<double>(std::min<int64_t>(ezZn.end, en)) : static_cast<double>(en));
       int elm = ezZn.loopMode == 0 ? 0 : 1;
       if (ezZn.loopMode == 2 && released_) elm = 0;
-      const double els = std::clamp(static_cast<double>(ezZn.loopStart), ea, eb - 1.0);
-      const double ele = std::clamp(static_cast<double>(std::min<int64_t>(ezZn.loopEnd, en - 1)), els + 1.0, eb);
+      const double els = gl::clampSafe(static_cast<double>(ezZn.loopStart), ea, eb - 1.0);
+      const double ele = gl::clampSafe(static_cast<double>(std::min<int64_t>(ezZn.loopEnd, en - 1)), els + 1.0, eb);
       const double eroot = esmp->sampleRate / s.srv;
       const double ecenter = ezZn.center - ezZn.tune / 100.0;
       float ezg = static_cast<float>(std::pow(10.0, ezZn.gainDb / 20.0));
@@ -1104,17 +1105,17 @@ void OscVoice::granular(const OscSet& s, const float* /*fm*/, float& l, float& r
   }
   if (!dl || n < 16) return;
   const double loPos = std::clamp(static_cast<double>(s.start), 0.0, 1.0);
-  const double hiPos = std::clamp(static_cast<double>(s.end), loPos + 1e-4, 1.0);
+  const double hiPos = gl::clampSafe(static_cast<double>(s.end), loPos + 1e-4, 1.0);
   double base = std::clamp(static_cast<double>(s.position), 0.0, 1.0);
   if (s.granLaw) {
     // Imported granular law (K-398): scan head advances at real sample duration (s.scan / dur) with
     // loopMode (kNone stops spawning grains past end; kForward/kReverse/kPingPong wrap [loopStart, loopEnd]).
     if (s.manualPos) {
-      granPos_ = std::clamp(loPos + static_cast<double>(s.position) * (hiPos - loPos), loPos, hiPos);
+      granPos_ = gl::clampSafe(loPos + static_cast<double>(s.position) * (hiPos - loPos), loPos, hiPos);
       granDone_ = false;
     } else {
       const double dp = static_cast<double>(s.position) - granPrevPos_;
-      if (dp != 0.0) granPos_ = std::clamp(granPos_ + dp * (hiPos - loPos), loPos, hiPos);
+      if (dp != 0.0) granPos_ = gl::clampSafe(granPos_ + dp * (hiPos - loPos), loPos, hiPos);
       if (!granDone_) {
         const double dur = static_cast<double>(n) / std::max(1.0, srcRate);
         const double baseRate = s.reverse ? -static_cast<double>(s.scan) : static_cast<double>(s.scan);
@@ -1123,12 +1124,12 @@ void OscVoice::granular(const OscSet& s, const float* /*fm*/, float& l, float& r
         granPos_ += step;
         double ls = s.relLoop ? loPos + (hiPos - loPos) * s.loopStart : static_cast<double>(s.loopStart);
         double le = s.relLoop ? loPos + (hiPos - loPos) * s.loopEnd : static_cast<double>(s.loopEnd);
-        ls = std::clamp(ls, loPos, hiPos - 1e-4);
-        le = std::clamp(le, ls + 1e-4, hiPos);
+        ls = gl::clampSafe(ls, loPos, hiPos - 1e-4);
+        le = gl::clampSafe(le, ls + 1e-4, hiPos);
         const int lm = (s.loopMode == 4 && released_) ? 0 : s.loopMode;
         if (lm == 0) {
           if ((step > 0 && granPos_ > hiPos) || (step < 0 && granPos_ < loPos)) {
-            granPos_ = std::clamp(granPos_, loPos, hiPos);
+            granPos_ = gl::clampSafe(granPos_, loPos, hiPos);
             granDone_ = true;
           }
         } else if (lm == 1 || lm == 4) {
@@ -1154,7 +1155,7 @@ void OscVoice::granular(const OscSet& s, const float* /*fm*/, float& l, float& r
       }
     }
     granPrevPos_ = static_cast<double>(s.position);
-    base = std::clamp(granPos_, loPos, hiPos);
+    base = gl::clampSafe(granPos_, loPos, hiPos);
   }
   const int streams = std::clamp(s.unison, 1, kMaxUnison);
   if (!s.granLaw || !granDone_) {
@@ -1307,13 +1308,13 @@ void OscVoice::spectralHop(const OscSet& s) {
     const double hi = std::max(lo + 1e-3, std::min(static_cast<double>(s.end), 1.0));
       double ls = s.relLoop ? lo + (hi - lo) * s.loopStart : static_cast<double>(s.loopStart);
       double le = s.relLoop ? lo + (hi - lo) * s.loopEnd : static_cast<double>(s.loopEnd);
-      ls = std::clamp(ls, lo, hi - 1e-4);
-      le = std::clamp(le, ls + 1e-4, hi);
+      ls = gl::clampSafe(ls, lo, hi - 1e-4);
+      le = gl::clampSafe(le, ls + 1e-4, hi);
       const int lm = (s.loopMode == 4 && released_) ? 0 : s.loopMode;
       if (lm == 0) {
         // K-398: one-shot spectral scan stops cleanly past its boundary instead of droning the last frame forever.
         if ((step > 0 && specPos_ > hi) || (step < 0 && specPos_ < lo)) {
-          specPos_ = std::clamp(specPos_, lo, hi);
+          specPos_ = gl::clampSafe(specPos_, lo, hi);
           specDone_ = true;
         }
       } else if (lm == 1 || lm == 4) {
@@ -1504,7 +1505,7 @@ void OscVoice::spectralHop(const OscSet& s) {
           if (m == 81 && i * 2 + 1 < count) v += tmp[i * 2 + 1];
           if (m == 82 && i > 2) v += tmp[i - 2] * 0.5f;
           if (m == 83 && i + 2 < count) v += tmp[i + 2] * 0.5f;
-          if (m == 84) v += tmp[static_cast<size_t>(std::clamp(static_cast<int>(i * (1 + var[k])), 0, count - 1))] * 0.5f;
+          if (m == 84) v += tmp[static_cast<size_t>(gl::clampSafe(static_cast<int>(i * (1 + var[k])), 0, count - 1))] * 0.5f;
           mag[i] = lerpf(mag[i], v * 1.5f, a);
         }
         break;
@@ -1561,7 +1562,7 @@ void OscVoice::spectralHop(const OscSet& s) {
         for (int i = 0; i < count; ++i) frq[i] *= r;
         if (m == 89) {
           for (int i = 0; i < count; ++i) tmp[i] = mag[i];
-          for (int i = 0; i < count; ++i) mag[i] = tmp[std::clamp(static_cast<int>(i / r), 0, count - 1)];
+          for (int i = 0; i < count; ++i) mag[i] = tmp[gl::clampSafe(static_cast<int>(i / r), 0, count - 1)];
         }
         break;
       }
@@ -1569,7 +1570,7 @@ void OscVoice::spectralHop(const OscSet& s) {
       case 91: {  // formant shift
         for (int i = 0; i < count; ++i) tmp[i] = mag[i];
         const float r = std::exp2((a * 2.f - 1.f) * 1.f);
-        for (int i = 0; i < count; ++i) mag[i] = tmp[std::clamp(static_cast<int>(i / r), 0, count - 1)];
+        for (int i = 0; i < count; ++i) mag[i] = tmp[gl::clampSafe(static_cast<int>(i / r), 0, count - 1)];
         break;
       }
       default: break;  // mask / vocode handled on the output bins
@@ -1813,6 +1814,7 @@ void OscVoice::tick(const OscSet& s, const float* fm, float& l, float& r, float&
           if (fmUniB && fmUniBC > 1) fmV[1] = fmUniB[u % fmUniBC];
           fmUse = fmV;
         }
+        if (s.phaseRamp != 0) phase_[u] = frac(phase_[u] + s.phaseRamp);  // K-485: a modulated initial phase, live
         const float x = wavetableSample(s, u, phase_[u], s.inc[u], fmUse);
         if (u == fmU) monoWt = x;
         l += x * s.pl[u];

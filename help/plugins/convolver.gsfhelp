@@ -1,0 +1,325 @@
+--- topic
+id: plugin[gl.convolver]
+kind: window
+title: Convolver
+summary: A convolution reverb that plays the sound through a loaded or generated space.
+keywords: [reverb, convolution, impulse, space]
+tags: [plugins, effects]
+status: draft
+---
+The impulse is a file or a generated room, hall, plate or similar space, and can be trimmed, faded, stretched, reversed and filtered. A drawn envelope and EQ curve shape the impulse, and stereo mode, width and dry and wet levels set the output. Reported latency trims silence at the start of an impulse: the engine compensates for it and the dry sound is delayed to match.
+
+--- topic
+id: plugin[gl.convolver]/params/impulse
+kind: pluginParam
+param: 0
+title: Impulse
+summary: The space to use: a loaded file or a generated room, hall, plate and more.
+keywords: [impulse, ir, space, file]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.convolver]/params/spaceSize
+kind: pluginParam
+param: 1
+title: Space size
+summary: How big the generated space is and how long it rings.
+keywords: [space, size, decay]
+tags: [plugins, effects]
+status: draft
+---
+Only generated spaces use it; a loaded file ignores it.
+
+--- topic
+id: plugin[gl.convolver]/params/spaceTone
+kind: pluginParam
+param: 2
+title: Space tone
+summary: How bright the generated space is.
+keywords: [space, tone, brightness]
+tags: [plugins, effects]
+status: draft
+---
+Only generated spaces use it; a loaded file ignores it.
+
+--- topic
+id: plugin[gl.convolver]/params/irStart
+kind: pluginParam
+param: 3
+title: IR start
+summary: Skips this much of the start of the impulse.
+keywords: [ir, start, trim]
+tags: [plugins, effects]
+status: draft
+---
+With reverse on, it trims the end of the reversed impulse. The Reference IR build ignores it.
+
+--- topic
+id: plugin[gl.convolver]/params/irLength
+kind: pluginParam
+param: 4
+title: IR length
+summary: Cuts the impulse off after this time.
+keywords: [ir, length, trim]
+tags: [plugins, effects]
+status: draft
+---
+The Reference IR build ignores it.
+
+--- topic
+id: plugin[gl.convolver]/params/tempoLength
+kind: pluginParam
+param: 5
+title: Tempo length
+summary: Fades the reverb out to fit a length set by the tempo.
+keywords: [tempo, length, sync]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.convolver]/params/syncedLength
+kind: pluginParam
+param: 6
+title: Synced length
+summary: The tempo length, from a 16th note to 4 bars.
+keywords: [sync, length, tempo]
+tags: [plugins, effects]
+status: draft
+---
+It needs tempo length on.
+
+--- topic
+id: plugin[gl.convolver]/params/fadeIn
+kind: pluginParam
+param: 7
+title: Fade in
+summary: Fades the start of the impulse in.
+keywords: [fade in, ir]
+tags: [plugins, effects]
+status: draft
+---
+The Reference IR build ignores it.
+
+--- topic
+id: plugin[gl.convolver]/params/fadeOut
+kind: pluginParam
+param: 8
+title: Fade out
+summary: Fades out the end of the impulse, as a share of its length.
+keywords: [fade out, ir]
+tags: [plugins, effects]
+status: draft
+---
+The Reference IR build ignores it.
+
+--- topic
+id: plugin[gl.convolver]/params/tighten
+kind: pluginParam
+param: 9
+title: Tighten
+summary: Makes the impulse die away faster.
+keywords: [tighten, decay]
+tags: [plugins, effects]
+status: draft
+---
+The Reference IR build ignores it.
+
+--- topic
+id: plugin[gl.convolver]/params/reverse
+kind: pluginParam
+param: 10
+title: Reverse
+summary: Plays the impulse backwards for a swelling reverb.
+keywords: [reverse, ir]
+tags: [plugins, effects]
+status: draft
+---
+The Reference IR build ignores it.
+
+--- topic
+id: plugin[gl.convolver]/params/stretch
+kind: pluginParam
+param: 11
+title: Stretch
+summary: Makes the impulse longer or shorter, up to twice either way.
+keywords: [stretch, length]
+tags: [plugins, effects]
+status: draft
+---
+With resample, longer is also lower in pitch.
+
+--- topic
+id: plugin[gl.convolver]/params/preDelay
+kind: pluginParam
+param: 12
+title: Pre-delay
+summary: Delays the reverb against the dry sound, up to 500 ms.
+keywords: [pre-delay, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.convolver]/params/irLowCut
+kind: pluginParam
+param: 13
+title: IR low cut
+summary: Cuts the impulse's lows below this frequency.
+keywords: [low cut, ir]
+tags: [plugins, effects]
+status: draft
+---
+The Reference IR build ignores it.
+
+--- topic
+id: plugin[gl.convolver]/params/irHighCut
+kind: pluginParam
+param: 14
+title: IR high cut
+summary: Cuts the impulse's highs above this frequency.
+keywords: [high cut, ir]
+tags: [plugins, effects]
+status: draft
+---
+The Reference IR build ignores it.
+
+--- topic
+id: plugin[gl.convolver]/params/selfConvolution
+kind: pluginParam
+param: 15
+title: Self convolution
+summary: Blends the impulse with itself for a smoother, denser tail.
+keywords: [self convolution, smooth, dense]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.convolver]/params/normalize
+kind: pluginParam
+param: 16
+title: Normalize
+summary: Evens out the impulse's level so different spaces sound as loud.
+keywords: [normalize, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.convolver]/params/stereoMode
+kind: pluginParam
+param: 17
+title: Stereo mode
+summary: Stereo keeps sides apart; true stereo also feeds each side into the other; mono sums.
+keywords: [stereo, true stereo, mono]
+tags: [plugins, effects]
+status: draft
+---
+True stereo only acts on generated spaces; a loaded file plays as stereo.
+
+--- topic
+id: plugin[gl.convolver]/params/inputWidth
+kind: pluginParam
+param: 18
+title: Input width
+summary: How wide the sound going into the reverb is: 0 is mono, 200% is extra wide.
+keywords: [width, input, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.convolver]/params/wetWidth
+kind: pluginParam
+param: 19
+title: Wet width
+summary: How wide the reverb is: 0 is mono, 200% is extra wide.
+keywords: [width, wet, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.convolver]/params/dry
+kind: pluginParam
+param: 20
+title: Dry
+summary: How loud the dry sound is.
+keywords: [dry, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.convolver]/params/wet
+kind: pluginParam
+param: 21
+title: Wet
+summary: How loud the reverb is.
+keywords: [wet, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.convolver]/params/eqMix
+kind: pluginParam
+param: 22
+title: EQ mix
+summary: How much of the drawn IR equalizer curve is used.
+keywords: [eq, mix]
+tags: [plugins, effects]
+status: draft
+---
+Until you draw a curve it has no effect.
+
+--- topic
+id: plugin[gl.convolver]/params/irEnvelope
+kind: pluginParam
+param: 23
+title: IR envelope
+summary: Shapes the impulse's level with the points you draw.
+keywords: [envelope, ir, shape]
+tags: [plugins, effects]
+status: draft
+---
+The Reference IR build always uses the drawn points.
+
+--- topic
+id: plugin[gl.convolver]/params/stretchMode
+kind: pluginParam
+param: 24
+title: Stretch mode
+summary: Resample changes the pitch with the length; keep pitch only changes the length.
+keywords: [stretch, mode, pitch]
+tags: [plugins, effects]
+status: draft
+---
+The Reference IR build ignores it.
+
+--- topic
+id: plugin[gl.convolver]/params/reportedLatency
+kind: pluginParam
+param: 25
+title: Reported latency
+summary: Samples the engine compensates for; the dry sound is delayed by as many.
+keywords: [latency, delay compensation, pdc, pre-delay]
+tags: [plugins, effects]
+status: draft
+---
+The convolver reports this many samples of latency to the engine, which delays every other track to match, and delays its own dry sound by the same amount. The dry sound stays in time and the wet sound comes that many samples earlier, so a value equal to the silence at the start of an impulse lines its first reflection up with the beat. At 0 nothing is delayed. The most is 65,536 samples.
+
+--- topic
+id: plugin[gl.convolver]/params/irBuild
+kind: pluginParam
+param: 26
+title: IR build
+summary: How the impulse is prepared: the editing chain or the Reference build.
+keywords: [ir, build, reference]
+tags: [plugins, effects]
+status: draft
+---
+Projects imported from other software use Reference, which skips most of the editing controls.

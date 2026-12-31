@@ -1,0 +1,191 @@
+--- topic
+id: plugin[gl.snare]
+kind: window
+title: Snare
+summary: A synthesized snare drum made from a tuned body and filtered noise wires.
+keywords: [snare, drum, synth, percussion]
+tags: [plugins, instruments]
+status: draft
+---
+You can balance the two body tones against the wires and give each its own decay. It also has a pitch sweep, ring modulation, body harmonics, a click and a tone tilt.
+
+--- topic
+id: plugin[gl.snare]/params/tone
+kind: pluginParam
+param: 0
+title: Tone
+summary: Balances the snare's two body tones: the low one against the higher ring.
+keywords: [tone, body, snare]
+tags: [plugins, instruments]
+status: draft
+---
+The second tone sits about a fifth above Tune.
+
+--- topic
+id: plugin[gl.snare]/params/snappy
+kind: pluginParam
+param: 1
+title: Snappy
+summary: How loud the snare wires (the noise) are against the body.
+keywords: [snappy, wires, noise, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.snare]/params/bodyDecay
+kind: pluginParam
+param: 2
+title: Body decay
+summary: How long the drum body rings, from 20 ms to 1 s.
+keywords: [decay, body, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.snare]/params/noiseDecay
+kind: pluginParam
+param: 3
+title: Noise decay
+summary: How long the snare wires ring, from 20 ms to 1 s.
+keywords: [decay, noise, wires, snare]
+tags: [plugins, instruments]
+status: draft
+---
+The hit ends when both the body and the wires have faded.
+
+--- topic
+id: plugin[gl.snare]/params/tune
+kind: pluginParam
+param: 4
+title: Tune
+summary: The pitch of the snare body, from 100 to 400 Hz.
+keywords: [tune, pitch, body, snare]
+tags: [plugins, instruments]
+status: draft
+---
+It follows the note played; the wires do not.
+
+--- topic
+id: plugin[gl.snare]/params/volume
+kind: pluginParam
+param: 5
+title: Volume
+summary: The snare's output level; velocity scales it too.
+keywords: [volume, level, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.snare]/params/pitchSweep
+kind: pluginParam
+param: 6
+title: Pitch sweep
+summary: Starts the body up to 24 semitones high and lets it fall to its pitch.
+keywords: [pitch, sweep, drop, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.snare]/params/sweepTime
+kind: pluginParam
+param: 7
+title: Sweep time
+summary: How fast the body's pitch falls, from 2 to 200 ms.
+keywords: [sweep, time, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.snare]/params/noiseBand
+kind: pluginParam
+param: 8
+title: Noise band
+summary: The frequency of the filter on the snare wires, from 1 to 12 kHz.
+keywords: [noise, band, filter, wires, snare]
+tags: [plugins, instruments]
+status: draft
+---
+Velocity to tone can move it.
+
+--- topic
+id: plugin[gl.snare]/params/noiseWidth
+kind: pluginParam
+param: 9
+title: Noise width
+summary: How wide the wires' filter is: at 100 % all highs, lower is narrower and resonant.
+keywords: [noise, width, filter, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.snare]/params/ringMod
+kind: pluginParam
+param: 10
+title: Ring mod
+summary: Multiplies body and wires for a metallic, ringing edge.
+keywords: [ring mod, metallic, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.snare]/params/bodyHarmonics
+kind: pluginParam
+param: 11
+title: Body harmonics
+summary: Adds overtones to the body: positive is brighter, negative warmer and saturated.
+keywords: [harmonics, body, saturation, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.snare]/params/click
+kind: pluginParam
+param: 12
+title: Click
+summary: Adds a short click at the start of each hit.
+keywords: [click, transient, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.snare]/params/toneTilt
+kind: pluginParam
+param: 13
+title: Tone tilt
+summary: Raises or lowers everything above 1 kHz, by up to 12 dB.
+keywords: [tilt, tone, brightness, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.snare]/params/pan
+kind: pluginParam
+param: 14
+title: Pan
+summary: Places the snare left or right.
+keywords: [pan, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.snare]/params/velocityToTone
+kind: pluginParam
+param: 15
+title: Velocity to tone
+summary: Makes harder hits brighter (positive) or darker (negative).
+keywords: [velocity, tone, brightness, snare]
+tags: [plugins, instruments]
+status: draft
+---
+It moves the noise band and the tone tilt; a velocity of 75 % leaves them as set.

@@ -1,0 +1,353 @@
+--- topic
+id: settings/audio/asio/buffer
+kind: setting
+title: ASIO buffer size
+summary: Buffer size in frames for the ASIO driver; 0 uses the driver's preferred size.
+keywords: [asio, buffer, latency]
+tags: [settings]
+status: draft
+---
+Pick one of the sizes the driver allows. It goes back to 0 when the driver changes its own buffer.
+
+--- topic
+id: settings/audio/asio/driver
+kind: setting
+title: ASIO driver
+summary: The ASIO driver Gridline plays through, from the drivers installed on Windows.
+keywords: [asio, driver, windows]
+tags: [settings]
+status: draft
+---
+With only one driver installed, it is picked when you first switch to ASIO.
+
+--- topic
+id: settings/audio/asio/extraOuts
+kind: setting
+title: ASIO extra outputs
+summary: Mixer tracks sent, after their faders, to extra ASIO output pairs.
+keywords: [asio, outputs, outboard]
+tags: [settings]
+status: draft
+---
+For outboard gear or separate monitor mixes; each pair takes one track, or is off.
+
+--- topic
+id: settings/audio/asio/inCount
+kind: setting
+title: ASIO input channels
+summary: How many ASIO inputs open as the mixer's In 1, In 2 and on; none uses the system input.
+keywords: [asio, inputs, channels]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/asio/inFirst
+kind: setting
+title: ASIO inputs from
+summary: The first ASIO device input, which becomes the mixer's In 1.
+keywords: [asio, inputs]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/asio/outMain
+kind: setting
+title: ASIO main output
+summary: The ASIO output pair the master plays on.
+keywords: [asio, outputs, master]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/asio/sampleRate
+kind: setting
+title: ASIO sample rate
+summary: Sample rate for the ASIO driver; 0 keeps the device's current rate.
+keywords: [asio, sample rate]
+tags: [settings]
+status: draft
+---
+It goes back to 0 when the driver changes its own rate.
+
+--- topic
+id: settings/audio/backend
+kind: setting
+title: Driver type
+summary: How Gridline reaches the audio device: system audio, ASIO on Windows, or JACK on Linux.
+keywords: [driver, asio, jack, audio]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/bufferFrames
+kind: setting
+title: Buffer size
+summary: System audio buffer, 64 to 2048 frames: fewer answer sooner, more are safer from dropouts.
+keywords: [buffer, latency, dropouts]
+tags: [settings]
+see: [docs/plugin-safety.md#keeping-installed-plugins-light-on-the-processor]
+status: draft
+---
+A change asks whether to keep it. A larger buffer also lowers what installed plugins cost the processor: 256 or 512 frames suit mixing.
+
+--- topic
+id: settings/audio/inputChannels
+kind: setting
+title: Input channels
+summary: How many channels open on the system input device: 1, 2, 4 or 8.
+keywords: [input, channels, recording]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/inputDevice
+kind: setting
+title: Input device
+summary: The device mixer track inputs record from: none, the system default, or a device.
+keywords: [input, device, recording]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/inputOffsetMs
+kind: setting
+title: Recording offset
+summary: A manual offset on top of the automatic one, -200 to +200 ms; positive lands later.
+keywords: [offset, latency, recording]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/jack/autoReturn
+kind: setting
+title: Return when the server is back
+summary: Switches back from system audio to JACK or PipeWire once the server restarts.
+keywords: [jack, pipewire, server]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/jack/bufferRequest
+kind: setting
+title: JACK buffer size
+summary: The buffer size asked of JACK or PipeWire, 64 to 2048 frames, or the server's default.
+keywords: [jack, pipewire, buffer]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/jack/clientName
+kind: setting
+title: JACK client name
+summary: The name Gridline registers under on the JACK or PipeWire server.
+keywords: [jack, pipewire, name]
+tags: [settings]
+status: draft
+---
+No control shows it; it is read when Gridline connects.
+
+--- topic
+id: settings/audio/jack/connectInputs
+kind: setting
+title: Connect inputs to the system inputs
+summary: Wires Gridline's inputs to the system's capture ports.
+keywords: [jack, inputs, connect]
+tags: [settings]
+status: draft
+---
+Off at first, so a microphone cannot feed back.
+
+--- topic
+id: settings/audio/jack/connectOutputs
+kind: setting
+title: Connect outputs to the speakers
+summary: On a new project, wires the main outputs to the first playback ports.
+keywords: [jack, outputs, connect]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/jack/extraOuts
+kind: setting
+title: JACK extra outputs
+summary: Mixer tracks sent to the extra JACK output pairs.
+keywords: [jack, outputs, mixer]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/jack/extraPairs
+kind: setting
+title: Extra output pairs
+summary: Extra stereo JACK output ports (Out 3 and up), for inserts, Voltage Out and tracks.
+keywords: [jack, outputs, ports]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/jack/inputs
+kind: setting
+title: Input ports
+summary: How many named JACK input ports Gridline creates: 0, 2, 4, 8 or 16.
+keywords: [jack, inputs, ports]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/jack/library
+kind: setting
+title: JACK library path
+summary: Where to load the JACK library from; empty searches the usual places.
+keywords: [jack, library, advanced]
+tags: [settings]
+status: draft
+---
+No control shows it.
+
+--- topic
+id: settings/audio/jack/restoreLinks
+kind: setting
+title: Restore connections with the project
+summary: Saves JACK port connections with the project and makes them again when it opens.
+keywords: [jack, connections, project]
+tags: [settings]
+status: draft
+---
+Kept per computer; a connection to another app is made again when that app starts.
+
+--- topic
+id: settings/audio/listenOn
+kind: setting
+title: Hear surround on
+summary: How a 5.1 or 7.1 project is heard on this computer: speakers, headphones or a fold-down.
+keywords: [surround, speakers, headphones, fold-down, listen, 5.1, 7.1]
+tags: [settings, audio]
+see: [docs/mixer.md#surround]
+status: draft
+---
+Speakers sends each surround channel to its own speaker when the audio device has enough outputs, and a stereo fold-down otherwise. Headphones (3D) plays the surround mix as two ears. Stereo fold-down folds every speaker into left and right. The Listen on chip at the top right of the Master's strip changes it too.
+
+It applies only to projects with surround on, and only to what you hear here: it is not saved in the project, and files you export keep every channel (the Export window's Surround row decides what they hold).
+
+--- topic
+id: settings/audio/headphoneHead
+kind: setting
+title: Head
+summary: The head Headphones (3D) is heard through: calculated or measured.
+keywords: [surround, headphones, 3d, head, measured, calculated, sadie ii]
+tags: [settings, audio]
+see: [docs/mixer.md#surround]
+status: draft
+---
+It shows while Hear surround on is set to Headphones (3D). Calculated is a round head worked out by formula. Measured uses the ears of a real dummy head. How well front and behind come across differs from person to person: try both and keep the one that sounds right to you.
+
+It is kept per computer and not saved in the project. Exports for headphones use it too. If the measured head's file is missing, the choice is not offered and the calculated head plays.
+
+--- topic
+id: settings/audio/loopbackInput
+kind: setting
+title: Loopback input
+summary: The input channel the loopback cable comes back on during the latency check.
+keywords: [latency, loopback, input]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/loopbackLatency
+kind: setting
+title: Measured latency
+summary: The round trip the latency check measured, in samples; 0 is not measured.
+keywords: [latency, loopback, recording]
+tags: [settings]
+status: draft
+---
+Used instead of the buffer estimate to line recordings up.
+
+--- topic
+id: settings/audio/loopbackSetup
+kind: setting
+title: Latency check setup
+summary: The devices, rate and buffer the latency was measured with; it applies only to them.
+keywords: [latency, loopback]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/outputChannels
+kind: setting
+title: Output channels
+summary: Channels opened on the output device; pairs past 1-2 serve inserts and Voltage Out.
+keywords: [outputs, channels]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/pdc
+kind: setting
+title: Plugin delay compensation
+summary: Delays faster paths so tracks with latent effects stay in time.
+keywords: [latency, compensation, pdc]
+tags: [settings]
+status: draft
+---
+Latent effects are those that look ahead, run linear phase or oversample. Also in the Options menu.
+
+--- topic
+id: settings/audio/recordBits
+kind: setting
+title: Recording format
+summary: The file format of audio recordings: 32-bit float, 24-bit or 16-bit WAV.
+keywords: [recording, bit depth, wav]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/sampleRate
+kind: setting
+title: Sample rate
+summary: System audio sample rate, 44.1 to 96 kHz; a change asks whether to keep it.
+keywords: [sample rate, audio]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/audio/threads
+kind: setting
+title: Processing threads
+summary: How many threads process the mixer; the sound is the same for any count.
+keywords: [threads, cpu, performance]
+tags: [settings]
+see: [docs/plugin-safety.md#keeping-installed-plugins-light-on-the-processor]
+status: draft
+---
+Auto uses half the hardware threads, at most 8; 1 does everything on the audio thread. Never choose more threads than the computer has cores: extra threads only take turns away from each other.
+
+--- topic
+id: settings/audio/wasapi/exclusive
+kind: setting
+title: Exclusive mode
+summary: On Windows, takes the device for itself for lower latency, else shares it.
+keywords: [wasapi, exclusive, latency, windows]
+tags: [settings]
+status: draft
+---
+It falls back to shared audio when the device is busy or cannot do it.
+

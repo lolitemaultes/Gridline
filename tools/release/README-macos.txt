@@ -7,9 +7,10 @@ Install
   Drag Gridline.app onto the Applications folder.
 
 First start
-  This build is not notarized by Apple (it is signed ad hoc). The first time, open it with
-  right-click (or Control-click) on Gridline.app > Open, then Open in the dialog. If macOS
-  says the app is damaged or cannot be opened, run this once in Terminal:
+  This build is not notarized by Apple (it is signed ad hoc). The first time you open it,
+  macOS blocks it: open System Settings > Privacy & Security, scroll down and click Open Anyway.
+  On macOS 14 and older, right-click (or Control-click) Gridline.app and choose Open instead.
+  If macOS says the app is damaged, run this once in Terminal:
       xattr -dr com.apple.quarantine /Applications/Gridline.app
 
 Plugins (optional)
@@ -20,10 +21,10 @@ Plugins (optional)
   then remove the quarantine flag from them the same way (xattr -dr com.apple.quarantine <bundle>).
 
 Gridline Suite
-  Gridline's instruments and effects as plugins for other music programs (VST3, CLAP, Audio
-  Unit) travel inside Gridline.app. The first time Gridline starts it offers to copy them into
-  ~/Library/Audio/Plug-Ins; Settings > Files > Gridline Suite (or: gridline suite install)
-  does it later.
+  Gridline's instruments and effects as plugins for other music programs (VST3, CLAP, Audio Unit).
+  Gridline downloads only the ones you tick, one file each: the first time it starts it
+  asks, and Settings > Files > Plugins for other programs (or: gridline suite install
+  --plugins ...) does it at any time. The release also has the Gridline Suite installers.
 
 Command line
   "gridline" is the command line tool (render projects, convert FL Studio projects, MCP server):

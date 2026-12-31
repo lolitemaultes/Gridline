@@ -99,8 +99,8 @@ if(snapCount EQUAL 6)
   endif()
 
   check("collapsing device 1 skips its editor draw (${s1})" s1 MATCHES "collapsed 1")
-  check("collapsed device 1 is a 30 px strip with drawn=0"
-        out MATCHES "dev 1 \"[^\"]+\" type [^ ]+ slot [0-9-]+ collapsed 1 visible [01] drawn 0 scale [0-9.]+ rect [0-9]+ 30 ")
+  check("collapsed device 1 is a 32 px strip with drawn=0"
+        out MATCHES "dev 1 \"[^\"]+\" type [^ ]+ slot [0-9-]+ collapsed 1 visible [01] drawn 0 scale [0-9.]+ rect [0-9]+ 32 ")
 
   string(REGEX MATCH "offscreen ([0-9]+)" _ "${s2}")
   set(off2 "${CMAKE_MATCH_1}")
@@ -117,6 +117,110 @@ if(snapCount EQUAL 6)
   math(EXPR expectD5 "${d4} - 1")
   check("removing effect slot 2 drops device count (${d4} -> ${d5})" d5 EQUAL expectD5)
 endif()
+
+# K-631: the scrollbar takes room from the cards, and with it they may fit: the chain must settle all the same, at every
+# size. Two frames in a row look alike.
+set(script "5 toasts clear\n10 layout open Device chain\n12 parts chain add gl.comp\n")
+set(f 20)
+foreach(h 200 300 420 520 640)
+  foreach(w RANGE 420 1400 70)
+    math(EXPR g "${f} + 6")
+    math(EXPR k "${f} + 7")
+    string(APPEND script "${f} parts chain resize ${w} ${h}\n${g} parts chain stats\n${k} parts chain stats\n")
+    math(EXPR f "${f} + 9")
+  endforeach()
+endforeach()
+file(WRITE "${cfg}/input2.txt" "${script}")
+execute_process(COMMAND "${APP}" "${OUT}/song.gridline.json" --hidden --no-ui-sounds --size 1440x900 --fixed-dt 16
+                        --dev-input "${cfg}/input2.txt" --frames ${f}
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 300)
+file(WRITE "${OUT}/run2.log" "${out}\n---- stderr ----\n${err}")
+check("sizes: gridline-app exited cleanly (${rc})" rc EQUAL 0)
+string(REGEX MATCHALL "  dev 0 [^\n]*" cards "${out}")
+list(LENGTH cards n)
+set(moved "")
+set(i 0)
+while(i LESS n)
+  math(EXPR j "${i} + 1")
+  list(GET cards ${i} one)
+  list(GET cards ${j} two)
+  if(NOT one STREQUAL two)
+    string(APPEND moved "\n  ${one}\n  ${two}")
+  endif()
+  math(EXPR i "${i} + 2")
+endwhile()
+check("the card keeps its size from one frame to the next, at 75 window sizes (${n})${moved}" n EQUAL 150 AND "x${moved}" STREQUAL "x")
+
+# K-631: a narrow chain stacks its cards, and a whole plugin there would be too small to read (35 % and cut off): it shows
+# the main knobs even when the whole plugin was asked for, and does not offer it; the window button shows it.
+foreach(w 250 420)
+  file(WRITE "${cfg}/input4.txt" "5 toasts clear
+6 parts chain view whole
+10 layout open Device chain
+12 parts chain resize ${w} 700
+14 parts chain add gl.eq
+16 parts chain add gl.comp
+18 parts chain add gl.reverb
+30 parts chain stats
+34 parts chain resize 1300 640
+44 parts chain stats
+")
+  execute_process(COMMAND "${APP}" "${OUT}/song.gridline.json" --hidden --no-ui-sounds --size 1440x900 --fixed-dt 16
+                          --dev-input "${cfg}/input4.txt" --frames 48
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 300)
+  file(WRITE "${OUT}/run4_${w}.log" "${out}\n---- stderr ----\n${err}")
+  string(REGEX MATCHALL "  dev [0-9]+ [^\n]*" cards "${out}")
+  list(LENGTH cards n)
+  math(EXPR half "${n} / 2")
+  set(small "")
+  set(whole 0)
+  set(i 0)
+  foreach(c IN LISTS cards)
+    if(i LESS half AND NOT c MATCHES " scale 1[.]000 ")
+      string(APPEND small "\n  ${c}")
+    elseif(NOT i LESS half AND c MATCHES " content [3-9][0-9][0-9] ")
+      math(EXPR whole "${whole} + 1")
+    endif()
+    math(EXPR i "${i} + 1")
+  endforeach()
+  check("${w} px: no plugin is drawn smaller than it can be read (${half} cards)${small}" half GREATER 1 AND "x${small}" STREQUAL "x")
+  # every effect card of a stack has the same buttons in its header, and every card its picture, all as wide
+  string(REGEX MATCHALL "  card [0-9]+ slot [0-9]+ [^\n]*" fx "${out}")
+  string(REGEX MATCHALL "  card [0-9]+ slot -?[0-9]+ [^\n]*" all "${out}")
+  list(SUBLIST fx 0 3 fx)
+  list(SUBLIST all 0 4 all)
+  list(TRANSFORM fx REPLACE "  card [0-9]+ slot [0-9]+ " "")
+  list(REMOVE_DUPLICATES fx)
+  list(LENGTH fx kinds)
+  list(TRANSFORM all REPLACE ".* picture " "")
+  list(REMOVE_DUPLICATES all)
+  check("${w} px: the effect cards have the same buttons (${fx})" kinds EQUAL 1)
+  check("${w} px: every card has its picture, all as wide (${all})" all MATCHES "^[0-9]+$" AND all GREATER 55)
+  check("${w} px: with room again the whole plugins asked for are back (${whole})" whole GREATER 0)
+endforeach()
+
+# K-631: a folded card has no Slot mix knob in its header; its menu has it.
+file(WRITE "${cfg}/input3.txt" "5 toasts clear
+10 layout open Device chain
+12 parts chain resize 700 420
+14 parts chain add gl.comp
+20 parts chain collapse all
+30 atitem \"Unfold this device\"
+31 atitem \"Unfold this device\" 0 80
+32 down 1
+33 up 1
+40 popuplabels menu
+42 atitem \"Slot mix\"
+50 popuplabels mix
+")
+execute_process(COMMAND "${APP}" "${OUT}/song.gridline.json" --hidden --no-ui-sounds --size 1440x900 --fixed-dt 16
+                        --dev-input "${cfg}/input3.txt" --frames 54
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 300)
+file(WRITE "${OUT}/run3.log" "${out}\n---- stderr ----\n${err}")
+string(REGEX MATCH "popuplabels frame [0-9]+ menu:[^\n]*" menu "${out}")
+foreach(l "Main knobs" "Whole plugin" "Presets" "Slot mix" "Remove" "Open its window")
+  check("a folded card's menu has ${l} (${menu})" menu MATCHES "\"${l}\"")
+endforeach()
 
 if(failures GREATER 0)
   message(FATAL_ERROR "${failures} failure(s)")

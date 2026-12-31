@@ -67,6 +67,15 @@ void testDiff() {
   }
   expect(tempo && chan && notes, "diff: tempo, a new channel and its notes in words");
   expect(songDiff(a, a).empty(), "diff: nothing for the same song");
+  // K-603: a word on a note, and the song's own list of how words are sung
+  Song w = b;
+  w.patterns[0].notes[c.id][1].word.text = "low";
+  const auto e = songDiff(b, w);
+  expect(e.size() == 1 && e[0].find("'Bass': 1 notes changed") != std::string::npos, "diff: a word put on a note");
+  w = b;
+  w.tempo = 90;
+  w.ownWords.push_back({"river", "riv-er", ""});
+  expect(songDiff(b, w) == std::vector<std::string>{"Tempo 128 -> 90", "How words are sung changed"}, "diff: the song's own word list");
 }
 
 void testPropose() {

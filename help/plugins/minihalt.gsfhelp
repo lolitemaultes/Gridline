@@ -1,0 +1,54 @@
+--- topic
+id: plugin[gl.minihalt]
+kind: window
+title: Halt
+summary: A tape stop that slows the sound to a halt and spins it back up.
+keywords: [tape stop, slowdown, pitch, brake]
+tags: [plugins, effects]
+status: draft
+---
+Turning Run off stops the sound like a tape, and turning it on again spins it back up. Stop time, Start time and Curve set how long each takes and how the speed changes.
+
+--- topic
+id: plugin[gl.minihalt]/params/run
+kind: pluginParam
+param: 0
+title: Run
+summary: On plays normally; turning it off stops the sound like a tape, and on again spins it up.
+keywords: [run, tape stop, stop]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minihalt]/params/stopTime
+kind: pluginParam
+param: 1
+title: Stop time
+summary: How long the tape takes to stop.
+keywords: [stop, time]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minihalt]/params/startTime
+kind: pluginParam
+param: 2
+title: Start time
+summary: How long the tape takes to spin up again.
+keywords: [start, spin-up, time]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minihalt]/params/curve
+kind: pluginParam
+param: 3
+title: Curve
+summary: Shapes the slow-down and spin-up: above 1 brakes fast at first, below 1 slowly.
+keywords: [curve, shape]
+tags: [plugins, effects]
+status: draft
+---

@@ -4,7 +4,7 @@
 #     Move to a new pattern: the steps leave the source pattern;
 #   * Hide from the rack: the channel is hidden (saved in the song), one undo step; the rack's
 #     toolbar shows "1 hidden", and its list's Show all shows it again;
-#   * in every layout that shows the rack.
+#   * in Studio and the Tracker.
 #   cmake -DAPP=<gridline-app> -DDEMO=<song.gridline.json> -DOUT=<dir> -P rack_hide_clone_app.cmake
 cmake_minimum_required(VERSION 3.19)
 file(REMOVE_RECURSE "${OUT}")
@@ -112,7 +112,7 @@ function(saved file)
 endfunction()
 
 set(tested 0)
-foreach(layout studio live logic tracker)
+foreach(layout studio tracker)
   run(geo_${layout} ${layout} "6 rack\n10 quit discard\n")
   rackAt(6)
   if(row_x STREQUAL "")

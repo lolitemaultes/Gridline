@@ -14,5 +14,9 @@ inline constexpr double kCopiedFeedback = 1.0;
 // Clipboard text of a notification: "Error: <english>" (or just the message)
 // and, when given and not already in the message, the details on the next line.
 std::string clipboardText(const std::string& english, const std::string& details, bool error);
+// K-534: a card that leads with its first sentence: `lead` is that sentence (with its stop: ". ", "! ",
+// "? ", or a full-width "。"), `rest` the text after it. No sentence end, or nothing after it: `lead`
+// empty and `rest` the whole text.
+void splitLead(const std::string& text, std::string& lead, std::string& rest);
 
 }  // namespace gl::toast

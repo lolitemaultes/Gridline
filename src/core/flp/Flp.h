@@ -21,6 +21,9 @@
 
 namespace gl::flp {
 
+// FL Studio's effect slots per mixer insert (Gridline tracks can hold up to kMaxEffectSlots: K-525).
+inline constexpr int kFlSlots = 10;
+
 struct Event {
   uint8_t id = 0;
   uint32_t offset = 0;           // byte offset in the file (diagnostics)

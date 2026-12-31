@@ -1,6 +1,7 @@
 // Gridline — "plasma" pack: the Patch view's model and layout (see plasma_patch.h). No drawing here:
 // the editor draws what this builds, and the tests check it.
 #include "plasma_patch.h"
+#include "../../core/ClampSafe.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -539,7 +540,7 @@ class Router {
   size_t idx(int c, int r) const { return static_cast<size_t>(r * cols_ + c); }
   Pt centre(int c, int r) const { return {x0_ + (static_cast<float>(c) + 0.5f) * kCell, y0_ + (static_cast<float>(r) + 0.5f) * kCell}; }
   void cellOf(Pt q, int& c, int& r) const {
-    c = std::clamp(static_cast<int>((q.x - x0_) / kCell), 0, cols_ - 1), r = std::clamp(static_cast<int>((q.y - y0_) / kCell), 0, rows_ - 1);
+    c = gl::clampSafe(static_cast<int>((q.x - x0_) / kCell), 0, cols_ - 1), r = gl::clampSafe(static_cast<int>((q.y - y0_) / kCell), 0, rows_ - 1);
   }
   // The free cell just out of a port: a stub's length away, or closer when a box stands nearer than
   // that (its centre always out in front of the port, never inside a box).

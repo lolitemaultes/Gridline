@@ -1,0 +1,120 @@
+--- topic
+id: settings/sounds/enabled
+kind: setting
+title: Interface sounds
+summary: Short sounds for starting, saving, exports, imports and errors.
+keywords: [sounds, interface]
+tags: [settings]
+status: draft
+---
+They are quiet while the song plays or records, except errors, and never recorded or exported.
+
+--- topic
+id: settings/sounds/error
+kind: setting
+title: Error sound
+summary: A sound on errors, even during playback.
+keywords: [sounds, error]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/sounds/export
+kind: setting
+title: Export finished sound
+summary: A sound when an export finishes.
+keywords: [sounds, export]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/sounds/import
+kind: setting
+title: Import finished sound
+summary: A sound when an import finishes.
+keywords: [sounds, import]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/sounds/open
+kind: setting
+title: Project opened sound
+summary: A sound when a project opens.
+keywords: [sounds, open]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/sounds/recordStart
+kind: setting
+title: Recording started sound
+summary: A sound when recording starts.
+keywords: [sounds, record]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/sounds/recordStop
+kind: setting
+title: Recording stopped sound
+summary: A sound when recording stops.
+keywords: [sounds, record]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/sounds/save
+kind: setting
+title: Project saved sound
+summary: A sound when the project is saved.
+keywords: [sounds, save]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/sounds/startup
+kind: setting
+title: Startup sound
+summary: A sound when Gridline starts.
+keywords: [sounds, start]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/sounds/taskDone
+kind: setting
+title: Task finished sound
+summary: A sound when a background task finishes.
+keywords: [sounds, task]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/sounds/volume
+kind: setting
+title: Sound volume
+summary: The volume of interface sounds.
+keywords: [sounds, volume]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/sounds/warning
+kind: setting
+title: Needs attention sound
+summary: A sound when something needs your attention.
+keywords: [sounds, warning]
+tags: [settings]
+status: draft
+---

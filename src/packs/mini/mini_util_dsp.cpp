@@ -1,5 +1,6 @@
 // Gridline — "mini" pack: utility family (Trim, Breadth, Skew, Weave).
 #include "mini_rt.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::mini::rt {
 
@@ -67,7 +68,7 @@ class Skew final : public MiniFx {
     }
   }
   void run(const PluginState& s, const ProcessContext&, float* L, float* R, int n) override {
-    const double del = std::clamp(static_cast<double>(pv(s, skew::Delay)) * 0.001 * sr_, 1.0, d_.maxDelay());
+    const double del = gl::clampSafe(static_cast<double>(pv(s, skew::Delay)) * 0.001 * sr_, 1.0, d_.maxDelay());
     const bool right = pi(s, skew::Side) == 1;
     const double bal = pv(s, skew::Balance);
     const double gl = bal > 0 ? 1.0 - bal : 1.0, gr = bal < 0 ? 1.0 + bal : 1.0;

@@ -31,8 +31,11 @@ that file and to fetch what it needs (SDL2, ALSA, JACK's library) from your syst
 repositories. Gridline then appears in your applications menu; `gridline-app` starts it from a
 terminal and `gridline` is the command line tool.
 
-The package also installs Gridline as a VST3 and CLAP plugin for other programs, and the Gridline
-Suite, in `/usr/lib/vst3` and `/usr/lib/clap`.
+The package also installs Gridline as a VST3 and CLAP plugin for other programs, in `/usr/lib/vst3`
+and `/usr/lib/clap`. Gridline's instruments and effects as plugins of their own (the Gridline Suite
+and Suite Mini) are not in the package: Settings > Files > Plugins for other programs downloads the
+ones you tick into `~/.vst3` and `~/.clap` (see [gridline-suite.md](gridline-suite.md)). Older
+packages put the suite in `/usr/lib`; upgrading the package removes it.
 
 Gridline updates itself: when a new version is out, the start screen downloads the new `.deb`,
 checks it, and the system asks for your password once to install it (see

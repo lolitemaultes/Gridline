@@ -153,7 +153,7 @@ void testFreshInstance() {
   }
   // Every factory preset sounds.
   const PluginInfo* info = findPlugin(trk::kInstrumentType);
-  expect(info && info->presets.size() >= 2 && info->presets.size() <= 6, "presets: 2 to 6 factory presets");
+  expect(info && info->presets.size() == 16, "presets: 16 factory presets (K-481 batch 20)");
   if (info)
     for (size_t i = 0; i < info->presets.size(); ++i) {
       const PluginState st = presetState(*info, i);

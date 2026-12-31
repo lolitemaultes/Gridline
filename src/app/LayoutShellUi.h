@@ -1,15 +1,13 @@
 // Gridline - the region shell in the interface (K-112, core/LayoutShell.h, core/LayoutHomes.h).
 //
 // Builds a layout's dock tree from its region tree and docks every window into its home
-// region; keeps exclusive regions to one window at a time with a size per window; pins fixed
-// bands after a resize; hides and shows regions (state saved per person in layout.<id>.state);
+// region; pins fixed bands after a resize; hides and shows regions (state saved per person in layout.<id>.state);
 // and the switch snapshot: the last frame before a layout switch is copied to a texture and
 // drawn over the new layout while it settles, then cross-faded out, so a switch never shows a
 // blank or half laid out frame.
 //
 // Studio never goes through the shell (it keeps app/Shell.cpp buildDefaultLayout), so it stays
-// exactly as it was. Live (Clips), Logic (Smooth) and Tracker are built from their region shells
-// in every build (K-329, 0.7.7).
+// exactly as it was. The Tracker is built from its region shell (K-329, 0.7.7).
 #pragma once
 #include <string>
 #include <vector>
@@ -34,20 +32,14 @@ struct WindowFlag {
 // Every window of the app with an open flag (App's show flags and the new parts').
 const std::vector<WindowFlag>& windowFlags(App& a);  // built once (the flags live as long as the App)
 bool* windowOpenFlag(App& a, const std::string& stableName);
-// Opens a window that is a tab of a layout pane as a click on its tab would: in Smooth the audio
-// editor holding the lower pane (Loupe pinned there, an Audio clip shown on it) gives the pane back.
+// K-472 V3: the tabs in front where a region of the active layout holds several windows (the Tracker's page).
+std::vector<std::string> frontWindows(App& a);
+// Opens a window that is a tab of a layout pane as a click on its tab would.
 void showPaneWindow(App& a, const std::string& stableName);
-// Smooth's pane views (the control bar's pane buttons and their keys: view.editors, view.smartControls,
-// view.mixer, view.lists, view.notes, view.browser, view.files). Shown: the view is what its pane shows now
-// (the button is lit). Toggle: a shown view closes its pane; another opens in its pane (an open pane
-// switches to it, a closed one comes back with it alone). False when the command is not one of them or
-// the Smooth shell is not built.
-bool smoothViewShown(App& a, const char* cmd);
-bool smoothViewToggle(App& a, const char* cmd);
 
 // ---- developer tooling ----
 void setDevLayouts(bool on);  // --layout-dev: this run only (developer commands of development builds)
-// True when the layout is built from its region shell: Live, Logic and Tracker, in every build.
+// True when the layout is built from its region shell: the Tracker, in every build.
 bool shellBuilt(const App& a, layout::Preset p);
 
 // The dock file and its default-version settings key: a region shell keeps its own file
@@ -61,7 +53,7 @@ std::string versionKey(const App& a, layout::Preset p);
 void buildShell(App& a, layout::Preset p, ImGuiID dockspace, ImVec2 size);
 // The dock node of a region in the last build (0 when hidden or not built).
 ImGuiID regionNode(const std::string& region);
-// The window that draws a Segmented region's title strip (its windows by name).
+// The window that draws a Rail region's vertical tab rail (its windows by name).
 std::string stripWindowName(const std::string& region);
 // The windows a shell layout opens with (the homes' openByDefault), the others in its regions closed.
 void showShellWindows(App& a, layout::Preset p);
@@ -72,18 +64,14 @@ void showShellWindows(App& a, layout::Preset p);
 // its open windows come from here. Returns false when nothing was kept for that layout.
 void savePanes(App& a);
 bool restorePanes(App& a, layout::Preset p);
-// R02-05: Reset layout: the Tracks layout's remembered open windows are dropped (they came back
-// over the default set once the confirmation dialog had closed).
-void forgetLogicWindows();
-// On a layout switch, before the new layout applies: windows an exclusive region hid open again
-// (K-297: a region shell's panes and region state are kept for this run first).
+// On a layout switch, before the new layout applies: a region shell's panes and region state are
+// kept for this run (K-297).
 void leaveLayout(App& a);
 // K-297: on a layout switch, once the new layout is active: its region state (the designed one on its
 // first visit in a run, else as it was left; its panes come back in showShellWindows), and another
 // layout's new parts that only float here are closed.
 void enterLayout(App& a, layout::Preset to);
-// Per frame, before the windows draw: exclusive regions show one window at a time, each with its
-// own size; fixed bands keep their pixel size; region state changes are saved.
+// Per frame, before the windows draw: fixed bands keep their pixel size; region state changes are saved.
 void shellFrame(App& a);
 // gap-1118: a region whose last window closes collapses (its neighbours take the room back) and a window
 // opened into a hidden region shows it, both before the dock space lays out, so the frame it happens in
@@ -149,11 +137,6 @@ float snapshotAlpha();
 // floating part opened or closed): place it again. False in Studio and for every other home (the
 // window keeps its own placement).
 bool floatHome(App& a, const char* stableName, ImVec2 want, ImVec2* pos, ImVec2* size, bool* retile = nullptr);
-// c080 (Smooth audit L10): where a floating window that opens centred on the main window (the channel
-// window, an effect window) centres instead in Smooth: the middle of the tracks region, so it opens
-// over the tracks, not over the Library and the inspector. False in the other layouts (and before the
-// shell is built): the window keeps its own placement.
-bool smoothFloatCentre(App& a, ImVec2* centre);
 
 // Dev report of the shell (--dev-input "shell dump"): every region's node rectangle, visibility and windows.
 std::string shellReport(App& a);

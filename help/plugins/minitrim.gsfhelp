@@ -1,0 +1,43 @@
+--- topic
+id: plugin[gl.minitrim]
+kind: window
+title: Trim
+summary: A gain control of up to 36 dB with polarity flips for each side.
+keywords: [gain, trim, polarity, utility]
+tags: [plugins, effects]
+status: draft
+---
+Gain boosts or cuts the level, and Flip left and Flip right invert each side's polarity.
+
+--- topic
+id: plugin[gl.minitrim]/params/gain
+kind: pluginParam
+param: 0
+title: Gain
+summary: Boosts or cuts the level by up to 36 dB.
+keywords: [gain, volume]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minitrim]/params/flipLeft
+kind: pluginParam
+param: 1
+title: Flip left
+summary: Flips the polarity of the left side.
+keywords: [polarity, invert]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minitrim]/params/flipRight
+kind: pluginParam
+param: 2
+title: Flip right
+summary: Flips the polarity of the right side.
+keywords: [polarity, invert]
+tags: [plugins, effects]
+status: draft
+---

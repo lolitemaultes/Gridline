@@ -16,17 +16,21 @@
 //                       free band there
 //   right-click token   band menu (reset, type, order, key = snap to a note, enabled, listen, typed values)
 #include <map>
+#include "A11yGraphUi.h"  // K-475
 #include "../core/I18n.h"
 #include "../core/PluginBrand.h"
 #include "../engine/Dsp.h"
 #include "../engine/EqDesign.h"
 #include "../engine/LiveGraph.h"
 #include "DeviceViews.h"
+#include "GraphPoint.h"
 #include "PluginEditorsCommon.h"
 #include "PluginSkin.h"
 #include "../packs/synths/synths_dusk_ui.h"
 #include "DuskGridUi.h"
 #include "TypeInMenu.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl {
 
@@ -45,7 +49,7 @@ bool isCut(int type) { return type == EqLowCut || type == EqHighCut; }
 
 const char* kTypeNames[8] = {"Off", "Low cut", "Band pass", "High cut", "Notch", "Low shelf", "Peak", "High shelf"};
 const char* kOrderShort[7] = {"8\xC2\xB7", "6\xC2\xB7", "4\xC2\xB7", "2", "4", "6", "8"};  // steep marked with a dot
-const char* kOrderNames[7] = {"Steep 8", "Steep 6", "Steep 4", "Normal (2)", "Gentle 4", "Gentle 6", "Gentle 8"};
+const char* kOrderNames[7] = {"Steep 8", "Steep 6", "Steep 4", i18n::N_("Normal (2)"), "Gentle 4", "Gentle 6", "Gentle 8"};
 
 // Filter-shape glyph for a band type.
 void typeGlyph(ImDrawList* dl, int type, ImVec2 c, float w, float h, ImU32 col, float th = 1.3f) {
@@ -72,6 +76,7 @@ struct EqUi {
   int selected = -1;  // band whose readout / menu is current
   int hover = -1;
   int drag = -1;      // band being dragged
+  graphpt::DragAnchor dragX, dragY;  // K-538: the token's x (px) and gain (dB) from the press: it stays under the pointer
   int dragMode = 0;   // 0 freq+level, 1 freq+width (solo), 2 width+level
   bool soloHeld = false;
   int listenBefore = 0;
@@ -123,10 +128,10 @@ void bandMenu(App& a, const PluginTarget& t, const PluginState& st, int b) {
     }
     ImGui::EndMenu();
   }
-  if (ImGui::BeginMenu(i18n::tr("Order"))) {
+  if (ImGui::BeginMenu(i18n::tr(C_("filter order", "Order")))) {
     int o = ival(st, eqFl(b, EqFlOrder), EqOrd2);
     for (int k = 0; k < 7; ++k)
-      if (ImGui::MenuItem(kOrderNames[k], nullptr, k == o)) a.doc.setParam(t.pid(eqFl(b, EqFlOrder)), k, false);
+      if (ImGui::MenuItem(i18n::tr(kOrderNames[k]), nullptr, k == o)) a.doc.setParam(t.pid(eqFl(b, EqFlOrder)), k, false);
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu(i18n::tr("Key"))) {
@@ -228,7 +233,8 @@ void listCell(App& a, const PluginTarget& t, const Canvas& cv, const char* id, i
   const ParamId pid = t.pid(param);
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
-  if (ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y))) ImGui::OpenPopup("##list");
+  const std::string list = std::string(id) + "list";  // K-678: a list of its own (Type and Order are on one id level)
+  if (ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y))) ImGui::OpenPopup(list.c_str());
   const bool hov = ImGui::IsItemHovered();
   pui::devItemHere(pid);
   pui::paramMenuItem(a, pid);
@@ -237,11 +243,11 @@ void listCell(App& a, const PluginTarget& t, const Canvas& cv, const char* id, i
   if (hov) {
     app().setHint(hint);
     if (ImGui::GetIO().MouseWheel != 0.0f) {
-      const int next = std::clamp(cur - static_cast<int>(ImGui::GetIO().MouseWheel), 0, n - 1);
+      const int next = gl::clampSafe(cur - static_cast<int>(ImGui::GetIO().MouseWheel), 0, n - 1);
       if (next != cur) pick(next);
     }
   }
-  if (ImGui::BeginPopup("##list")) {
+  if (ImGui::BeginPopup(list.c_str())) {
     for (int i = 0; i < n; ++i) item(i, i == cur);
     ImGui::EndPopup();
   }
@@ -345,6 +351,8 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
   }
   ImGui::SetCursorScreenPos(g0);
   ImGui::InvisibleButton("##eqgraph", ImVec2(gw, gh), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Frequency response"));
+  const ImGuiID graphItem = ImGui::GetItemID();
   const bool gHov = ImGui::IsItemHovered(), gAct = ImGui::IsItemActive();
   // The wheel over the graph steps a band's width or the output level (below): the window must not also
   // scroll under it (a tall editor in a scrolling window moved another control under the pointer).
@@ -418,7 +426,19 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
     for (int db = 12; db >= -12; db -= 6) {
       char buf[8];
       std::snprintf(buf, sizeof buf, db == 0 ? "0" : "%+d", db);
-      dl->AddText(ImVec2(g0.x + cv.d(6.0f), dy(db) - fh - cv.d(1.0f)), cv.c.textDim, buf);
+      // K-539: a band token at the low edge lies where the label is: the token shows, the label steps aside
+      const ImVec2 at(g0.x + cv.d(6.0f), dy(db) - fh - cv.d(1.0f));
+      const ImVec2 sz = ImGui::CalcTextSize(buf);
+      bool underToken = false;
+      if (bval(st, EqTokens, true))
+        for (int b = 0; b < kEqBands && !underToken; ++b) {
+          const int type = ival(st, eqParam(b, EqType));
+          if (type == EqOff) continue;
+          const float r = cv.d(7.5f) * 1.7f, tx = std::max(fx(val(st, eqParam(b, EqFreq))), g0.x + cv.d(7.5f)),
+                      ty = hasGain(type) ? dy(val(st, eqParam(b, EqGain))) : dy(0);
+          underToken = tx - r < at.x + sz.x && tx + r > at.x && ty - r < at.y + sz.y && ty + r > at.y;
+        }
+      if (!underToken) dl->AddText(at, cv.c.textDim, buf);
     }
     const double c1 = 440.0 * std::pow(2.0, (24 - 69) / 12.0);  // C1
     for (int o = 1; o <= 9; ++o) {
@@ -426,7 +446,7 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
       std::snprintf(buf, sizeof buf, "C%d", o);
       const float x = fx(c1 * std::pow(2.0, o - 1));
       dl->AddLine(ImVec2(x, g0.y + 1), ImVec2(x, g0.y + cv.d(5.0f)), cv.c.textFaint, 1.0f);
-      dl->AddText(ImVec2(x + cv.d(3.0f), g0.y + cv.d(4.0f)), cv.c.textFaint, buf);
+      dl->AddText(ImVec2(x + cv.d(3.0f), g0.y + cv.d(4.0f)), cv.c.textDim, buf);  // over the band shading: the dB labels' ink (k457)
     }
     for (double hz : {100.0, 1000.0, 10000.0}) {
       const char* s = hz < 1000 ? "100" : hz < 10000 ? "1k" : "10k";
@@ -513,7 +533,7 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
     dp.x0 = g0.x, dp.y0 = g0.y, dp.x1 = g1.x, dp.y1 = g1.y;
     dp.drag = gAct ? ui.drag : -1;
     dp.hot = ui.hover;
-    for (int b = 0; b < kEqBands; ++b) dp.pts.push_back({(tok[b].x - g0.x) / gw, (g1.y - tok[b].y) / gh, 0.0});
+    for (int b = 0; b < kEqBands; ++b) dp.pts.push_back({(tok[b].x - g0.x) / gw, (g1.y - tok[b].y) / gh, 0.0}), dp.at.push_back(tok[b]);
     pui::devPointsSet("eq.graph", dp);
   }
   const bool showTokens = bval(st, EqTokens, true);
@@ -534,14 +554,16 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
       const bool off = !bval(st, eqExt(b, EqEnabled), true);
       const bool hot = b == ui.hover || b == ui.drag || b == ui.selected;
       const ImU32 bc = bandCol(b);
-      if (hot) dl->AddCircleFilled(tok[b], tr * 1.7f, theme::withAlpha(bc, 0.22f), 24);
-      dl->AddCircleFilled(ImVec2(tok[b].x, tok[b].y + cv.d(1.0f)), tr + 1, cv.c.knobShadow, 24);
-      dl->AddCircleFilled(tok[b], tr, off ? theme::withAlpha(bc, 0.25f) : bc, 24);
-      dl->AddCircle(tok[b], tr, hot ? cv.c.textHi : skin::darken(bc, 0.4f), 24, hot ? cv.d(1.4f) : 1.0f);
+      // K-539: drawn whole inside the graph (a band at the lowest or highest frequency, or at the ends of the gain, was cut in half by its edge)
+      const ImVec2 tp(gl::clampSafe(tok[b].x, g0.x + tr, std::max(g0.x + tr, g1.x - tr)), gl::clampSafe(tok[b].y, g0.y + tr, std::max(g0.y + tr, g1.y - tr)));
+      if (hot) dl->AddCircleFilled(tp, tr * 1.7f, theme::withAlpha(bc, 0.22f), 24);
+      dl->AddCircleFilled(ImVec2(tp.x, tp.y + cv.d(1.0f)), tr + 1, cv.c.knobShadow, 24);
+      dl->AddCircleFilled(tp, tr, off ? theme::withAlpha(bc, 0.25f) : bc, 24);
+      dl->AddCircle(tp, tr, hot ? cv.c.textHi : skin::darken(bc, 0.4f), 24, hot ? cv.d(1.4f) : 1.0f);
       char num[4];
       std::snprintf(num, sizeof num, "%d", b + 1);
       ImGui::PushFont(app().fontMonoBold, cv.font(10.0f));
-      theme::centreText(dl, ImGui::GetFont(), cv.font(10.0f), ImVec2(tok[b].x - tr, tok[b].y - tr), ImVec2(tok[b].x + tr, tok[b].y + tr),
+      theme::centreText(dl, ImGui::GetFont(), cv.font(10.0f), ImVec2(tp.x - tr, tp.y - tr), ImVec2(tp.x + tr, tp.y + tr),
                         off ? skin::darken(bc, 0.3f) : skin::darken(bc, 0.72f), num);
       ImGui::PopFont();
     }
@@ -563,10 +585,11 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
       std::snprintf(buf, sizeof buf, "%s \xC2\xB7 %s \xC2\xB7 %+.1f dB", hzText(hz).c_str(), noteName(note).c_str(), (0.5 - (io.MousePos.y - g0.y) / gh) * 36.0);
       txt = buf;
     }
-    dusk::graphReadout(txt);
-    a.setHint(txt + (b >= 0 ? "   (drag: frequency, gain \xC2\xB7 Shift: fine" + std::string(ival(st, EqSoloShift, 1) > 0 ? ", band heard alone" : "") +
-                                  " \xC2\xB7 middle drag: width, gain \xC2\xB7 wheel: width (Shift: gain) \xC2\xB7 double-click: reset \xC2\xB7 right-click: band menu)"
-                            : "   (drag: output level \xC2\xB7 wheel: output level \xC2\xB7 double-click: add a band here)"));
+    dusk::graphReadout(txt, g0, g1);
+    a.setHint(keycaps::fill(b >= 0 ? (ival(st, EqSoloShift, 1) > 0 ? i18n::N_("%s   (drag: frequency, gain \xC2\xB7 Shift: fine, band heard alone \xC2\xB7 middle drag: width, gain \xC2\xB7 wheel: width (Shift: gain) \xC2\xB7 double-click: reset \xC2\xB7 right-click: band menu)")
+                                                                  : i18n::N_("%s   (drag: frequency, gain \xC2\xB7 Shift: fine \xC2\xB7 middle drag: width, gain \xC2\xB7 wheel: width (Shift: gain) \xC2\xB7 double-click: reset \xC2\xB7 right-click: band menu)"))
+                                   : i18n::N_("%s   (drag: output level \xC2\xB7 wheel: output level \xC2\xB7 double-click: add a band here)"),
+                            {txt}));
   }
 
   // ---- graph interaction
@@ -588,6 +611,7 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
     }
     setPluginState(a, t, ns, "EQ main level", ui.gesture);
   }
+  if (ImGui::IsItemActivated()) ui.dragX.end(), ui.dragY.end();
   if (ImGui::IsItemActivated() && ui.hover >= 0 && !dbl) {
     const int b = ui.hover;
     ui.selected = b;
@@ -615,14 +639,21 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
     PluginState ns = *t.state(a.doc.song());
     const float fine = io.KeyCtrl || io.KeyShift ? 1.0f / 6.0f : 1.0f;
     auto& P = ns.params;
+    // K-538: measured from the press (frame deltas added to the stored value left the token behind once it had
+    // stopped at 20 Hz / 20 kHz / ±18 dB, and it no longer sat under the pointer on the way back).
+    const ImVec2 press = io.MouseClickedPos[ui.dragMode == 2 ? ImGuiMouseButton_Middle : ImGuiMouseButton_Left];  // where the drag began
     auto freqMove = [&] {
-      const double x = fx(P[static_cast<size_t>(eqParam(b, EqFreq))]) + io.MouseDelta.x * fine;
-      P[static_cast<size_t>(eqParam(b, EqFreq))] = static_cast<float>(std::clamp(xf(static_cast<float>(x)), 20.0, 20000.0));
+      float& f = P[static_cast<size_t>(eqParam(b, EqFreq))];
+      if (!ui.dragX.on) ui.dragX.begin(fx(f), press.x, fine);
+      const double x = ui.dragX.at(io.MousePos.x, fine, fx(20.0f), fx(20000.0f));
+      f = static_cast<float>(std::clamp(xf(static_cast<float>(x)), 20.0, 20000.0));
     };
     auto levelMove = [&] {
       if (!hasGain(ival(ns, eqParam(b, EqType)))) return;
       float& g = P[static_cast<size_t>(eqParam(b, EqGain))];
-      g = std::clamp(g - io.MouseDelta.y * fine * 36.0f / gh, -18.0f, 18.0f);
+      const double per = -static_cast<double>(fine) * 36.0 / gh;
+      if (!ui.dragY.on) ui.dragY.begin(g, press.y, per);
+      g = static_cast<float>(ui.dragY.at(io.MousePos.y, per, -18.0, 18.0));
     };
     auto widthMove = [&](float d) {
       float& w = P[static_cast<size_t>(eqFl(b, EqWidth))];
@@ -641,6 +672,7 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
     a.doc.endGesture();
     ui.soloHeld = false;
     ui.drag = -1;
+    ui.dragX.end(), ui.dragY.end();
   }
   // Wheel: over a token the width (Shift: gain), elsewhere the output level; Ctrl = 5x steps. A run is one step.
   if (gHov && io.MouseWheel != 0 && !gAct) {
@@ -684,6 +716,60 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
     }
     a.doc.endGesture();
   }
+  if (a11ygraph::on()) {  // K-475: the bands from the keyboard
+    std::vector<int> bandOf;
+    a11ygraph::Graph g;
+    g.name = i18n::tr("Equalizer curve");
+    auto normHz = [&](double hz) { return (fx(static_cast<float>(hz)) - fx(20.0f)) / (fx(20000.0f) - fx(20.0f)); };
+    for (int b = 0; b < kEqBands; ++b) {
+      const int type = ival(st, eqParam(b, EqType));
+      if (type == EqOff) continue;
+      a11y::GraphPoint p;
+      p.x = normHz(val(st, eqParam(b, EqFreq))), p.moveY = hasGain(type);
+      p.y = p.moveY ? val(st, eqParam(b, EqGain)) / 36.0 + 0.5 : 0.5;
+      g.pts.push_back(p), bandOf.push_back(b);
+    }
+    g.shape.ordered = false;
+    g.shape.stepY = 0.5 / 36.0;  // half a decibel
+    g.shape.minPoints = 0, g.shape.maxPoints = kEqBands;
+    g.called = [&](int i) { return i18n::tr("Band") + (" " + std::to_string(bandOf[static_cast<size_t>(i)] + 1)); };
+    g.words = [&](int i, const a11y::GraphPoint&) {
+      const int b = bandOf[static_cast<size_t>(i)];
+      std::string s;
+      for (const int k : {eqParam(b, EqFreq), hasGain(ival(st, eqParam(b, EqType))) ? eqParam(b, EqGain) : -1})
+        if (k >= 0)
+          if (const auto d = describeParam(a.doc.song(), t.pid(k))) s += (s.empty() ? "" : ", ") + d->format(val(st, k));
+      return s;
+    };
+    g.at = [&](int i, const a11y::GraphPoint&) { return tok[bandOf[static_cast<size_t>(i)]]; };
+    a11ygraph::run(a, graphItem, g0, g1, g, [&](const a11ygraph::Edit& e) {
+      PluginState ns = *t.state(a.doc.song());
+      auto place = [&](int b, const a11y::GraphPoint& p) {
+        ns.params[static_cast<size_t>(eqParam(b, EqFreq))] = static_cast<float>(std::clamp(xf(static_cast<float>(fx(20.0f) + p.x * (fx(20000.0f) - fx(20.0f)))), 20.0, 20000.0));
+        if (p.moveY) ns.params[static_cast<size_t>(eqParam(b, EqGain))] = static_cast<float>((p.y - 0.5) * 36.0);
+      };
+      if (e.inserted >= 0) {  // the first band that is off
+        int b = 0, at = 0;
+        while (b < kEqBands && ival(st, eqParam(b, EqType)) != EqOff) ++b, ++at;
+        if (b >= kEqBands) return;
+        ns.params[static_cast<size_t>(eqParam(b, EqType))] = EqPeak;
+        ns.params[static_cast<size_t>(eqFl(b, EqWidth))] = defaultWidthFor(EqPeak);
+        ns.params[static_cast<size_t>(eqExt(b, EqEnabled))] = 1;
+        place(b, e.pts[static_cast<size_t>(e.inserted)]);
+        a11ygraph::choose(graphItem, at);
+        ui.selected = b;
+        setPluginState(a, t, ns, "add EQ band");
+      } else if (e.removed >= 0) {
+        ns.params[static_cast<size_t>(eqParam(bandOf[static_cast<size_t>(e.removed)], EqType))] = EqOff;
+        setPluginState(a, t, ns, "remove EQ band");
+      } else {
+        const int b = bandOf[static_cast<size_t>(e.sel)];
+        place(b, e.pts[static_cast<size_t>(e.sel)]);
+        ui.selected = b;
+        setPluginState(a, t, ns, "move EQ band", 0x4551D00000000000ull ^ (t.key() << 4));
+      }
+    });
+  }
   if (ImGui::BeginPopup("##eqbandmenu")) {
     if (ui.selected >= 0) {
       bandMenu(a, t, st, ui.selected);
@@ -714,7 +800,7 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
     ImGui::PopFont();
   };
   caption(rType, 22, "Type");
-  caption(rOrder, 22, "Order");
+  caption(rOrder, 22, C_("filter order", "Order"));
   caption(rGain, 16, "Gain");
   caption(rSolo, 22, "Solo");
   caption(rFreq, 24, "Freq");
@@ -771,7 +857,7 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
                  ImGui::PopFont();
                },
                [&](int i, bool on) {
-                 if (ImGui::Selectable(kOrderNames[i], on)) a.doc.setParam(t.pid(eqFl(b, EqFlOrder)), i, false);
+                 if (ImGui::Selectable(i18n::tr(kOrderNames[i]), on)) a.doc.setParam(t.pid(eqFl(b, EqFlOrder)), i, false);
                },
                [&](int next) { a.doc.setParam(t.pid(eqFl(b, EqFlOrder)), next, false); });
     }
@@ -806,8 +892,9 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
       lg::faceLabel(cv, p0, p1, solo, hov, bc, en ? "S" : "M", lg::kFValue);
       if (!en) dl->AddLine(ImVec2(p0.x + cv.d(5.0f), p1.y - cv.d(5.0f)), ImVec2(p1.x - cv.d(5.0f), p0.y + cv.d(5.0f)), theme::withAlpha(cv.c.danger, 0.8f), 1.0f);
       if (hov)
-        a.setHint(std::string("Band ") + std::to_string(b + 1) + (en ? "" : " (muted)") +
-                  ": click: hear this band only (again: all bands) \xC2\xB7 Ctrl+click: mute or unmute \xC2\xB7 right-click: parameter menu");
+        a.setHint(keycaps::fill(en ? i18n::N_("Band %s: click: hear this band only (again: all bands) \xC2\xB7 Ctrl+click: mute or unmute \xC2\xB7 right-click: parameter menu")
+                     : i18n::N_("Band %s (muted): click: hear this band only (again: all bands) \xC2\xB7 Ctrl+click: mute or unmute \xC2\xB7 right-click: parameter menu"),
+                  {std::to_string(b + 1)}));
       lg::geo("btn", "solo", cx0, rSolo, 25, 22);
     }
     // Frequency and width knobs.
@@ -825,7 +912,9 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
     const float sy = cy + ch + G, sh = kH - M - sy, ry = sy + (sh - C) * 0.5f;
     lg::card(cv, "strip", M, sy, kW - 2 * M, sh);
     float x = M + Pd;
-    if (lg::button(cv, "##eqopt", x, ry, 84, C, "Settings", false, "Settings: band solo on Shift, tokens, phase rotation, histogram, heat map")) ImGui::OpenPopup("##eqoptions");
+    const bool optHit = lg::button(cv, "##eqopt", x, ry, 84, C, "Settings", false, "Settings: band solo on Shift, tokens, phase rotation, histogram, heat map");
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Settings"));  // K-475 A8c: opens the settings menu
+    if (optHit) ImGui::OpenPopup("##eqoptions");
     if (ImGui::BeginPopup("##eqoptions")) {
       optionsMenu(a, t, st);
       ImGui::EndPopup();
@@ -849,12 +938,19 @@ void editorEqRef(App& a, const PluginTarget& t, float width) {
     static const char* const mon[3] = {"Off", "In", "Out"};
     lg::seg(a, t, cv, EqMonitor, x, ry, 126, C, mon, 3, false, accent, false, "monitor");
     const float rw = 64, rx = kW - M - Pd - rw, sx = rx - 8 - rw;
-    if (lg::button(cv, "##cstore", sx, ry, rw, C, "Store", false, "Store this state as the spare (A/B compare)")) {
+    const bool storeHit = lg::button(cv, "##cstore", sx, ry, rw, C, "Store", false, "Store this state as the spare (A/B compare)");
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Store this state as the spare (A/B compare)"));  // K-475 A8c
+    if (storeHit) {
       pui::compareStore(a, t);
       a.notify("Stored in the spare state");
     }
     const bool onB = pui::compareOnB(t);
-    if (lg::button(cv, "##cflip", rx, ry, rw, C, "Recall", onB, "Flip with the spare state (A/B compare)", accent)) pui::compareFlip(a, t);
+    const bool flipHit = lg::button(cv, "##cflip", rx, ry, rw, C, "Recall", onB, "Flip with the spare state (A/B compare)", accent);
+    if (a11ytree::collecting()) {  // K-475 A8c: pressed while the spare state plays
+      a11ytree::node(a11y::Role::Toggle, i18n::tr("Flip with the spare state (A/B compare)"));
+      if (onB) a11ytree::states(a11y::state::Pressed);
+    }
+    if (flipHit) pui::compareFlip(a, t);
   }
   dusk::end(cv);
   ImGui::PopID();

@@ -1,0 +1,338 @@
+--- topic
+id: settings/record/askArm
+kind: setting
+title: Ask to set up a track
+summary: Record and Play with no track armed asks whether to arm one with your audio input.
+keywords: [record, arm, input]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/audio
+kind: setting
+title: Record audio into the playlist
+summary: Armed tracks record audio into the playlist as audio clips.
+keywords: [record, audio, playlist]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/audioEditor
+kind: setting
+title: Record audio into Loupe
+summary: Armed tracks record audio into Loupe, the audio editor.
+keywords: [record, audio, loupe]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/autoUnarm
+kind: setting
+title: Disarm tracks after recording
+summary: Every track is disarmed when recording stops.
+keywords: [record, arm]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/captureSeconds
+kind: setting
+title: Capture while armed
+summary: How much input armed tracks keep while not recording, so a pass can be recovered.
+keywords: [record, capture, recover]
+tags: [settings]
+status: draft
+---
+Off, 30 seconds, 1 or 2 minutes.
+
+--- topic
+id: settings/record/countInBars
+kind: setting
+title: Count-in
+summary: Bars of click before recording starts: off, 1, 2 or 4.
+keywords: [record, count-in, metronome]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/form
+kind: setting
+title: Record controls show as
+summary: The record controls show as a card, a strip under the top bar, or the card and window.
+keywords: [record, card, window]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/ignoreSilent
+kind: setting
+title: Drop silent takes
+summary: Takes that never rise above -60 dBFS are not placed in the playlist.
+keywords: [record, silent, takes]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/midi/autoTarget
+kind: setting
+title: Controller moves go to
+summary: Where recorded controller moves go: automatic, pattern events or automation clips.
+keywords: [record, automation, controller]
+tags: [settings]
+status: draft
+---
+Automatic puts them in pattern events in pattern mode and automation clips in song mode.
+
+--- topic
+id: settings/record/midi/automation
+kind: setting
+title: Record controller moves
+summary: Moves of controls and linked controllers record as automation.
+keywords: [record, automation, controller]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/midi/bend
+kind: setting
+title: Record pitch bend
+summary: Pitch bend records: with an MPE note, or as automation when linked.
+keywords: [record, pitch bend, mpe]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/midi/notes
+kind: setting
+title: Record notes
+summary: Notes from a MIDI device or the typing keyboard record into the selected channel.
+keywords: [record, notes, midi]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/midi/overdub
+kind: setting
+title: Overdub
+summary: Recorded notes keep what was there; off, a pass replaces what it plays over.
+keywords: [record, overdub, replace]
+tags: [settings]
+status: draft
+---
+Replace clears from the pass's first note on.
+
+--- topic
+id: settings/record/midi/pressure
+kind: setting
+title: Record pressure
+summary: Pressure (aftertouch) records: with an MPE note, or as automation when linked.
+keywords: [record, pressure, aftertouch]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/midi/program
+kind: setting
+title: Record program changes
+summary: Program changes linked to a control record as automation.
+keywords: [record, program change]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/midi/quantize
+kind: setting
+title: Quantize note starts
+summary: Recorded note starts snap to the piano roll's grid.
+keywords: [record, quantize, notes]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/midi/quantizeLength
+kind: setting
+title: Quantize note lengths
+summary: Recorded note lengths snap to the piano roll's grid too.
+keywords: [record, quantize, length]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/midi/takes
+kind: setting
+title: New take per pass
+summary: In loop recording, every pass records into a new pattern instead of merging.
+keywords: [record, takes, loop]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/monitor/inputOnly
+kind: setting
+title: Input only monitoring
+summary: Armed tracks in Auto always hear their input; off, only inside the punch range.
+keywords: [monitor, input, punch]
+tags: [settings]
+status: draft
+---
+Off is tape style: inside the punch range the input, around it the playback.
+
+--- topic
+id: settings/record/monitor/lowLatency
+kind: setting
+title: Low latency monitoring
+summary: While recording, armed tracks skip effects that add latency.
+keywords: [monitor, latency, record]
+tags: [settings]
+status: draft
+---
+The performer hears the input sooner.
+
+--- topic
+id: settings/record/nameTracks
+kind: setting
+title: Name empty tracks
+summary: An empty playlist track takes the name of what was recorded on it.
+keywords: [record, names, tracks]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/naming
+kind: setting
+title: Name takes after
+summary: Recorded clips are named after the mixer track or after the audio input.
+keywords: [record, names, takes]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/postRoll
+kind: setting
+title: Post-roll
+summary: With a punch range, playback goes on past the punch out, then stops.
+keywords: [record, punch, post-roll]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/postRollBeats
+kind: setting
+title: Post-roll beats
+summary: How many beats the post-roll plays past the punch out: 1 to 16.
+keywords: [record, post-roll]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/preRoll
+kind: setting
+title: Pre-roll
+summary: With a punch range, playback starts a few beats before the punch in.
+keywords: [record, punch, pre-roll]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/preRollBeats
+kind: setting
+title: Pre-roll beats
+summary: How many beats before the punch in the pre-roll starts: 1 to 16.
+keywords: [record, pre-roll]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/punch
+kind: setting
+title: Punch in and out
+summary: In song mode, recording happens only inside the playlist's time selection.
+keywords: [record, punch, selection]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/punchFadeMs
+kind: setting
+title: Punch crossfade
+summary: A crossfade at each punch point so the joins never click: off or 5 to 50 ms.
+keywords: [record, punch, crossfade]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/quickPunch
+kind: setting
+title: Quick punch
+summary: While playing, Record punches in and out as often as you like, as one take.
+keywords: [record, punch, quick]
+tags: [settings]
+status: draft
+---
+All the punches are one take and one undo step.
+
+--- topic
+id: settings/record/startLevelDb
+kind: setting
+title: Or a sound above
+summary: With Start on the first note, an armed input this loud also starts recording.
+keywords: [record, start, level]
+tags: [settings]
+status: draft
+---
+Notes only, -40, -30, -20 or -12 dBFS.
+
+--- topic
+id: settings/record/startOnNote
+kind: setting
+title: Start on the first note
+summary: With Record on, Play waits for your first note or a loud input and starts there.
+keywords: [record, start, note]
+tags: [settings]
+status: draft
+---
+No count-in plays. Press Play again to start at once.
+
+--- topic
+id: settings/record/takeLanes
+kind: setting
+title: Take lanes
+summary: Loop passes land on the track as take lanes to comp from; off, they stack below.
+keywords: [record, takes, comp]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/record/window
+kind: setting
+title: Open the record controls
+summary: When Record is switched on, the record controls open every time, once per song, or never.
+keywords: [record, card, window]
+tags: [settings]
+status: draft
+---
+Clicking Record with Shift held, or its key, never opens them.

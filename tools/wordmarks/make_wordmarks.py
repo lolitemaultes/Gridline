@@ -258,13 +258,17 @@ def catalogue(cli):
 
 
 def write_icons(rows, names):
-    """K-450: assets/icons/ui/plugin-<id>.svg for every row; stale plugin-*.svg removed."""
+    """K-450: assets/icons/ui/plugin-<id>.svg for every row; stale plugin-*.svg removed. A comment line at the top of
+    a file (its source and licence) stays."""
     out = os.path.join(ROOT, 'assets', 'icons', 'ui')
     keep = set()
     for t, colour, motif in rows:
         f = 'plugin-' + t[3:] + '.svg'
         keep.add(f)
-        open(os.path.join(out, f), 'w').write(plugin_icon(names.get(t, t), colour, motif))
+        path = os.path.join(out, f)
+        top = open(path).readline() if os.path.exists(path) else ''
+        icon = (top if top.startswith('<!--') else '') + plugin_icon(names.get(t, t), colour, motif)
+        open(path, 'w').write(icon)
     for f in os.listdir(out):
         if f.startswith('plugin-') and f.endswith('.svg') and f not in keep:
             os.remove(os.path.join(out, f))

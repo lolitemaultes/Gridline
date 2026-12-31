@@ -189,7 +189,7 @@ std::string reportLine(const Report& r) {
     ++n;
   }
   if (n > 8) names += ", ...";
-  return std::to_string(n) + (n == 1 ? " setting" : " settings") + " Gridline does not play: " + names;
+  return std::to_string(n) + (n == 1 ? " setting" : " settings") + " Gridline does not play: " + names;  // count-ok: an import report in English with SFZ opcode names, one/many already
 }
 
 // ======================================================================= reading

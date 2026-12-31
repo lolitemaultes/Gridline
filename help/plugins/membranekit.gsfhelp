@@ -1,0 +1,537 @@
+--- topic
+id: plugin[gl.membranekit]
+kind: window
+title: Membrane Kit
+summary: A kit of 16 modelled drums, each played by its own key, with a step sequencer.
+keywords: [drums, kit, physical model, sequencer]
+tags: [plugins, instruments]
+status: draft
+---
+Each channel has the Membrane Pad's drum model plus volume, pan, mute, solo and key. The kit adds a master level, swing, an eight-band EQ, a limiter and 16 patterns started by keys. Channels 9 to 16 start muted, and a few reserved settings currently do nothing.
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Volume
+kind: pluginParam
+param: 0
+title: Channel {n} volume
+summary: How loud drum channel {n} is.
+keywords: [channel, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Pan
+kind: pluginParam
+param: 1
+title: Channel {n} pan
+summary: Places drum channel {n} left or right.
+keywords: [channel, pan]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Mute
+kind: pluginParam
+param: 2
+title: Channel {n} mute
+summary: Silences drum channel {n}.
+keywords: [channel, mute]
+tags: [plugins, instruments]
+status: draft
+---
+Channels 9 to 16 start muted.
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Solo
+kind: pluginParam
+param: 3
+title: Channel {n} solo
+summary: While any channel is soloed, only soloed channels sound.
+keywords: [channel, solo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Key
+kind: pluginParam
+param: 4
+title: Channel {n} key
+summary: The note that strikes drum channel {n}.
+keywords: [channel, key, note]
+tags: [plugins, instruments]
+status: draft
+---
+The key does not change the drum's pitch.
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MalletLevel
+kind: pluginParam
+param: 7
+title: Channel {n} mallet level
+summary: How hard the mallet strikes, and how loud its click is.
+keywords: [mallet, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MalletDecay
+kind: pluginParam
+param: 8
+title: Channel {n} mallet decay
+summary: How long the mallet's strike lasts.
+keywords: [mallet, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MalletNoise
+kind: pluginParam
+param: 9
+title: Channel {n} mallet noise
+summary: Turns the clean strike into a burst of noise.
+keywords: [mallet, noise]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}NoisePattern
+kind: pluginParam
+param: 10
+title: Channel {n} noise pattern
+summary: Changes the noise in the burst.
+keywords: [noise, pattern]
+tags: [plugins, instruments]
+status: draft
+---
+Each hit still gets its own noise.
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MalletRetrigger
+kind: pluginParam
+param: 5
+title: Channel {n} mallet retrigger
+summary: Strikes the mallet a second time shortly after the first.
+keywords: [mallet, retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MembraneDecay
+kind: pluginParam
+param: 11
+title: Channel {n} membrane decay
+summary: How long the drum rings, up to about 5 seconds.
+keywords: [membrane, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MembraneCutoff
+kind: pluginParam
+param: 12
+title: Channel {n} membrane cutoff
+summary: How bright the drum rings; lower damps its upper tones sooner.
+keywords: [membrane, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Tension
+kind: pluginParam
+param: 13
+title: Channel {n} tension
+summary: Tightens or loosens the drum skin, up to 18 semitones either way.
+keywords: [tension, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+A slack skin starts sharp and settles.
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}StrikePhase
+kind: pluginParam
+param: 14
+title: Channel {n} strike position
+summary: Where the mallet hits, which changes which tones ring.
+keywords: [strike, position]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Material
+kind: pluginParam
+param: 15
+title: Channel {n} material
+summary: Stretches the drum's upper tones, from soft to metallic.
+keywords: [material, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Size
+kind: pluginParam
+param: 16
+title: Channel {n} size
+summary: How big the drum is; bigger is lower.
+keywords: [size, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Shape
+kind: pluginParam
+param: 17
+title: Channel {n} shape
+summary: From a bar (0) to a round skin (full).
+keywords: [shape, membrane, bar]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Pitch
+kind: pluginParam
+param: 34
+title: Channel {n} pitch
+summary: Tunes drum channel {n} up to an octave up or down.
+keywords: [pitch, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}LowFreq
+kind: pluginParam
+param: 18
+title: Channel {n} low cut
+summary: Removes lows below this frequency; at 0 it is off.
+keywords: [low cut, high-pass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}LowReso
+kind: pluginParam
+param: 19
+title: Channel {n} low cut resonance
+summary: How much the low cut rings.
+keywords: [low cut, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}SineFreq
+kind: pluginParam
+param: 20
+title: Channel {n} sine frequency
+summary: The pitch of the added sine, about 60 Hz to 1.5 kHz.
+keywords: [sine, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}SineDecay
+kind: pluginParam
+param: 21
+title: Channel {n} sine decay
+summary: How quickly the sine dies away; higher is shorter.
+keywords: [sine, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}SineLevel
+kind: pluginParam
+param: 22
+title: Channel {n} sine level
+summary: How loud the added sine is.
+keywords: [sine, level]
+tags: [plugins, instruments]
+status: draft
+---
+It starts silent.
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MidFreq
+kind: pluginParam
+param: 23
+title: Channel {n} mid frequency
+summary: Where the mid band works.
+keywords: [mid, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MidLevel
+kind: pluginParam
+param: 24
+title: Channel {n} mid level
+summary: Boosts or cuts the mid band by up to 16 dB.
+keywords: [mid, level]
+tags: [plugins, instruments]
+status: draft
+---
+The mid band only runs while its level or level mod is away from the middle.
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MidReso
+kind: pluginParam
+param: 25
+title: Channel {n} mid resonance
+summary: How narrow the mid band is.
+keywords: [mid, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MidFreqMod
+kind: pluginParam
+param: 26
+title: Channel {n} mid frequency mod
+summary: How far the mid band sweeps as it fades.
+keywords: [mid, sweep]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MidLevelMod
+kind: pluginParam
+param: 27
+title: Channel {n} mid level mod
+summary: How much the mid band's level changes as it fades.
+keywords: [mid, level, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MidAttack
+kind: pluginParam
+param: 28
+title: Channel {n} mid attack
+summary: How slowly the mid band comes in; higher is slower.
+keywords: [mid, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}MidRepeat
+kind: pluginParam
+param: 6
+title: Channel {n} mid repeat
+summary: Repeats the mid band 2 to 4 times, like a clap.
+keywords: [mid, repeat, clap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}HighFreq
+kind: pluginParam
+param: 29
+title: Channel {n} high frequency
+summary: Where the high shelf works.
+keywords: [high, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}HighLevel
+kind: pluginParam
+param: 30
+title: Channel {n} high level
+summary: Boosts or cuts the highs by up to 18 dB.
+keywords: [high, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}HighReso
+kind: pluginParam
+param: 31
+title: Channel {n} high resonance
+summary: How sharp the high shelf's corner is.
+keywords: [high, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}LoFi
+kind: pluginParam
+param: 32
+title: Channel {n} lo-fi
+summary: Reduces the drum to fewer levels for a gritty sound.
+keywords: [lo-fi, crush]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Hold
+kind: pluginParam
+param: 33
+title: Channel {n} hold
+summary: How long the drum may sound before it is faded out, up to 3 seconds.
+keywords: [hold, gate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Velocity{m}To
+kind: pluginParam
+param: 35
+title: Channel {n} velocity {m} target
+summary: The setting velocity route {m} moves, or none.
+keywords: [velocity, target]
+tags: [plugins, instruments]
+status: draft
+---
+Route 1 starts on mallet level; without a route, velocity changes nothing.
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Velocity{m}Amount
+kind: pluginParam
+param: 39
+title: Channel {n} velocity {m} amount
+summary: How far a full-velocity hit moves velocity route {m}'s target.
+keywords: [velocity, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/ch{n}Reserved
+kind: pluginParam
+param: 43
+title: Channel {n} reserved
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [reserved, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+A reserved value of the imported drum kit, written back unchanged when the project is exported.
+
+--- topic
+id: plugin[gl.membranekit]/params/reservedA
+kind: pluginParam
+param: 704
+title: Reserved A
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [reserved, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+A reserved value of the imported drum kit, written back unchanged when the project is exported.
+
+--- topic
+id: plugin[gl.membranekit]/params/reservedB
+kind: pluginParam
+param: 719
+title: Reserved B
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [reserved, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+A reserved value of the imported drum kit, written back unchanged when the project is exported.
+
+--- topic
+id: plugin[gl.membranekit]/params/masterLevel
+kind: pluginParam
+param: 705
+title: Master level
+summary: The kit's output level.
+keywords: [master, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/swing
+kind: pluginParam
+param: 706
+title: Swing
+summary: Delays every other step of the patterns.
+keywords: [swing, groove]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/eqOn
+kind: pluginParam
+param: 707
+title: EQ on
+summary: Turns on the eight-band master EQ.
+keywords: [eq]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/eqBand{n}
+kind: pluginParam
+param: 708
+title: EQ band {n}
+summary: Boosts or cuts EQ band {n} by up to 12 dB, from 60 Hz to 14 kHz.
+keywords: [eq, band]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/limiterOn
+kind: pluginParam
+param: 716
+title: Limiter on
+summary: Turns on the master limiter.
+keywords: [limiter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/limiterGain
+kind: pluginParam
+param: 717
+title: Limiter gain
+summary: Drives the limiter, up to 30 dB.
+keywords: [limiter, gain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranekit]/params/limiterRelease
+kind: pluginParam
+param: 718
+title: Limiter release
+summary: How fast the limiter lets go, 10 ms to a second.
+keywords: [limiter, release]
+tags: [plugins, instruments]
+status: draft
+---

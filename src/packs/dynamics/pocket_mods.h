@@ -785,7 +785,6 @@ class Stereoizer final : public Module {
   }
   void process(float* L, float* R, int n, const Host&) override {
     if (dirty) update();
-    const bool mvL = gL != tL, mvR = gR != tR;
     for (int i = 0; i < n; ++i) {
       const float inL = L[i], inR = R[i];
       float l = inL, r = inR;
@@ -800,15 +799,13 @@ class Stereoizer final : public Module {
       w1 = w1 + 1 == N1 ? 0 : w1 + 1;
       bL[static_cast<size_t>(w2)] = l, bR[static_cast<size_t>(w2)] = r;
       w2 = w2 + 1 == N2 ? 0 : w2 + 1;
-      if (panOn) {
-        if (mvL) gL += (tL - gL) * 0.01f;
-        if (mvR) gR += (tR - gR) * 0.01f;
+      if (panOn) {  // K-481 fix: the glide snaps per sample (it snapped at block ends), so it does not depend on block size
+        if (gL != tL) gL = std::fabs(tL - (gL + (tL - gL) * 0.01f)) < 0.001f ? tL : gL + (tL - gL) * 0.01f;
+        if (gR != tR) gR = std::fabs(tR - (gR + (tR - gR) * 0.01f)) < 0.001f ? tR : gR + (tR - gR) * 0.01f;
         oL *= gL, oR *= gR;
       }
       L[i] = oL, R[i] = oR;
     }
-    if (std::fabs(tL - gL) < 0.001f) gL = tL;
-    if (std::fabs(tR - gR) < 0.001f) gR = tR;
   }
 };
 
@@ -874,7 +871,7 @@ class Spreader final : public Module {
     sr_ = sr;
     fs = static_cast<float>(std::min(192000.0, std::max(1.0, sr)));
     pole = std::exp(-500.f / fs);
-    w15 = std::tan(15000.f * static_cast<float>(kPi) / fs);
+    w15 = std::tan(std::min(15000.f, 0.499f * fs) * static_cast<float>(kPi) / fs);  // (a device under 31 kHz: past half the rate it blew up)
     b15 = 1 / (1 / w15 + 1), r15 = 1 - 1 / w15;
     Nd = static_cast<int>(fs * 0.0063492064f);
     It = std::max(1, static_cast<int>(fs * 0.023219954f));
@@ -889,7 +886,7 @@ class Spreader final : public Module {
     for (int i = 0; i < n; ++i) {
       for (int z = 0; z < 5; ++z) sm[z] = pole * sm[z] + (1 - pole) * zone[z];
       const float e = sm[0], wd = sm[1], sep = sm[2], fc = sm[3], mb = sm[4];
-      const float g = std::tan(static_cast<float>(kPi) * fc / fs);
+      const float g = std::tan(static_cast<float>(kPi) * std::min(fc, 0.499f * fs) / fs);
       float lp[2], hp[2];
       const float in[2] = {L[i], R[i]};
       for (int c = 0; c < 2; ++c) {
@@ -1746,9 +1743,14 @@ class Waveshaper final : public Module {
     c = static_cast<float>(1 - 44.1 / sr);
     R_ = static_cast<float>(std::exp(-2 * kPi * 35 / sr));
     kA = static_cast<float>(std::exp(-2 * kPi / (2.5 * sr)));
-    first = true;
+    kP = static_cast<float>(std::exp(-1 / (0.01 * sr)));
+    first = true, warm = 0, pIn[0] = pIn[1] = pOut[0] = pOut[1] = 0;
     hc.lp = true, lc.lp = false;
   }
+  // K-481 fix: one pass per sample, so the output does not depend on the host's block size. The LFO, the smoothed
+  // controls, the post EQ / gain / mix and the auto level all advance sample by sample; the auto level follows the
+  // input and shaped RMS with 10 ms one-pole power followers (it used to measure each block), and settles on its
+  // first 256 samples (a fixed count) before the slow 2.5 s glide takes over.
   void process(float* L, float* R, int n, const Host& h) override {
     const float tgt[12] = {P(5), (P(6) - 0.5f) * 36, P(7) * P(7) * P(7) * P(7), P(8), static_cast<float>(20 * std::pow(1000.0, P(9))),
                            static_cast<float>(20 * std::pow(1000.0, P(10))), (P(11) - 0.5f) * 36, static_cast<float>(500 * std::pow(2.0, 2.0 * P(12))),
@@ -1765,19 +1767,11 @@ class Waveshaper final : public Module {
     }
     const int lsh = std::clamp(roundAway(2.0 * P(15)), 0, 2);
     for (int i = 0; i < n; ++i) {
+      const float dry[2] = {L[i], R[i]};
       sm[10] = c * sm[10] + (1 - c) * tgt[10], sm[11] = c * sm[11] + (1 - c) * tgt[11];
       lfoV = lsh == 0 ? static_cast<float>(std::sin(2 * kPi * ph)) : lsh == 1 ? static_cast<float>(2 * ph - 1) : (ph <= 0.5 ? -1.f : 1.f);
       ph = fracd(ph + inc);
-    }
-    const float Xe = clampf(P(3) + lfoV * sm[10] * 0.5f, 0, 1), Ye = clampf(P(4) + lfoV * sm[11] * 0.5f, 0, 1);
-    (void)Xe, (void)Ye;
-    double inS[2] = {0, 0};
-    for (int i = 0; i < n; ++i) inS[0] += static_cast<double>(L[i]) * L[i], inS[1] += static_cast<double>(R[i]) * R[i];
-    const float inRms = static_cast<float>(0.5 * (std::sqrt(inS[0] / n) + std::sqrt(inS[1] / n)));
-    // Shaped path in place; the dry block is kept for the final mix (blocks are ≤ 2048 frames).
-    double outS[2] = {0, 0};
-    for (int i = 0; i < n; ++i) {
-      dryCache_[i][0] = L[i], dryCache_[i][1] = R[i];
+      const float Xe = clampf(P(3) + lfoV * sm[10] * 0.5f, 0, 1), Ye = clampf(P(4) + lfoV * sm[11] * 0.5f, 0, 1);
       for (int z = 0; z < 10; ++z) sm[z] = c * sm[z] + (1 - c) * tgt[z];
       sa = c * sa + (1 - c) * (shape == 2 || shape == 5 ? Xe : targetA());
       sk = c * sk + (1 - c) * (shape == 2 || shape == 5 ? Ye : targetK());
@@ -1785,24 +1779,28 @@ class Waveshaper final : public Module {
       if (shape == 2 || shape == 5) buildCurve();
       hc.design(sr_, sm[4]), lc.design(sr_, sm[5]);
       const float g = std::pow(10.f, 2 * sm[0]);
-      float x[2] = {lc.run(0, hc.run(0, L[i])), lc.run(1, hc.run(1, R[i]))};
+      float x[2] = {lc.run(0, hc.run(0, dry[0])), lc.run(1, hc.run(1, dry[1]))};
       x[0] = x[0] * g - sm[2], x[1] = x[1] * g + sm[2];
       for (int cc = 0; cc < 2; ++cc) {
         const float y = shapeOf(x[cc]);
         const float d = y - dcIn[cc] + R_ * dcOut[cc];
         dcIn[cc] = y, dcOut[cc] = d;
         x[cc] = d;
+        pIn[cc] = kP * pIn[cc] + (1 - kP) * dry[cc] * dry[cc];
+        pOut[cc] = kP * pOut[cc] + (1 - kP) * x[cc] * x[cc];
       }
-      L[i] = x[0], R[i] = x[1];
-      outS[0] += static_cast<double>(x[0]) * x[0], outS[1] += static_cast<double>(x[1]) * x[1];
-    }
-    const float outRms = std::max(static_cast<float>(0.5 * (std::sqrt(outS[0] / n) + std::sqrt(outS[1] / n))), 0.063095734f);
-    const float ratio = inRms / outRms;
-    if (first) ag = ratio, g2 = autoOn ? ratio : 1, first = false;
-    for (int i = 0; i < n; ++i) {
-      const float av = autoOn ? (ag = kA * ag + (1 - kA) * ratio) : 1.f;
+      const float inRms = 0.5f * (std::sqrt(pIn[0]) + std::sqrt(pIn[1]));
+      const float outRms = std::max(0.5f * (std::sqrt(pOut[0]) + std::sqrt(pOut[1])), 0.063095734f);
+      const float ratio = inRms / outRms;
+      if (first) g2 = autoOn ? ratio : 1, first = false;
+      float av = 1;
+      if (autoOn) {
+        if (warm < 256) ag = ratio, ++warm;
+        else ag = kA * ag + (1 - kA) * ratio;
+        av = ag;
+      }
       g2 = c * g2 + (1 - c) * av;
-      float w[2] = {L[i] * g2, R[i] * g2};
+      float w[2] = {x[0] * g2, x[1] * g2};
       // post EQ (redesigned when a smoothed value moved more than 0.001)
       if (std::fabs(sm[6] - eqD[0]) > 0.001f) eqD[0] = sm[6], eq[0] = bandDesign(sr_, sm[6], 100, 3.75f, 1);
       if (std::fabs(sm[7] - eqD[1]) > 0.001f || std::fabs(sm[8] - eqD[2]) > 0.001f)
@@ -1813,14 +1811,15 @@ class Waveshaper final : public Module {
       for (int cc = 0; cc < 2; ++cc) {
         for (int e = 0; e < 3; ++e) w[cc] = ez[e][cc].run(eq[e], w[cc]);
         w[cc] *= pg;
-        w[cc] = static_cast<float>(dryCache_[i][cc] * std::sqrt(1 - mx) + w[cc] * std::sqrt(mx));
+        w[cc] = static_cast<float>(dry[cc] * std::sqrt(1 - mx) + w[cc] * std::sqrt(mx));
       }
       L[i] = w[0], R[i] = w[1];
     }
   }
 
  private:
-  float dryCache_[kMaxBlock][2] = {};
+  float pIn[2] = {}, pOut[2] = {}, kP = 0.998f;
+  int warm = 0;
 };
 
 // Reverb module: the rack variant of the reference reverb network (two outputs:

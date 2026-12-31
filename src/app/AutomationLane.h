@@ -37,16 +37,12 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 min, ImVec2 max, O
 // The draw-curve chip in the key column under the lane name ([min, max]); opens
 // its menu on a click. Returns true when it took the click.
 bool drawLaneCurveChip(App& a, ImDrawList* dl, ImVec2 min, ImVec2 max, ObjectId pattern, bool canvasHovered, bool clicked);
-// K-112 (Live): the envelope choosers at the foot of the notes editor, in [min, max]: the device
-// (the channel, its note processors, its mixer track and effects, the song) and its parameter.
-// Picking a parameter shows its lane, or adds one. Returns true when it took the click.
-bool drawPatternLaneChoosers(App& a, ImDrawList* dl, ImVec2 min, ImVec2 max, ObjectId pattern, ObjectId channel, bool canvasHovered,
-                             bool clicked);
 // While the lane has the keyboard (after a click in it, while it has a
 // selection), the piano roll's editing keys act on its points: delete, select
 // all, deselect, copy, cut, paste, quantize, Esc. Returns true while the lane
 // has the keyboard (the piano roll then leaves those keys to it).
 bool automationLaneKeys(App& a, ObjectId pattern, Tick grid);
+bool automationLaneQuantize(App& a, ObjectId pattern, Tick grid);  // its points, when they have the keyboard; false: they haven't
 // A click elsewhere in the piano roll: the lane gives the keyboard back.
 void automationLaneBlur();
 // The curve the drawing tools write (Hold = stepped, Curve = linear, Smooth), in the lane and in

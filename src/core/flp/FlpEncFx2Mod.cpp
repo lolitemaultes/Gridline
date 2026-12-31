@@ -438,6 +438,7 @@ Bytes wavImage(const ed::Content& c) {
   const auto path = std::filesystem::temp_directory_path(ec) /
                     ("gridline-flp-edison-" + std::to_string(reinterpret_cast<uintptr_t>(&serial) & 0xFFFF) + "-" + std::to_string(serial++) + ".wav");
   Bytes out;
+  // exempt: a temporary image for an FL project file (read back and deleted)
   if (ed::writeWavFile(path.string(), c, 32, nullptr)) {
     std::ifstream f(path, std::ios::binary);
     out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());

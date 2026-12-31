@@ -259,12 +259,23 @@ void devHand(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 c, float R, dou
   ImGuiIO& io = ImGui::GetIO();
   // (while it waits: where a pointer the system puts on the platter's centre shows in the editor;
   // the editor's window may sit away from where the system has it: the hand is put there)
-  static ImVec2 probe(-1e9f, -1e9f), off(0, 0);
-  if (h.next == 0 && now - h.readySince < 700'000'000LL) {
-    if (probe.x > -1e8f && io.MousePos.x > -1e8f) off = ImVec2(io.MousePos.x - probe.x, io.MousePos.y - probe.y);
-    probe = ImVec2(std::round(c.x), std::round(c.y));
-    io.AddMousePosEvent(probe.x, probe.y);
-    return;
+  // (it starts once two probes at different places, one after the other, show the same way off: the
+  // pointer it reads is then its own probe's. On a loaded machine the 700 ms are two frames, and what
+  // shows after the first is still an older pointer)
+  static ImVec2 probe(-1e9f, -1e9f), off(-1e9f, -1e9f);
+  static bool arrived = false;
+  static int probes = 0;
+  if (h.next == 0 && h.t0 == 0 && (!arrived || now - h.readySince < 700'000'000LL)) {
+    if (probe.x > -1e8f && io.MousePos.x > -1e8f) {
+      const ImVec2 o(io.MousePos.x - probe.x, io.MousePos.y - probe.y);
+      arrived = std::fabs(o.x - off.x) < 0.5f && std::fabs(o.y - off.y) < 0.5f;
+      off = o;
+    }
+    if (!arrived || now - h.readySince < 700'000'000LL) {
+      probe = ImVec2(std::round(c.x) + static_cast<float>(4 * (++probes % 2)), std::round(c.y));
+      io.AddMousePosEvent(probe.x, probe.y);
+      return;
+    }
   }
   if (h.next == 0 && h.t0 == 0) h.t0 = now;
   const double ms = static_cast<double>(now - h.t0) * 1e-6;

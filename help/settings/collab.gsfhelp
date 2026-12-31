@@ -1,0 +1,155 @@
+--- topic
+id: settings/collab/favourites
+kind: setting
+title: Favourite collaborative projects
+summary: Your favourite collaborative projects, shown with a heart on the launcher.
+keywords: [collaboration, favourites]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/collab/inviteMinutes
+kind: setting
+title: Invite valid for
+summary: How long an invite code stays valid: 15 minutes, 1 hour or 24 hours.
+keywords: [collaboration, invite]
+tags: [settings]
+status: draft
+---
+The invite dialog currently starts at 1 hour each time, whatever was chosen before.
+
+--- topic
+id: settings/collab/latestCheckedAt
+kind: setting
+title: Version check time
+summary: When the collaboration version check last ran; it runs at most once an hour.
+keywords: [collaboration, version]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/collab/latestVersion
+kind: setting
+title: Latest version seen
+summary: The newest release the collaboration version check found.
+keywords: [collaboration, version, update]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/collab/portForwarded
+kind: setting
+title: Router forwards the UDP port
+summary: Says your router forwards the fixed UDP port to this computer.
+keywords: [collaboration, router, port]
+tags: [settings]
+status: draft
+---
+It takes effect only when a UDP port is set.
+
+--- topic
+id: settings/collab/portMapping
+kind: setting
+title: Ask the router to open a port
+summary: Asks your router to open a port while a collaborative project is open.
+keywords: [collaboration, router, upnp]
+tags: [settings]
+status: draft
+---
+It uses UPnP, NAT-PMP or PCP, and the port closes again with the project.
+
+--- topic
+id: settings/collab/showCursors
+kind: setting
+title: Collaborators' cursors
+summary: Shows where the other collaborators are pointing in the project.
+keywords: [collaboration, cursors]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/collab/showOnline
+kind: setting
+title: Show that I am online
+summary: Project members see on their welcome screen when you have the project open.
+keywords: [collaboration, online, presence]
+tags: [settings]
+status: draft
+---
+Off: nobody is told, and you don't see the others either.
+
+--- topic
+id: settings/collab/stunBackups
+kind: setting
+title: Backup address servers
+summary: Address (STUN) servers asked in turn when the main one does not answer.
+keywords: [collaboration, stun, network]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/collab/stunHost
+kind: setting
+title: STUN server
+summary: The server that tells this computer its public address; empty: same network only.
+keywords: [collaboration, stun, network]
+tags: [settings]
+status: draft
+---
+The server sees only your IP address.
+
+--- topic
+id: settings/collab/stunPort
+kind: setting
+title: STUN server port
+summary: The port of the STUN server.
+keywords: [collaboration, stun, port]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/collab/turnHost
+kind: setting
+title: TURN relay
+summary: A relay for the encrypted connection when both networks block direct ones.
+keywords: [collaboration, turn, relay]
+tags: [settings]
+status: draft
+---
+Only needed on strict networks.
+
+--- topic
+id: settings/collab/turnPort
+kind: setting
+title: TURN relay port
+summary: The port of the TURN relay.
+keywords: [collaboration, turn, port]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/collab/turnUser
+kind: setting
+title: TURN relay user
+summary: The user name for the TURN relay; its password is kept in the system's secret store.
+keywords: [collaboration, turn, user]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/collab/udpPort
+kind: setting
+title: UDP port
+summary: A fixed UDP port for collaboration, to forward on your router; 0 uses any port.
+keywords: [collaboration, port, router]
+tags: [settings]
+status: draft
+---

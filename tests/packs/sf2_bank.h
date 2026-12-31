@@ -5,6 +5,8 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <string>
@@ -167,10 +169,15 @@ struct Bank {
   }
 };
 
-inline bool writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
+// Without its file a player is silent, and every check that expects silence would pass: the test ends here.
+inline void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
   std::ofstream o(path, std::ios::binary);
   o.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-  return static_cast<bool>(o);
+  o.close();
+  if (o) return;
+  std::printf("not ok - the test's SoundFont cannot be written: %s\n", path.c_str());
+  std::fflush(stdout);
+  std::exit(1);
 }
 
 // A sine of `frames` frames, `cycles` cycles long (loops cleanly when cycles is whole).

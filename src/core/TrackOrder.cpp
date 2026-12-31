@@ -1,10 +1,12 @@
 // Gridline: putting mixer tracks and playlist tracks in a new order (see TrackOrder.h).
 #include "TrackOrder.h"
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include "Params.h"
 #include "PluginInfo.h"
 #include "TrackModes.h"
+#include "ClampSafe.h"
 
 namespace gl::trackorder {
 
@@ -124,7 +126,7 @@ std::vector<ObjectId> mixerOrderAfterMove(const Song& s, const std::vector<Objec
   for (ObjectId id : ids)
     if (id != s.masterId() && s.mixerTrack(id)) moving.insert(id);
   if (moving.empty()) return {};
-  before = std::clamp(before, 1, n);
+  before = gl::clampSafe(before, 1, n);
   std::vector<ObjectId> block, order;
   for (const auto& m : s.mixer)
     if (moving.count(m.id)) block.push_back(m.id);
@@ -209,7 +211,7 @@ PlaylistMove playlistOrderAfterMove(const Song& s, const std::vector<int>& track
   const int n = static_cast<int>(s.tracks.size());
   m.moved = withGroups(s, tracks);
   if (m.moved.empty() || static_cast<int>(m.moved.size()) >= n) return {};
-  before = std::clamp(before, 0, n);
+  before = gl::clampSafe(before, 0, n);
   for (int i = 0; i < n; ++i) {
     if (i == before)
       for (int k : m.moved) m.order.push_back(k);
@@ -265,6 +267,7 @@ bool movePlaylistTracks(Document& d, const std::vector<int>& tracks, int before,
   std::set<int> asked(tracks.begin(), tracks.end());
   // Checkpoint 53: a track moved into or out of a Clips group plays into its group (or out of it) in every
   // layout, not only after a move made in Clips (a Studio or Smooth move left the routing stale).
+  const Document::PastLocks moved(d);  // K-581: the clips go with their tracks
   d.editSong(m.moved.size() > 1 ? "move playlist tracks" : "move playlist track", [&](Song& x) {
     reorderPlaylist(x, m);
     trackmodes::syncGroupRouting(x);
@@ -295,6 +298,67 @@ bool stepPlaylistTracks(Document& d, const std::vector<int>& tracks, int dir, st
     if (s.tracks[static_cast<size_t>(next)].folded) before = *withGroups(s, {next}).rbegin() + 1;
   }
   return movePlaylistTracks(d, tracks, before, newIndexes);
+}
+
+TrackTrace trackTrace(const std::vector<PlaylistTrack>& tracks, const std::vector<Clip>& clips) {
+  std::vector<ObjectId> first(tracks.size(), kNoId);
+  for (const Clip& c : clips)
+    if (c.track >= 0 && static_cast<size_t>(c.track) < first.size()) {
+      ObjectId& f = first[static_cast<size_t>(c.track)];
+      if (f == kNoId || c.id < f) f = c.id;
+    }
+  TrackTrace out(tracks.size());
+  for (size_t i = 0; i < tracks.size(); ++i) {
+    const PlaylistTrack& t = tracks[i];
+    uint64_t h = 1469598103934665603ull;
+    for (uint64_t v : {static_cast<uint64_t>(t.mode), static_cast<uint64_t>(t.mixer), static_cast<uint64_t>(t.channel), static_cast<uint64_t>(t.sound),
+                       static_cast<uint64_t>(t.color), static_cast<uint64_t>(t.icon), static_cast<uint64_t>(t.id), static_cast<uint64_t>(first[i])})
+      h = (h ^ v) * 1099511628211ull;
+    out[i] = h;
+  }
+  return out;
+}
+
+std::vector<int> trackMoves(const TrackTrace& a, const TrackTrace& b) {
+  if (a == b || a.empty() || b.empty()) return {};
+  const size_t n = a.size(), m = b.size();
+  size_t p = 0, q = 0;
+  while (p < n && p < m && a[p] == b[p]) ++p;
+  while (q < n - p && q < m - p && a[n - 1 - q] == b[m - 1 - q]) ++q;
+  std::vector<int> to(n);
+  for (size_t i = 0; i < n; ++i) to[i] = static_cast<int>(i);
+  if (m > n && p < n && p + q == n) {
+    for (size_t i = p; i < n; ++i) to[i] += static_cast<int>(m - n);
+    return to;
+  }
+  if (m < n && p + q == m) {
+    for (size_t i = p; i < n; ++i) to[i] = i < p + (n - m) ? -1 : to[i] - static_cast<int>(n - m);
+    return to;
+  }
+  if (m == n) {  // every track in use: an insert took an unused one from the end
+    static const uint64_t kBlank = trackTrace({PlaylistTrack{}}, {}).front();
+    for (size_t k = 1; k < n - p && a[n - k] == kBlank; ++k)
+      if (std::equal(a.begin() + static_cast<std::ptrdiff_t>(p), a.end() - static_cast<std::ptrdiff_t>(k), b.begin() + static_cast<std::ptrdiff_t>(p + k))) {
+        for (size_t i = p; i < n; ++i) to[i] = i < n - k ? to[i] + static_cast<int>(k) : -1;
+        return to;
+      }
+  }
+  return {};
+}
+
+std::vector<int> trackPlaces(const TrackTrace& a, const TrackTrace& b) {
+  std::vector<int> to = trackMoves(a, b);
+  if (!to.empty() || a == b || a.size() != b.size() || a.empty()) return to;
+  std::map<uint64_t, std::vector<int>> at;  // where each kind of track is now, last first
+  for (size_t i = b.size(); i-- > 0;) at[b[i]].push_back(static_cast<int>(i));
+  to.resize(a.size());
+  for (size_t i = 0; i < a.size(); ++i) {
+    const auto it = at.find(a[i]);
+    if (it == at.end() || it->second.empty()) return {};  // a track changed as well: not told
+    to[i] = it->second.back();
+    it->second.pop_back();
+  }
+  return to;
 }
 
 }  // namespace gl::trackorder

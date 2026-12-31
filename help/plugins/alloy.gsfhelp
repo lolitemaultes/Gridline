@@ -1,0 +1,1284 @@
+--- topic
+id: plugin[gl.alloy]
+kind: window
+title: Alloy
+summary: A metallic additive synth whose timbres come from two random seeds.
+keywords: [metallic, additive, bell, seed, morph]
+tags: [plugins, instruments]
+status: draft
+---
+Morph blends the timbres of seed 1 and seed 2, and each harmonic has a quick pre-decay, a main decay and a release. A filter, unison, chorus, delay and reverb follow.
+
+--- topic
+id: plugin[gl.alloy]/params/volume
+kind: pluginParam
+param: 0
+title: Volume
+summary: The output level; the middle is unity, the top twice as loud.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/coarse
+kind: pluginParam
+param: 1
+title: Coarse
+summary: Tunes the instrument by up to 24 semitones.
+keywords: [tune, coarse]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/fine
+kind: pluginParam
+param: 2
+title: Fine
+summary: Fine-tunes the instrument by up to 50 cents.
+keywords: [tune, fine, cents]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/modX
+kind: pluginParam
+param: 3
+title: Mod X
+summary: A free control the X maps turn into movement, followed while notes play.
+keywords: [mod x, xy pad, mapping]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts through drawn X maps.
+
+--- topic
+id: plugin[gl.alloy]/params/modY
+kind: pluginParam
+param: 4
+title: Mod Y
+summary: A free control the Y maps turn into movement, followed while notes play.
+keywords: [mod y, xy pad, mapping]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts through drawn Y maps.
+
+--- topic
+id: plugin[gl.alloy]/params/preDecay
+kind: pluginParam
+param: 5
+title: Pre-decay
+summary: How much of each harmonic dies away quickly, like a strike, before the main decay.
+keywords: [strike, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/decay
+kind: pluginParam
+param: 6
+title: Decay
+summary: How long the harmonics ring, 50 ms to 20 s; at the top they hold.
+keywords: [decay, ring]
+tags: [plugins, instruments]
+status: draft
+---
+Higher harmonics die sooner.
+
+--- topic
+id: plugin[gl.alloy]/params/release
+kind: pluginParam
+param: 7
+title: Release
+summary: How fast the harmonics fade after the key is let go.
+keywords: [release]
+tags: [plugins, instruments]
+status: draft
+---
+Letting go also ends the quick pre-decay part. With the stock volume envelope, its release runs over this tail,
+scaled by Volume envelope release; with the volume envelope off, the note fades over this time.
+
+--- topic
+id: plugin[gl.alloy]/params/fullness
+kind: pluginParam
+param: 8
+title: Fullness
+summary: Tilts the spectrum from dull to bright.
+keywords: [fullness, tilt, bright]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/morph
+kind: pluginParam
+param: 9
+title: Morph
+summary: Blends between the timbres of seed 1 and seed 2.
+keywords: [morph, seed, blend]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/seed1
+kind: pluginParam
+param: 10
+title: Seed 1
+summary: The number that picks the first random timbre; 0 picks a new one each note.
+keywords: [seed, timbre, random]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/seed2
+kind: pluginParam
+param: 11
+title: Seed 2
+summary: The number that picks the second timbre for morph; 0 picks a new one each note.
+keywords: [seed, timbre, random]
+tags: [plugins, instruments]
+status: draft
+---
+It starts at 0, so new instances vary a little from note to note.
+
+--- topic
+id: plugin[gl.alloy]/params/unisonOrder
+kind: pluginParam
+param: 12
+title: Unison
+summary: How many stacked copies each note plays, 1 to 9.
+keywords: [unison, voices]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/unisonPan
+kind: pluginParam
+param: 13
+title: Unison pan
+summary: How far the unison copies spread left and right.
+keywords: [unison, pan, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/unisonVolume
+kind: pluginParam
+param: 14
+title: Unison volume
+summary: How loud the extra unison copies are.
+keywords: [unison, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/unisonPitch
+kind: pluginParam
+param: 15
+title: Unison pitch
+summary: How far the unison copies are detuned, up to about 140 cents.
+keywords: [unison, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/unisonPhase
+kind: pluginParam
+param: 16
+title: Unison phase
+summary: Starts each unison copy at a random point.
+keywords: [unison, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/cutoff
+kind: pluginParam
+param: 17
+title: Cutoff
+summary: Where the filter works; it does not follow the keys.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/resonance
+kind: pluginParam
+param: 18
+title: Resonance
+summary: How sharply the filter rings, or how wide band filters are.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/filterType
+kind: pluginParam
+param: 52
+title: Filter type
+summary: Low-pass, band-pass, band-stop or high-pass.
+keywords: [filter, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/filterSlope
+kind: pluginParam
+param: 53
+title: Filter slope
+summary: How many filter stages run, 1 to 4, or off.
+keywords: [filter, slope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/flat
+kind: pluginParam
+param: 54
+title: Flat resonance
+summary: Lowers the resonance at low cutoffs.
+keywords: [resonance, flat]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/magicDust
+kind: pluginParam
+param: 49
+title: Magic dust
+summary: Adds warm saturation and a little air to the highs.
+keywords: [saturation, air]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/richness
+kind: pluginParam
+param: 50
+title: Richness
+summary: How many harmonics the timbre is built from.
+keywords: [richness, harmonics]
+tags: [plugins, instruments]
+status: draft
+---
+Above 7 the sound no longer changes.
+
+--- topic
+id: plugin[gl.alloy]/params/harmonicComb
+kind: pluginParam
+param: 51
+title: Harmonic comb
+summary: Removes every 2nd to 5th harmonic, or keeps only every 3rd to 5th.
+keywords: [harmonics, comb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/declick
+kind: pluginParam
+param: 55
+title: Declick
+summary: Softens the start of each note.
+keywords: [declick, click]
+tags: [plugins, instruments]
+status: draft
+---
+It acts only while the volume envelope is off. It starts on.
+
+--- topic
+id: plugin[gl.alloy]/params/altDecay
+kind: pluginParam
+param: 56
+title: Alternative decay
+summary: Lets the higher harmonics ring almost as long as the low ones.
+keywords: [decay, harmonics]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/keyToPitch
+kind: pluginParam
+param: 68
+title: Key to pitch
+summary: Off, every key plays the same pitch.
+keywords: [key, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.alloy]/params/keyToSeed
+kind: pluginParam
+param: 69
+title: Key to seed
+summary: Gives each key its own timbre.
+keywords: [key, seed, timbre]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/oneVoicePerKey
+kind: pluginParam
+param: 70
+title: One voice per key
+summary: Stops a note still sounding when the same key plays again.
+keywords: [voice, key]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/portamento
+kind: pluginParam
+param: 65
+title: Portamento
+summary: Glides each new note from the last one played.
+keywords: [portamento, glide]
+tags: [plugins, instruments]
+status: draft
+---
+It glides in chords too.
+
+--- topic
+id: plugin[gl.alloy]/params/portaVariable
+kind: pluginParam
+param: 66
+title: Variable glide
+summary: Makes longer jumps glide for longer.
+keywords: [portamento, glide]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.alloy]/params/portaLimit
+kind: pluginParam
+param: 67
+title: Glide limit
+summary: Limits how far a glide travels: an octave, or 1 to 4 semitones.
+keywords: [portamento, limit]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/chorusOrder
+kind: pluginParam
+param: 19
+title: Chorus
+summary: Picks one of nine chorus voicings, or off.
+keywords: [chorus]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.alloy]/params/chorusDepth
+kind: pluginParam
+param: 20
+title: Chorus depth
+summary: How far the chorus sways.
+keywords: [chorus, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/chorusSpeed
+kind: pluginParam
+param: 21
+title: Chorus speed
+summary: How fast the chorus sways.
+keywords: [chorus, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/chorusDelay
+kind: pluginParam
+param: 22
+title: Chorus delay
+summary: How far behind the dry sound the chorus sits.
+keywords: [chorus, delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/chorusMix
+kind: pluginParam
+param: 25
+title: Chorus mix
+summary: How much chorus is heard.
+keywords: [chorus, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/delayOn
+kind: pluginParam
+param: 59
+title: Delay on
+summary: Turns the delay on.
+keywords: [delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/delayTempo
+kind: pluginParam
+param: 60
+title: Delay tempo
+summary: Counts the delay time in beats instead of seconds.
+keywords: [delay, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.alloy]/params/delayTime
+kind: pluginParam
+param: 27
+title: Delay time
+summary: How long the delay waits, up to about 2 seconds.
+keywords: [delay, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/delayFeedback
+kind: pluginParam
+param: 26
+title: Delay feedback
+summary: How many times the delay repeats.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/delayVolume
+kind: pluginParam
+param: 29
+title: Delay volume
+summary: How loud the delay is.
+keywords: [delay, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/delayMode
+kind: pluginParam
+param: 30
+title: Delay mode
+summary: Whether the delay stays put or bounces between left and right.
+keywords: [delay, ping-pong]
+tags: [plugins, instruments]
+status: draft
+---
+The inverted choices play like their plain versions.
+
+--- topic
+id: plugin[gl.alloy]/params/reverbOn
+kind: pluginParam
+param: 57
+title: Reverb on
+summary: Turns the reverb on.
+keywords: [reverb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/reverbClassic
+kind: pluginParam
+param: 119
+title: Classic reverb
+summary: Uses the original reverb, without the low cut, high cut, predelay, diffusion or damping.
+keywords: [reverb, classic]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/reverbLowCut
+kind: pluginParam
+param: 31
+title: Reverb low cut
+summary: Removes lows from the reverb; at the bottom it is off.
+keywords: [reverb, low cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/reverbHighCut
+kind: pluginParam
+param: 32
+title: Reverb high cut
+summary: Removes highs from the reverb; at the top it is off.
+keywords: [reverb, high cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/reverbPredelay
+kind: pluginParam
+param: 33
+title: Reverb predelay
+summary: How long the reverb waits before it starts, up to 2 seconds.
+keywords: [reverb, predelay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/reverbTempo
+kind: pluginParam
+param: 58
+title: Reverb tempo
+summary: Counts the reverb's predelay in beats.
+keywords: [reverb, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/reverbRoom
+kind: pluginParam
+param: 34
+title: Reverb room
+summary: How large the reverb's room is.
+keywords: [reverb, room, size]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/reverbDiffusion
+kind: pluginParam
+param: 35
+title: Reverb diffusion
+summary: How smeared the reverb's echoes are.
+keywords: [reverb, diffusion]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/reverbDecay
+kind: pluginParam
+param: 36
+title: Reverb decay
+summary: Makes the reverb larger and longer, together with the room.
+keywords: [reverb, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/reverbDamping
+kind: pluginParam
+param: 37
+title: Reverb damping
+summary: How bright the reverb stays; higher is brighter.
+keywords: [reverb, damping]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/reverbColour
+kind: pluginParam
+param: 38
+title: Reverb colour
+summary: Picks one of five reverb characters.
+keywords: [reverb, colour]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/reverbWet
+kind: pluginParam
+param: 39
+title: Reverb wet
+summary: How loud the reverb is.
+keywords: [reverb, wet]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/eq{n}Type
+kind: pluginParam
+param: 62
+title: EQ band {n} type
+summary: Whether EQ band {n} is a low shelf, a peak or a high shelf.
+keywords: [eq, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/eq{n}Level
+kind: pluginParam
+param: 40
+title: EQ band {n} level
+summary: Boosts or cuts EQ band {n} by up to 18 dB.
+keywords: [eq, level, gain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/eq{n}Freq
+kind: pluginParam
+param: 43
+title: EQ band {n} frequency
+summary: Where EQ band {n} works, 20 Hz to 20 kHz.
+keywords: [eq, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/eq{n}Width
+kind: pluginParam
+param: 46
+title: EQ band {n} width
+summary: How wide EQ band {n} is, about 0.1 to 4 octaves.
+keywords: [eq, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/chorusSpread
+kind: pluginParam
+param: 23
+title: Chorus spread
+summary: The stereo width of the chorus: 128 is as wide as it goes, 0 is centred.
+keywords: [chorusspread]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/chorusCross
+kind: pluginParam
+param: 24
+title: Chorus cross
+summary: How far the right chorus voice sweeps behind the left, in parts of its sweep.
+keywords: [choruscross]
+tags: [plugins, instruments]
+status: draft
+---
+The default (-32) is the quarter cycle the chorus always used; 0 sweeps both sides together.
+
+--- topic
+id: plugin[gl.alloy]/params/delayOffset
+kind: pluginParam
+param: 28
+title: Delay offset
+summary: The right echo's time against the left: half as long at -512, twice as long at 512.
+keywords: [delayoffset]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 both sides echo together.
+
+--- topic
+id: plugin[gl.alloy]/params/modSmooth
+kind: pluginParam
+param: 61
+title: Mod smoothing
+summary: Glides the X / Y maps to a new Mod X or Mod Y over about 50 ms instead of jumping.
+keywords: [modsmooth]
+tags: [plugins, instruments]
+status: draft
+---
+The X and Y maps follow Mod X and Mod Y while a note plays; with this off they jump to a new value at once.
+
+--- topic
+id: plugin[gl.alloy]/params/velocityToVolume
+kind: pluginParam
+param: 71
+title: Velocity to volume
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [velocitytovolume, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.alloy]/params/velocityToAttackTime
+kind: pluginParam
+param: 72
+title: Velocity to attack time
+summary: A harder note makes the envelope attacks shorter; a softer one longer.
+keywords: [velocitytoattacktime]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/velocityToAttackLength
+kind: pluginParam
+param: 73
+title: Velocity to attack length
+summary: A harder note makes the envelope decays shorter; a softer one longer.
+keywords: [velocitytoattacklength]
+tags: [plugins, instruments]
+status: draft
+---
+The decay is the part from the attack peak to the sustain point.
+
+--- topic
+id: plugin[gl.alloy]/params/quality
+kind: pluginParam
+param: 74
+title: Quality
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [quality, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.alloy]/params/releaseFollowsVolume
+kind: pluginParam
+param: 75
+title: Release follows volume
+summary: The harmonics' release follows the volume envelope's Release knob too.
+keywords: [releasefollowsvolume]
+tags: [plugins, instruments]
+status: draft
+---
+At 128 the knob leaves the release as the Release setting makes it.
+
+--- topic
+id: plugin[gl.alloy]/params/naturalEqScale
+kind: pluginParam
+param: 76
+title: Natural EQ scale
+summary: Runs the timbre EQ curves across frequency instead of the harmonic number.
+keywords: [naturaleqscale]
+tags: [plugins, instruments]
+status: draft
+---
+On, the curves span 20 Hz to 20 kHz, so a point stays at the same pitch whatever note plays.
+
+--- topic
+id: plugin[gl.alloy]/params/naturalEqWeighting
+kind: pluginParam
+param: 77
+title: Natural EQ weighting
+summary: Gives more of the timbre EQ curves to the low harmonics.
+keywords: [naturaleqweighting]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/autoLoudness
+kind: pluginParam
+param: 78
+title: Auto loudness
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [autoloudness, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.alloy]/params/volEnvAttack
+kind: pluginParam
+param: 79
+title: Volume envelope attack
+summary: Stretches or shortens the attack of the envelope moving the volume.
+keywords: [articulator, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+Its envelope starts on.
+
+--- topic
+id: plugin[gl.alloy]/params/volEnvDecay
+kind: pluginParam
+param: 80
+title: Volume envelope decay
+summary: Stretches or shortens the decay of the envelope moving the volume.
+keywords: [articulator, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/volEnvSustain
+kind: pluginParam
+param: 81
+title: Volume envelope sustain
+summary: Raises or lowers the envelope moving the volume while the key is held.
+keywords: [articulator, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/volEnvRelease
+kind: pluginParam
+param: 82
+title: Volume envelope release
+summary: Stretches or shortens the release of the envelope moving the volume.
+keywords: [articulator, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+With the stock envelope, its default leaves the Release tail as it is; lower settings shorten the fade, higher ones
+stretch it, up to four times.
+
+--- topic
+id: plugin[gl.alloy]/params/volLfoSpeed
+kind: pluginParam
+param: 83
+title: Volume LFO speed
+summary: How fast the LFO moving the volume runs, up to 16 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/volLfoTension
+kind: pluginParam
+param: 84
+title: Volume LFO tension
+summary: Bends the volume LFO in time: right is slow then fast, left fast then slow.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the drawn curve plays evenly.
+
+--- topic
+id: plugin[gl.alloy]/params/volLfoSkew
+kind: pluginParam
+param: 85
+title: Volume LFO skew
+summary: Moves the middle of the volume LFO's curve earlier (left) or later (right).
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the curve plays as drawn.
+
+--- topic
+id: plugin[gl.alloy]/params/volLfoWidth
+kind: pluginParam
+param: 86
+title: Volume LFO width
+summary: Plays the volume LFO in less of each cycle, holding an end for the rest.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+To the right it holds the last value, to the left the first. At 0 the curve fills the cycle.
+
+--- topic
+id: plugin[gl.alloy]/params/cutEnvAttack
+kind: pluginParam
+param: 87
+title: Cutoff envelope attack
+summary: Stretches or shortens the attack of the envelope moving the cutoff.
+keywords: [articulator, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/cutEnvDecay
+kind: pluginParam
+param: 88
+title: Cutoff envelope decay
+summary: Stretches or shortens the decay of the envelope moving the cutoff.
+keywords: [articulator, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/cutEnvSustain
+kind: pluginParam
+param: 89
+title: Cutoff envelope sustain
+summary: Raises or lowers the envelope moving the cutoff while the key is held.
+keywords: [articulator, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/cutEnvRelease
+kind: pluginParam
+param: 90
+title: Cutoff envelope release
+summary: Stretches or shortens the release of the envelope moving the cutoff.
+keywords: [articulator, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/cutLfoSpeed
+kind: pluginParam
+param: 91
+title: Cutoff LFO speed
+summary: How fast the LFO moving the cutoff runs, up to 16 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/cutLfoTension
+kind: pluginParam
+param: 92
+title: Cutoff LFO tension
+summary: Bends the cutoff LFO in time: right is slow then fast, left fast then slow.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the drawn curve plays evenly.
+
+--- topic
+id: plugin[gl.alloy]/params/cutLfoSkew
+kind: pluginParam
+param: 93
+title: Cutoff LFO skew
+summary: Moves the middle of the cutoff LFO's curve earlier (left) or later (right).
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the curve plays as drawn.
+
+--- topic
+id: plugin[gl.alloy]/params/cutLfoWidth
+kind: pluginParam
+param: 94
+title: Cutoff LFO width
+summary: Plays the cutoff LFO in less of each cycle, holding an end for the rest.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+To the right it holds the last value, to the left the first. At 0 the curve fills the cycle.
+
+--- topic
+id: plugin[gl.alloy]/params/resEnvAttack
+kind: pluginParam
+param: 95
+title: Resonance envelope attack
+summary: Stretches or shortens the attack of the envelope moving the resonance.
+keywords: [articulator, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/resEnvDecay
+kind: pluginParam
+param: 96
+title: Resonance envelope decay
+summary: Stretches or shortens the decay of the envelope moving the resonance.
+keywords: [articulator, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/resEnvSustain
+kind: pluginParam
+param: 97
+title: Resonance envelope sustain
+summary: Raises or lowers the envelope moving the resonance while the key is held.
+keywords: [articulator, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/resEnvRelease
+kind: pluginParam
+param: 98
+title: Resonance envelope release
+summary: Stretches or shortens the release of the envelope moving the resonance.
+keywords: [articulator, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/resLfoSpeed
+kind: pluginParam
+param: 99
+title: Resonance LFO speed
+summary: How fast the LFO moving the resonance runs, up to 16 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/resLfoTension
+kind: pluginParam
+param: 100
+title: Resonance LFO tension
+summary: Bends the resonance LFO in time: right is slow then fast, left fast then slow.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the drawn curve plays evenly.
+
+--- topic
+id: plugin[gl.alloy]/params/resLfoSkew
+kind: pluginParam
+param: 101
+title: Resonance LFO skew
+summary: Moves the middle of the resonance LFO's curve earlier (left) or later (right).
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the curve plays as drawn.
+
+--- topic
+id: plugin[gl.alloy]/params/resLfoWidth
+kind: pluginParam
+param: 102
+title: Resonance LFO width
+summary: Plays the resonance LFO in less of each cycle, holding an end for the rest.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+To the right it holds the last value, to the left the first. At 0 the curve fills the cycle.
+
+--- topic
+id: plugin[gl.alloy]/params/pitchEnvAttack
+kind: pluginParam
+param: 103
+title: Pitch envelope attack
+summary: Stretches or shortens the attack of the envelope moving the pitch.
+keywords: [articulator, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+It moves the pitch up to 24 semitones either way.
+
+--- topic
+id: plugin[gl.alloy]/params/pitchEnvDecay
+kind: pluginParam
+param: 104
+title: Pitch envelope decay
+summary: Stretches or shortens the decay of the envelope moving the pitch.
+keywords: [articulator, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/pitchEnvSustain
+kind: pluginParam
+param: 105
+title: Pitch envelope sustain
+summary: Raises or lowers the envelope moving the pitch while the key is held.
+keywords: [articulator, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/pitchEnvRelease
+kind: pluginParam
+param: 106
+title: Pitch envelope release
+summary: Stretches or shortens the release of the envelope moving the pitch.
+keywords: [articulator, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/pitchLfoSpeed
+kind: pluginParam
+param: 107
+title: Pitch LFO speed
+summary: How fast the LFO moving the pitch runs, up to 16 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/pitchLfoTension
+kind: pluginParam
+param: 108
+title: Pitch LFO tension
+summary: Bends the pitch LFO in time: right is slow then fast, left fast then slow.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the drawn curve plays evenly.
+
+--- topic
+id: plugin[gl.alloy]/params/pitchLfoSkew
+kind: pluginParam
+param: 109
+title: Pitch LFO skew
+summary: Moves the middle of the pitch LFO's curve earlier (left) or later (right).
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the curve plays as drawn.
+
+--- topic
+id: plugin[gl.alloy]/params/pitchLfoWidth
+kind: pluginParam
+param: 110
+title: Pitch LFO width
+summary: Plays the pitch LFO in less of each cycle, holding an end for the rest.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+To the right it holds the last value, to the left the first. At 0 the curve fills the cycle.
+
+--- topic
+id: plugin[gl.alloy]/params/uniPitchEnvAttack
+kind: pluginParam
+param: 111
+title: Unison pitch envelope attack
+summary: Stretches or shortens the attack of the envelope moving the unison detune.
+keywords: [articulator, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/uniPitchEnvDecay
+kind: pluginParam
+param: 112
+title: Unison pitch envelope decay
+summary: Stretches or shortens the decay of the envelope moving the unison detune.
+keywords: [articulator, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/uniPitchEnvSustain
+kind: pluginParam
+param: 113
+title: Unison pitch envelope sustain
+summary: Raises or lowers the envelope moving the unison detune while the key is held.
+keywords: [articulator, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/uniPitchEnvRelease
+kind: pluginParam
+param: 114
+title: Unison pitch envelope release
+summary: Stretches or shortens the release of the envelope moving the unison detune.
+keywords: [articulator, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/uniPitchLfoSpeed
+kind: pluginParam
+param: 115
+title: Unison pitch LFO speed
+summary: How fast the LFO moving the unison detune runs, up to 16 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.alloy]/params/uniPitchLfoTension
+kind: pluginParam
+param: 116
+title: Unison pitch LFO tension
+summary: Bends the unison pitch LFO in time: right is slow then fast, left fast then slow.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the drawn curve plays evenly.
+
+--- topic
+id: plugin[gl.alloy]/params/uniPitchLfoSkew
+kind: pluginParam
+param: 117
+title: Unison pitch LFO skew
+summary: Moves the middle of the unison pitch LFO's curve earlier (left) or later (right).
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the curve plays as drawn.
+
+--- topic
+id: plugin[gl.alloy]/params/uniPitchLfoWidth
+kind: pluginParam
+param: 118
+title: Unison pitch LFO width
+summary: Plays the unison pitch LFO in less of each cycle, holding an end for the rest.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+To the right it holds the last value, to the left the first. At 0 the curve fills the cycle.

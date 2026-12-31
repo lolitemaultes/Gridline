@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -49,7 +50,7 @@ class TransportClock {
       haveAny = true;
       firstTick = t;
       if (w <= target) {
-        *out = t + std::clamp(target - w, 0.0, sec) * tps;
+        *out = t + gl::clampSafe(target - w, 0.0, sec) * tps;
         return true;
       }
     }

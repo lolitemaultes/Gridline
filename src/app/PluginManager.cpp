@@ -6,6 +6,7 @@
 // selected plugin (a side panel, or below the table in a narrow window).
 // Gridline's own Suite builds sit in a collapsed group: the native plugins
 // are built in, so the browser never lists them.
+#include "A11yTree.h"  // K-475 A8b
 #include <algorithm>
 #include <cctype>
 #include "LayoutPresets.h"
@@ -13,25 +14,30 @@
 #include "Keys.h"
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <map>
 #include <set>
+#include "../core/EffectSlots.h"
 #include "../core/I18n.h"
 #include "../core/Platform.h"
 #include "../host/HostedPlugins.h"
 #include "../host/PluginGroups.h"
+#include "../host/PluginHealth.h"
 #include "../host/PluginFolders.h"
 #include "../host/PluginPrefs.h"
 #include "../host/PluginScan.h"
 #include "App.h"
 #include "PluginFoldersUi.h"
 #include "BrowserUi.h"
+#include "ButtonFace.h"
 #include "CollabUi.h"
 #include "HostedUi.h"
 #include "PluginUI.h"
 #include "Theme.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../core/ClampSafe.h"
 
 namespace fs = std::filesystem;
 
@@ -48,7 +54,7 @@ namespace {
     i18n::N_("Analyzer"), i18n::N_("Restoration"), i18n::N_("Reverb"),   i18n::N_("Delay"),    i18n::N_("EQ"),
     i18n::N_("Filter"),   i18n::N_("Dynamics"),    i18n::N_("Distortion"), i18n::N_("Modulation"), i18n::N_("Pitch"),
     i18n::N_("Spatial"),  i18n::N_("Spectral"),    i18n::N_("MIDI"),     i18n::N_("Mastering"), i18n::N_("Utility"),
-    i18n::N_("Effect")};
+    i18n::N_("Effect"),   i18n::N_("Delay & reverb"), i18n::N_("Misc"),   i18n::N_("Multi FX"), i18n::N_("Visual"), i18n::N_("Note FX")};
 
 enum View { kAll, kInstruments, kEffects, kFavourites, kOffline, kFailed, kViewCount };  // K-437: Offline (internet blocked)
 
@@ -97,7 +103,7 @@ const char* formatLabel(const std::string& id) {
 // ---------------------------------------------------------------- colours
 
 struct Colors {
-  ImU32 panel, panelLine, rowHover, rowSel, selBar, badgeLine, chipOn, chipOnText, field;
+  ImU32 panel, panelLine, rowHover, rowSel, selBar, badgeLine, field;
 };
 Colors colors() {
   const auto& P = pal();
@@ -108,8 +114,6 @@ Colors colors() {
   c.rowSel = theme::withAlpha(P.accent, P.dark ? 0.20f : 0.14f);
   c.selBar = P.accent;
   c.badgeLine = theme::withAlpha(P.textFaint, 0.55f);
-  c.chipOn = theme::mix(P.dark ? P.surface700 : P.surface800, P.hot, P.dark ? 0.16f : 0.12f);
-  c.chipOnText = theme::lit(P.hot);
   c.field = P.field;
   return c;
 }
@@ -142,10 +146,10 @@ float badge(ImDrawList* dl, ImFont* mono, ImVec2 pos, float h, const char* label
   const float w = std::max(minW, std::round(textW(mono, fs, label) + 10));
   const ImVec2 a(std::round(pos.x), std::round(pos.y)), b(a.x + w, a.y + h);
   if (preferred) {
-    dl->AddRectFilled(a, b, theme::withAlpha(P.hot, P.dark ? 0.20f : 0.16f), theme::kRadius);
-    dl->AddRect(a, b, theme::withAlpha(P.hot, 0.55f), theme::kRadius);
+    dl->AddRectFilled(a, b, theme::withAlpha(P.hot, P.dark ? 0.20f : 0.16f), theme::radius());
+    dl->AddRect(a, b, theme::withAlpha(P.hot, 0.55f), theme::radius());
   } else {
-    dl->AddRect(a, b, faint ? theme::withAlpha(C.badgeLine, 0.5f) : C.badgeLine, theme::kRadius);
+    dl->AddRect(a, b, faint ? theme::withAlpha(C.badgeLine, 0.5f) : C.badgeLine, theme::radius());
   }
   const ImU32 tc = preferred ? theme::lit(P.hot) : faint ? P.textFaint : P.textDim;
   text(dl, mono, fs, ImVec2(a.x + (w - textW(mono, fs, label)) * 0.5f, a.y + (h - fs) * 0.5f - 0.5f), tc, label);
@@ -160,15 +164,11 @@ void caption(App& a, const char* label, const char* note = nullptr) {
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const float w = ImGui::GetContentRegionAvail().x;
   const char* t = i18n::tr(label);
-  // K-112b (second pass): in the Tracks layout a group's caption is a bold heading in sentence
-  // case, as the layout's other forms and dialogs have them.
-  const bool lg = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-  const std::string heading = lg ? ui::SectionHeading(t) : std::string();
-  const float fs = lg ? theme::kFontBody : theme::kFontLabel;
-  text(dl, a.fontBold, fs, p, lg ? P.text : P.textDim, lg ? heading.c_str() : t);
+  const float fs = theme::kFontLabel;
+  text(dl, a.fontBold, fs, p, P.textDim, t);
   if (note) {
     const float nw = textW(a.fontMono, 10.5f, note);
-    text(dl, a.fontMono, 10.5f, ImVec2(p.x + w - nw, lg ? std::round(p.y + (fs - 10.5f) * 0.5f + 0.5f) : p.y + 0.5f), P.textFaint, note);
+    text(dl, a.fontMono, 10.5f, ImVec2(p.x + w - nw, p.y + 0.5f), P.textFaint, note);
   }
   ImGui::Dummy(ImVec2(w, fs + theme::kS2));
 }
@@ -217,9 +217,68 @@ bool groupFav(const host::GroupSnapshot& s, const host::PluginGroup& g, const ho
   return false;
 }
 
+// K-473: why the plugin runs in its own process or is turned off, with the way back.
+void safetyHistory(App& a, const host::GroupSnapshot& s, const host::PluginGroup& g, const host::PluginPrefs& prefs, float w) {
+  const auto& P = theme::pal();
+  std::vector<std::string> moved, off;
+  int64_t since = 0;
+  std::string what;
+  size_t crashes = 0;
+  int64_t last = 0;
+  for (size_t m : g.members) {
+    const std::string& t = s.items[m].type;
+    const host::health::Record r = host::health::record(t);
+    for (const auto& e : r.events)
+      if (e.kind == "crash") ++crashes, last = std::max(last, e.time);
+    if (prefs.autoSandbox.count(t)) {
+      moved.push_back(t);
+      if (r.movedSince > since) since = r.movedSince, what = r.movedWhat;
+    }
+    if (prefs.disabled.count(t)) off.push_back(t);
+  }
+  if (moved.empty() && off.empty() && crashes == 0) return;
+  ImGui::Dummy(ImVec2(0, theme::kS1));
+  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+  char buf[400];
+  if (!moved.empty()) {
+    char date[32] = "";
+    if (since > 0) {
+      const std::time_t tt = static_cast<std::time_t>(since);
+      if (const std::tm* lt = std::localtime(&tt)) std::strftime(date, sizeof date, "%Y-%m-%d", lt);
+    }
+    const char* doing = host::health::doingWords(crash::pluginCallFromWord(what));
+    if (*doing)
+      std::snprintf(buf, sizeof buf, i18n::tr("Moved to its own process on %s, after it closed Gridline while %s."), date, i18n::tr(doing));
+    else
+      std::snprintf(buf, sizeof buf, i18n::tr("Moved to its own process on %s, after it closed Gridline."), date);
+    ImGui::TextColored(theme::vec(P.text), "%s", buf);
+    if (ui::TextButton("Run inside Gridline", false, 0, "Runs it inside Gridline again. If it closes Gridline again, Gridline asks first."))
+      for (const std::string& t : moved)
+        changeHostedPlacement(a, t, [&] {
+          host::setAutoSandbox(t, false);
+          host::health::clearMoved(t);
+        });
+  }
+  if (!off.empty()) {
+    ImGui::TextColored(theme::vec(P.text), "%s", i18n::tr("Turned off after a crash: Gridline does not load it. Projects keep its settings."));
+    if (ui::TextButton("Turn it back on", false, 0, "Loads it again wherever a project uses it"))
+      for (const std::string& t : off) changeHostedPlacement(a, t, [&] { host::setPluginDisabled(t, false); });
+  }
+  if (crashes > 0) {  // the crash history (this computer's, the last 90 days)
+    char date[32] = "";
+    const std::time_t tt = static_cast<std::time_t>(last);
+    if (const std::tm* lt = last > 0 ? std::localtime(&tt) : nullptr) std::strftime(date, sizeof date, "%Y-%m-%d", lt);
+    if (crashes == 1) std::snprintf(buf, sizeof buf, i18n::tr("Closed Gridline once in the last 90 days, on %s."), date);
+    else std::snprintf(buf, sizeof buf, "%s", i18n::pluralf(static_cast<long>(crashes), "Closed Gridline %d time in the last 90 days, last on %s.", "Closed Gridline %d times in the last 90 days, last on %s.", static_cast<int>(crashes), date).c_str());
+    ImGui::TextColored(theme::vec(P.textFaint), "%s", buf);
+  }
+  ImGui::PopTextWrapPos();
+}
+
 int groupSandbox(const host::GroupSnapshot& s, const host::PluginGroup& g, const host::PluginPrefs& prefs) {
   size_t n = 0;
-  for (size_t m : g.members) n += prefs.sandbox.count(s.items[m].type) || host::blocksNetwork(s.items[m].type);  // K-437: blocked ones run there
+  for (size_t m : g.members)  // K-437: blocked ones run there; K-473: so do ones moved there after a crash
+    n += prefs.sandbox.count(s.items[m].type) || prefs.autoSandbox.count(s.items[m].type) || host::blocksNetwork(s.items[m].type);
   return n == 0 ? 0 : n == g.members.size() ? 2 : 1;
 }
 
@@ -380,13 +439,12 @@ void addToProject(App& a, const std::string& type, bool instrument) {
   const Song& s = a.doc.song();
   ObjectId mid = a.selMixer != kNoId ? a.selMixer : (s.mixer.size() > 1 ? s.mixer[1].id : kNoId);
   if (const MixerTrack* t = s.mixerTrack(mid)) {
-    for (int k = 0; k < kEffectSlots; ++k)
-      if (t->slots[static_cast<size_t>(k)].plugin.empty()) {
-        a.doc.setSlotPlugin(t->id, k, type);
-        a.fxEditor = {t->id, k};
-        a.selMixer = t->id;
-        return;
-      }
+    if (const int k = fxslots::firstFree(*t, true); k >= 0) {  // K-525: a full track grows (up to 50)
+      a.doc.setSlotPlugin(t->id, k, type);
+      a.fxEditor = {t->id, k};
+      a.selMixer = t->id;
+      return;
+    }
     a.notify("No free effect slot on the selected mixer track", true);
   }
 }
@@ -419,7 +477,7 @@ void scanCard(App& a, const Model& md) {
   std::snprintf(num, sizeof num, "%d", md.counts[kAll]);
   text(dl, a.fontBold, 24.0f, ImVec2(p.x, p.y - 2), P.text, num);
   const float nw = textW(a.fontBold, 24.0f, num);
-  const std::string unit = md.counts[kAll] == 1 ? std::string(i18n::tr("plugin")) : std::string(i18n::tr("plugins"));
+  const std::string unit = i18n::plural(md.counts[kAll], "plugin", "plugins");  // (the number is drawn on its own, larger)
   text(dl, a.fontRegular, theme::kFontBody, ImVec2(p.x + nw + 6, p.y + 7), P.textDim, unit.c_str());
   ImGui::Dummy(ImVec2(w, 28));
   // Status line: scanning progress, failed plugins, or all clear.
@@ -443,7 +501,7 @@ void scanCard(App& a, const Model& md) {
     ImGui::Dummy(ImVec2(w, 32));
   } else {
     if (md.counts[kFailed] > 0) {
-      const std::string t = fmtCount(md.counts[kFailed] == 1 ? i18n::N_("%d plugin failed to scan") : i18n::N_("%d plugins failed to scan"), md.counts[kFailed]);
+      const std::string t = i18n::plural(md.counts[kFailed], "%d plugin failed to scan", "%d plugins failed to scan");
       ImGui::SetNextItemAllowOverlap();
       const bool click = ImGui::InvisibleButton("##failedlink", ImVec2(w, 18));
       const bool hov = ImGui::IsItemHovered();
@@ -461,14 +519,19 @@ void scanCard(App& a, const Model& md) {
     }
     ImGui::Dummy(ImVec2(0, 4));
   }
-  const float bw = std::floor((w - 6) * 0.5f);
+  // Halves, unless a translated name needs more than its half: then the other button gives it the room.
+  const float half = std::floor((w - 6) * 0.5f);
+  const float needFind = std::ceil(ui::TextButtonWidth("Find plugins")), needAll = std::ceil(ui::TextButtonWidth("Rescan all"));
+  const float findW = needFind > half ? std::min(needFind, w - 6 - std::min(needAll, half))
+                      : needAll > half ? std::max(needFind, w - 6 - needAll)
+                                       : half;
   ImGui::BeginDisabled(ss.running);
-  if (ui::PrimaryButton("Find plugins", bw, "Scans new and updated plugins in the folders below (each in its own process)")) {
+  if (ui::PrimaryButton("Find plugins", findW, "Scans new and updated plugins in the folders below (each in its own process)")) {
     host::startScan(host::selfExecutablePath(), false);
     a.scanByUser = true;
   }
   ImGui::SameLine(0, 6);
-  if (ui::TextButton("Rescan all", false, bw, "Scans every plugin again, including failed ones")) {
+  if (ui::TextButton("Rescan all", false, w - 6 - findW, "Scans every plugin again, including failed ones")) {
     host::startScan(host::selfExecutablePath(), true);
     a.scanByUser = true;
   }
@@ -477,7 +540,6 @@ void scanCard(App& a, const Model& md) {
 
 void formatChips(App& a, const Model& md, host::PluginPrefs& prefs, bool& changed) {
   const auto& P = pal();
-  const Colors C = colors();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const std::map<std::string, int>& perFormat = md.perFormat;  // K-73: counted with the model
   const auto& fmts = host::formats();
@@ -491,7 +553,9 @@ void formatChips(App& a, const Model& md, host::PluginPrefs& prefs, bool& change
     const ImVec2 q(origin.x + static_cast<float>(static_cast<int>(i) % cols) * (cw + gap), origin.y + static_cast<float>(static_cast<int>(i) / cols) * (h + gap));
     ImGui::SetCursorScreenPos(q);
     ImGui::PushID(f.id);
-    if (ImGui::InvisibleButton("##chip", ImVec2(cw, h))) {
+    const bool chipHit = ImGui::InvisibleButton("##chip", ImVec2(cw, h));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Toggle, f.label), a11ytree::states(on ? a11y::state::Pressed : 0);  // K-475 A8b: a format on or off
+    if (chipHit) {
       if (on) prefs.disabledFormats.insert(f.id);
       else prefs.disabledFormats.erase(f.id);
       changed = true;
@@ -500,21 +564,16 @@ void formatChips(App& a, const Model& md, host::PluginPrefs& prefs, bool& change
     ui::FocusRing();
     if (hov) ui::Tooltip(on ? "On: scanned and listed (click to switch off)" : "Off: not scanned, hidden everywhere (click to switch on)");
     const ImVec2 b(q.x + cw, q.y + h);
-    if (on) {
-      dl->AddRectFilled(q, b, hov ? theme::mix(C.chipOn, P.hot, 0.08f) : C.chipOn, theme::kRadiusLg);
-      dl->AddRect(q, b, theme::withAlpha(P.hot, 0.45f), theme::kRadiusLg);
-      ui::drawIcon(dl, ui::Icon::Check, ImVec2(q.x + 12, q.y + h * 0.5f), 11, C.chipOnText);
-    } else {
-      dl->AddRectFilled(q, b, hov ? C.rowHover : theme::withAlpha(C.field, 0.6f), theme::kRadiusLg);
-      dl->AddRect(q, b, C.badgeLine, theme::kRadiusLg);
-      dl->AddCircle(ImVec2(q.x + 12, q.y + h * 0.5f), 4.5f, P.textFaint, 0, 1.2f);
-    }
-    text(dl, a.fontBold, theme::kFontCaption, ImVec2(q.x + 22, q.y + (h - theme::kFontCaption) * 0.5f - 1), on ? C.chipOnText : P.textFaint, f.label);
+    const theme::FaceLook look = ui::face::button(dl, q, b, theme::radius(), on, hov, ImGui::IsItemActive(), false, 0, "plugins.format");  // K-628
+    const ImU32 quiet = theme::readableOn(P.textDim, look.face, 4.5f);
+    if (on) ui::drawIcon(dl, ui::Icon::Check, ImVec2(q.x + 12, q.y + h * 0.5f), 11, look.text);
+    else dl->AddCircle(ImVec2(q.x + 12, q.y + h * 0.5f), 4.5f, quiet, 0, 1.2f);
+    text(dl, a.fontBold, theme::kFontCaption, ImVec2(q.x + 22, q.y + (h - theme::kFontCaption) * 0.5f - 1), look.text, f.label);
     const auto it = perFormat.find(f.id);
     char n[16];
     std::snprintf(n, sizeof n, "%d", it == perFormat.end() ? 0 : it->second);
     const float nw = textW(a.fontMono, 10.5f, n);
-    text(dl, a.fontMono, 10.5f, ImVec2(b.x - nw - 7, q.y + (h - 10.5f) * 0.5f - 0.5f), on ? P.textDim : P.textFaint, on ? n : i18n::tr("off"));
+    text(dl, a.fontMono, 10.5f, ImVec2(b.x - nw - 7, q.y + (h - 10.5f) * 0.5f - 0.5f), quiet, on ? n : i18n::tr("off"));
     ImGui::PopID();
   }
   const int rowsN = (static_cast<int>(fmts.size()) + cols - 1) / cols;
@@ -529,7 +588,9 @@ void formatChips(App& a, const Model& md, host::PluginPrefs& prefs, bool& change
   ImGui::SameLine();
   const float cbw = std::max(80.0f, ImGui::GetContentRegionAvail().x);
   std::string preview = prefs.preferredFormat.empty() ? std::string(i18n::tr("Automatic")) : std::string(formatLabel(prefs.preferredFormat));
-  if (ui::BeginCombo("##prefFormat", preview.c_str(), cbw)) {
+  const bool formats = ui::BeginCombo("##prefFormat", preview.c_str(), cbw);
+  if (!formats && a11ytree::collecting()) a11ytree::node(a11y::Role::ComboBox, i18n::tr("Preferred format"), preview);  // K-475
+  if (formats) {
     if (ImGui::Selectable(i18n::tr("Automatic (VST3, CLAP, AU, LV2, VST2)"), prefs.preferredFormat.empty())) {
       prefs.preferredFormat.clear();
       changed = true;
@@ -585,7 +646,7 @@ void folderList(App& a, host::PluginPrefs& prefs, bool& changed, float height) {
   }
   std::string removeFormat, removePath;
   ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(C.field));
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, theme::kRadiusLg);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, theme::radiusLg());
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 4));
   ImGui::BeginChild("##folders", ImVec2(0, height), ImGuiChildFlags_None);
   ImGui::PopStyleVar(2);
@@ -599,8 +660,9 @@ void folderList(App& a, host::PluginPrefs& prefs, bool& changed, float height) {
     const float w = ImGui::GetContentRegionAvail().x;
     ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("##row", ImVec2(w, rowH));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::ListItem, r.path, r.tag);  // K-475 A8b: a plugin folder, its format as value
     const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem);
-    if (hov) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), C.rowHover, theme::kRadius);
+    if (hov) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), C.rowHover, theme::radius());
     const bool removable = r.user || !r.format.empty();
     if (r.user) badge(dl, a.fontMono, ImVec2(p.x + 2, p.y + 3), rowH - 6, i18n::tr("USER"), false, !r.searched, tagW);
     else badge(dl, a.fontMono, ImVec2(p.x + 2, p.y + 3), rowH - 6, r.tag.c_str(), false, !r.exists || !r.searched, tagW);
@@ -711,28 +773,29 @@ void viewTabs(App& a, const Model& md, float maxW) {
     for (int i = 0; i < kViewCount; ++i) total += (ws[i] = textW(a.fontRegular, ImGui::GetFontSize(), i18n::tr(labels[i])) + 14);
   }
   const ImVec2 p = ImGui::GetCursorScreenPos();
-  dl->AddRectFilled(p, ImVec2(p.x + total, p.y + h), P.field, theme::kRadiusLg);
-  if (!P.dark) dl->AddRect(p, ImVec2(p.x + total, p.y + h), P.line, theme::kRadiusLg);
+  const float r = std::min(theme::radius(), ImGui::GetStyle().FrameRounding);  // K-628: the shared joined switch
+  ui::face::track(dl, p, ImVec2(p.x + total, p.y + h), r);
   float x = p.x + 2;
   for (int i = 0; i < kViewCount; ++i) {
     ImGui::PushID(i);
     const ImVec2 q(x, p.y + 2), q1(x + ws[i], p.y + h - 2);
     ImGui::SetCursorScreenPos(q);
     if (ImGui::InvisibleButton("##tab", ImVec2(ws[i], h - 4)) && ms.view != i) ms.view = i;
+    if (a11ytree::collecting())  // K-475 A8b: a view tab named by its text, its count as value; the shown one selected
+      a11ytree::node(a11y::Role::Tab, i18n::tr(labels[i]), nums[i]), a11ytree::states(ms.view == i ? a11y::state::Selected : 0);
     const bool hov = ImGui::IsItemHovered(), on = ms.view == i;
     ui::FocusRing();
-    if (on) dl->AddRectFilled(q, q1, theme::mix(P.dark ? P.surface700 : P.surface800, P.hot, 0.14f), theme::kRadius);
-    else if (hov) dl->AddRectFilled(q, q1, P.dark ? P.surface700 : theme::withAlpha(P.text, 0.06f), theme::kRadius);
+    const theme::FaceLook look = ui::face::segment(dl, q, q1, std::max(0.0f, r - 1.0f), on, hov, ImGui::IsItemActive(), false, 0, "plugins.view");
     const char* l = i18n::tr(labels[i]);
     const float fs = ImGui::GetFontSize();
-    const ImU32 tc = on ? theme::lit(P.hot) : hov ? P.text : P.textDim;
+    const ImU32 tc = look.text, under = on ? look.face : theme::trackFill(P);
     const bool danger = i == kFailed && md.counts[i] > 0;
     if (compact) {
       text(dl, a.fontRegular, fs, ImVec2(q.x + 7, q.y + (h - 4 - fs) * 0.5f), tc, l);
     } else {
       const float lw = textW(a.fontRegular, fs, l);
       text(dl, a.fontRegular, fs, ImVec2(q.x + pad, q.y + (h - 4 - fs) * 0.5f), tc, l);
-      text(dl, a.fontMono, 10.5f, ImVec2(q.x + pad + lw + gapN, q.y + (h - 4 - 10.5f) * 0.5f), danger ? P.danger : on ? tc : P.textFaint, nums[i]);
+      text(dl, a.fontMono, 10.5f, ImVec2(q.x + pad + lw + gapN, q.y + (h - 4 - 10.5f) * 0.5f), theme::readableOn(danger ? P.danger : on ? tc : P.textDim, under, 4.5f), nums[i]);
     }
     x += ws[i];
     ImGui::PopID();
@@ -748,7 +811,7 @@ void searchBox(App& a, float w) {
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const float h = ImGui::GetFrameHeight() + 4;
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(28, ImGui::GetStyle().FramePadding.y + 2));
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, theme::kRadiusLg);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, theme::radiusLg());
   ImGui::SetNextItemWidth(w);
   if (ms.focusSearch) {
     ImGui::SetKeyboardFocusHere();
@@ -870,9 +933,9 @@ void bulkBar(App& a, const Model& md, float width) {
   const std::vector<const host::PluginGroup*> picked = pickedGroups(md);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 p = ImGui::GetCursorScreenPos();
-  dl->AddRectFilled(p, ImVec2(p.x + width, p.y + kBulkBarH), theme::mix(C.panel, P.accent, P.dark ? 0.12f : 0.08f), theme::kRadiusLg);
-  dl->AddRect(p, ImVec2(p.x + width, p.y + kBulkBarH), theme::withAlpha(P.accent, 0.45f), theme::kRadiusLg);
-  const std::string n = fmtCount(i18n::N_("%d selected"), static_cast<int>(picked.size()));
+  dl->AddRectFilled(p, ImVec2(p.x + width, p.y + kBulkBarH), theme::mix(C.panel, P.accent, P.dark ? 0.12f : 0.08f), theme::radiusLg());
+  dl->AddRect(p, ImVec2(p.x + width, p.y + kBulkBarH), theme::withAlpha(P.accent, 0.45f), theme::radiusLg());
+  const std::string n = i18n::plural(static_cast<long>(picked.size()), "%d selected", "%d selected");
   const float fs = ImGui::GetFontSize();
   text(dl, a.fontBold, fs, ImVec2(p.x + 12, p.y + (kBulkBarH - fs) * 0.5f - 1), P.text, n.c_str());
   std::vector<std::string> types;
@@ -914,7 +977,7 @@ void pluginTable(App& a, Model& md, host::PluginPrefs& prefs, bool& changed, ImV
   const host::GroupSnapshot& s = *md.snap;
   if (md.rows.empty()) {
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), C.panel, theme::kRadiusLg);
+    ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), C.panel, theme::radiusLg());
     const bool searching = ms.search[0] != 0;
     const char* title = searching ? "No plugins match your search"
                         : ms.view == kFavourites ? "No favourites yet"
@@ -951,7 +1014,7 @@ void pluginTable(App& a, Model& md, host::PluginPrefs& prefs, bool& changed, ImV
     ImGui::TableSetupColumn(i18n::tr("Formats"), ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_NoResize,
                             std::max(formatSlotsWidth(md), textW(a.fontRegular, ImGui::GetFontSize(), i18n::tr("Formats")) + 10));
     ImGui::TableSetupColumn(i18n::tr("Category"), ImGuiTableColumnFlags_WidthFixed,
-                            std::clamp(std::max(md.categoryWidth, textW(a.fontRegular, ImGui::GetFontSize(), i18n::tr("Category")) + 14) + 2, 56.0f,
+                            gl::clampSafe(std::max(md.categoryWidth, textW(a.fontRegular, ImGui::GetFontSize(), i18n::tr("Category")) + 14) + 2, 56.0f,
                                        narrow ? 76.0f : 96.0f));
     ImGui::TableSetupColumn(i18n::tr("Vendor"), ImGuiTableColumnFlags_WidthStretch | (narrow ? ImGuiTableColumnFlags_DefaultHide : 0), 1.0f);  // (weights: names 3 to 1)
     // K-437: internet access (click the globe to block or allow every format of the plugin).
@@ -1140,8 +1203,8 @@ void detailsPanel(App& a, const Model& md, host::PluginPrefs& prefs, bool& chang
   {
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const ImU32 role = theme::litRole(browserui::categoryRole(cat, kind));
-    dl->AddRectFilled(p, ImVec2(p.x + 40, p.y + 40), theme::withAlpha(role, 0.14f), theme::kRadiusLg + 2);
-    dl->AddRect(p, ImVec2(p.x + 40, p.y + 40), theme::withAlpha(role, 0.35f), theme::kRadiusLg + 2);
+    dl->AddRectFilled(p, ImVec2(p.x + 40, p.y + 40), theme::withAlpha(role, 0.14f), theme::radiusLg() + 2);
+    dl->AddRect(p, ImVec2(p.x + 40, p.y + 40), theme::withAlpha(role, 0.35f), theme::radiusLg() + 2);
     browserui::drawCategoryGlyph(dl, cat, kind, ImVec2(p.x + 20, p.y + 20), 22, role);
     text(dl, a.fontBold, theme::kFontTitle, ImVec2(p.x + 52, p.y + 1), P.text, g->name.c_str(), w - 52);
     std::string sub = g->vendor.empty() ? std::string(i18n::tr("Unknown vendor")) : g->vendor;
@@ -1211,8 +1274,8 @@ void detailsPanel(App& a, const Model& md, host::PluginPrefs& prefs, bool& chang
       ImGui::SetTooltip("%s", tip.c_str());
     }
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rh - 4), pref && pickable ? theme::withAlpha(P.hot, 0.07f) : hov ? C.rowHover : theme::withAlpha(C.field, 0.5f),
-                      theme::kRadiusLg);
-    if (pref && pickable) dl->AddRect(p, ImVec2(p.x + w, p.y + rh - 4), theme::withAlpha(P.hot, 0.35f), theme::kRadiusLg);
+                      theme::radiusLg());
+    if (pref && pickable) dl->AddRect(p, ImVec2(p.x + w, p.y + rh - 4), theme::withAlpha(P.hot, 0.35f), theme::radiusLg());
     // radio
     const ImVec2 rc(p.x + 12, p.y + (rh - 4) * 0.5f);
     if (pickable) {
@@ -1250,7 +1313,7 @@ void detailsPanel(App& a, const Model& md, host::PluginPrefs& prefs, bool& chang
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const bool bad = !fails.empty();
     ui::drawIcon(dl, bad ? ui::Icon::Info : ui::Icon::Check, ImVec2(p.x + 6, p.y + 8), 12, bad ? P.danger : theme::lit(P.led));
-    const std::string t = bad ? fmtCount(fails.size() == 1 ? i18n::N_("Scanned; %d other format failed") : i18n::N_("Scanned; %d other formats failed"), static_cast<int>(fails.size()))
+    const std::string t = bad ? i18n::plural(static_cast<long>(fails.size()), "Scanned; %d other format failed", "Scanned; %d other formats failed")
                               : std::string(i18n::tr("Scanned without problems"));
     text(dl, a.fontRegular, theme::kFontCaption, ImVec2(p.x + 18, p.y + 1), bad ? P.danger : P.textDim, t.c_str(), w - 18);
     ImGui::Dummy(ImVec2(w, 18));
@@ -1291,6 +1354,7 @@ void detailsPanel(App& a, const Model& md, host::PluginPrefs& prefs, bool& chang
     ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("Runs the plugin in its own process: if it crashes, it goes silent instead of closing Gridline. Uses a little more CPU."));
     ImGui::PopFont();
     ImGui::PopTextWrapPos();
+    safetyHistory(a, s, *g, prefs, w);
   }
   // ---- K-437: internet access (every format of the plugin)
   if (!g->ownSuite) {
@@ -1416,7 +1480,7 @@ void failedTable(App& a, Model& md, ImVec2 size) {
       rows.push_back(&e);
   if (rows.empty()) {
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), C.panel, theme::kRadiusLg);
+    ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), C.panel, theme::radiusLg());
     ui::EmptyState(ImGui::GetWindowDrawList(), p, ImVec2(p.x + size.x, p.y + size.y), md.failed.empty() ? "No failed plugins" : "No failed plugins match",
                    md.failed.empty() ? "Every plugin scanned cleanly." : "Try another word, or clear the search.");
     ImGui::Dummy(size);
@@ -1549,7 +1613,7 @@ void drawPluginManager(App& a) {
 
   // ---- left: scan, formats, folders (a recessed panel) ----
   ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(C.panel));
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, theme::kRadiusLg + 2);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, theme::radiusLg() + 2);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 10));
   ImGui::BeginChild("##left", ImVec2(leftW, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
   ImGui::PopStyleVar(2);
@@ -1582,6 +1646,16 @@ void drawPluginManager(App& a) {
       if (r.g && !r.g->ownSuite) ms.multi.insert(r.key);
     devPick = false;
   }
+  if (static std::string devSelect = [] {  // dev check (screenshots, K-473): GRIDLINE_DEV_PLUGIN_SELECT=<type> selects its row once
+        const char* e = std::getenv("GRIDLINE_DEV_PLUGIN_SELECT");
+        return e ? std::string(e) : std::string();
+      }();
+      !devSelect.empty() && md.snap) {
+    for (const Row& r : md.rows)
+      if (r.g)
+        for (size_t m : r.g->members)
+          if (md.snap->items[m].type == devSelect) ms.selected = r.key, devSelect.clear();
+  }
   const bool bulk = ms.view != kFailed && pickedGroups(md).size() >= 2;
   ImGui::BeginGroup();
   if (ms.view == kFailed) failedTable(a, md, tableSize);
@@ -1593,7 +1667,7 @@ void drawPluginManager(App& a) {
   ImGui::EndGroup();
   if (side) ImGui::SameLine(0, 10);
   ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(C.panel));
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, theme::kRadiusLg + 2);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, theme::radiusLg() + 2);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
   ImGui::BeginChild("##detail", ImVec2(detW, detH), ImGuiChildFlags_AlwaysUseWindowPadding);
   ImGui::PopStyleVar(2);

@@ -1,0 +1,150 @@
+--- topic
+id: browser/addFolder
+kind: control
+title: Add folder
+summary: Add a folder of samples or projects to the browser (it is indexed for search)
+tags: [browser]
+status: draft
+---
+Pick a folder to add to the browser's list. Its files become part of the search index, and the browser shows
+it at once. A folder that is already listed is not added twice.
+
+The list belongs to you on this computer, not to the project.
+
+--- topic
+id: browser/refresh
+kind: control
+title: Refresh
+summary: Re-reads the folders and indexes new or changed files
+tags: [browser]
+status: draft
+---
+Reads every browser folder again and starts indexing anything new or changed: length, tempo, key and the
+waveform. A counter beside the button shows the progress.
+
+The browser also does this by itself every few minutes. Indexing waits while the song plays or records.
+
+--- topic
+id: browser/tabs/addTab
+kind: control
+title: Add tab
+summary: Add a tab: a folder, or a tab you closed
+tags: [browser]
+status: draft
+---
+Opens a short menu: make any folder a tab of its own, add one of your browser folders as a tab, or bring back
+a built-in tab you closed.
+
+Tabs belong to you on this computer, not to the project.
+
+--- topic
+id: browser/toolbar/collapse
+kind: control
+title: Collapse all
+summary: Collapse all folders
+tags: [browser]
+status: draft
+---
+Closes every open folder and section in the browser, on every tab. While a search is running, its result
+sections stay open.
+
+The tree's right-click menu has the same command.
+
+--- topic
+id: browser/toolbar/picker
+kind: control
+title: Plugin picker
+summary: Opens or closes the plugin picker.
+statusline: Plugin picker ({key})
+commands: [view.pluginPicker]
+keywords: [plugin, picker, instrument, effect]
+tags: [browser]
+status: draft
+---
+
+--- topic
+id: browser/newFolder
+kind: control
+title: New folder
+summary: Makes a folder in the place its hint names and asks for the name.
+hint: runtime (names the folder it goes into)
+keywords: [new, folder, create, organise]
+tags: [browser]
+status: draft
+---
+The folder goes into the folder tab shown, else into the folder you clicked last or the folder of the selected file. When
+none of these can be changed, a menu lists your folders and Gridline's own.
+
+Type the name and press Enter. Esc takes the new folder back while it is empty. An empty folder shows the same button beside
+"This folder is empty".
+
+--- topic
+id: browser/pvsync[#option:*]
+kind: control
+title: Tempo sync
+summary: Previews follow the song tempo when the file's tempo is known.
+hint: runtime (Off and On each have their own hint)
+keywords: [sync, tempo, preview, stretch]
+tags: [browser]
+status: draft
+---
+Off, a sound plays at its own tempo and starts at once. On, a loop whose tempo is known plays at the song's tempo and
+repeats in time with it; while the song plays, it starts, and a click in the waveform jumps, on the next line of **Start
+on next**. A one-shot plays as it is.
+
+An audio clip dropped on the playlist follows the song's tempo in the same way.
+
+--- topic
+id: openSound/pvsync[#option:*]
+kind: control
+title: Tempo sync
+summary: Previews follow the song tempo when the file's tempo is known.
+hint: runtime (Off and On each have their own hint)
+keywords: [sync, tempo, preview, stretch]
+tags: [browser]
+status: draft
+---
+Off, a sound plays at its own tempo and starts at once. On, a loop whose tempo is known plays at the song's tempo and
+repeats in time with it; while the song plays, it starts, and a click in the waveform jumps, on the next line of **Start
+on next**. A one-shot plays as it is.
+
+An audio clip dropped on the playlist follows the song's tempo in the same way.
+
+--- topic
+id: browser/toolbar/search
+kind: control
+title: Browser search
+summary: Finds plugins, presets and files; filters narrow the results.
+statusline: Search plugins, presets and files · filters: type:audio|midi|preset|project|effect  tag:kick  bpm:120-130  key:Am  len:<2
+keywords: [search, find, filter, type, tag, bpm, key, tone, loop, fits, like]
+tags: [browser]
+status: draft
+---
+Type words to find files by name, folder or tag. Filters narrow the results and combine with the words:
+
+- `type:audio` (or midi, preset, project, plugin), `tag:kick` or `#kick`, `sound:kick`
+- `bpm:120-130`, `key:Am`, `scale:minor`, `len:<2` (seconds), `beats:16`
+- `tone:dark` (warm, bright; `tone:dark..mid` spans both), `shot:loop` (oneshot, long)
+- `root:c2..c3`: pitched one-shots whose note lies in that range (C4 is middle C)
+- `loud:-14..-8`: loudness in LUFS
+- `fits:song`: files that fit the song at the playhead (key, chord, tempo), best first
+- `like:"<file>"`: files that sound like that one, nearest first
+
+
+--- topic
+id: browser
+kind: window
+title: Browser
+summary: Finds samples, presets, plugins and projects, to drag into the song.
+tags: [browser]
+status: draft
+---
+
+--- topic
+id: browser/tree/row[#node:*]
+kind: control
+title: Browser row
+summary: One folder or file; click to open or preview it, drag it to use it.
+tags: [browser]
+status: draft
+---

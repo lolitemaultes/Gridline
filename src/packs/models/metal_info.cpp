@@ -117,17 +117,75 @@ PluginInfo alloyInfo() {
     q[static_cast<size_t>(alKnob(a, AkLfoWidth))] = lin(b + "LFO width", "", -128, 128, 0);
   }
   p.presets = {
-      {"Temple Bell", V{{AlPreDecay, 60}, {AlDecay, 6200}, {AlRelease, 4200}, {AlFullness, -260}, {AlMorph, 120}, {AlSeed1, 4120},
+      {"Temple Bell", V{{AlVolume, 70}, {AlPreDecay, 60}, {AlDecay, 6200}, {AlRelease, 4200}, {AlFullness, -260}, {AlMorph, 120}, {AlSeed1, 4120},
                         {AlSeed2, 77}, {AlCutoff, 200}, {AlRvOn, 1}, {AlRvWet, 50}, {AlRvDecay, 40}, {AlRvLowCut, 19}, {AlRvHighCut, 221}}},
-      {"Glass Pad", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 5600}, {AlFullness, 320}, {AlMorph, 520}, {AlSeed1, 812},
+      {"Glass Pad", V{{AlVolume, 29}, {AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 5600}, {AlFullness, 320}, {AlMorph, 520}, {AlSeed1, 812},
                       {AlUniOrder, 5}, {AlUniPitch, 150}, {AlChOrder, 4}, {AlRvOn, 1}, {AlRvWet, 70}, {AlRvRoom, 70}, {AlRvLowCut, 19}, {AlRvHighCut, 221}}},
-      {"Steel Pluck", V{{AlPreDecay, 420}, {AlDecay, 1400}, {AlRelease, 700}, {AlFullness, -520}, {AlMorph, 40}, {AlSeed1, 3303},
+      {"Steel Pluck", V{{AlVolume, 256}, {AlPreDecay, 420}, {AlDecay, 1400}, {AlRelease, 700}, {AlFullness, -520}, {AlMorph, 40}, {AlSeed1, 3303},
                         {AlCutoff, 150}, {AlReso, 90}}},
-      {"Gong Swell", V{{AlPreDecay, 0}, {AlDecay, 9000}, {AlRelease, 7000}, {AlFullness, 700}, {AlMorph, 800}, {AlSeed1, 57},
+      {"Gong Swell", V{{AlVolume, 36}, {AlPreDecay, 0}, {AlDecay, 9000}, {AlRelease, 7000}, {AlFullness, 700}, {AlMorph, 800}, {AlSeed1, 57},
                        {AlSeed2, 9001}, {AlRichness, 11}, {AlDlOn, 1}, {AlDlVol, 30}, {AlRvOn, 1}, {AlRvWet, 80}, {AlRvLowCut, 19}, {AlRvHighCut, 221}}},
       {"Hollow Keys", V{{AlPreDecay, 200}, {AlDecay, 3000}, {AlRelease, 900}, {AlFullness, -100}, {AlComb, 1}, {AlSeed1, 1234},
                         {AlRichness, 7}}},
   };
+  {  // K-481 bank (2026-12-14): Init first, then the rest of the 48. Volume is fitted to -13 LUFS on the category phrase.
+    p.presets.insert(p.presets.begin(), {"Init", {{AlVolume, 82.344f}}});
+    auto A = [&](const char* name, V v) { p.presets.push_back({name, std::move(v)}); };
+    const int va = alKnob(0, AkAttack), vs = alKnob(0, AkSustain);  // volume envelope attack / sustain
+    const std::pair<int, float> rvOn{AlRvOn, 1}, rvLo{AlRvLowCut, 19}, rvHi{AlRvHighCut, 221};
+    // Bell
+    A("Church Bell", V{{AlPreDecay, 40}, {AlDecay, 8000}, {AlRelease, 5000}, {AlFullness, -400}, {AlMorph, 200}, {AlSeed1, 2201}, rvOn, {AlRvWet, 60}, rvLo, rvHi, {AlVolume, 54.442f}});
+    A("Small Bell", V{{AlPreDecay, 80}, {AlDecay, 3000}, {AlRelease, 2000}, {AlFullness, -200}, {AlSeed1, 77}, {AlCoarse, 12}, rvOn, {AlRvWet, 40}, {AlVolume, 74.87f}});
+    A("Wind Chime", V{{AlPreDecay, 30}, {AlDecay, 5000}, {AlRelease, 4000}, {AlFullness, -700}, {AlSeed1, 9004}, {AlCoarse, 24}, {AlUniOrder, 3}, rvOn, {AlRvWet, 70}, rvLo, rvHi, {AlVolume, 99.741f}});
+    A("Bronze Bowl", V{{AlPreDecay, 20}, {AlDecay, 9000}, {AlRelease, 7000}, {AlFullness, 200}, {AlMorph, 600}, {AlSeed1, 640}, {AlChOrder, 3}, rvOn, {AlRvWet, 50}, {AlVolume, 28.92f}});
+    A("Hand Bell", V{{AlPreDecay, 100}, {AlDecay, 2500}, {AlRelease, 1500}, {AlFullness, -300}, {AlSeed1, 315}, {AlComb, 2}, {AlVolume, 95.732f}});
+    A("Glass Bowl", V{{AlPreDecay, 20}, {AlDecay, 7000}, {AlRelease, 5000}, {AlFullness, 500}, {AlMorph, 900}, {AlSeed1, 1888}, {AlRichness, 5}, rvOn, {AlRvWet, 60}, rvLo, rvHi, {AlVolume, 59.513f}});
+    A("Tuned Plate", V{{AlPreDecay, 60}, {AlDecay, 4000}, {AlRelease, 3000}, {AlFullness, 0}, {AlComb, 5}, {AlSeed1, 42}, rvOn, {AlRvWet, 40}, {AlVolume, 71.018f}});
+    A("Deep Gong", V{{AlPreDecay, 10}, {AlDecay, 10000}, {AlRelease, 8000}, {AlFullness, 800}, {AlMorph, 700}, {AlSeed1, 5150}, {AlCoarse, -12}, rvOn, {AlRvWet, 60}, {AlVolume, 34.289f}});
+    A("Bright Bell", V{{AlPreDecay, 120}, {AlDecay, 3500}, {AlRelease, 2500}, {AlFullness, -800}, {AlSeed1, 2020}, {AlCutoff, 230}, {AlDlOn, 1}, {AlDlVol, 40}, {AlVolume, 86.983f}});
+    // Pluck
+    A("Wire Pluck", V{{AlPreDecay, 500}, {AlDecay, 1200}, {AlRelease, 600}, {AlFullness, -600}, {AlSeed1, 707}, {AlCutoff, 170}, {AlVolume, 256}});
+    A("Kalimba Tine", V{{AlPreDecay, 300}, {AlDecay, 1600}, {AlRelease, 800}, {AlFullness, -300}, {AlComb, 1}, {AlSeed1, 88}, rvOn, {AlRvWet, 30}, {AlVolume, 147.309f}});
+    A("Muted Metal", V{{AlPreDecay, 600}, {AlDecay, 1200}, {AlRelease, 300}, {AlFullness, -200}, {AlSeed1, 1414}, {AlCutoff, 150}, {AlVolume, 256}});
+    A("Harp Wire", V{{AlPreDecay, 400}, {AlDecay, 2200}, {AlRelease, 1200}, {AlFullness, -500}, {AlSeed1, 333}, {AlComb, 6}, rvOn, {AlRvWet, 35}, {AlVolume, 138.923f}});
+    A("Echo Tine", V{{AlPreDecay, 400}, {AlDecay, 1400}, {AlRelease, 700}, {AlFullness, -400}, {AlSeed1, 4411}, {AlDlOn, 1}, {AlDlVol, 60}, {AlDlFeedback, 80}, {AlVolume, 175.252f}});
+    A("Resonant Pluck", V{{AlPreDecay, 450}, {AlDecay, 1300}, {AlRelease, 600}, {AlFullness, -350}, {AlSeed1, 2626}, {AlCutoff, 130}, {AlReso, 180}, {AlVolume, 122.682f}});
+    // Keys
+    A("Metal Piano", V{{AlPreDecay, 250}, {AlDecay, 3500}, {AlRelease, 1000}, {AlFullness, -150}, {AlSeed1, 1500}, {AlRichness, 6}, {AlChOrder, 2}, {AlVolume, 80.769f}});
+    A("Celesta", V{{AlPreDecay, 150}, {AlDecay, 2500}, {AlRelease, 1000}, {AlFullness, -600}, {AlSeed1, 999}, {AlCoarse, 12}, {AlComb, 1}, {AlVolume, 100.712f}});
+    A("Vibe Keys", V{{AlPreDecay, 200}, {AlDecay, 4000}, {AlRelease, 1500}, {AlFullness, -250}, {AlSeed1, 606}, {AlComb, 1}, {AlChOrder, 4}, {AlChMix, 90}, {AlVolume, 81.181f}});
+    A("Toy Piano", V{{AlPreDecay, 350}, {AlDecay, 1800}, {AlRelease, 700}, {AlFullness, -700}, {AlSeed1, 1212}, {AlComb, 2}, {AlCoarse, 12}, {AlVolume, 142.558f}});
+    // Pad
+    A("Metal Haze", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 6000}, {AlFullness, 400}, {AlMorph, 600}, {AlSeed1, 3131}, {AlUniOrder, 4}, {AlUniPitch, 170}, {va, 380}, rvOn, {AlRvWet, 70}, rvLo, rvHi, {AlVolume, 27.093f}});
+    A("Shimmer Bed", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 6000}, {AlFullness, 200}, {AlSeed1, 4242}, {AlCoarse, 12}, {AlUniOrder, 3}, {AlChOrder, 5}, {va, 350}, rvOn, {AlRvWet, 80}, {AlVolume, 23}});
+    A("Bowed Glass", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 5000}, {AlFullness, 600}, {AlMorph, 800}, {AlSeed1, 818}, {va, 420}, {vs, 100}, rvOn, {AlRvWet, 60}, {AlVolume, 13.776f}});
+    A("Warm Metal Pad", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 6000}, {AlFullness, 300}, {AlSeed1, 271}, {AlCutoff, 120}, {AlUniOrder, 5}, {va, 380}, rvOn, {AlRvWet, 60}, {AlVolume, 26.427f}});
+    A("Choir Metal", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 6000}, {AlFullness, 500}, {AlComb, 5}, {AlSeed1, 1601}, {AlUniOrder, 5}, {AlUniPitch, 180}, {va, 400}, rvOn, {AlRvWet, 70}, {AlVolume, 30.394f}});
+    // Texture
+    A("Rust Drone", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 8000}, {AlFullness, 900}, {AlMorph, 900}, {AlSeed1, 7070}, {AlSeed2, 33}, {AlDust, 900}, {va, 400}, rvOn, {AlRvWet, 70}, {AlVolume, 25.588f}});
+    A("Wind Metal", V{{AlPreDecay, 0}, {AlDecay, 9000}, {AlRelease, 7000}, {AlFullness, 700}, {AlSeed1, 2525}, {AlFltType, 1}, {AlCutoff, 160}, {AlReso, 160}, {va, 450}, rvOn, {AlRvWet, 80}, {AlVolume, 62.913f}});
+    A("Dust Cloud", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 8000}, {AlFullness, 600}, {AlDust, 1000}, {AlSeed1, 6060}, {AlUniOrder, 5}, {AlDlOn, 1}, {AlDlVol, 50}, rvOn, {AlRvWet, 80}, {AlVolume, 17.488f}});
+    A("Moving Metal", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 7000}, {AlFullness, 400}, {AlMorph, 1000}, {AlSeed1, 909}, {AlModX, 400}, {va, 300}, {AlChOrder, 5}, rvOn, {AlRvWet, 60}, {AlVolume, 24.426f}});
+    // Bass
+    A("Metal Bass", V{{va, 170}, {AlPreDecay, 200}, {AlDecay, 2500}, {AlRelease, 400}, {AlFullness, -200}, {AlSeed1, 101}, {AlCutoff, 90}, {AlRichness, 4}, {AlOneVoicePerKey, 1}, {AlVolume, 105.5f}});
+    A("Struck Low", V{{AlPreDecay, 300}, {AlDecay, 2000}, {AlRelease, 300}, {AlFullness, 100}, {AlSeed1, 202}, {AlComb, 1}, {AlCutoff, 100}, {AlVolume, 123.269f}});
+    A("Iron Sub", V{{va, 170}, {AlPreDecay, 200}, {AlDecay, 3000}, {AlRelease, 400}, {AlFullness, -900}, {AlSeed1, 11}, {AlRichness, 2}, {AlCutoff, 80}, {AlVolume, 93.383f}});
+    A("Plate Bass", V{{AlPreDecay, 350}, {AlDecay, 1800}, {AlRelease, 300}, {AlFullness, -400}, {AlComb, 5}, {AlSeed1, 303}, {AlCutoff, 110}, {AlReso, 120}, {AlVolume, 145.84f}});
+    // Lead
+    A("Singing Metal", V{{AlPreDecay, 0}, {AlDecay, 9000}, {AlRelease, 1500}, {AlFullness, 300}, {AlComb, 1}, {AlSeed1, 1700}, {AlPorta, 1}, {va, 200}, {AlDlOn, 1}, {AlDlVol, 30}, {AlVolume, 43.764f}});
+    A("Bright Wire Lead", V{{AlPreDecay, 0}, {AlDecay, 8000}, {AlRelease, 1200}, {AlFullness, -500}, {AlSeed1, 4004}, {AlCutoff, 210}, {AlPorta, 1}, {AlUniOrder, 3}, {AlVolume, 49.4f}});
+    A("Glass Lead", V{{AlPreDecay, 0}, {AlDecay, 8000}, {AlRelease, 1200}, {AlFullness, 200}, {AlMorph, 700}, {AlSeed1, 2828}, {AlPorta, 1}, rvOn, {AlRvWet, 30}, {AlVolume, 45.804f}});
+    // Sequence
+    A("Seq Tine", V{{AlPreDecay, 500}, {AlDecay, 800}, {AlRelease, 300}, {AlFullness, -400}, {AlSeed1, 555}, {AlDlOn, 1}, {AlDlVol, 40}, {AlVolume, 256}});
+    A("Seq Comb", V{{AlPreDecay, 450}, {AlDecay, 900}, {AlRelease, 300}, {AlFullness, -300}, {AlComb, 3}, {AlSeed1, 1357}, {AlVolume, 256}});
+    A("Seq Bright", V{{AlPreDecay, 450}, {AlDecay, 1200}, {AlRelease, 250}, {AlFullness, -700}, {AlSeed1, 2468}, {AlCutoff, 220}, {AlVolume, 256}});
+    // Brass & Strings
+    A("Bowed Metal", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 2500}, {AlFullness, 300}, {AlComb, 1}, {AlSeed1, 12}, {va, 300}, {vs, 128}, {AlChOrder, 4}, rvOn, {AlRvWet, 40}, {AlVolume, 13.948f}});
+    A("Metal Horn", V{{AlPreDecay, 0}, {AlDecay, 10000}, {AlRelease, 1500}, {AlFullness, -100}, {AlComb, 1}, {AlSeed1, 77}, {AlCutoff, 140}, {va, 220}, {vs, 128}, {AlVolume, 15.917f}});
+    // FX
+    A("Falling Metal", V{{AlPreDecay, 100}, {AlDecay, 6000}, {AlRelease, 4000}, {AlFullness, 500}, {AlSeed1, 8888}, {alKnob(3, AkDecay), 400}, {alKnob(3, AkSustain), -128}, rvOn, {AlRvWet, 60}, {AlVolume, 60.282f}});
+    A("Scrape", V{{AlPreDecay, 0}, {AlDecay, 5000}, {AlRelease, 3000}, {AlFullness, 900}, {AlDust, 400}, {AlSeed1, 6666}, {AlFltType, 3}, {AlCutoff, 100}, {AlDlOn, 1}, {AlDlVol, 50}, {AlVolume, 47.892f}});
+  }
   p.editorWidth = 1020;
   return p;
 }
@@ -166,9 +224,32 @@ PluginInfo spectraMorphInfo() {
   q[SmDrive] = lin("Drive", "", 0, 1, 0);
   q[SmVoices] = lin("Voices", "", 1, 16, 12);
   p.presets = {
-      {"Breathing Organ", V{{SmMorphRate, 0.2f}, {SmMorphMode, 1}, {SmChorusOn, 1}}},
+      {"Init", V{{SmDrive, 0.2f}, {SmVolume, 0.9683f}}},  // K-481: the defaults first, a little drive to lift its quiet output
+      {"Breathing Organ", V{{SmMorphRate, 0.2f}, {SmMorphMode, 1}, {SmChorusOn, 1}, {SmVolume, 1.0f}}},
       {"Slow Sweep", V{{SmMorphRate, 0.05f}, {SmMorphMode, 2}, {SmReverbOn, 1}, {SmAttack, 0.4f}, {SmRelease, 1.5f}}},
       {"Vowel Drift", V{{SmMorphX, 0.5f}, {SmMorphY, 0.5f}, {SmMorphRate, 0.6f}, {SmMorphMode, 4}}},
+
+      // K-481 bank (2026-12-15): new presets by category, levelled below.
+      {"Glass Morph Pad", V{{SmMorphX, 1}, {SmMorphY, 0.2f}, {SmMorphRate, 0.1f}, {SmMorphMode, 3}, {SmAttack, 0.8f}, {SmRelease, 2.f}, {SmReverbOn, 1}, {SmReverbMix, 0.4f}, {SmVolume, 1.0000f}}},
+      {"Circle Pad", V{{SmMorphRate, 0.15f}, {SmMorphMode, 1}, {SmAttack, 0.6f}, {SmRelease, 1.8f}, {SmChorusOn, 1}, {SmReverbOn, 1}, {SmDrive, 0.35f}, {SmVolume, 0.9033f}}},
+      {"Dark Spectrum", V{{SmMorphX, 0.2f}, {SmMorphY, 0.8f}, {SmMorphRate, 0.08f}, {SmMorphMode, 2}, {SmTranspose, -12}, {SmAttack, 1.f}, {SmRelease, 2.f}, {SmReverbOn, 1}, {SmDrive, 0.35f}, {SmVolume, 0.9256f}}},
+      {"Figure Pad", V{{SmMorphRate, 0.25f}, {SmMorphMode, 4}, {SmAttack, 0.5f}, {SmRelease, 1.5f}, {SmChorusOn, 1}, {SmChorusDepth, 0.7f}, {SmVolume, 1.0000f}}},
+      {"Air Choir", V{{SmMorphX, 0.5f}, {SmMorphY, 1}, {SmMorphRate, 0.12f}, {SmMorphMode, 2}, {SmNoise, 0.15f}, {SmNoiseColor, 0.7f}, {SmAttack, 0.7f}, {SmRelease, 2.f}, {SmReverbOn, 1}, {SmReverbMix, 0.45f}, {SmVolume, 1.0000f}}},
+      {"Morph Organ", V{{SmMorphX, 0.3f}, {SmMorphY, 0.3f}, {SmSustain, 1}, {SmRelease, 0.1f}, {SmChorusOn, 1}, {SmVolume, 1.0000f}}},
+      {"Spectral EP", V{{SmMorphX, 0.7f}, {SmMorphY, 0.1f}, {SmDecay, 1.5f}, {SmSustain, 0.2f}, {SmRelease, 0.4f}, {SmChorusOn, 1}, {SmDrive, 0.35f}, {SmVolume, 1.0000f}}},
+      {"Moving Keys", V{{SmMorphRate, 1.5f}, {SmMorphMode, 2}, {SmDecay, 1.2f}, {SmSustain, 0.4f}, {SmRelease, 0.3f}, {SmDrive, 0.35f}, {SmVolume, 0.8463f}}},
+      {"Morph Lead", V{{SmVoices, 1}, {SmGlide, 0.05f}, {SmMorphRate, 0.8f}, {SmMorphMode, 3}, {SmRelease, 0.2f}, {SmDelayOn, 1}, {SmDelayFb, 0.3f}, {SmDrive, 0.35f}, {SmVolume, 0.9262f}}},
+      {"Throat Lead", V{{SmVoices, 1}, {SmMorphX, 0.5f}, {SmMorphY, 0.5f}, {SmMorphRate, 2.f}, {SmMorphMode, 4}, {SmDrive, 0.3f}, {SmRelease, 0.2f}, {SmVolume, 0.9989f}}},
+      {"Bright Edge", V{{SmVoices, 1}, {SmMorphX, 1}, {SmMorphY, 1}, {SmDrive, 0.4f}, {SmRelease, 0.15f}, {SmDelayOn, 1}, {SmVolume, 0.8208f}}},
+      {"Spectral Bass", V{{SmVoices, 1}, {SmTranspose, 0}, {SmMorphX, 0.2f}, {SmMorphY, 0.2f}, {SmRelease, 0.1f}, {SmDrive, 0.5f}, {SmVolume, 1.0000f}}},
+      {"Wobble Spectrum", V{{SmVoices, 1}, {SmTranspose, 0}, {SmMorphRate, 4.f}, {SmMorphMode, 2}, {SmRelease, 0.1f}, {SmDrive, 0.5f}, {SmVolume, 1.0000f}}},
+      {"Spectral Rain", V{{SmMorphRate, 3.f}, {SmMorphMode, 1}, {SmSpeed, 2.f}, {SmNoise, 0.3f}, {SmAttack, 0.5f}, {SmRelease, 2.5f}, {SmDelayOn, 1}, {SmDelayFb, 0.6f}, {SmReverbOn, 1}, {SmVolume, 1.0000f}}},
+      {"Frozen Wash", V{{SmLoop, 3}, {SmSpeed, 0.3f}, {SmAttack, 1.5f}, {SmRelease, 3.f}, {SmReverbOn, 1}, {SmReverbDecay, 0.85f}, {SmReverbMix, 0.6f}, {SmDrive, 0.35f}, {SmVolume, 0.9033f}}},
+      {"Ping Pong Spectra", V{{SmLoop, 2}, {SmSpeed, 0.6f}, {SmMorphRate, 0.3f}, {SmMorphMode, 1}, {SmAttack, 0.8f}, {SmRelease, 2.f}, {SmChorusOn, 1}, {SmDrive, 0.35f}, {SmVolume, 0.9122f}}},
+      {"Spectra Bell", V{{SmMorphX, 1}, {SmMorphY, 0.4f}, {SmDecay, 3.f}, {SmSustain, 0}, {SmRelease, 2.f}, {SmReverbOn, 1}, {SmTranspose, 12}, {SmVolume, 1.0000f}}},
+      {"Spectral Strings", V{{SmMorphX, 0.4f}, {SmMorphY, 0.6f}, {SmMorphRate, 0.2f}, {SmMorphMode, 1}, {SmAttack, 0.35f}, {SmRelease, 1.f}, {SmChorusOn, 1}, {SmChorusDepth, 0.7f}, {SmVolume, 1.0000f}}},
+      {"Morph Brass", V{{SmMorphX, 0.8f}, {SmMorphY, 0.3f}, {SmAttack, 0.08f}, {SmDecay, 0.6f}, {SmSustain, 0.8f}, {SmRelease, 0.3f}, {SmDrive, 0.2f}, {SmVolume, 0.8687f}}},
+      {"Spectral Sweep FX", V{{SmMorphRate, 6.f}, {SmMorphMode, 4}, {SmSpeed, 3.f}, {SmNoise, 0.4f}, {SmDelayOn, 1}, {SmDelayFb, 0.7f}, {SmRelease, 1.f}, {SmDrive, 0.35f}, {SmVolume, 0.9183f}}},
   };
   p.editorWidth = 840;
   p.ownTitleBand = true;  // the editor draws the title band (name and icon)
@@ -204,10 +285,24 @@ PluginInfo grainScanInfo() {
   q[GsVolume] = lin("Volume", "", 0, 1, 0.8);
   q[GsRoot] = lin("Root note", "note", 0, 127, 60);
   p.presets = {
-      {"Half Speed", V{{GsWaveSpace, 411}}},
+      {"Half Speed", V{{GsWaveSpace, 411}, {GsVolume, 0.5023f}}},
       {"Reverse Cloud", V{{GsWaveSpace, -611}, {GsRandom, 90}, {GsStereo, 40}}},
-      {"Stutter Steps", V{{GsGrainSpace, 400}, {GsWaveSpace, 107}, {GsHold, 120}, {GsLoop, 1}}},
-      {"Shimmer Freeze", V{{GsWaveSpace, 0}, {GsFxDepth, 200}, {GsFxSpeed, 60}, {GsStereo, 64}, {GsHoldOn, 1}}},
+      {"Stutter Steps", V{{GsGrainSpace, 400}, {GsWaveSpace, 107}, {GsHold, 120}, {GsLoop, 1}, {GsVolume, 0.2249f}}},
+      {"Shimmer Freeze", V{{GsWaveSpace, 0}, {GsFxDepth, 200}, {GsFxSpeed, 60}, {GsStereo, 64}, {GsHoldOn, 1}, {GsVolume, 0.5503f}}},
+
+      // K-481 bank (2026-12-15): new presets (sample-shaping: unity gain against the source).
+      {"Natural Scan", V{{GsWaveSpace, 611}, {GsRandom, 20}, {GsVolume, 0.6011f}}},
+      {"Quarter Crawl", V{{GsWaveSpace, 153}, {GsGrainSpace, 500}, {GsStereo, 32}, {GsVolume, 0.5708f}}},
+      {"Double Rush", V{{GsWaveSpace, 1000}, {GsGrainSpace, 700}, {GsVolume, 0.8419f}}},
+      {"Back Crawl", V{{GsWaveSpace, -300}, {GsRandom, 60}, {GsStereo, 48}, {GsVolume, 1.0000f}}},
+      {"Dense Grains", V{{GsGrainSpace, 200}, {GsAttack, 120}, {GsHold, 20}, {GsVolume, 0.3509f}}},
+      {"Sparse Grains", V{{GsGrainSpace, 900}, {GsAttack, 300}, {GsHold, 150}, {GsStereo, 40}, {GsVolume, 1.0000f}}},
+      {"Wide Random", V{{GsRandom, 200}, {GsStereo, 64}, {GsAttack, 400}, {GsEnvOn, 1}, {GsEnvAttack, 0.6f}, {GsEnvRelease, 1.5f}, {GsVolume, 1.0000f}}},
+      {"Wobble Scan", V{{GsFxDepth, 300}, {GsFxSpeed, 120}, {GsVolume, 0.6734f}}},
+      {"Frozen Start", V{{GsWaveSpace, 0}, {GsHoldOn, 1}, {GsStart, 1024}, {GsStereo, 50}, {GsEnvOn, 1}, {GsEnvAttack, 0.5f}, {GsEnvRelease, 1.2f}, {GsVolume, 0.8415f}}},
+      {"Percent Keys", V{{GsTrigger, 1}, {GsEnvOn, 1}, {GsEnvDecay, 0.8f}, {GsEnvSustain, 0.5f}, {GsEnvRelease, 0.3f}, {GsVolume, 1.0000f}}},
+      {"Step Keys", V{{GsTrigger, 2}, {GsLoop, 1}, {GsGrainSpace, 450}, {GsVolume, 0.6833f}}},
+      {"Transient Hits", V{{GsTrigger, 3}, {GsTransHold, 150}, {GsVolume, 0.6263f}}},
   };
   p.editorWidth = 840;
   p.ownTitleBand = true;  // the editor draws the title band (name and icon)
@@ -220,17 +315,32 @@ PluginInfo splineScratchInfo() {
   auto& q = p.params;
   q.resize(SsCount);
   q[SsSpeed] = lin("Speed", "", 0, 1024, 512);
-  q[SsAttack] = lin("Attack", "", 0, 100, 25);
-  q[SsRelease] = lin("Release", "", 0, 5000, 2500);
+  q[SsAttack] = lin("Attack", "ms", 0, 100, 25);  // K-538: units (were empty)
+  q[SsRelease] = lin("Release", "ms", 0, 5000, 2500);
   q[SsStartWave] = lin("Start", "", 0, 10000, 0);
   q[SsEndWave] = lin("End", "", 0, 10000, 10000);
   q[SsSplineMode] = ch("Spline type", {"Position", "Speed"}, 0);
-  q[SsVolume] = lin("Volume", "", 0, 1, 0.8);
+  q[SsVolume] = lin("Volume", "%", 0, 1, 0.8);
   q[SsContinuous] = tog("Continuous output", false);
   p.presets = {
       {"Default", V{}},
       {"Fast Cuts", V{{SsSpeed, 768}, {SsAttack, 5}, {SsRelease, 600}}},
       {"Slow Drag", V{{SsSpeed, 256}, {SsAttack, 60}}},
+      // K-481 batch 10 (2026-12-15).
+      {"Middle Run", V{{SsStartWave, 1000}, {SsEndWave, 6000}, {SsAttack, 40}, {SsRelease, 300}}},
+      {"Second Half", V{{SsStartWave, 5000}, {SsSpeed, 640}, {SsVolume, 1.f}}},
+      {"Narrow Window", V{{SsStartWave, 2000}, {SsEndWave, 4000}, {SsAttack, 10}, {SsRelease, 1200}}},
+      {"Endless Run", V{{SsContinuous, 1}, {SsSpeed, 448}}},
+      {"Soft Fade", V{{SsAttack, 100}, {SsRelease, 5000}, {SsSpeed, 384}}},
+      // K-481 (2026-12-16): eight more (target 16).
+      {"Quarter Speed", V{{SsSpeed, 128}}},
+      {"Full Speed", V{{SsSpeed, 1024}}},
+      {"Early Window", V{{SsStartWave, 500}, {SsEndWave, 3000}}},
+      {"Wide Window", V{{SsStartWave, 1000}, {SsEndWave, 9000}}},
+      {"Soft Cuts", V{{SsSpeed, 768}, {SsAttack, 40}, {SsRelease, 800}}},
+      {"Snappy", V{{SsAttack, 0}, {SsRelease, 200}}},
+      {"Long Tail", V{{SsAttack, 30}, {SsRelease, 4000}}},
+      {"Endless Slow", V{{SsContinuous, 1}, {SsSpeed, 200}}},
   };
   p.editorWidth = 840;
   p.ownTitleBand = true;  // the editor draws the title band (name and icon)

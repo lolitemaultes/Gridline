@@ -17,7 +17,7 @@ class App;
 
 namespace gl::reclook {
 
-enum class Look { Studio, Clips, Smooth, Tracker };
+enum class Look { Studio, Tracker };
 Look look();
 inline bool tracker() { return look() == Look::Tracker; }
 

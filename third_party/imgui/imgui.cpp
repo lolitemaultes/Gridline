@@ -7671,6 +7671,12 @@ void ImGui::RenderWindowDecorations(ImGuiWindow* window, const ImRect& title_bar
             if (bg_col & IM_COL32_A_MASK)
             {
                 ImRect bg_rect(window->Pos + ImVec2(0, window->TitleBarHeight), window->Pos + window->Size);
+                // GRIDLINE PATCH (K-570 a): the ground reaches two pixels up behind the title bar, drawn over it next. At a
+                // scale that gives the bar a fractional height both met half covered on one pixel row, and the windows
+                // behind showed through there. Only behind an opaque title bar: a see-through one would show the overlap.
+                const ImU32 title_col = GetColorU32(title_bar_is_highlight ? ImGuiCol_TitleBgActive : ImGuiCol_TitleBg);
+                if (window->TitleBarHeight > 2.0f && !window->DockIsActive && (window->ViewportOwned || (title_col >> IM_COL32_A_SHIFT) == 0xFF))
+                    bg_rect.Min.y -= 2.0f;
                 ImDrawFlags bg_rounding_flags;
                 if (window->DockIsActive)
                     bg_rounding_flags = CalcRoundingFlagsForRectInRect(bg_rect, window->DockNode->HostWindow->Rect(), 0.0f);
@@ -12966,7 +12972,8 @@ bool ImGui::BeginTooltipEx(ImGuiTooltipFlags tooltip_flags, ImGuiWindowFlags ext
             SetNextWindowPos(tooltip_pos, ImGuiCond_None, tooltip_pivot);
         }
 
-        SetNextWindowBgAlpha(g.Style.Colors[ImGuiCol_PopupBg].w * 0.60f);
+        // Gridline patch (GSF, K-476 M9): drag-and-drop tooltips keep the popup colour's own alpha (opaque), so the
+        // controls under a drop hint do not show through it (stock: PopupBg.w * 0.60f).
         //PushStyleVar(ImGuiStyleVar_Alpha, g.Style.Alpha * 0.60f); // This would be nice but e.g ColorButton with checkerboard has issue with transparent colors :(
         tooltip_flags |= ImGuiTooltipFlags_OverridePrevious;
     }
@@ -13385,6 +13392,7 @@ bool ImGui::BeginPopupMenuEx(ImGuiID id, const char* label, ImGuiWindowFlags ext
 bool ImGui::BeginPopup(const char* str_id, ImGuiWindowFlags flags)
 {
     ImGuiContext& g = *GImGui;
+    if (GImGuiGridlinePopupAsked) GImGuiGridlinePopupAsked(g.CurrentWindow->GetID(str_id), str_id);  // Gridline patch (K-678)
     if (g.OpenPopupStack.Size <= g.BeginPopupStack.Size) // Early out for performance
     {
         g.NextWindowData.ClearFlags(); // We behave like Begin() and need to consume those values
@@ -13392,7 +13400,11 @@ bool ImGui::BeginPopup(const char* str_id, ImGuiWindowFlags flags)
     }
     flags |= ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings;
     ImGuiID id = g.CurrentWindow->GetID(str_id);
-    return BeginPopupEx(id, flags);
+    {
+        const bool open = BeginPopupEx(id, flags);  // Gridline patch (K-482): the popup's string id names it
+        if (open && GImGuiGridlinePopupBegun && str_id) GImGuiGridlinePopupBegun(str_id);
+        return open;
+    }
 }
 
 // If 'p_open' is specified for a modal popup window, the popup will have a regular close button which will close the popup.
@@ -13530,9 +13542,14 @@ bool ImGui::BeginPopupContextItem(const char* str_id, ImGuiPopupFlags popup_flag
         return false;
     ImGuiID id = str_id ? window->GetID(str_id) : g.LastItemData.ID; // If user hasn't passed an ID, we can use the LastItem ID. Using LastItem ID as a Popup ID won't conflict!
     IM_ASSERT(id != 0);                                              // You cannot pass a NULL str_id if the last item has no identifier (e.g. a Text() item)
+    if (GImGuiGridlinePopupAsked && str_id) GImGuiGridlinePopupAsked(id, str_id);  // Gridline patch (K-678)
     if (IsPopupOpenRequestForItem(popup_flags, g.LastItemData.ID))
         OpenPopupEx(id, popup_flags);
-    return BeginPopupEx(id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
+    {
+        const bool open = BeginPopupEx(id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);  // Gridline patch (K-482): the popup's string id names it
+        if (open && GImGuiGridlinePopupBegun && str_id) GImGuiGridlinePopupBegun(str_id);
+        return open;
+    }
 }
 
 bool ImGui::BeginPopupContextWindow(const char* str_id, ImGuiPopupFlags popup_flags)
@@ -13544,7 +13561,11 @@ bool ImGui::BeginPopupContextWindow(const char* str_id, ImGuiPopupFlags popup_fl
     ImGuiID id = window->GetID(str_id);
     if (IsPopupOpenRequestForWindow(popup_flags))
         OpenPopupEx(id, popup_flags);
-    return BeginPopupEx(id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
+    {
+        const bool open = BeginPopupEx(id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);  // Gridline patch (K-482): the popup's string id names it
+        if (open && GImGuiGridlinePopupBegun && str_id) GImGuiGridlinePopupBegun(str_id);
+        return open;
+    }
 }
 
 bool ImGui::BeginPopupContextVoid(const char* str_id, ImGuiPopupFlags popup_flags)
@@ -13558,7 +13579,11 @@ bool ImGui::BeginPopupContextVoid(const char* str_id, ImGuiPopupFlags popup_flag
     if (IsMouseReleased(mouse_button) && !IsWindowHovered(ImGuiHoveredFlags_AnyWindow))
         if (GetTopMostPopupModal() == NULL)
             OpenPopupEx(id, popup_flags);
-    return BeginPopupEx(id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
+    {
+        const bool open = BeginPopupEx(id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);  // Gridline patch (K-482): the popup's string id names it
+        if (open && GImGuiGridlinePopupBegun && str_id) GImGuiGridlinePopupBegun(str_id);
+        return open;
+    }
 }
 
 // r_avoid = the rectangle to avoid (e.g. for tooltip it is a rectangle around the mouse cursor which we want to avoid. for popups it's a small point around the cursor.)

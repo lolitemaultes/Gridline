@@ -1,0 +1,520 @@
+--- topic
+id: cmd:piano.arpeggiate
+kind: command
+title: Arpeggiate tool
+summary: Opens the Arpeggiate tool, which turns chords into arpeggios, with a live preview.
+keywords: [arpeggio, chords]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.articulate
+kind: command
+title: Articulate tool
+summary: Opens the Articulate tool, which sets note lengths against the next note.
+keywords: [articulate, length, legato]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.cancelDrag
+kind: command
+title: Cancel the note drag
+summary: Cancels the note drag in progress: notes go back and copies are removed.
+keywords: [cancel, drag]
+tags: [piano-roll]
+status: draft
+---
+Works only while dragging; a right-click does the same.
+
+--- topic
+id: cmd:piano.chop
+kind: command
+title: Chop tool
+summary: Opens the Chop tool, which cuts notes into pieces following a pattern.
+keywords: [chop, cut]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.chopSteps
+kind: command
+title: Chop into steps
+summary: Cuts the notes into step-long pieces at once, keeping their properties.
+keywords: [chop, steps]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.chordStamp
+kind: command
+title: Chord stamp
+summary: Opens the chord stamp picker; a chosen chord is placed by each click.
+keywords: [chords, stamp]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.copy
+kind: command
+title: Copy notes
+summary: Copies the selected notes, from every edited channel they are in.
+keywords: [copy, clipboard]
+tags: [piano-roll]
+status: draft
+---
+After a click in the automation lane it copies the lane's selected points.
+
+--- topic
+id: cmd:piano.cut
+kind: command
+title: Cut notes
+summary: Copies the selected notes, then removes them.
+keywords: [cut, clipboard]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.delete
+kind: command
+title: Delete selected notes
+summary: Deletes the selected notes, in every edited channel.
+keywords: [delete, notes]
+tags: [piano-roll]
+status: draft
+---
+In the automation lane it deletes the selected points, always leaving one.
+
+--- topic
+id: cmd:piano.deselect
+kind: command
+title: Deselect
+summary: Clears the note selection.
+keywords: [deselect, selection]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.duplicate
+kind: command
+title: Duplicate notes
+summary: Copies the notes right after their span and selects the copies.
+keywords: [duplicate, copy]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.flam
+kind: command
+title: Grace notes tool
+summary: Opens the Grace notes tool, which adds flams and drags before or around notes.
+keywords: [grace notes, flam]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.glue
+kind: command
+title: Glue notes
+summary: Joins touching or overlapping notes of the same pitch into one.
+keywords: [glue, join]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.humanize
+kind: command
+title: Humanize
+summary: Adds small random changes to the notes' velocity and start times at once.
+keywords: [humanize, random]
+tags: [piano-roll]
+status: draft
+---
+Velocity moves by up to 12 and starts by up to a 128th note. One undo step.
+
+--- topic
+id: cmd:piano.invertSelection
+kind: command
+title: Invert selection
+summary: Selects the unselected notes and deselects the selected ones.
+keywords: [invert, selection]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.legato
+kind: command
+title: Legato
+summary: Stretches each note to the start of the next one.
+keywords: [legato, length]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.lfo
+kind: command
+title: Note LFO tool
+summary: Opens the Note LFO tool, which sets a note property from a wave over time.
+keywords: [lfo, velocity]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.limit
+kind: command
+title: Limit key range tool
+summary: Opens the Limit key range tool, which keeps notes inside a range of keys.
+keywords: [range, limit, octave]
+tags: [piano-roll]
+status: draft
+---
+Notes outside it are folded by octaves, clamped or removed. Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.moveLeft
+kind: command
+title: Move notes left by the snap
+summary: Moves the selected notes one snap step earlier.
+keywords: [move, snap]
+tags: [piano-roll]
+status: draft
+---
+While step recording, the key moves the step cursor instead.
+
+--- topic
+id: cmd:piano.moveRight
+kind: command
+title: Move notes right by the snap
+summary: Moves the selected notes one snap step later.
+keywords: [move, snap]
+tags: [piano-roll]
+status: draft
+---
+While step recording, the key moves the step cursor instead.
+
+--- topic
+id: cmd:piano.octaveDown
+kind: command
+title: Transpose down an octave
+summary: Lowers the selected notes by an octave.
+keywords: [transpose, octave]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.octaveUp
+kind: command
+title: Transpose up an octave
+summary: Raises the selected notes by an octave.
+keywords: [transpose, octave]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.paste
+kind: command
+title: Paste notes
+summary: Pastes the copied notes after the copied block and selects them.
+keywords: [paste, clipboard]
+tags: [piano-roll]
+status: draft
+---
+Each paste goes further along. Notes copied from several channels go back to their own.
+
+--- topic
+id: cmd:piano.properties
+kind: command
+title: Note properties
+summary: Opens Note properties, to edit the velocity and other properties of notes.
+keywords: [properties, velocity]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.fitToChords
+kind: command
+title: Fit to chords
+summary: Moves the selected notes (or all) onto the song's chords, as one undo step.
+keywords: [chords, chord lane, fit, harmony, snap]
+tags: [piano-roll]
+status: draft
+---
+Opens a small window with three ways to fit: Keep passing notes (notes on a beat go to the nearest chord tone,
+notes between beats only need to be in the key), Nearest chord tone, and Follow the root (for riffs and bass
+lines). Only pitches change, by at most six semitones. The chords are read where the pattern plays; when the
+pattern plays elsewhere under other chords, you can fit a copy for this place instead.
+
+In the piano roll's Edit menu and, in the Tracker, the pattern's right-click menu (the marked block). It needs
+chords in the song's chord lane.
+
+--- topic
+id: cmd:piano.quantize
+kind: command
+title: Quantize tool
+summary: Opens the Quantize tool with grid, strength and groove, and a live preview.
+keywords: [quantize, grid, groove]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.quickQuantize
+kind: command
+title: Quick quantize start times
+summary: Snaps note starts to the nearest grid line at once; lengths stay.
+keywords: [quantize, snap]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.randomize
+kind: command
+title: Randomize tool
+summary: Opens the Randomize tool, which makes random notes in a key or varies note levels.
+keywords: [random, generate]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.scaleLevels
+kind: command
+title: Scale levels tool
+summary: Opens the Scale levels tool, which scales a note property around a pivot.
+keywords: [scale, levels, velocity]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.selectAll
+kind: command
+title: Select all notes
+summary: Selects every note of the channel and of the other edited channels.
+keywords: [select, all]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.selectRandom
+kind: command
+title: Select random notes
+summary: Selects a random set of the channel's notes, about half of them.
+keywords: [select, random]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.slideMode
+kind: command
+title: Slide mode (new notes are slide notes)
+summary: New notes are slide notes, which glide the sounding notes to their pitch.
+keywords: [slide, glide]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.strum
+kind: command
+title: Strum tool
+summary: Opens the Strum tool, which spreads each chord's notes in time, lowest first.
+keywords: [strum, chords]
+tags: [piano-roll]
+status: draft
+---
+Acts on the selected notes, or on all of them when none are selected.
+
+--- topic
+id: cmd:piano.toolBend
+kind: command
+title: Pitch bend tool
+summary: Switches to the pitch bend tool: drag on a note to draw its bend line.
+keywords: [pitch bend, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.toolDelete
+kind: command
+title: Delete tool
+summary: Switches to the delete tool: click or drag over notes to delete them.
+keywords: [delete, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.toolDetune
+kind: command
+title: Detune tool
+summary: Switches to the detune tool: drag a note up or down to change its fine pitch.
+keywords: [detune, fine pitch, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.toolDraw
+kind: command
+title: Draw tool
+summary: Switches to the draw tool: click to add notes, drag to move or resize them.
+keywords: [draw, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.toolMute
+kind: command
+title: Mute tool
+summary: Switches to the mute tool: click or drag over notes to mute or unmute them.
+keywords: [mute, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.toolPaint
+kind: command
+title: Paint tool
+summary: Switches to the paint tool: drag to paint a run of notes.
+keywords: [paint, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.toolPlay
+kind: command
+title: Playback tool
+summary: Switches to the playback tool: hold and move to hear the notes under the pointer.
+keywords: [playback, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.toolSelect
+kind: command
+title: Select tool
+summary: Switches to the select tool: drag a box to select notes.
+keywords: [select, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.toolSlice
+kind: command
+title: Slice tool
+summary: Switches to the slice tool: drag across notes to cut them.
+keywords: [slice, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.toolVibrato
+kind: command
+title: Vibrato tool
+summary: Switches to the vibrato tool: drag on a note to give it vibrato.
+keywords: [vibrato, tool]
+tags: [piano-roll]
+status: draft
+---
+Up sets the depth, sideways the rate; the handles fade it in and out.
+
+--- topic
+id: cmd:piano.toolZoom
+kind: command
+title: Zoom tool
+summary: Switches to the zoom tool: drag a range to fill the view.
+keywords: [zoom, tool]
+tags: [piano-roll]
+status: draft
+---
+Click to zoom in, right-click to zoom out.
+
+--- topic
+id: cmd:piano.transposeDown
+kind: command
+title: Transpose down a semitone
+summary: Lowers the selected notes by a semitone.
+keywords: [transpose, semitone]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.transposeUp
+kind: command
+title: Transpose up a semitone
+summary: Raises the selected notes by a semitone.
+keywords: [transpose, semitone]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.zoomFit
+kind: command
+title: Zoom to fit the pattern
+summary: Zooms the piano roll so the whole pattern fits the view.
+keywords: [zoom, fit]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.zoomIn
+kind: command
+title: Zoom in
+summary: Zooms the piano roll in.
+keywords: [zoom]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: cmd:piano.zoomOut
+kind: command
+title: Zoom out
+summary: Zooms the piano roll out.
+keywords: [zoom]
+tags: [piano-roll]
+status: draft
+---

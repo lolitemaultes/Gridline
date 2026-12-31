@@ -1,0 +1,21 @@
+--- topic
+id: settings/render/lastOptions
+kind: setting
+title: Render options
+summary: The render sheet's options as you last left them.
+keywords: [render, export]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/render/unloadProjects
+kind: setting
+title: Replace with the render
+summary: Projects where the render sheet mutes the source and freezes its instruments.
+keywords: [render, freeze, memory]
+tags: [settings]
+see: [docs/rendering.md#the-render-sheet]
+status: draft
+---
+Set by the render sheet's checkbox, per project. On: rendering to an audio clip or in place mutes the source and freezes its instruments, so their plugins unload; Unfreeze brings them back.

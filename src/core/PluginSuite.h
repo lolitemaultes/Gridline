@@ -1,7 +1,9 @@
 // Gridline — plugin suites (J-131): Gridline's own instruments and effects
 // built as standalone plugins (VST3, CLAP and, on macOS, Audio Unit) for any
-// host. A suite is one bundle per format ("Gridline Suite.vst3", ".clap",
-// ".component") holding one plugin class per member.
+// host. K-484: every member is a file of its own per format (Plasma.vst3,
+// Plasma.clap, Plasma.component; cmake/GridlineSingles.cmake) in a folder per
+// suite. The one-bundle form ("Gridline Suite.vst3" holding every member) is
+// still built for the test `suite` only.
 //
 // Membership: every built-in instrument and effect belongs to the suite
 // "gridline" ("Gridline Suite") unless it is excluded (it only makes sense

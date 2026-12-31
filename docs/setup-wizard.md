@@ -13,9 +13,9 @@ as a plugin).
 The wizard says **Step 1 of 4** and so on at the top; **Back** and **Next** move between the steps,
 and **Skip** closes it.
 
-1. **Workspace: Choose your workspace layout.** Pick Studio, Clips, Smooth or Tracker (Clips and Smooth
-   carry a Beta tag). Your projects, sounds and theme stay the same whichever you pick, and you can
-   switch later from the View menu.
+1. **Workspace: Choose your workspace layout.** Pick Studio or Tracker. Your projects, sounds and theme
+   stay the same whichever you pick, and you can switch later from the View menu. Clips and Smooth are
+   being rebuilt for a later version; see [Clips and Smooth](clips-and-smooth.md).
 2. **Look: Pick your look and theme.** Click **Dark**, **Light**, **Night** (darker panels for dim
    rooms) or **Tinted** (blue-grey panels) to preview it live across the whole window behind the
    wizard. On a dark look, **High-contrast white text and icons** makes text brighter. Accent colour,
@@ -38,10 +38,6 @@ The steps follow your layout:
 
 - **Studio**: the transport and top bar, the Browser, the Channel rack, the Piano roll, the Playlist,
   and the Mixer and effects.
-- **Clips**: the control bar and transport, the Browser, the clip grid and arrangement, the clip and
-  note editor, the Device chain and the Mixer.
-- **Smooth**: the control bar and transport, the track inspector, the Browser and library, the tracks
-  area, the Piano roll editor and the Mixer.
 - **Tracker**: the song header and order list, the pattern editor, the Browser and files, the Roll
   view, the song arrangement and the Mix view.
 

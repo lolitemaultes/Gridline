@@ -174,6 +174,7 @@ void gradientRect(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 top, ImU32 bottom,
 void insetField(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 bg, float rounding = 3);
 // Raised face (buttons, caption plates): `bg` shaded lighter at the top with a rim light.
 void raisedFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 bg, float rounding = 3);
+void handleFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 bg, float rounding);  // K-628: the same for a handle
 // Circle filled with a vertical gradient (top → bottom), anti-aliased edge.
 void gradientCircle(ImDrawList* dl, ImVec2 c, float r, ImU32 top, ImU32 bottom);
 // Rounded-cap arc (a0 < a1, screen radians).

@@ -96,6 +96,7 @@ struct MainLoop {
   uint64_t pokes = 0;     // sleeps ended by work another thread queued (UiWake.h)
   uint64_t busy = 0;      // sleeps ended by a change seen without an event (sound, MIDI, the song)
   uint64_t turns = 0;     // turns of the loop (with or without a frame)
+  uint64_t pluginTicks = 0;  // K-546: plugin interfaces' timers given a turn between frames (pumpPluginTimers)
   long long waitCpuNs = 0;  // the interface thread's processor time inside the wait
 };
 MainLoop& mainLoop();

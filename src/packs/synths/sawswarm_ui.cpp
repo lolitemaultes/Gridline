@@ -268,7 +268,7 @@ void drawSawSwarmEditor(App& a, const PluginTarget& t, float width) {
   duskx::valueBarCompact(a, t, cv, SwLevel, 582, 12, 124, 22, "Level", C.hot, 9.6f, fmtDbSigned, E.purple);
   duskx::valueBarCompact(a, t, cv, SwPan, 714, 12, 98, 22, "Pan", C.mod, 9.6f, duskx::fmtPanShort);
   const float outDb = dusk::tapPeakDb(t.tap(a));
-  dusk::meterBar(cv, 999, 13, 10, 20, outDb, false, 48.0f);  // one bar: the tap is mono
+  dusk::meterBar(cv, 999, 12, 10, 22, outDb, false, 48.0f);  // the output meter (one bar: the tap is mono), the fields' height
 
   // =========================================================================
   // ROW 1: HERO VISUALISER DECK (y=44..206, h=162)
@@ -292,7 +292,7 @@ void drawSawSwarmEditor(App& a, const PluginTarget& t, float width) {
                          "AMP ADSR", 2.2f, 17.0f);
   }
   {
-    static const char* kEgCap[4] = {"FLT ENV -> CUT", "FLT ENV -> SYNC", "FLT ENV -> SUB", "FLT ENV -> PTCH"};
+    static const char* kEgCap[4] = {"FLT ENV \xE2\x86\x92 CUT", "FLT ENV \xE2\x86\x92 SYNC", "FLT ENV \xE2\x86\x92 SUB", "FLT ENV \xE2\x86\x92 PTCH"};
     const int ed = std::clamp(sival(st, SwEgDest), 0, 3);
     auto [ep0, ep1] = dusk::well(cv, 570, 129, 144, 68);
     duskx::drawAdsrCurve(cv, ep0, ep1, sval(st, SwEgA), sval(st, SwEgD, 1.0f), sval(st, SwEgS, 1.0f), sval(st, SwEgR, 1.0f), C.mod,
@@ -333,17 +333,19 @@ void drawSawSwarmEditor(App& a, const PluginTarget& t, float width) {
   }
   static const char* kUniPills[4] = {"Off", "2V", "4V", "8V"};
   duskx::segSwitchTone(a, t, cv, SwUnison, 22, 236, 132, 19, kUniPills, 4, C.hot, 9.2f);
-  duskx::toggleTone(a, t, cv, SwOctaver, 158, 236, 48, 19, "Oct", true, C.hot, 9.0f);
-  duskx::toggleTone(a, t, cv, SwUniRetrig, 210, 236, 56, 19, "Retrig", false, C.hot, 9.0f);
+  // K-542/544: worded switch faces (names were cut beside pairs), a group gap apart
+  duskx::toggleTone(a, t, cv, SwOctaver, 162, 236, 46, 19, "Oct", false, C.hot, 9.0f);
+  duskx::toggleTone(a, t, cv, SwUniRetrig, 216, 236, 50, 19, "Retrig", false, C.hot, 9.0f);
   duskx::knobCompact(a, t, cv, SwUniDetune, 50, 262, 23, "Detune", 58, C.hot, true, false, duskx::fmtPct01, 9.6f, 9.0f);
   duskx::knobCompact(a, t, cv, SwUniPan, 112, 262, 23, "Spread", 58, C.mod, false, false, duskx::fmtPct01, 9.6f, 9.0f);
   duskx::knobCompact(a, t, cv, SwTranspose, 174, 262, 23, "Transp", 58, 0, false, false, duskx::fmtSt, 9.6f, 9.0f);
   duskx::knobCompact(a, t, cv, SwFine, 236, 262, 23, "Fine", 58, 0, false, false, duskx::fmtCt, 9.6f, 9.0f);
   duskx::rule(cv, 22, 317, 244);
   dusk::caption(cv, 22, 322, 244, "VOICE · GLIDE · AMP ADSR");
-  duskx::toggleTone(a, t, cv, SwMono, 22, 336, 68, 19, "Mono", true, C.hot, 9.0f);
-  duskx::toggleTone(a, t, cv, SwGlideStatic, 94, 336, 86, 19, "Const Time", false, C.mod, 8.8f);
-  duskx::toggleTone(a, t, cv, SwGlideHeld, 184, 336, 82, 19, "Legato", false, C.mod, 9.0f);
+  // K-542/544: worded switch faces (names were cut beside pairs), a group gap apart
+  dusk::voiceModeBar(a, t, cv, SwMono, -1, 22, 336, 96, 19, C.hot, 9.0f);  // K-544 (user 12-18): Poly | Mono, one joined bar
+  duskx::toggleTone(a, t, cv, SwGlideStatic, 126, 336, 72, 19, "Const Time", false, C.mod, 8.8f);
+  duskx::toggleTone(a, t, cv, SwGlideHeld, 206, 336, 60, 19, "Legato", false, C.mod, 9.0f);
   duskx::valueBarCompact(a, t, cv, SwGlide, 22, 359, 244, 21, "Glide", C.hot, 9.4f, duskx::fmtPct01);
   duskx::knobCompact(a, t, cv, SwAmpA, 50, 385, 22, "Amp A", 58, C.hot, false, false, duskx::fmtPct01, 9.4f, 8.8f);
   duskx::knobCompact(a, t, cv, SwAmpD, 112, 385, 22, "Amp D", 58, C.hot, false, false, duskx::fmtPct01, 9.4f, 8.8f);
@@ -358,16 +360,17 @@ void drawSawSwarmEditor(App& a, const PluginTarget& t, float width) {
     const int si = std::clamp(sival(st, SwSubOct, 4), 0, 8);
     dusk::caption(cv, 294, 221, 210, "SUB-SAW & HARD SYNC", kSubBadge[si], E.purple);
   }
-  duskx::toggleTone(a, t, cv, SwSubRetrig, 294, 236, 68, 19, "Restart", true, E.purple, 9.0f);
-  duskx::toggleTone(a, t, cv, SwSubInvert, 366, 236, 67, 19, "Invert", false, E.purple, 9.0f);
-  duskx::toggleTone(a, t, cv, SwSubSquare, 437, 236, 67, 19, "Square", false, E.purple, 9.0f);
+  // K-542/544: worded switch faces (names were cut beside pairs), a group gap apart
+  duskx::toggleTone(a, t, cv, SwSubRetrig, 294, 236, 64, 19, "Restart", false, E.purple, 9.0f);
+  duskx::toggleTone(a, t, cv, SwSubInvert, 366, 236, 65, 19, i18n::tr(C_("flip", "Invert")), false, E.purple, 9.0f);
+  duskx::toggleTone(a, t, cv, SwSubSquare, 439, 236, 65, 19, "Square", false, E.purple, 9.0f);
   duskx::knobCompact(a, t, cv, SwSubLevel, 329, 264, 24, "Sub Lvl", 66, E.purple, false, false, duskx::fmtPct01);
   duskx::knobCompact(a, t, cv, SwSubPhase, 399, 264, 24, "Phase", 66, E.purple, false, false, duskx::fmtPct01);
   duskx::knobCompact(a, t, cv, SwSubDetune, 469, 264, 24, "Detune", 66, C.mod, false, false, duskx::fmtPct01);
   duskx::rule(cv, 294, 326, 210);
   dusk::caption(cv, 294, 332, 210, "HARD SYNC & NOISE");
-  duskx::toggleTone(a, t, cv, SwSyncOn, 294, 350, 90, 22, "Sync On", true, C.hot, 9.2f);
-  duskx::comboFieldCompact(a, t, cv, SwSubOct, 390, 350, 114, 22, "Sub Oct", E.purple, 9.2f);
+  duskx::toggleTone(a, t, cv, SwSyncOn, 294, 350, 90, 22, "Sync", true, C.hot, 9.2f);
+  duskx::comboFieldCompact(a, t, cv, SwSubOct, 392, 350, 112, 22, "Sub Oct", E.purple, 9.2f);  // K-544: 8 px from Sync On
   const bool syncOn = sbval(st, SwSyncOn);
   duskx::knobCompact(a, t, cv, SwSyncFreq, 346, 383, 24, "Sync Freq", 84, C.hot, false, !syncOn, duskx::fmtPct01);
   duskx::knobCompact(a, t, cv, SwNoise, 450, 383, 24, "Noise", 84, C.textDim, false, false, duskx::fmtPct01);
@@ -397,9 +400,10 @@ void drawSawSwarmEditor(App& a, const PluginTarget& t, float width) {
   dusk::caption(cv, 796, 221, 222, "GATED LFO", lfoSync ? "TEMPO SYNC" : "FREE RATE");
   static const char* kLfoPills[4] = {"Tri", "Saw", "Sqr", "Rnd"};
   duskx::segSwitchTone(a, t, cv, SwLfoShape, 796, 236, 222, 20, kLfoPills, 4, C.led, 9.4f);
-  duskx::toggleTone(a, t, cv, SwLfoSync, 796, 264, 70, 20, "Sync", true, C.led, 9.0f);
-  duskx::toggleTone(a, t, cv, SwLfoRetrig, 872, 264, 70, 20, "Retrig", true, C.led, 9.0f);
-  duskx::toggleTone(a, t, cv, SwLfoInvert, 948, 264, 70, 20, "Invert", false, C.led, 9.0f);
+  // K-542/544: worded switch faces (names were cut beside pairs), a group gap apart
+  duskx::toggleTone(a, t, cv, SwLfoSync, 796, 264, 68, 20, "Sync", false, C.led, 9.0f);
+  duskx::toggleTone(a, t, cv, SwLfoRetrig, 872, 264, 68, 20, "Retrig", false, C.led, 9.0f);
+  duskx::toggleTone(a, t, cv, SwLfoInvert, 948, 264, 70, 20, i18n::tr(C_("flip", "Invert")), false, C.led, 9.0f);
   duskx::knobCompact(a, t, cv, SwLfoSpeed, 822, 297, 24, "Speed", 53, C.led, false, false, duskx::fmtPct01, 9.6f, 9.0f);
   duskx::knobCompact(a, t, cv, SwLfoAttack, 878, 297, 24, "Attack", 53, C.led, false, false, duskx::fmtPct01, 9.6f, 9.0f);
   duskx::knobCompact(a, t, cv, SwLfoRelease, 934, 297, 24, "Release", 53, C.led, false, false, duskx::fmtPct01, 9.6f, 9.0f);
@@ -497,9 +501,12 @@ void drawSawSwarmEditor(App& a, const PluginTarget& t, float width) {
   // Arpeggiator + Mod Wheel Card (x=738, w=290)
   const bool arpOn = sbval(st, SwArpOn);
   dusk::card(cv, 738, 582, 290, 138);
-  dusk::cardTitle(cv, 748, 589, "Arpeggiator", arpOn, true, C.led);
-  duskx::toggleTone(a, t, cv, SwArpOn, 864, 588, 52, 19, "PLAY", true, C.hot, 9.2f);
-  duskx::badge(cv, 924, 589, 94, 18, "MOD WHEEL", C.hot, 8.8f);
+  // (coordinator review: one enable, the section's compact Off | On at the right of the arp column's title row; the two
+  // columns' titles in the pack's caption style; no status dot, no badge dressed as a button)
+  (void)arpOn;
+  dusk::caption(cv, 748, 589, 110, "ARPEGGIATOR");
+  duskx::toggleTone(a, t, cv, SwArpOn, 862, 586, 60, 19, "On", true, C.hot, 9.2f);
+  dusk::caption(cv, 946, 589, 72, "MOD WHEEL");
   duskx::comboFieldCompact(a, t, cv, SwArpMode, 748, 616, 174, 23, "Mode", C.mod, 9.6f);
   duskx::comboFieldCompact(a, t, cv, SwArpRange, 748, 645, 174, 23, "Range", C.hot, 9.6f);
   duskx::comboFieldCompact(a, t, cv, SwArpSync, 748, 674, 174, 23, "Step", C.led, 9.6f);

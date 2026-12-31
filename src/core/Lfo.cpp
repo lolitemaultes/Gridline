@@ -13,6 +13,7 @@
 #include "Macros.h"
 #include "Presets.h"
 #include "Project.h"
+#include "ClampSafe.h"
 
 namespace gl::lfo {
 
@@ -68,6 +69,7 @@ const char* kindName(LfoKind k) {
   switch (k) {
     case LfoKind::Chaos: return i18n::N_("Chaos");
     case LfoKind::Random: return i18n::N_("Random");
+    case LfoKind::Envelope: return i18n::N_("Envelope");  // K-476 M2
     default: return i18n::N_("LFO");
   }
 }
@@ -87,6 +89,7 @@ const char* characterName(float c) { return c < 0.34f ? i18n::N_("Calm") : c < 0
 const char* kindSummary(const SongLfo& l) {
   if (l.kind == LfoKind::Chaos) return characterName(l.character);
   if (l.kind == LfoKind::Random) return triggerName(l.trigger);
+  if (l.kind == LfoKind::Envelope) return l.legato ? i18n::N_("Legato") : i18n::N_("ADSR");  // K-476 M2
   return shapeShortName(l.shape);
 }
 
@@ -118,6 +121,7 @@ int nextColour(const Song& s) {
 bool isLfoParam(const Song& s, ParamId pid) {
   const SongLfo* l = s.lfo(pid.owner);
   if (!l || pid.index >= static_cast<uint32_t>(LfoParam::Count)) return false;
+  if (pid.index >= static_cast<uint32_t>(LfoParam::Attack)) return l->kind == LfoKind::Envelope;  // K-476 M2
   return pid.index != static_cast<uint32_t>(LfoParam::Character) || l->kind == LfoKind::Chaos;
 }
 
@@ -254,7 +258,7 @@ std::vector<LfoPoint> drawStroke(const SongLfo& l, const std::vector<std::pair<f
   // Which cells the stroke crosses, and its value in each (later passes win).
   std::array<float, 64> val{};
   std::array<bool, 64> hit{};
-  auto cellOf = [&](float x) { return std::clamp(static_cast<int>(std::floor(std::clamp(x, 0.0f, 1.0f) * static_cast<float>(n))), 0, n - 1); };
+  auto cellOf = [&](float x) { return gl::clampSafe(static_cast<int>(std::floor(std::clamp(x, 0.0f, 1.0f) * static_cast<float>(n))), 0, n - 1); };
   auto put = [&](float x, float y) {
     const int c = cellOf(x);
     val[static_cast<size_t>(c)] = std::clamp(y, -1.0f, 1.0f);
@@ -469,14 +473,18 @@ SongLfo makeDefault(const Song& s, LfoKind kind) {
   } else if (kind == LfoKind::Random) {
     l.rateNote = 6;  // 1/8
     l.trigger = RandomTrigger::Tempo;
+  } else if (kind == LfoKind::Envelope) {  // K-476 M2: up from the knob, on every channel's notes until set
+    l.unipolar = true;
+    l.restart = LfoRestart::EachNote;
   }
   // A seed of its own, from its id (the same on every computer of a shared session).
-  if (kind != LfoKind::Lfo) l.seed = static_cast<uint32_t>(s.peekId() * 2654435761u) | 1u;
+  if (kind == LfoKind::Chaos || kind == LfoKind::Random) l.seed = static_cast<uint32_t>(s.peekId() * 2654435761u) | 1u;
   return l;
 }
 
 ObjectId addNew(Document& d, LfoKind kind) {
-  const char* label = kind == LfoKind::Chaos ? "add chaos source" : kind == LfoKind::Random ? "add random source" : "add LFO";
+  const char* label = kind == LfoKind::Chaos ? "add chaos source" : kind == LfoKind::Random ? "add random source"
+                      : kind == LfoKind::Envelope ? "add envelope" : "add LFO";
   return d.addLfo(makeDefault(d.song(), kind), -1, label);
 }
 
@@ -486,10 +494,20 @@ bool roll(Document& d, ObjectId id) {
   return d.editLfo(id, "roll a random value", [](SongLfo& x) { ++x.roll; });
 }
 
+bool hostedParam(const Song& s, ParamId t) {
+  if (const Channel* c = s.channel(t.owner))
+    return t.index >= kChannelPluginBase && t.index < kNoteFxBase && isHostedType(c->plugin.type);
+  const MixerTrack* m = s.mixerTrack(t.owner);
+  if (!m || t.index < kSlotBase) return false;
+  const uint32_t rel = t.index - kSlotBase, slot = rel / kSlotStride;
+  return rel % kSlotStride < kSlotEnable && slot < m->slots.size() && isHostedType(m->slots[slot].plugin.type);
+}
+
 bool link(Document& d, ObjectId lfo, ParamId target, float amount) {
   const Song& s = d.song();
   if (!s.lfo(lfo) || !canTarget(s, target)) return false;
   ModLink l = makeLink(lfo, target, amount);
+  if (hostedParam(s, target)) l.smoothMs = kHostedLinkSmoothMs;  // K-476 M3 (no zipper on an installed plugin)
   if (const ModLink* cur = findLfoLink(s, lfo, target.owner, target.index)) l = *cur, l.enabled = true;
   return d.setModLink(l);
 }
@@ -499,7 +517,11 @@ ObjectId newForKnob(Document& d, ParamId target, const SongLfo* preset, LfoKind 
   if (!canTarget(s, target) || s.lfos.size() >= static_cast<size_t>(kMaxSongLfos)) return kNoId;
   SongLfo l = makeDefault(s, kind);
   if (preset) applyPreset(l, *preset);
-  const char* label = l.kind == LfoKind::Chaos ? "new chaos for this knob" : l.kind == LfoKind::Random ? "new random for this knob" : "new LFO for this knob";
+  const char* label = l.kind == LfoKind::Chaos ? "new chaos for this knob" : l.kind == LfoKind::Random ? "new random for this knob"
+                      : l.kind == LfoKind::Envelope ? "new envelope for this knob" : "new LFO for this knob";
+  // K-476 M2 (user Q2): an envelope made from a knob follows the notes of that knob's channel.
+  if (l.kind == LfoKind::Envelope && s.channel(target.owner)) l.noteChannel = target.owner;
+  l.home = macro::ownerFor(s, target);  // K-476 M4: made from this knob's channel or mixer track
   d.beginGroup(label);
   const ObjectId id = d.addLfo(l, -1, label);
   const bool ok = id != kNoId && link(d, id, target);
@@ -573,6 +595,34 @@ const std::vector<Preset>& presets() {
     bounce.points = {{0.0f, -1.0f, 0.0f, kLfoPointSmooth}, {0.25f, 1.0f, 0.0f, kLfoPointSmooth}, {0.5f, -1.0f, 0.0f, kLfoPointSmooth},
                      {0.75f, 0.3f, 0.0f, kLfoPointSmooth}};
     add(i18n::N_("Bounce 1/2"), bounce);
+    return out;
+  }();
+  return v;
+}
+
+// K-476 M2: the factory envelopes (their own list: the LFO list stays as it was).
+const std::vector<Preset>& presets(LfoKind kind) {
+  if (kind != LfoKind::Envelope) return presets();
+  static const std::vector<Preset> v = [] {
+    std::vector<Preset> out;
+    auto add = [&out](const char* name, const SongLfo& l) {
+      Preset p;
+      p.name = name;
+      p.lfo = l;
+      p.factory = true;
+      out.push_back(std::move(p));
+    };
+    auto env = [](float a, float d, float sus, float r, float vel) {
+      SongLfo l;
+      l.kind = LfoKind::Envelope;
+      l.unipolar = true;
+      l.restart = LfoRestart::EachNote;
+      l.attackMs = a, l.decayMs = d, l.sustain = sus, l.releaseMs = r, l.velAmount = vel;
+      return l;
+    };
+    add(i18n::N_("Envelope pluck"), env(2, 180, 0.0f, 120, 0.6f));
+    add(i18n::N_("Envelope swell"), env(900, 400, 0.8f, 1200, 0.0f));
+    add(i18n::N_("Envelope gate"), env(3, 0, 1.0f, 30, 0.0f));
     return out;
   }();
   return v;
@@ -708,6 +758,68 @@ void applyPreset(SongLfo& l, const SongLfo& p) {
   l.colour = colour;
   l.on = on;
   l.noteChannel = notes;
+}
+
+}  // namespace gl::lfo
+
+namespace gl::lfo {
+
+// K-476 M2: the envelope's stage machine (see Lfo.h).
+double envAdvance(EnvState& e, const EnvSettings& s, bool gate, bool trigger, float velocity, double dt) {
+  const double attack = std::clamp(s.attackMs, 0.0, 10000.0) * 0.001, decay = std::clamp(s.decayMs, 0.0, 10000.0) * 0.001;
+  const double release = std::clamp(s.releaseMs, 0.0, 10000.0) * 0.001, sustain = std::clamp(s.sustain, 0.0, 1.0);
+  const bool opens = gate && !e.gate;
+  if (trigger && (!s.legato || opens || e.stage == EnvStage::Idle || e.stage == EnvStage::Release)) {
+    const double va = std::clamp(s.velAmount, 0.0, 1.0);
+    e.peak = static_cast<float>(1.0 - va * (1.0 - std::clamp(static_cast<double>(velocity), 0.0, 1.0)));
+    e.stage = EnvStage::Attack;
+  }
+  if (!gate && e.gate && e.stage != EnvStage::Idle && e.stage != EnvStage::Release) e.stage = EnvStage::Release, e.from = e.level;
+  e.gate = gate;
+  const double peak = e.peak, hold = sustain * peak;
+  double left = dt;  // a stage that ends inside the step hands the rest of it to the next
+  for (int guard = 0; guard < 4 && left > 0; ++guard) {
+    switch (e.stage) {
+      case EnvStage::Idle: e.level = 0; left = 0; break;
+      case EnvStage::Attack: {
+        if (attack <= 0 || e.level >= peak) {
+          e.level = peak, e.stage = EnvStage::Decay;
+          break;
+        }
+        const double need = (peak - e.level) / peak * attack;  // the time to the peak at this rate
+        if (left < need) e.level += left / attack * peak, left = 0;
+        else e.level = peak, e.stage = EnvStage::Decay, left -= need;
+        break;
+      }
+      case EnvStage::Decay: {
+        if (decay <= 0 || e.level <= hold || peak <= hold) {
+          e.level = std::min(e.level, std::max(hold, 0.0)), e.stage = EnvStage::Sustain;
+          if (e.level < hold) e.level = hold;
+          break;
+        }
+        const double rate = (peak - hold) / decay;
+        const double need = (e.level - hold) / rate;
+        if (left < need) e.level -= left * rate, left = 0;
+        else e.level = hold, e.stage = EnvStage::Sustain, left -= need;
+        break;
+      }
+      case EnvStage::Sustain: e.level = hold; left = 0; break;
+      case EnvStage::Release: {
+        if (release <= 0 || e.level <= 0 || e.from <= 0) {
+          e.level = 0, e.stage = EnvStage::Idle;
+          break;
+        }
+        const double rate = e.from / release;
+        const double need = e.level / rate;
+        if (left < need) e.level -= left * rate, left = 0;
+        else e.level = 0, e.stage = EnvStage::Idle, left = 0;
+        break;
+      }
+    }
+  }
+  if (!std::isfinite(e.level)) e.level = 0, e.stage = EnvStage::Idle;
+  e.level = std::clamp(e.level, 0.0, 1.0);
+  return e.level;
 }
 
 }  // namespace gl::lfo

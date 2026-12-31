@@ -72,6 +72,10 @@ struct NoteFxContext {
   double spt = 1;          // samples per tick
   bool playing = false;    // transport running (else a free-running clock)
   uint32_t* idCounter = nullptr;
+  // K-477 H1: the song's chords and keys in song time (song mode; null otherwise), owned by the program.
+  const HarmonySpan* harmony = nullptr;
+  int harmonyCount = 0;
+  const HarmonySpan* harmonyAt(double t) const { return harmonySpanAt(harmony, harmonyCount, t); }
 
   // First block offset at or after tick `t` (may lie outside the segment).
   int64_t offsetOf(double t) const {

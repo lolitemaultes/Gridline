@@ -1,0 +1,256 @@
+--- topic
+id: plugin[gl.turntable]
+kind: window
+title: Turntable (old)
+summary: An older turntable instrument that plays a sample on a platter, played by notes.
+keywords: [turntable, record, platter, old]
+tags: [plugins, instruments]
+status: draft
+---
+Notes can run the motor or jump to a cue, and key track changes the speed with the key. It is hidden from the plugin lists and opens only in older projects, because the Turntable effect replaced it.
+
+--- topic
+id: plugin[gl.turntable]/params/position
+kind: pluginParam
+param: 0
+title: Position
+summary: Where on the platter the record sits while it is held.
+keywords: [position, scratch]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the platter or scope to set it. While the motor runs, the platter moves on its own. It only acts while the platter is held.
+
+--- topic
+id: plugin[gl.turntable]/params/mute
+kind: pluginParam
+param: 1
+title: Mute
+summary: Silences the deck.
+keywords: [mute]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.turntable]/params/speed
+kind: pluginParam
+param: 2
+title: Speed
+summary: How fast the motor turns the record; 100% is the sample's own speed.
+keywords: [speed, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.turntable]/params/acceleration
+kind: pluginParam
+param: 3
+title: Acceleration
+summary: How quickly the platter speeds up or slows down.
+keywords: [acceleration, inertia, spin-up]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Accel. Lower is slower, like a heavy platter.
+
+--- topic
+id: plugin[gl.turntable]/params/pan
+kind: pluginParam
+param: 4
+title: Pan
+summary: Moves the deck left or right.
+keywords: [pan, balance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.turntable]/params/volume
+kind: pluginParam
+param: 5
+title: Volume
+summary: The deck's level.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.turntable]/params/hold
+kind: pluginParam
+param: 6
+title: Hold
+summary: Holds the platter by hand, so it follows the position you set.
+keywords: [hold, hand, scratch]
+tags: [plugins, instruments]
+status: draft
+---
+Grabbing the platter turns it on while you drag.
+
+--- topic
+id: plugin[gl.turntable]/params/sensitivity
+kind: pluginParam
+param: 7
+title: Sensitivity
+summary: How far the record moves when you drag the platter.
+keywords: [sensitivity, drag]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Sense. It only changes how dragging feels.
+
+--- topic
+id: plugin[gl.turntable]/params/motor
+kind: pluginParam
+param: 8
+title: Motor
+summary: Turns the motor backwards, off, or forwards.
+keywords: [motor, direction, play]
+tags: [plugins, instruments]
+status: draft
+---
+A new deck starts paused.
+
+--- topic
+id: plugin[gl.turntable]/params/settle
+kind: pluginParam
+param: 9
+title: Settle
+summary: How gently the platter pulls to the held position; higher is softer.
+keywords: [settle, spring]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts while the platter is held.
+
+--- topic
+id: plugin[gl.turntable]/params/momentum
+kind: pluginParam
+param: 10
+title: Momentum
+summary: How long the platter keeps moving after it is pushed.
+keywords: [momentum, spring]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts while the platter is held.
+
+--- topic
+id: plugin[gl.turntable]/params/stiffness
+kind: pluginParam
+param: 11
+title: Stiffness
+summary: How loosely the platter follows the held position; higher is looser.
+keywords: [stiffness, spring]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts while the platter is held.
+
+--- topic
+id: plugin[gl.turntable]/params/carry
+kind: pluginParam
+param: 12
+title: Carry
+summary: Balances direct tracking against momentum.
+keywords: [carry, spring]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 settle and momentum do nothing; at the top stiffness does nothing. It only acts while the platter is held.
+
+--- topic
+id: plugin[gl.turntable]/params/turns
+kind: pluginParam
+param: 13
+title: Turns
+summary: Adds whole turns to the held position.
+keywords: [turns, revolutions]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts while the platter is held.
+
+--- topic
+id: plugin[gl.turntable]/params/timecode
+kind: pluginParam
+param: 17
+title: Timecode
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [timecode, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+It is kept for imported projects.
+
+--- topic
+id: plugin[gl.turntable]/params/phonoPreamp
+kind: pluginParam
+param: 18
+title: Phono preamp
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [phono, preamp, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+It is kept for imported projects.
+
+--- topic
+id: plugin[gl.turntable]/params/largeEditor
+kind: pluginParam
+param: 19
+title: Large editor
+summary: Makes the scope taller.
+keywords: [editor, size]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Large scope. It only changes the display.
+
+--- topic
+id: plugin[gl.turntable]/params/emptyDeck
+kind: pluginParam
+param: 20
+title: Empty deck
+summary: Plays silence instead of the built-in loop when no sample is loaded.
+keywords: [empty, deck, sample]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.turntable]/params/notes
+kind: pluginParam
+param: 14
+title: Notes
+summary: What notes do: nothing, run the motor, or jump to the cue and run.
+keywords: [notes, cue, motor]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.turntable]/params/keyTrack
+kind: pluginParam
+param: 15
+title: Key track
+summary: Plays higher keys faster and lower keys slower, from middle C at the set speed.
+keywords: [key tracking, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+Off, every key plays at the set speed.
+
+--- topic
+id: plugin[gl.turntable]/params/cue
+kind: pluginParam
+param: 16
+title: Cue
+summary: Where notes start the record when notes are set to cue and motor.
+keywords: [cue, start]
+tags: [plugins, instruments]
+status: draft
+---
+Shift-click on the scope to set it.

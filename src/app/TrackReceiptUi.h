@@ -9,6 +9,9 @@
 // and opens it. The typed fields are saved in the project (Song::trackReceipt).
 #pragma once
 
+#include <string>
+#include <vector>
+
 namespace gl {
 
 class App;
@@ -23,6 +26,12 @@ void draw(App& a);
 void shutdown();
 // Settings > General: "Look up Tracklib licence details online" (receipt.lookupOnline).
 void settingsSection(App& a);
+// K-321m (dev): `receipt parts` the timelines' parts and their owners; `receipt jump <part> [timeline]` goes to
+// a part's first owner as a click does, and prints where the app is then; `receipt state` prints that alone;
+// `receipt hover <part> [frames]` points at a part of the first timeline; `receipt scroll <y>` holds the results list
+// at y (-1: free); `receipt geom` prints the last
+// frame's timeline geometry (waveform colour and columns, the tooltip, the part and its row, the window).
+void devCommand(App& a, const std::vector<std::string>& args, int frame);
 
 }  // namespace receiptui
 

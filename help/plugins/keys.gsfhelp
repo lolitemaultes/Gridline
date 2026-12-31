@@ -1,0 +1,236 @@
+--- topic
+id: plugin[gl.keys]
+kind: window
+title: Keys
+summary: Electric and acoustic piano sounds: four electric pianos and two pianos.
+keywords: [piano, electric, keys, tremolo]
+tags: [plugins, instruments]
+status: draft
+---
+Hardness, decay, treble and muffle shape the tone, and velocity can change the hardness and brightness. A tremolo or auto-pan, overdrive and stretch tuning are built in.
+
+--- topic
+id: plugin[gl.keys]/params/decay
+kind: pluginParam
+param: 0
+title: Decay
+summary: How long a held note rings, from 0.3 to 12 s; higher notes fade sooner.
+keywords: [decay, sustain, length, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/release
+kind: pluginParam
+param: 1
+title: Release
+summary: How fast a note fades once the key is released.
+keywords: [release, damper, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/hardness
+kind: pluginParam
+param: 2
+title: Hardness
+summary: How hard the hammers strike: harder is brighter and more biting.
+keywords: [hardness, bark, brightness, keys]
+tags: [plugins, instruments]
+status: draft
+---
+On the electric piano models it sets how much the tine barks; on the piano models how bright the strings and the hammer knock are.
+
+--- topic
+id: plugin[gl.keys]/params/treble
+kind: pluginParam
+param: 3
+title: Treble
+summary: Raises or lowers the highs above 3 kHz, by up to 12 dB.
+keywords: [treble, eq, brightness, keys]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the tone display up or down.
+
+--- topic
+id: plugin[gl.keys]/params/muffle
+kind: pluginParam
+param: 4
+title: Muffle
+summary: A low-pass filter that darkens the sound, from 500 Hz to 20 kHz.
+keywords: [muffle, filter, low pass, keys]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the tone display sideways.
+
+--- topic
+id: plugin[gl.keys]/params/tremoloRate
+kind: pluginParam
+param: 5
+title: Tremolo rate
+summary: How fast the tremolo or auto-pan moves, from 0.1 to 10 Hz.
+keywords: [tremolo, rate, auto pan, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/tremoloDepth
+kind: pluginParam
+param: 6
+title: Tremolo depth
+summary: How strong the tremolo or auto-pan is.
+keywords: [tremolo, depth, auto pan, keys]
+tags: [plugins, instruments]
+status: draft
+---
+The tremolo moves the two sides in turn, so it needs some Stereo to be heard as a wobble.
+
+--- topic
+id: plugin[gl.keys]/params/stereo
+kind: pluginParam
+param: 7
+title: Stereo
+summary: How wide the sound is, and how much the tremolo moves between the sides.
+keywords: [stereo, width, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/detune
+kind: pluginParam
+param: 8
+title: Detune
+summary: Detunes the two sides (or the two strings of a piano) by up to 30 cents.
+keywords: [detune, chorus, strings, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/overdrive
+kind: pluginParam
+param: 9
+title: Overdrive
+summary: Saturates the sound, like an amplifier pushed hard.
+keywords: [overdrive, drive, amp, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/velocitySens
+kind: pluginParam
+param: 10
+title: Velocity sensitivity
+summary: How much softer notes are when played softly.
+keywords: [velocity, dynamics, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/volume
+kind: pluginParam
+param: 11
+title: Volume
+summary: The instrument's output level.
+keywords: [volume, level, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/velocityToHardness
+kind: pluginParam
+param: 12
+title: Velocity to hardness
+summary: Makes harder playing strike harder (positive) or softer (negative).
+keywords: [velocity, hardness, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/velocityToMuffle
+kind: pluginParam
+param: 13
+title: Velocity to muffle
+summary: Makes softly played notes darker.
+keywords: [velocity, muffle, brightness, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/tune
+kind: pluginParam
+param: 14
+title: Tune
+summary: Tunes the instrument by up to ±100 cents.
+keywords: [tune, pitch, cents, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/stretch
+kind: pluginParam
+param: 15
+title: Stretch
+summary: Stretches the tuning: higher notes sharper and lower notes flatter, as a tuner would.
+keywords: [stretch, tuning, railsback, keys]
+tags: [plugins, instruments]
+status: draft
+---
+In cents per octave away from middle C.
+
+--- topic
+id: plugin[gl.keys]/params/modulation
+kind: pluginParam
+param: 16
+title: Modulation
+summary: Whether the LFO makes a tremolo (volume) or an auto-pan (left to right).
+keywords: [tremolo, auto pan, modulation, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/model
+kind: pluginParam
+param: 17
+title: Model
+summary: The instrument: four electric pianos (tine, reed, bright, soft) or two pianos.
+keywords: [model, electric piano, piano, keys]
+tags: [plugins, instruments]
+status: draft
+---
+Grand and upright are hammered-string models; the upright sounds shorter and less pure.
+
+--- topic
+id: plugin[gl.keys]/params/velocityCurve
+kind: pluginParam
+param: 18
+title: Velocity curve
+summary: How velocity maps to level: linear, soft (easier to play loud) or hard.
+keywords: [velocity, curve, keys]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keys]/params/keyTrackedPan
+kind: pluginParam
+param: 19
+title: Key pan
+summary: Places low notes left and high notes right, like sitting at the keyboard.
+keywords: [pan, key, stereo, keys]
+tags: [plugins, instruments]
+status: draft
+---

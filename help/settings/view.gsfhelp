@@ -1,0 +1,30 @@
+--- topic
+id: settings/view/chordLane
+kind: setting
+title: Chord lane
+summary: Shows the chord lane even when the song has no chords yet.
+keywords: [chords, lane]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/view/chordLaneFolded
+kind: setting
+title: Fold the chord lane
+summary: The chord lane folds to a thin strip; double-click it to unfold.
+keywords: [chords, lane, fold]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/view/nextChord
+kind: setting
+title: Show next chord
+summary: While the song plays, the next chord is outlined in its last beat.
+keywords: [chords, lane, next, hint, playback]
+tags: [settings]
+status: draft
+---
+In View > Chord lane. In the beat before a chord change, the next chord's pill gets a thin outline (steady with reduced motion), the Tracker outlines its cell in the chord column, and with Show chord tones on, the piano keyboard shows its tones as hollow dots. It shows only while the song plays; nothing else changes. To get ideas for the chord after the last one, hover the empty lane after it and click the "+", or right-click the lane and pick Suggest a next chord.

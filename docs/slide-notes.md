@@ -43,7 +43,7 @@ the note already has changes only its pitch.
 A slide that changes the velocity draws its fade inside the note (a line from the velocity it
 starts from to its own, with a soft area under it) and in the velocity lane (the lane's bar for the
 slide runs from where it starts to the slide's velocity at its end). Velocity goes down to 0% in
-the piano roll's velocity lane, its velocity field and note properties, the Smooth event list and
+the piano roll's velocity lane, its velocity field and note properties, and
 the Tracker's volume column.
 
 The slide's velocity acts on the note's level: a note taken from velocity 40 to 120 plays three

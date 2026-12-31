@@ -178,8 +178,8 @@ math(EXPR rimY2 "${platterA_y} - ${R2} + 8")
 run(rim_dark2x 40 "${answer2}24 move ${platterA_x} ${rimY2}\n" --ui-scale 2 --size 3400x2300)
 run(rim_light2x 40 "${answer2}24 move ${platterA_x} ${rimY2}\n" --ui-scale 2 --size 3400x2300 --light)
 
-# ---- 5. every window layout: the platter scratches and nudges there too, and looks right
-foreach(lay live logic tracker)
+# ---- 5. the Tracker: the platter scratches and nudges there too, and looks right
+foreach(lay tracker)
   run(setup_${lay} 30 "1 waitfor platter-steady 60\n" --layout ${lay})
   set(last_out "${setup_${lay}_out}")
   locate("${setup_${lay}_out}" none)
@@ -288,7 +288,7 @@ endforeach()
 unset(ENV{GRIDLINE_PLATTER_PROFILE})
 unset(ENV{GRIDLINE_PLATTER_DRAWER})
 
-foreach(f decks scratch rim scroll rim_dark rim_light rim_dark2x rim_light2x rim_live_dark rim_live_light rim_logic_dark rim_logic_light
-          rim_tracker_dark rim_tracker_light map_dark map_light map_dark2x map_light2x)
+foreach(f decks scratch rim scroll rim_dark rim_light rim_dark2x rim_light2x rim_tracker_dark rim_tracker_light map_dark map_light
+          map_dark2x map_light2x)
   check("screenshot ${f}.ppm written" EXISTS "${OUT}/${f}.ppm")
 endforeach()

@@ -221,6 +221,11 @@ int padLayerCount(const std::string& data, int pad) {
 }
 
 struct PadsAux final : AuxData {
+  std::string from;  // the stored text all of it comes from
+  bool same(const AuxData& o) const override {
+    const auto* p = dynamic_cast<const PadsAux*>(&o);
+    return p && p->from == from;
+  }
   PadEnvelope vol[pp::kPadsAll], pan[pp::kPadsAll];
   PadLayerX extra[pp::kPadsAll * pp::kPadMaxLayers];
   int layers[pp::kPadsAll] = {};
@@ -248,17 +253,38 @@ std::vector<int64_t> warpSlices(const PluginState& st, const Sample& shown) {
   return out;
 }
 
+// The sound of a pad's layer: an untouched pad of the kit's row plays its built-in drum.
+static std::string padSoundPath(const std::string& data, int pad, int layer) {
+  std::string path = padSamplePath(data, pad, layer);
+  if (layer == 0 && pad < pp::kPads && path.empty() && static_cast<size_t>(pad) < builtinKit().size()) path = "builtin:" + builtinKit()[static_cast<size_t>(pad)];
+  return path;
+}
+
+std::vector<std::string> builtinSamplesOf(const PluginState& st) {
+  std::vector<std::string> out;
+  auto add = [&](const std::string& path) {
+    if (path.rfind("builtin:", 0) == 0 && std::find(out.begin(), out.end(), path) == out.end()) out.push_back(path);
+  };
+  if (st.type == "gl.pads") {
+    for (int k = 0; k < pp::kPadsAll; ++k)
+      for (int l = 0, n = std::max(pp::kPadLayers, padLayerCount(st.data, k)); l < n; ++l) add(padSoundPath(st.data, k, l));
+  } else {
+    add(st.data.substr(0, st.data.find('\n')));
+  }
+  return out;
+}
+
 bool prepareBuiltinAux(const PluginState& st, ChannelAux& aux) {
   using namespace pp;
   if (st.type == "gl.pads") {
     aux.samples.assign(static_cast<size_t>(kPadSampleSlots), nullptr);
     auto pa = std::make_shared<PadsAux>();
+    pa->from = st.data;
     for (int k = 0; k < kPadsAll; ++k) {
       const int nl = std::max(kPadLayers, padLayerCount(st.data, k));
       pa->layers[k] = nl;
       for (int l = 0; l < nl; ++l) {
-        std::string path = padSamplePath(st.data, k, l);
-        if (l == 0 && k < kPads && path.empty() && static_cast<size_t>(k) < builtinKit().size()) path = "builtin:" + builtinKit()[static_cast<size_t>(k)];
+        const std::string path = padSoundPath(st.data, k, l);
         if (l >= kPadLayers) parsePadLayer(padDataGet(st.data, "S" + std::to_string(k + 1) + "." + std::to_string(l + 1)), pa->extra[k * kPadMaxLayers + l]);
         if (path.empty() || path == "none") continue;
         aux.samples[static_cast<size_t>(padLayerSampleX(k, l))] = sampleCache().get(path);

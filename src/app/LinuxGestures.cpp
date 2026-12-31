@@ -10,9 +10,11 @@
 #include "../core/Timeline.h"
 #include "../core/TrackpadGesture.h"
 
+#if defined(__linux__)
+#include <dlfcn.h>
+#endif
 #if defined(__linux__) && !defined(GRIDLINE_LINUX_GESTURES_NO_SDL)
 #include <SDL.h>
-#include <dlfcn.h>
 #include <time.h>
 #include "SysWm.h"
 #endif
@@ -233,6 +235,74 @@ bool consumePinch(bool hovered, float x0, float y0, float x1, float y1, double& 
 // Native Linux runtime-loaded bridge (Wayland zwp_pointer_gestures_v1 + X11 XI 2.4)
 // ============================================================================
 
+#if defined(__linux__)
+
+namespace {
+
+// Minimal XInput 2.4 ABI (stable in libXi.so.6 / libX11.so.6) — zero compile-time header dependency.
+constexpr int kXiAllDevices = 0;
+constexpr int kXiGesturePinchBegin = 27;
+constexpr int kXiGesturePinchUpdate = 28;
+constexpr int kXiGesturePinchEnd = 29;
+
+struct GlXiEventMask {
+  int deviceid;
+  int mask_len;
+  unsigned char* mask;
+};
+
+using XiSelectEventsFn = int (*)(void* dpy, unsigned long win, GlXiEventMask* masks, int numMasks);
+using XiGetSelectedEventsFn = GlXiEventMask* (*)(void* dpy, unsigned long win, int* numMasks);
+using XFreeFn = int (*)(void* data);
+
+}  // namespace
+
+bool addX11PinchSelection(void* dpy, unsigned long xwin) {
+  if (!dpy || !xwin) return false;
+  void* xi = dlopen("libXi.so.6", RTLD_LAZY | RTLD_LOCAL);
+  void* x11 = dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
+  auto close = [&] {
+    if (xi) dlclose(xi);
+    if (x11) dlclose(x11);
+  };
+  auto xiSelectEvents = xi ? reinterpret_cast<XiSelectEventsFn>(dlsym(xi, "XISelectEvents")) : nullptr;
+  auto xiGetSelectedEvents = xi ? reinterpret_cast<XiGetSelectedEventsFn>(dlsym(xi, "XIGetSelectedEvents")) : nullptr;
+  auto xFree = x11 ? reinterpret_cast<XFreeFn>(dlsym(x11, "XFree")) : nullptr;
+  if (!xiSelectEvents || !xiGetSelectedEvents || !xFree) {
+    close();
+    return false;
+  }
+  // XISelectEvents replaces the window's whole mask for a device: start from what is selected for all
+  // devices now (SDL3, also under the SDL2 compatibility library, selects its own button, motion, key and
+  // focus events there) and only add the pinch events, so no event the window had is lost.
+  unsigned char maskBuf[16] = {};
+  int count = 0;
+  if (GlXiEventMask* masks = xiGetSelectedEvents(dpy, xwin, &count)) {
+    for (int i = 0; i < count; ++i)
+      if (masks[i].deviceid == kXiAllDevices && masks[i].mask)
+        for (int k = 0; k < std::min(masks[i].mask_len, static_cast<int>(sizeof maskBuf)); ++k) maskBuf[k] |= masks[i].mask[k];
+    xFree(masks);
+  }
+  auto setBit = [&](int bit) { maskBuf[bit >> 3] |= static_cast<unsigned char>(1u << (bit & 7)); };
+  setBit(kXiGesturePinchBegin);
+  setBit(kXiGesturePinchUpdate);
+  setBit(kXiGesturePinchEnd);
+
+  GlXiEventMask em{};
+  em.deviceid = kXiAllDevices;
+  em.mask_len = sizeof(maskBuf);
+  em.mask = maskBuf;
+  xiSelectEvents(dpy, xwin, &em, 1);
+  close();
+  return true;
+}
+
+#else
+
+bool addX11PinchSelection(void* /*xDisplay*/, unsigned long /*xWindow*/) { return false; }
+
+#endif
+
 #if defined(__linux__) && !defined(GRIDLINE_LINUX_GESTURES_NO_SDL)
 
 namespace {
@@ -280,18 +350,7 @@ using WlProxyMarshalConstructorFn = GlWlProxy* (*)(GlWlProxy*, uint32_t, const G
 using WlProxyMarshalConstructorVersionedFn = GlWlProxy* (*)(GlWlProxy*, uint32_t, const GlWlInterface*, uint32_t, ...);
 using WlDisplayRoundtripFn = int (*)(GlWlDisplay*);
 
-// Minimal XInput 2.4 ABI (stable in libXi.so.6 / libX11.so.6) — zero compile-time header dependency.
-constexpr int kXiAllDevices = 0;
-constexpr int kXiGesturePinchBegin = 27;
-constexpr int kXiGesturePinchUpdate = 28;
-constexpr int kXiGesturePinchEnd = 29;
 constexpr int kXiGesturePinchCancelled = (1 << 0);
-
-struct GlXiEventMask {
-  int deviceid;
-  int mask_len;
-  unsigned char* mask;
-};
 
 struct GlXiGesturePinchEvent {
   int type;
@@ -321,7 +380,6 @@ struct GlXiGesturePinchEvent {
 };
 
 using XiQueryVersionFn = int (*)(void* dpy, int* major, int* minor);
-using XiSelectEventsFn = int (*)(void* dpy, unsigned long win, GlXiEventMask* masks, int numMasks);
 using XQueryExtensionFn = int (*)(void* dpy, const char* name, int* majorOpcode, int* firstEvent, int* firstError);
 using XGetEventDataFn = int (*)(void* dpy, void* cookie);
 using XFreeEventDataFn = void (*)(void* dpy, void* cookie);
@@ -533,8 +591,7 @@ bool installX11(SDL_Window* window, const SDL_SysWMinfo& wm) {
   gNative.xGetEventData = reinterpret_cast<XGetEventDataFn>(dlsym(gNative.x11Lib, "XGetEventData"));
   gNative.xFreeEventData = reinterpret_cast<XFreeEventDataFn>(dlsym(gNative.x11Lib, "XFreeEventData"));
   auto xiQueryVersion = reinterpret_cast<XiQueryVersionFn>(dlsym(gNative.xiLib, "XIQueryVersion"));
-  auto xiSelectEvents = reinterpret_cast<XiSelectEventsFn>(dlsym(gNative.xiLib, "XISelectEvents"));
-  if (!xQueryExt || !gNative.xGetEventData || !gNative.xFreeEventData || !xiQueryVersion || !xiSelectEvents) {
+  if (!xQueryExt || !gNative.xGetEventData || !gNative.xFreeEventData || !xiQueryVersion) {
     uninstallNative();
     return false;
   }
@@ -550,17 +607,10 @@ bool installX11(SDL_Window* window, const SDL_SysWMinfo& wm) {
     return false;
   }
 
-  unsigned char maskBuf[8] = {};
-  auto setBit = [&](int bit) { maskBuf[bit >> 3] |= static_cast<unsigned char>(1u << (bit & 7)); };
-  setBit(kXiGesturePinchBegin);
-  setBit(kXiGesturePinchUpdate);
-  setBit(kXiGesturePinchEnd);
-
-  GlXiEventMask em{};
-  em.deviceid = kXiAllDevices;
-  em.mask_len = sizeof(maskBuf);
-  em.mask = maskBuf;
-  xiSelectEvents(dpy, xwin, &em, 1);
+  if (!addX11PinchSelection(dpy, xwin)) {
+    uninstallNative();
+    return false;
+  }
 
   SDL_EventState(SDL_SYSWMEVENT, SDL_ENABLE);
   gNative.xiOpcode = opcode;

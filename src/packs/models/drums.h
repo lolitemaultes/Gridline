@@ -99,6 +99,6 @@ int kickNoiseIndex(const std::string& path);
 // 1 = the engine FL imports and new instances use: wave table oscillator, fixed amp and sweep
 // laws, the channel envelopes and filter (PluginState::ins), notes end at note off without a
 // volume envelope.
-enum SweepParam { SkMaxFreq, SkMinFreq, SkFreqDecay, SkAmpDecay, SkClick, SkDist, SkSeed, SkModel, SkCount };
+enum SweepParam { SkMaxFreq, SkMinFreq, SkFreqDecay, SkAmpDecay, SkClick, SkDist, SkSeed, SkModel, SkLevel, SkCount };  // SkLevel: K-481
 
 }  // namespace gl::packs::models::dr

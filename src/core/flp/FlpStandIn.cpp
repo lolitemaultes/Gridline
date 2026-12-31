@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <set>
 #include "../../engine/Program.h"
+#include "../../engine/ProvenanceRender.h"
 #include "../../engine/Render.h"
 #include "../../engine/Sample.h"
 #include "../../engine/SampledInstrument.h"
@@ -27,6 +28,7 @@
 #include "FlpExportInternal.h"
 #include "FlpWrapper.h"
 #include "../../host/HostedPlugins.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp {
 
@@ -41,7 +43,7 @@ void put(PluginState& s, int k, double v) {
   if (k >= 0 && static_cast<size_t>(k) < s.params.size()) s.params[static_cast<size_t>(k)] = static_cast<float>(v);
 }
 int iprm(const PluginState& s, int k, int d = 0) { return static_cast<int>(std::lround(prm(s, k, static_cast<float>(d)))); }
-double clampd(double v, double lo, double hi) { return std::clamp(v, lo, hi); }
+double clampd(double v, double lo, double hi) { return gl::clampSafe(v, lo, hi); }
 double dbToGain(double db) { return std::pow(10.0, db / 20.0); }
 
 // ------------------------------------------------------------ catalogue
@@ -80,9 +82,10 @@ StandInPolicy standInPolicy(const std::string& type) {
     neutral("gl.hwinsert", "hardware insert: outboard gear on this studio's audio device; the slot stays neutral (FL routes outboard through the mixer's audio inputs and outputs)");  // K-101
     neutral("gl.shaper", "step volume / filter shaper: no FL effect plays a tempo-synced 16-step volume, filter and pan pattern");
     neutral("gl.terrace", "multiband step gate: no FL effect plays separate tempo-synced volume, cutoff and pan step patterns per frequency band; the slot stays neutral (render the track to keep the sound)");
-    neutral("gl.arp", "note processor: FL's channel arpeggiator carries one arpeggiator (rendered instruments include it)");
-    neutral("gl.chord", "note processor: FL channels have no chord generator; a rendered instrument plays the chords as rendered");
+    neutral("gl.arp", "note effect: FL's channel arpeggiator carries one arpeggiator (rendered instruments include it)");
+    neutral("gl.chord", "note effect: FL channels have no chord generator; a rendered instrument plays the chords as rendered");
     neutral("gl.chater", "Gridline-only effect, not yet offered in Gridline Suite: the slot stays neutral (render the track to keep the sound)");
+    neutral("gl.furrow", "moving notches: no FL effect plays a ladder of notches that glides, bends and spreads in layers; the slot stays neutral (render the track to keep the sound)");
     neutral("gl.scratcher", "old live-input scratch effect: FL's scratcher plays its own sample on top of the insert (that is the Turntable effect), so the slot stays neutral");
     return m;
   }();
@@ -621,10 +624,11 @@ RenderOut renderInstrument(const Song& song, const Channel& ch, const UsedNotes&
     for (size_t c = 0; c < t.audio.channels; ++c)
       for (size_t i = 0; i < t.audio.frames; ++i) t.audio.at(c, i) = static_cast<float>(t.audio.at(c, i) * samplerGain);
     const std::string file = (fs::path(dir) / (stem + "_" + sampled::noteLabel(t.note) + ".wav")).string();
-    if (!writeWav(file, t.audio, so.sampleRate, 24)) {
+    if (!writeWav(file, t.audio, so.sampleRate, 24)) {  // origin: prov (the take's trail, sampled::renderTakes)
       out.error = "cannot write " + file;
       return out;
     }
+    prov::write(file, t.origin);
     PluginState s = defaultPluginState("gl.sampler");
     s.data = file;
     put(s, pp::SmpRoot, t.note);
@@ -645,10 +649,11 @@ RenderOut renderInstrument(const Song& song, const Channel& ch, const UsedNotes&
     std::string f = stem + "_" + sampled::noteLabel(t.note);
     if (layers.size() > 1) f += "_v" + std::to_string(t.velocity);
     t.file = (fs::path(dir) / (f + ".wav")).string();
-    if (!writeWav(t.file, t.audio, so.sampleRate, 24)) {
+    if (!writeWav(t.file, t.audio, so.sampleRate, 24)) {  // origin: prov
       out.error = "cannot write " + t.file;
       return out;
     }
+    prov::write(t.file, t.origin);
     out.files.push_back(t.file);
   }
   PluginState st = sampled::programState(takes, so);
@@ -824,7 +829,7 @@ bool applyStandIns(Song& song, const ExportOptions& eo, const StandInOptions& o,
     SuiteEntry se;
     se.embedded = er.files, se.embeddedBytes = er.bytes, se.notEmbedded = er.skipped;
     std::string n = note;
-    if (er.files) n += std::string(n.empty() ? "" : "; ") + std::to_string(er.files) + (er.files == 1 ? " file" : " files") + " carried in the plugin's state";
+    if (er.files) n += std::string(n.empty() ? "" : "; ") + std::to_string(er.files) + (er.files == 1 ? " file" : " files") + " carried in the plugin's state";  // count-ok: a stand-in's stored note (English data), one/many already
     if (!er.skipped.empty()) {
       // Too large to carry (or missing): a copy beside the project, for relinking in the plugin.
       int copied = 0;
@@ -995,7 +1000,7 @@ bool applyStandIns(Song& song, const ExportOptions& eo, const StandInOptions& o,
   // Effects.
   for (size_t i = 0; i < song.mixer.size(); ++i) {
     MixerTrack& t = song.mixer[i];
-    for (size_t k = 0; k < t.slots.size() && k < static_cast<size_t>(kEffectSlots); ++k) {
+    for (size_t k = 0; k < t.slots.size() && k < static_cast<size_t>(kFlSlots); ++k) {
       PluginState& p = t.slots[k].plugin;
       const int slot = static_cast<int>(k);
       if (p.empty() || isHostedType(p.type) || !findPlugin(p.type) || hasOrigin(p, t.id, slot)) continue;

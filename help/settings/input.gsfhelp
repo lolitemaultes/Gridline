@@ -1,0 +1,44 @@
+--- topic
+id: settings/input/dockPlugins
+kind: setting
+title: Plugin windows
+summary: Built-in plugin windows: automatic, always docked, or floating.
+keywords: [plugins, dock, gamepad]
+tags: [settings]
+status: draft
+---
+Automatic docks them as tabs in the Steam Deck's Game mode.
+
+--- topic
+id: settings/input/gamepad
+kind: setting
+title: Controller
+summary: Game controller input: automatic, on or off.
+keywords: [gamepad, controller, steam deck]
+tags: [settings]
+status: draft
+---
+Automatic turns it on in the Steam Deck's Game mode, or once a pad button is pressed.
+
+In Game mode the right stick scrolls what is under the pointer, and Steam's on-screen keyboard opens when you choose a text field and closes when you leave it.
+
+--- topic
+id: settings/input/gamepadHintShown
+kind: setting
+title: Controller note shown
+summary: Set once the note on how to open the command pad has been shown.
+keywords: [gamepad]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/input/trackpadGestures
+kind: setting
+title: Trackpad gestures
+summary: Pinch to zoom and two fingers to pan in the playlist, piano roll, automation and Loupe.
+keywords: [trackpad, gestures, zoom]
+tags: [settings]
+status: draft
+---
+On macOS and Windows. A double tap zooms to what is under it.
