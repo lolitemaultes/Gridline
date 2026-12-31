@@ -13,6 +13,7 @@
 #include "../packs/samplers/samplers.h"
 #include "App.h"
 #include "ContextMenus.h"
+#include "Keys.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -332,7 +333,7 @@ void draw(App& a) {
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     bool typed = false;
     inputText("##mapname", gEd.saveName, &typed);
-    const bool enter = ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Enter);
+    const bool enter = ImGui::IsItemDeactivated() && keys::enterPressed();
     std::string safe = gEd.saveName;
     for (char& ch2 : safe)
       if (std::string("/\\:*?\"<>|").find(ch2) != std::string::npos) ch2 = '-';
