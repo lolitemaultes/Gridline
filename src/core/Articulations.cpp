@@ -86,11 +86,12 @@ void carry(std::vector<Note>& notes, const Map& from, const Map& to) {
     const int i = articulationIndex(from, n.articulation);
     n.articulation = 0;
     if (i < 0) continue;
-    for (const auto& a : to)
-      if (a.name == from[static_cast<size_t>(i)].name) {
-        n.articulation = a.id;
-        break;
-      }
+    const Articulation& was = from[static_cast<size_t>(i)];
+    int best = 0;  // its own entry, then one of its name, then its own under another name
+    for (const auto& a : to) {
+      const int fits = a.name == was.name ? (a.id == was.id ? 3 : 2) : a.id == was.id && sameSwitch(a, was) ? 1 : 0;
+      if (fits > best) best = fits, n.articulation = a.id;
+    }
   }
 }
 

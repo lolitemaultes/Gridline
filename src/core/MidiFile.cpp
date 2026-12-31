@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include "Automation.h"
 #include "ClipLoop.h"
 #include "ClipPlayback.h"
@@ -483,7 +484,10 @@ struct Collector {
       if (key != SIZE_MAX) out[key].length = std::max<int64_t>(1, at - out[key].start);
       key = SIZE_MAX;
     };
+    std::set<int64_t> own;  // where notes change the program themselves: a program switch goes again after it
+    for (const auto& c : tr.programs) own.insert(c.tick);
     for (const MidiNote& n : tr.notes) {
+      if (own.erase(n.start) && last >= 0 && map[static_cast<size_t>(last)].kind == ArtSwitch::Program) last = -1;
       if (n.articulation >= 0 && n.articulation != last) {
         last = n.articulation;
         const Articulation& a = map[static_cast<size_t>(last)];

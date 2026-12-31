@@ -1411,8 +1411,10 @@ void drawPianoRoll(App& a) {
     }
     if (kb.has) {
       std::vector<Note> ns = rollNotes(a, patId, chId);
+      const size_t had = ns.size();
       const a11y::GridEdit e = a11y::pianoKey(ns, kbCursor, kb.key, grid, defLen, defVel, std::max<Tick>(patLen, pm.baseBar()));
       if (e.changed) {
+        if (ns.size() > had) ns.back().articulation = artui::current(chId, artMap);
         std::vector<bool> sel(ns.size(), false);
         if (e.select >= 0 && static_cast<size_t>(e.select) < sel.size()) sel[static_cast<size_t>(e.select)] = true;
         commit(a, patId, chId, ns, sel, e.label.c_str(), 0);

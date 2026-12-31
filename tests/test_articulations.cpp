@@ -19,7 +19,9 @@
 #include "core/Project.h"
 #include "core/SfzMap.h"
 #include "core/Song.h"
+#include "core/TrackerGrid.h"
 #include "engine/AudioEngine.h"
+#include "engine/Freeze.h"
 #include "engine/NoteFxBurn.h"
 #include "engine/Program.h"
 #include "engine/Render.h"
@@ -165,6 +167,11 @@ void playback() {
     s.patterns[0].notes.begin()->second[0].program = 9;
     rendered(s);
     is(logText(false), "p9@0 +24@0 +60@0", "a note's own program comes first");
+    const std::vector<Articulation> programs = {art(1, "A", ArtSwitch::Program, 5)};
+    Song t = song(programs, {{0, 60, 1}, {96, 62, 1}, {192, 64, 1}});
+    t.patterns[0].notes.begin()->second[1].program = 9;
+    rendered(t);
+    is(logText(false), "p5@0 +60@0 p9@24000 p5@24000 +62@24000 +64@48000", "... and a program switch goes again after it");
   }
 }
 
@@ -304,6 +311,11 @@ void midiFiles() {
      "c20@0 p5@96 60@0+24 62@48+24 64@96+24 ", "MIDI: controllers and programs");
   is(text(song({}, {{0, 60, 3}})), "60@0+24 ", "MIDI: no map, no switches");
   {
+    Song s = song({art(1, "A", ArtSwitch::Program, 5)}, {{0, 60, 1}, {96, 62, 1}, {96, 64, 1}, {192, 65, 1}});
+    s.patterns[0].notes.begin()->second[1].program = 9;
+    is(text(s), "p5@0 p9@96 p5@96 60@0+24 62@96+24 64@96+24 65@192+24 ", "MIDI: a program switch again after a note's own program");
+  }
+  {
     Song s = song(kKeys, {{0, 60, 7}, {96, 64, 3}});
     s.patterns[0].notes.begin()->second[0].pressure = {BendPoint(0, 0.25f), BendPoint(20, 1)};
     is(text(s), "24@0+96 60@0+24 25@96+24 64@96+24 ", "MIDI: an MPE track has them too");
@@ -335,6 +347,98 @@ void sampler() {
   float first = 0, second = 0;
   for (int i = 0; i < 6000; ++i) first = std::max(first, std::fabs(b.plane(0)[i])), second = std::max(second, std::fabs(b.plane(0)[24000 + i]));
   expect(first > 0.001f && second > 0.001f, "SFZ: a switch key held is no note held (trigger=first)");
+
+  // The second articulation all along: what its notes sound like while the instrument is choked or loaded anew.
+  for (const char* file : {"articulations_a.sfz", "articulations_b.sfz"})
+    std::ofstream(file) << "<global> sw_lokey=24 sw_hikey=25 sw_default=24\n<region> sw_last=25 sample=*sine\n";
+  Song k = song({}, {{0, 60, 2}, {96, 62, 2}, {192, 64, 2}});
+  strings(k).plugin = defaultPluginState("gl.multisampler");
+  strings(k).plugin.data = "articulations_a.sfz";
+  strings(k).articulations = {art(1, "A", ArtSwitch::Key, 24), art(2, "B", ArtSwitch::Key, 25)};
+  for (const bool choke : {true, false}) {
+    AudioEngine e(kRate);
+    ProgramBuilder pb;
+    pb.setSampleRate(kRate);
+    e.setThreads(1);
+    e.setProgram(pb.build(k));
+    e.setMode(PlayMode::Song);
+    e.setMidiTarget(strings(k).id);
+    e.play();
+    std::vector<float> L(480), R(480);
+    float heard[2] = {};
+    for (int i = 0; i < 150; ++i) {
+      if (i == 35 && choke) e.midiEvent(0xB0, 120, 0);
+      if (i == 35 && !choke) {
+        strings(k).plugin.data = "articulations_b.sfz";
+        e.setProgram(pb.build(k));
+      }
+      e.process(L.data(), R.data(), 480);
+      for (float x : L) heard[i >= 50 ? 1 : 0] = std::max(heard[i >= 50 ? 1 : 0], std::fabs(x));
+    }
+    expect(heard[0] > 0.001f && heard[1] > 0.001f, choke ? "SFZ: the switch goes again after All Sound Off" : "SFZ: ... and after the instrument loads another file");
+  }
+}
+
+void unloaded() {
+  Song s = song(kKeys, {});
+  const ObjectId ch = strings(s).id;
+  AudioEngine e(kRate);
+  ProgramBuilder b;
+  b.setSampleRate(kRate);
+  b.setUnloaded({ch}, {});
+  e.setThreads(1);
+  e.setProgram(b.build(s));
+  std::vector<float> L(512), R(512);
+  clearLog();
+  e.auditionNote(ch, 62, 0.8f, 1);
+  e.process(L.data(), R.data(), 512);
+  is(logText(false, false), "", "a key played on an unloaded instrument waits");
+  b.setUnloaded({}, {});
+  e.setProgram(b.build(s));
+  for (int i = 0; i < 4; ++i) e.process(L.data(), R.data(), 512);
+  is(logText(false, false), "+25 +62", "... and starts with its articulation");
+}
+
+void clipboards() {
+  const arts::Map from = {art(1, "Long", ArtSwitch::Key, 24), art(2, "Short", ArtSwitch::Key, 25)};
+  auto carried = [&](const arts::Map& a, const arts::Map& b, int id) {
+    Note n(0, 24, 60, 100);
+    n.articulation = id;
+    std::vector<Note> ns = {n};
+    arts::carry(ns, a, b);
+    return ns[0].articulation;
+  };
+  arts::Map renamed = from;
+  renamed[1].name = "Spiccato";
+  expect(carried(from, renamed, 2) == 2, "an articulation renamed after the copy is kept");
+  arts::Map unnamed = {art(1, "", ArtSwitch::Key, 24), art(2, "", ArtSwitch::Key, 25)}, coloured = unnamed;
+  coloured[0].color = 0x123456;
+  expect(carried(unnamed, coloured, 2) == 2, "entries without names stay apart");
+
+  trk::Grid g;
+  g.rows = 16, g.rowTicks = 24;
+  trk::Block block;
+  block.rows = 1;
+  Note n(0, 24, 60, 100);
+  n.articulation = 2;
+  block.tracks = {{n}};
+  block.maps = {from};
+  const arts::Map violas = {art(1, "Pizz", ArtSwitch::Key, 30), art(5, "Short", ArtSwitch::Key, 31)};
+  const auto ns = block.notesFor(0, violas);
+  expect(ns.size() == 1 && ns[0].articulation == 5, "the Tracker's block: pasted into another channel by the name");
+  trk::Masks masks;
+  std::vector<Note> into;
+  std::vector<uint8_t> steps;
+  trk::pasteRowsMasked(into, steps, g, 0, 1, ns, block.carried, masks);
+  expect(into.size() == 1 && into[0].articulation == 5, "... with the masks on too");
+
+  Song s = song(kKeys, {{0, 60, 3}});
+  const freeze::Unit u = freeze::channelUnit(strings(s).id);
+  const std::string was = freeze::fingerprint(s, u);
+  strings(s).articulations[1].name = "Other", strings(s).articulations[1].color = 0x123456;
+  expect(freeze::fingerprint(s, u) == was, "a name or a colour leaves a freeze up to date");
+  strings(s).articulations[1].number = 26;
+  expect(freeze::fingerprint(s, u) != was, "... another switch does not");
 }
 
 void maps() {
@@ -392,6 +496,8 @@ int main() {
   projects();
   noteFx();
   sampler();
+  unloaded();
+  clipboards();
   midiFiles();
   maps();
   return finish();

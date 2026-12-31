@@ -898,7 +898,7 @@ class AudioEngine {
   double ccTick(const Program* p, int gpos, double blockTick) const;
   void releasePedals(const Program* p, int offset, bool hard);
   // Live note on/off (keyboard, MIDI): also plays a layer channel's children.
-  void liveOn(const Program* p, const ProgChannel& ch, uint32_t id, float pitch, float velocity, int color);
+  void liveOn(const Program* p, const ProgChannel& ch, uint32_t id, float pitch, float velocity, int color, int articulation = -1);
   void liveOff(const Program* p, const ProgChannel& ch, uint32_t id);
   // K-87: notes for an unloaded instrument (ProgChannel::unloaded) wait here until a Program with
   // it loaded arrives, then play on it (audio thread; fixed size, nothing allocated).

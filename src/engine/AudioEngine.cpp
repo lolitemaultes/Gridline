@@ -1273,6 +1273,7 @@ void AudioEngine::drainMidi(const Program* p) {
         for (const auto& nf : c.noteFx)
           if (nf.rt) nf.rt->fx->reset();  // (its echoes and held notes)
         if (rt->gen->chokesWhole()) {
+          releaseArticulation(*rt, 0);
           rt->gen->chokeAll(0);
           rt->goneCount = 0;
           continue;
@@ -2120,7 +2121,7 @@ void AudioEngine::glideRouted(const ProgChannel& dst, uint32_t id, int key, int 
 // ---- Note dispatch: live notes through layers, sequenced notes with the
 // channel note settings (cut groups, mono, porta, polyphony, slide notes).
 
-void AudioEngine::liveOn(const Program* p, const ProgChannel& ch, uint32_t id, float pitch, float velocity, int color) {
+void AudioEngine::liveOn(const Program* p, const ProgChannel& ch, uint32_t id, float pitch, float velocity, int color, int articulation) {
   if (ch.unloaded) {  // K-87: the instrument loads in a moment (the app wakes it): the note waits for it
     HeldNote n;
     n.ch = ch.id;
@@ -2129,9 +2130,11 @@ void AudioEngine::liveOn(const Program* p, const ProgChannel& ch, uint32_t id, f
     n.velocity = velocity;
     n.color = color;
     n.live = true;
+    n.articulation = articulation;
     holdNote(n);
     return;
   }
+  sendArticulation(ch, articulation, 0, 0);
   // J-31: a channel's key range limits the notes it plays (layer splits).
   auto inRange = [](const ProgChannel& c, float pt) { return pt > c.keyLo - 0.5f && pt < c.keyHi + 0.5f; };
   if (inRange(ch, pitch)) liveStart(p, ch, id, pitch, velocity, color);
@@ -2382,7 +2385,10 @@ void AudioEngine::startNote(const Program* p, const ProgChannel& ch, const NoteE
   Generator* gen = rt->gen.get();
   // K-348: the note's program change reaches the instrument first (at the same sample), so the
   // note and those after it play the new program.
-  if (e.program >= 0 && e.program <= 127) gen->midi(0xC0, static_cast<uint8_t>(e.program), 0, offset);
+  if (e.program >= 0 && e.program <= 127) {
+    gen->midi(0xC0, static_cast<uint8_t>(e.program), 0, offset);
+    if (rt->artSent.kind == ArtSwitch::Program) rt->artSent = {};
+  }
   bool chain = false;
   for (const auto& nf : ch.noteFx) chain = chain || nf.rt != nullptr;
   const bool glides = gen->supportsGlide() && !chain;
@@ -2619,7 +2625,11 @@ void AudioEngine::deliverHeld(const Program* p) {
     }
     if (p) {
       const int ci = p->channelIndex(heldOffs_[k].ch);
-      if (ci >= 0) liveOff(p, p->channels[static_cast<size_t>(ci)], heldOffs_[k].id);
+      if (ci >= 0) {
+        const ProgChannel& ch = p->channels[static_cast<size_t>(ci)];
+        liveOff(p, ch, heldOffs_[k].id);
+        if (!tPlaying_ && ch.rt) releaseArticulation(*ch.rt, 0);
+      }
     }
     heldOffs_[k] = heldOffs_[--heldOffCount_];
   }
@@ -2645,7 +2655,7 @@ void AudioEngine::deliverHeld(const Program* p) {
     }
     if (absClock_ - n.at >= maxAge && (!n.live || n.released)) continue;
     if (n.live) {
-      liveOn(p, ch, n.id, n.pitch, n.velocity, n.color);
+      liveOn(p, ch, n.id, n.pitch, n.velocity, n.color, n.articulation);
       if (n.released && heldOffCount_ < kMaxHeld) heldOffs_[heldOffCount_++] = {n.ch, n.id, absClock_ + static_cast<int64_t>(sr_ * 0.15)};
     } else {
       ChannelRuntime* rt = ch.rt.get();
@@ -2839,9 +2849,11 @@ void AudioEngine::sendArticulation(const ProgChannel& ch, int index, int color, 
   ChannelRuntime& rt = *ch.rt;
   ArtSend s = ch.articulations[static_cast<size_t>(index)];
   s.channel = static_cast<uint8_t>(color & 15);
-  if (s == rt.artSent) return;
+  const void* data = ch.aux.sample(0).get();
+  if (s == rt.artSent && data == rt.artData) return;
   releaseArticulation(rt, offset);
   rt.artSent = s;
+  rt.artData = data;
   rt.artAt = absClock_ + offset;
   if (s.kind == ArtSwitch::Key) {
     NoteProps np;
@@ -3116,8 +3128,7 @@ void AudioEngine::drain(const Program* p) {
         int k = 0;
         while (k < liveKeyCount_ && !(liveKeys_[k].ch == c.id && liveKeys_[k].pitch == key)) ++k;
         if (c.kind == Cmd::NoteOn) {
-          sendArticulation(ch, static_cast<int>(c.tick) - 1, 0, 0);
-          liveOn(p, ch, id, static_cast<float>(c.pitch), c.value, 0);
+          liveOn(p, ch, id, static_cast<float>(c.pitch), c.value, 0, static_cast<int>(c.tick) - 1);
           const OwnPlay own = static_cast<OwnPlay>(static_cast<int>(c.tick2));  // J-112 (ownNoteOn)
           if (k == liveKeyCount_ && liveKeyCount_ < kMaxLiveKeys) liveKeys_[liveKeyCount_++] = {c.id, key, own};
           else if (k < liveKeyCount_) liveKeys_[k].own = own;  // (pressed again: the newest press says whose it is)
@@ -3717,6 +3728,8 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
     for (const auto& ch : p->channels)
       if (ch.rt && ch.rt->gen) {
         ch.rt->gen->kill();
+        ch.rt->artKey = 0;
+        ch.rt->artSent = {};
         for (const auto& nf : ch.noteFx)
           if (nf.rt) nf.rt->fx->reset();
       }

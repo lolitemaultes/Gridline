@@ -469,6 +469,7 @@ std::string fingerprint(const Song& s, Unit u) {
     c.icon = c.flIcon = 0;
     c.group = -1;
     c.plugin.shown.clear();  // K-112c: the device row's chosen parameters
+    for (auto& art : c.articulations) art.name.clear(), art.color = 0;
   }
   for (auto& p : x.patterns) {
     p.name.clear();

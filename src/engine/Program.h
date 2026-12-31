@@ -272,6 +272,7 @@ struct ChannelRuntime {
   ArtSend artSent;
   uint32_t artKey = 0, artSeq = 0;
   int64_t artAt = 0;  // engine clock when it was sent
+  const void* artData = nullptr;  // what the instrument played from then: one with new data starts at its default
   void forgetArtKey() {  // its key was let go or never arrived: the next note sends it again
     if (artSent.kind == ArtSwitch::Key) artSent = {};
     artKey = 0;

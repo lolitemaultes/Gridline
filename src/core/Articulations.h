@@ -25,7 +25,8 @@ std::string switchText(const Articulation& a);
 Articulation fresh(const Song& s, ObjectId channel);
 // Changes a channel's map in one undo step; notes of an articulation that went play the first again.
 bool edit(Document& d, ObjectId channel, const std::string& label, const Map& map, uint64_t mergeKey = 0);
-// Notes copied from a channel with map `from`: the articulation of the same name in `to`, else its first.
+// Notes copied from a channel with map `from`: the articulation of the same name in `to`, or the same entry
+// renamed since, else its first.
 void carry(std::vector<Note>& notes, const Map& from, const Map& to);
 // A map read from a file put on a channel: entries of a name the channel has keep their id, so its notes keep theirs.
 Map adopt(const Map& loaded, const Map& current);
