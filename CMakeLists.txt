@@ -9538,6 +9538,12 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/k112_browser_delete -P ${CMAKE_SOURCE_DIR}/tests/k112_browser_delete_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k112_browser_delete_app PROPERTIES TIMEOUT 300)
+    # GitHub #116: the Settings window keeps its size and place when it is closed and after a restart.
+    add_test(NAME settings_size_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/settings_size -P ${CMAKE_SOURCE_DIR}/tests/settings_size_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(settings_size_app PROPERTIES TIMEOUT 300)
     # K-289: a change of folder in the file dialog takes the click that made it; which adds open a
     # window by themselves (the Add menu's instruments do; audio files and mixer drops never).
     add_test(NAME k289_dialog_nav_app

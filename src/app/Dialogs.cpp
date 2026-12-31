@@ -831,12 +831,40 @@ float sectionJumpBar(const std::vector<ui::SectionMark>& marks, float scrollY) {
   if (!a.showSettings) return;
   // K-112c (round 29): Live's settings window is a little larger, so the value column can sit about
   // a third across the page (427, 073, 428) and the longest rows still fit.
-  centerNext(ImVec2(860, 560), ImVec2(660, 360));  // K-452: one size in every layout (Clips' was 980 x 600)
+  // K-452: one size in every layout (Clips' was 980 x 600). GitHub #116: only until it is resized or moved.
+  auto place = [&a](ImGuiCond cond) {
+    const auto num = [&a](const char* key) { return static_cast<float>(a.settings.getNumber(key)); };
+    const bool kept = num("ui.settingsW") > 0 && num("ui.settingsH") > 0;
+    ui::PlaceNextDialog(kept ? ImVec2(num("ui.settingsW"), num("ui.settingsH")) : ImVec2(860, 560), cond, ImVec2(660, 360));
+    if (kept) ImGui::SetNextWindowPos(ImVec2(num("ui.settingsX"), num("ui.settingsY")), cond);
+  };
+  static bool paged = false;  // docked as a page of the Tracker on its last frame
+  place(ImGuiCond_Appearing);
+  const int flags = layoutui::dockFlags("Settings", ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse);
+  const bool floats = (flags & ImGuiWindowFlags_NoDocking) != 0;
+  if (floats && paged) place(ImGuiCond_Always);
   if (gDevSettingsSize.x > 0) ImGui::SetNextWindowSize(gDevSettingsSize, ImGuiCond_Always);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS4, theme::kS3));
-  bool vis = ImGui::Begin(ui::windowTitle("Settings").c_str(), &a.showSettings, layoutui::dockFlags("Settings", ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse));
+  bool vis = ImGui::Begin(ui::windowTitle("Settings").c_str(), &a.showSettings, flags);
   ui::KeepWindowInViewport();
   ImGui::PopStyleVar();
+  paged = !floats;
+  {  // Only what the user drags is kept, not a size cut to a small main window.
+    static ImVec2 lastPos, lastSize;
+    static bool changed = false;
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    const ImGuiWindow* w = ImGui::GetCurrentWindow();
+    const bool held = floats && ((g.MovingWindow && g.MovingWindow->RootWindow == w) || (g.ActiveIdWindow == w && ImGui::IsMouseDown(ImGuiMouseButton_Left)));
+    if (held && (w->Pos.x != lastPos.x || w->Pos.y != lastPos.y || w->SizeFull.x != lastSize.x || w->SizeFull.y != lastSize.y)) changed = true;
+    if (!held && changed) {
+      changed = false;
+      a.settings.set("ui.settingsX", static_cast<double>(lastPos.x));
+      a.settings.set("ui.settingsY", static_cast<double>(lastPos.y));
+      a.settings.set("ui.settingsW", static_cast<double>(lastSize.x));
+      a.settings.set("ui.settingsH", static_cast<double>(lastSize.y));
+    }
+    lastPos = w->Pos, lastSize = w->SizeFull;
+  }
   if (!vis) {
     ImGui::End();
     return;
