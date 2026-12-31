@@ -85,6 +85,29 @@ Main shows the sample, how it plays, its envelope, filter, LFO and effects on on
 channel setting in tabs, with the waveform editor.
 
 --- topic
+id: settings/ui/mixCheckView
+kind: setting
+title: Mix check view
+summary: Mix check speaks in everyday words (Main) or with its measurements (Advanced).
+keywords: [mix check, main, advanced, measurements]
+tags: [settings]
+status: draft
+---
+Main says what is worth checking and what to try. Advanced says the same with the levels, frequencies and names of the
+measurements.
+
+--- topic
+id: settings/ui/mixCheckReference
+kind: setting
+title: Mix check reference song
+summary: The finished song Mix check compares yours with; empty compares with none.
+keywords: [mix check, reference, compare]
+tags: [settings]
+status: draft
+---
+Choose it in Mix check with Compare with a song. The file is only read, never changed and never put in the project.
+
+--- topic
 id: settings/ui/clipWindowPanel
 kind: setting
 title: Audio clip panel height

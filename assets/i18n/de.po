@@ -765,6 +765,9 @@ msgstr "Marker"
 msgid "Master chain"
 msgstr "Master-Kette"
 
+msgid "Mix check"
+msgstr "Mix-Prüfung"
+
 msgid "Master volume"
 msgstr "Master-Lautstärke"
 

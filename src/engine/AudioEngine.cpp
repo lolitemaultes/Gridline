@@ -3649,6 +3649,15 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
     noteGraphRest(p);
   }
   captureRecording(p, n, true);  // J-31: tracks recording their output (closes their takes too)
+  if (trackOut_)
+    for (size_t k = 0; k < p->mixer.size() && k < busL_.size(); ++k) {
+      const ProgMixer& m = p->mixer[k];
+      const bool sounds = !slept && (!m.rt || m.rt->sent) && busSilentNow_[k] == 0;
+      TrackOut out{m.id, sounds ? busL_[k].data() : nullptr, sounds ? busR_[k].data() : nullptr, n, std::max(0, m.latOut())};
+      if (!inL_[k].empty()) out.inL = inL_[k].data(), out.inR = inR_[k].data(), out.inLatency = std::max(0, m.latIn);
+      if (m.hasPreSend) out.preL = preL_[k].data(), out.preR = preR_[k].data();
+      (*trackOut_)(out);
+    }
   const float* mL = busL_[static_cast<size_t>(p->master)].data();
   const float* mR = busR_[static_cast<size_t>(p->master)].data();
   logAudio(p, mL, mR, n);

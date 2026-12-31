@@ -41,6 +41,7 @@ src/app/Live.cpp	T	dl->AddTriangleFilled(ImVec2(cx + 2.5f, cy + 1.5f), ImVec2(cx
 src/app/Live.cpp	T	dl->AddTriangleFilled(ImVec2(cx - 2.5f, cy - 1.5f), ImVec2(cx + 2.5f, cy - 1.5f), ImVec2(cx, cy - 4.5f), P.textDim);	icon
 src/app/Look.cpp	T	dl->AddTriangleFilled(ImVec2(cx - hw, y0), ImVec2(cx + hw, y0), ImVec2(cx, y1), col);	stays	the clip mark of a level meter: it shows a live state and is as wide as its meter
 src/app/Look.cpp	T	dl->AddTriangleFilled(ImVec2(x1, cy - hh), ImVec2(x1, cy + hh), ImVec2(x0, cy), col);	stays	the clip mark of a level meter: it shows a live state and is as wide as its meter
+src/app/MixCheckUi.cpp	G	void arrow(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 c) {	stays	a signal path in the finding's picture: its length and direction follow the routing
 src/app/MixerView.cpp	T	dl->AddTriangleFilled(ImVec2(gx + gw * 0.35f, gy + gh * 0.33f), ImVec2(gx + gw, gy + gh), ImVec2(gx + gw * 0.35f, gy + gh * 0.67f), ink);	icon
 src/app/MixerView.cpp	T	dl->AddTriangleFilled(ImVec2(gx + gw * 0.35f, gy + gh * 0.33f), ImVec2(gx + gw, gy), ImVec2(gx + gw, gy + gh), ink);	icon
 src/app/MixerView.cpp	T	dl->AddTriangleFilled(ImVec2(p3.x, p3.y), ImVec2(p3.x - 6, p3.y - 4), ImVec2(p3.x - 6, p3.y + 4), col);	stays	a cable's or a signal path's end: it follows the routing

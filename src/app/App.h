@@ -332,6 +332,7 @@ class App {
   int stageSeen = -1;            // stageui::sync: showStage as it last was (-1: not looked at yet)
   bool showStage = false;        // the mixer window shows the Stage view (app/StageView.h, setting ui.mixerView)
   bool showMaster = false;       // RN-09 "Master chain" quick panel
+  bool showMixCheck = false;     // Mix check: what is worth checking in the mix (MixCheckUi.h)
   // CPU use per channel, insert and effect slot, sampled from the engine's
   // profiling counters while the mixer or the Performance window is open
   // (Performance.cpp).

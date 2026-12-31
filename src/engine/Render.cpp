@@ -273,6 +273,7 @@ GL_RENDER_NOINLINE RenderResult renderAudioCaught(const Song& source, const Rend
     const auto engine = std::make_unique<AudioEngine>(sr);
     AudioEngine& eng = *engine;
     eng.setTapPass(job.tapPass);  // K-322: its worker threads bind it per graph task
+    eng.setTrackOut(&job.trackOut);
     eng.setProgram(prog);
     eng.setOffline(true);
     // J-30: fixed engine blocks (identical output for any job.blockSize); the

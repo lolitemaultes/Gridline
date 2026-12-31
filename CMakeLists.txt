@@ -486,6 +486,12 @@ target_include_directories(gridline_tests_k861_help_search PRIVATE src tests)
 target_compile_options(gridline_tests_k861_help_search PRIVATE ${GL_WARN})
 target_compile_definitions(gridline_tests_k861_help_search PRIVATE GL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")  # reads help/
 add_test(NAME k861_help_search COMMAND gridline_tests_k861_help_search WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# Mix check: what it finds in a song and what it leaves alone.
+add_executable(gridline_tests_mix_check tests/test_mix_check.cpp)
+target_link_libraries(gridline_tests_mix_check PRIVATE gridline_core)
+target_include_directories(gridline_tests_mix_check PRIVATE src tests)
+target_compile_options(gridline_tests_mix_check PRIVATE ${GL_WARN})
+add_test(NAME mix_check COMMAND gridline_tests_mix_check WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # K-262: note vibrato: its math and file round trip, playback, exports.
 foreach(t k254_source k254_place k254_collab k262_vib_math k262_vib_render k262_export)
   add_executable(gridline_tests_${t} tests/test_${t}.cpp)

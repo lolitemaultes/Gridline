@@ -91,6 +91,7 @@ const std::vector<Kind>& kinds() {
         {"historyCheckpoints", "named undo history checkpoints (read only)"},
         {"uses", "parts of the song an older Gridline would lose on saving: part, name (read only: written with the song)"},
         {"pluginWindows", "plugin windows open when saved [[owner, slot]] (read only: the windows tool opens them)"},
+        {"mixCheckIntended", "Mix check's findings the person marked as intended (read only: they are marked in Mix check)"},
         {"workspaces", "the opt-in copy of the person's workspaces (read only)"},
         {"portLinks", "this computer's JACK / PipeWire port connections (read only)"},
         {"takeComps", "comp versions of take groups: [{group, active, versions [{name, pieces [[take, from, to]]}], starts [[take, ticks]] for takes begun elsewhere}], ticks from where the group's recording starts (read only: the active version is the clips that play; versions are made and switched in the app)"},
@@ -629,7 +630,7 @@ bool songCollection(const std::string& k) {
 
 // Song fields an assistant reads but does not write: the plug-ins', the session's or this computer's own.
 bool songReadOnly(const std::string& k) {
-  static const std::set<std::string> v = {"video", "videoRow", "timecode", "ara", "historyCheckpoints", "uses", "pluginWindows", "workspaces", "portLinks", "recordSetups", "takeComps", "collabChat", "flOriginElsewhere"};
+  static const std::set<std::string> v = {"video", "videoRow", "timecode", "ara", "historyCheckpoints", "uses", "pluginWindows", "mixCheckIntended", "workspaces", "portLinks", "recordSetups", "takeComps", "collabChat", "flOriginElsewhere"};
   return v.count(k) > 0;
 }
 
@@ -2335,7 +2336,7 @@ const std::vector<std::string>& settingAccessRules() {
   static const std::vector<std::string> v = {"mcp.", "osc.", "collab.", "scripts.", "update.", "suite.", "import.", "file.", "files.", "audio.inputDevice",
                                              "audio.jack.", "backup.location", "backup.autosave", "debug.logToFile", "logger.enabled", "capture.enabled", "general.startup", "keys.bindings",
                                              // K-483: folders and files chosen in a window, wherever the setting is kept
-                                             "export.clipsDir", "tracker.diskFolder", "receipt.licensedFolder", "midiImport.sf2", "patchplayer.files", "patchplayer.recent"};
+                                             "export.clipsDir", "ui.mixCheckReference", "tracker.diskFolder", "receipt.licensedFolder", "midiImport.sf2", "patchplayer.files", "patchplayer.recent"};
   return v;
 }
 

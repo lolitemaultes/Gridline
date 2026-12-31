@@ -1322,6 +1322,11 @@ void AudioEngine::runMixer(size_t idx, int worker) {
         bR[i] += iR[i];
       }
   }
+  if (trackOut_ && idx < inL_.size() &&
+      (static_cast<int>(idx) == p->master || std::any_of(m.inputs.begin(), m.inputs.end(), [](const ProgInput& in) { return in.kind == ProgInput::Send || in.kind == ProgInput::SlotSend; }))) {
+    inL_[idx].assign(bL, bL + n);
+    inR_[idx].assign(bR, bR + n);
+  }
   if (m.hasSidechain) {
     std::memset(scL_[idx].data(), 0, bytes);
     std::memset(scR_[idx].data(), 0, bytes);

@@ -203,7 +203,7 @@ void settingsCoverage() {
              settingAccess("scripts.enabled") == SettingAccess::ReadOnly && settingAccess("osc.network") == SettingAccess::ReadOnly,
          "settings: the assistant, script and network switches stay with the user");
   // K-483: which folders and files Gridline reads and writes is the user's choice, wherever the setting is kept.
-  for (const char* k : {"export.clipsDir", "tracker.diskFolder", "receipt.licensedFolder", "midiImport.sf2", "patchplayer.files"})
+  for (const char* k : {"export.clipsDir", "ui.mixCheckReference", "tracker.diskFolder", "receipt.licensedFolder", "midiImport.sf2", "patchplayer.files"})
     expect(settingAccess(k) == SettingAccess::ReadOnly, (std::string("settings: a folder or file stays with the user: ") + k).c_str());
   for (const auto& k : st.keys())
     for (const char* e : {"Dir", "Folder", "Folders", ".folder", "File", "Files", ".files", "Path", ".sf2"})
@@ -503,7 +503,7 @@ void songFieldCoverage() {
   for (const auto& o : objects.find("objects")->array)
     for (const auto& [k, v] : o.find("fields")->object) documented.insert(k);
   expect(contains(dump(objects), "foldFiles"), "song fields: surround says how a 5.1 / 7.1 file is played folded (foldFiles)");
-  static const std::set<std::string> readOnly = {"ara", "historyCheckpoints", "uses", "pluginWindows", "workspaces", "portLinks", "recordSetups", "takeComps", "collabChat", "flOriginElsewhere",
+  static const std::set<std::string> readOnly = {"ara", "historyCheckpoints", "uses", "pluginWindows", "mixCheckIntended", "workspaces", "portLinks", "recordSetups", "takeComps", "collabChat", "flOriginElsewhere",
                                                  "video", "videoRow", "timecode"};  // (K-94: read only until video_track is there)
   static const std::set<std::string> elsewhere = {"stage", "ppq"};  // room/1; ppq rescales the song (its own test)
   size_t tried = 0;

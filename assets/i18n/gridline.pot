@@ -977,7 +977,7 @@ msgstr ""
 msgid "Show take lanes"
 msgstr ""
 
-#: src/app/AudioRecordUi.cpp src/app/ContextMenus.cpp src/app/TrackerEditors.cpp src/app/TrackerFrame.cpp
+#: src/app/AudioRecordUi.cpp src/app/ContextMenus.cpp src/app/MixCheckUi.cpp src/app/TrackerEditors.cpp src/app/TrackerFrame.cpp
 msgid "Silence"
 msgstr ""
 
@@ -1093,7 +1093,7 @@ msgstr ""
 msgid "CLIP"
 msgstr ""
 
-#: src/app/AutomationEditor.cpp src/app/AutomationLane.cpp src/app/Browser.cpp src/app/ChopUi.cpp src/app/ChordEditorUi.cpp src/app/ClipEditor.cpp src/app/ClipToolsUi.cpp src/app/CollabChatUi.cpp src/app/CollabUi.cpp src/app/CollabUiTracker.inc src/app/ContextMenus.cpp src/app/Dialogs.cpp src/app/EditTools.cpp src/app/ExportUi.cpp src/app/FileDialogUi.cpp src/app/FitChordsUi.cpp src/app/FlpExportUi.cpp src/app/GuidedTourUi.cpp src/app/HarmonyUi.cpp src/app/HistoryTimelineUi.cpp src/app/LayerEditor.cpp src/app/LfoUi.cpp src/app/McpUi.cpp src/app/MidiUi.cpp src/app/NoteEdit.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/ProjectLoadUi.cpp src/app/RecordCard.cpp src/app/RecordSetupUi.cpp src/app/RenderSheetUi.cpp src/app/SampleToMidiUi.cpp src/app/SamplerRenderUi.cpp src/app/ScriptUi.cpp src/app/SettingsKeysTheme.cpp src/app/SettingsPages.cpp src/app/SheetMusicUi.cpp src/app/StagePanel.cpp src/app/StageRoomsUi.cpp src/app/StageTrackerUi.cpp src/app/StemsUi.cpp src/app/SuiteUi.cpp src/app/TemplateUi.cpp src/app/TrackReceiptUi.cpp src/app/TrackerEditors.cpp src/app/UpdateUi.cpp src/app/UrlImportUi.cpp src/app/WorkspacesUi.cpp src/app/XmExportUi.cpp src/packs/edison/edison_repair_ui.cpp src/packs/edison/edison_script_ui.cpp src/packs/edison/edison_tools_ui.cpp src/packs/flex/flex_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/platter/platter_ui.cpp src/packs/scribe/scribe_canvas_ui.cpp src/packs/tracker/tracker_rail.inc src/packs/tracker/tracker_ui.cpp
+#: src/app/AutomationEditor.cpp src/app/AutomationLane.cpp src/app/Browser.cpp src/app/ChopUi.cpp src/app/ChordEditorUi.cpp src/app/ClipEditor.cpp src/app/ClipToolsUi.cpp src/app/CollabChatUi.cpp src/app/CollabUi.cpp src/app/CollabUiTracker.inc src/app/ContextMenus.cpp src/app/Dialogs.cpp src/app/EditTools.cpp src/app/ExportUi.cpp src/app/FileDialogUi.cpp src/app/FitChordsUi.cpp src/app/FlpExportUi.cpp src/app/GuidedTourUi.cpp src/app/HarmonyUi.cpp src/app/HistoryTimelineUi.cpp src/app/LayerEditor.cpp src/app/LfoUi.cpp src/app/McpUi.cpp src/app/MidiUi.cpp src/app/MixCheckUi.cpp src/app/NoteEdit.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/ProjectLoadUi.cpp src/app/RecordCard.cpp src/app/RecordSetupUi.cpp src/app/RenderSheetUi.cpp src/app/SampleToMidiUi.cpp src/app/SamplerRenderUi.cpp src/app/ScriptUi.cpp src/app/SettingsKeysTheme.cpp src/app/SettingsPages.cpp src/app/SheetMusicUi.cpp src/app/StagePanel.cpp src/app/StageRoomsUi.cpp src/app/StageTrackerUi.cpp src/app/StemsUi.cpp src/app/SuiteUi.cpp src/app/TemplateUi.cpp src/app/TrackReceiptUi.cpp src/app/TrackerEditors.cpp src/app/UpdateUi.cpp src/app/UrlImportUi.cpp src/app/WorkspacesUi.cpp src/app/XmExportUi.cpp src/packs/edison/edison_repair_ui.cpp src/packs/edison/edison_script_ui.cpp src/packs/edison/edison_tools_ui.cpp src/packs/flex/flex_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/platter/platter_ui.cpp src/packs/scribe/scribe_canvas_ui.cpp src/packs/tracker/tracker_rail.inc src/packs/tracker/tracker_ui.cpp
 msgid "Cancel"
 msgstr ""
 
@@ -1899,7 +1899,7 @@ msgstr ""
 msgid "Load it on the shared track"
 msgstr ""
 
-#: src/app/BraidUi.cpp src/app/ChannelRoute.cpp src/app/ClipEditor.cpp src/app/DeviceChainUi.cpp src/app/LayoutParts.cpp src/app/NoteRefs.cpp src/app/Performance.cpp src/app/PluginEditorsDyn.cpp src/app/PluginEditorsInstrPads.cpp src/app/TrackerEditors.cpp src/app/TrackerFrame.cpp src/app/TrackerPages.cpp src/collab/Session.cpp src/core/PluginInfo.cpp src/core/TrackIconSet.cpp src/packs/utility/utility_bankeq_ui.cpp
+#: src/app/BraidUi.cpp src/app/ChannelRoute.cpp src/app/ClipEditor.cpp src/app/DeviceChainUi.cpp src/app/LayoutParts.cpp src/app/MixCheckUi.cpp src/app/NoteRefs.cpp src/app/Performance.cpp src/app/PluginEditorsDyn.cpp src/app/PluginEditorsInstrPads.cpp src/app/TrackerEditors.cpp src/app/TrackerFrame.cpp src/app/TrackerPages.cpp src/collab/Session.cpp src/core/PluginInfo.cpp src/core/TrackIconSet.cpp src/packs/utility/utility_bankeq_ui.cpp
 msgid "Master"
 msgstr ""
 
@@ -2408,7 +2408,7 @@ msgstr ""
 msgid "Automation shapes"
 msgstr ""
 
-#: src/app/Browser.cpp src/app/HarmonyUi.cpp src/app/LoopStarterUi.cpp src/app/StemsUi.cpp src/core/TrackIconSet.cpp src/packs/autox/autox_info.cpp src/packs/samplers/patchplayer_ui.cpp src/packs/synths/va_info.cpp
+#: src/app/Browser.cpp src/app/HarmonyUi.cpp src/app/LoopStarterUi.cpp src/app/MixCheckUi.cpp src/app/StemsUi.cpp src/core/TrackIconSet.cpp src/packs/autox/autox_info.cpp src/packs/samplers/patchplayer_ui.cpp src/packs/synths/va_info.cpp
 msgid "Bass"
 msgstr ""
 
@@ -4618,7 +4618,7 @@ msgstr ""
 msgid "Bend range"
 msgstr ""
 
-#: src/app/ChannelSettings.cpp src/app/PluginEditorsFlSynth.cpp src/app/SettingsKeysTheme.cpp src/core/PluginInfo.cpp src/packs/chater/chater_info.cpp src/packs/spacefx/spacefx_info.cpp
+#: src/app/ChannelSettings.cpp src/app/MixCheckUi.cpp src/app/PluginEditorsFlSynth.cpp src/app/SettingsKeysTheme.cpp src/core/PluginInfo.cpp src/packs/chater/chater_info.cpp src/packs/spacefx/spacefx_info.cpp
 msgid "Brightness"
 msgstr ""
 
@@ -5048,7 +5048,7 @@ msgstr ""
 msgid "Audio: cuts where the file marks its own slices, such as one piece per word of a speech sample"
 msgstr ""
 
-#: src/app/ChopUi.cpp src/app/ClipEditor.cpp src/app/LfoUi.cpp src/app/Playlist.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/SnapMenu.cpp src/app/TrackerPages.cpp src/core/Lfo.cpp src/core/PluginInfo.cpp src/packs/chater/chater_ui.cpp src/packs/seltmann/seltmann_wave_ui.cpp
+#: src/app/ChopUi.cpp src/app/ClipEditor.cpp src/app/LfoUi.cpp src/app/MixCheckUi.cpp src/app/Playlist.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/SnapMenu.cpp src/app/TrackerPages.cpp src/core/Lfo.cpp src/core/PluginInfo.cpp src/packs/chater/chater_ui.cpp src/packs/seltmann/seltmann_wave_ui.cpp
 msgid "Bar"
 msgstr ""
 
@@ -6148,7 +6148,7 @@ msgstr ""
 msgid "Add at transients"
 msgstr ""
 
-#: src/app/ClipEditor.cpp src/app/MidiUi.cpp src/app/TrackerEditors.cpp src/packs/plasma/plasma_mod_ui.cpp
+#: src/app/ClipEditor.cpp src/app/MidiUi.cpp src/app/MixCheckUi.cpp src/app/TrackerEditors.cpp src/packs/plasma/plasma_mod_ui.cpp
 msgid "Advanced"
 msgstr ""
 
@@ -6460,7 +6460,7 @@ msgstr ""
 msgid "Loop the preview"
 msgstr ""
 
-#: src/app/ClipEditor.cpp src/app/ExportUi.cpp src/packs/edison/edison_form_ui.cpp src/packs/utility/utility_info.cpp src/packs/utility/utility_view_ui.cpp
+#: src/app/ClipEditor.cpp src/app/ExportUi.cpp src/app/MixCheckUi.cpp src/packs/edison/edison_form_ui.cpp src/packs/utility/utility_info.cpp src/packs/utility/utility_view_ui.cpp
 msgid "Loudness"
 msgstr ""
 
@@ -7138,7 +7138,7 @@ msgstr ""
 msgid "drag to move the audio inside the clip"
 msgstr ""
 
-#: src/app/ClipEditor.cpp
+#: src/app/ClipEditor.cpp src/app/MixCheckUi.cpp
 msgctxt "editor view"
 msgid "Main"
 msgstr ""
@@ -11268,7 +11268,7 @@ msgstr ""
 msgid "Layers can only hold instrument channels"
 msgstr ""
 
-#: src/app/ContextMenus.cpp src/app/MixerView.cpp src/app/PluginEditorsK3.cpp src/app/StageView.cpp src/core/PluginInfo.cpp src/core/TrackIconSet.cpp src/packs/dynamics/dynamics_info.cpp src/packs/dynamics/hitloop_ui.cpp src/packs/modulation/modulation_cvin_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/spectral/spectral_info.cpp src/packs/terrace/terrace_ui.cpp src/packs/utility/utility_info.cpp
+#: src/app/ContextMenus.cpp src/app/MixCheckUi.cpp src/app/MixerView.cpp src/app/PluginEditorsK3.cpp src/app/StageView.cpp src/core/PluginInfo.cpp src/core/TrackIconSet.cpp src/packs/dynamics/dynamics_info.cpp src/packs/dynamics/hitloop_ui.cpp src/packs/modulation/modulation_cvin_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/spectral/spectral_info.cpp src/packs/terrace/terrace_ui.cpp src/packs/utility/utility_info.cpp
 msgid "Left"
 msgstr ""
 
@@ -11380,7 +11380,7 @@ msgstr ""
 msgid "Merging needs two automation clips of the same parameter"
 msgstr ""
 
-#: src/app/ContextMenus.cpp src/app/LfoUi.cpp src/app/StageTrackerUi.cpp src/core/StageMap.cpp
+#: src/app/ContextMenus.cpp src/app/LfoUi.cpp src/app/MixCheckUi.cpp src/app/StageTrackerUi.cpp src/core/StageMap.cpp
 msgid "Middle"
 msgstr ""
 
@@ -11860,7 +11860,7 @@ msgstr ""
 msgid "Riff generator..."
 msgstr ""
 
-#: src/app/ContextMenus.cpp src/app/MixerView.cpp src/app/PluginEditorsK3.cpp src/app/StageView.cpp src/core/PluginInfo.cpp src/core/TrackIconSet.cpp src/packs/dynamics/dynamics_info.cpp src/packs/dynamics/hitloop_ui.cpp src/packs/modulation/modulation_cvin_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/spectral/spectral_info.cpp src/packs/terrace/terrace_ui.cpp src/packs/utility/utility_info.cpp
+#: src/app/ContextMenus.cpp src/app/MixCheckUi.cpp src/app/MixerView.cpp src/app/PluginEditorsK3.cpp src/app/StageView.cpp src/core/PluginInfo.cpp src/core/TrackIconSet.cpp src/packs/dynamics/dynamics_info.cpp src/packs/dynamics/hitloop_ui.cpp src/packs/modulation/modulation_cvin_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/spectral/spectral_info.cpp src/packs/terrace/terrace_ui.cpp src/packs/utility/utility_info.cpp
 msgid "Right"
 msgstr ""
 
@@ -12344,7 +12344,7 @@ msgstr ""
 msgid "Vibrato"
 msgstr ""
 
-#: src/app/ContextMenus.cpp src/app/ExportUi.cpp src/app/SheetMusicUi.cpp
+#: src/app/ContextMenus.cpp src/app/ExportUi.cpp src/app/MixCheckUi.cpp src/app/SheetMusicUi.cpp
 msgid "Whole song"
 msgstr ""
 
@@ -22324,6 +22324,10 @@ msgid "Marker areas..."
 msgstr ""
 
 #: src/app/Menus.cpp
+msgid "Mix check"
+msgstr ""
+
+#: src/app/Menus.cpp
 msgid "Mixer layout"
 msgstr ""
 
@@ -23359,6 +23363,1044 @@ msgstr ""
 msgid "Step record on"
 msgstr ""
 
+#: src/app/MixCheckUi.cpp
+msgid "%.1f dB quieter in mono, most of all in bar %d: %.1f dB."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%.1f dB quieter in mono."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%d effect on %s adds more bass. It can make the mix boomy."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%d effect raises the low end of %s by about %.0f dB."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%d effects in a row raise the low end of %s, together by about %.0f dB."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%d effects on %s each add more bass. Together they can make the mix boomy."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%d thing to check"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%d things to check"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/app/StagePanel.cpp src/app/StageRoomsUi.cpp src/app/StageTrackerUi.cpp src/app/StageView.cpp src/app/TrackerPages.cpp
+msgid "%d track"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%d track heard twice"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%d track: 2 reverbs"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/app/StagePanel.cpp src/app/StageRoomsUi.cpp src/app/StageTrackerUi.cpp src/app/StageView.cpp src/app/TrackerPages.cpp
+msgid "%d tracks"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%d tracks heard twice"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%d tracks: 2 reverbs each"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s has no direct path to the Master. You hear only its reverb."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s is sent nowhere, so it never reaches the Master."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s is there in headphones, but on a phone or a single speaker it almost disappears."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s lies at least 10 dB under the rest, in every range it plays in, for %.0f%% of its time."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s loses %.1f dB when its two sides are added together: they work against each other."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s on %s may be spreading the sound too far."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s on %s."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s plays, but its sound goes nowhere."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s plays, but the other tracks cover it almost all the time."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s sounds far away: you hear only its echo, not the sound itself."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: %d low boost"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: %d low boosts"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: 2 reverbs"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: a reverb on the track and a send to %s."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: bass turned up %d time"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: bass turned up %d times"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: fades"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: hardly heard"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: heard twice"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: lost in mono"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: not heard"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: reverb only"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: sent to %s and also straight to the Master."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: the sound goes through two reverbs. That can make it blurry and distant."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "%s: the sound reaches the mix through %s and once more on its own. It is louder than its fader says."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "0 to −6 dB"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "150 to 600 Hz: %+.1f dB against the reference, both at the same loudness."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "4 to 16 kHz: %+.1f dB against the reference, both at the same loudness."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "40 to 150 Hz: %+.1f dB against the reference, both at the same loudness."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "600 Hz to 4 kHz: %+.1f dB against the reference, both at the same loudness."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "A very deep rumble takes up room. You hardly hear it, but the rest has to be quieter because of it."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "About %.0f dB quieter than the two bars before."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Above 5 kHz"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Above 5 kHz the mix is %.0f dB weaker in bars %d–%d than in the rest of the song, although it is about as loud."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Above 5 kHz, each bar"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Add something to the playlist, then measure again."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "After bar %d"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "An installed plugin or the sounds themselves may be very wide."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "And straight to the Master"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Another Gridline window is measuring its song. Try again when it is done."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "As loud as it can be"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Average"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Back to the list"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Bar %d"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Bar %d   Loudness %.1f LUFS   Mono loss %.1f dB"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Bars %d–%d"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Bass fades"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Bass fades on one speaker"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Bass turned up %d time"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Bass turned up %d times"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Before bar %d"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Below 120 Hz the two sides differ so much that %.1f dB are lost in mono."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Below 20 Hz"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Between its samples the signal reaches %.1f dB over full scale, most of all in bar %d."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/packs/synths/matrixfm_info.cpp
+msgid "Brighter"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Brighter than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Brightness, each bar"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Bring the quiet parts up a little, or leave it if the song needs the contrast."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Cannot read %s"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Cause"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/app/SettingsKeysTheme.cpp src/packs/dynamics/masterfl_ui.cpp
+msgid "Change"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Check which bright instruments stop or get quieter at bar %d."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Check which parts stop here. If you like the pause, mark it as intended."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Choose a finished song you like and see where yours differs"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Click a coloured part to see what it is about."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Compare with a song..."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Compare with another song"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Compared with %s"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Connect it to the Master or to its group. If it should be silent, mute it."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Connect it to the Master, or to its group, as well."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Covered"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Covered by"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Darker"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Darker than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Deep sound nobody hears"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Duller"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Each bar"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Each track"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Ease off the Limiter, Compressor or Maximizer on the Master."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Fades on one speaker"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Find what is worth checking in your mix"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Finish the mix first, then raise the gain of the Limiter on the Master."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/app/MixerView.cpp src/packs/synths/matrixfm_info.cpp src/packs/utility/utility_curveeq_ui.cpp
+msgid "Flat"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "From bar %d the bright, airy part of the sound almost disappears, so the music can seem muffled."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Full view: the whole song at once"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Go to bar %d"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Hardly any peaks left"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Hardly heard"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Heard"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Heard only through the reverb"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Heard twice"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Hide what is marked as intended"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/app/PluginEditorsMisc.cpp src/core/PluginInfo.cpp src/packs/tideline/tideline_info.cpp src/packs/tideline/tideline_ui.cpp
+msgid "Highs"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Highs fade away"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "How much is lost"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "It may crackle as an MP3"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Keep the way through %s and turn the one to the Master off."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Left +%.1f dB"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Less bass"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Less bass than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Less contrast"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Less contrast than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Let the quiet parts be quieter, or ease off the compression on the Master."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Listening to %s"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Look at the pan of the loudest tracks, and at the Master's."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Look for a widener, a very short delay or a reversed polarity on one side of this track, and turn it down or off."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Look for parts that sound very wide and make them narrower."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Lost in mono"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Lost in mono, each bar (0 to %.0f dB)"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Louder"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Louder on the left"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Louder on the right"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Louder than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Loudest moment"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Loudest there"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Loudness range: %.1f LU here, %.1f LU in the reference."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Loudness, each bar"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Low end boosted %d time"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Low end boosted %d times"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Low end out of the middle"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Low middle"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Make the lowest tracks narrower, so that their bass comes from the middle."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Mark as intended"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/app/RecordMoreUi.cpp src/packs/edison/edison_repair_ui.cpp
+msgid "Measure"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/app/RecordMoreUi.cpp
+msgid "Measure again"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Measure listens to the whole song in the background. It never changes your mix."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Measuring %d%%"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Mix check found nothing to point out. Your ears decide the rest."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Mono loss"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "More bass"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "More bass than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "More contrast"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "More contrast than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Most of the loss comes from %s."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Mostly from"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Move everything closer to the start of the song."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Move the end of the song closer to the last note."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/core/FileDialogModel.cpp src/packs/spectral/pitch_ui.cpp src/packs/spectral/spectral_info.cpp
+msgid "Music"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Near the limit"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Next to the reference, voices and melodies push forward in your song."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Next to the reference, voices and melodies stand further back in your song."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Next to the reference, your song has little weight at the bottom."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Next to the reference, your song is heavy at the bottom."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Next to the reference, your song sounds bright. That can become sharp."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Next to the reference, your song sounds dull."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Next to the reference, your song sounds thick. That can turn muddy."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Next to the reference, your song sounds thin: it lacks warmth."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "No cause found in the mixer"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "No direct path"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Not heard at all"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Not intended"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Nothing is heard for about %d second."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Nothing is heard for about %d seconds."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Nothing stands out"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "On a phone or a single speaker, the song gets quieter and some parts may fade."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "One speaker"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Open %s"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Over 0 dB on the Master"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Own reverb"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Play both at the same volume. If you like the reference better, change the tracks that matter most here, a little at a time."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Play the whole song through in the background, without sound, and check it"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Possible cause"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Pressed flat"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Put a low cut on the tracks that need no deep bass."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Quieter"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Quieter or silent here"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Quieter overall"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Quieter than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Right +%.1f dB"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Routing, balance"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Rumble"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Silence (not to scale)"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Silence at the end"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Silence at the start"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/core/Params.cpp
+msgid "Stereo separation"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Stop comparing"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Stop measuring"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Strong level below 20 Hz"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Stronger middle"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Stronger middle than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Sudden drop"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Suddenly quiet"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The bass is not the same on the left and on the right. On a phone, a single speaker or a club system much of it disappears."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The first %.1f seconds are quieter than −60 dB."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The highest peak is %.1f dB over full scale, in bar %d."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The highest peak is only %.1f dB over the average loudness."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The last %.1f seconds are quieter than −60 dB."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The left side is %.1f dB louder than the right over the whole song."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The line is the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The loudest moment is more than a file or a speaker can take, so it can crackle."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The loudest moment is so close to the limit that an MP3 or a streaming service can push it over."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The mix"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The music gets much quieter here and then comes back."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The music is over, but the song goes on for about %d more second."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The music is over, but the song goes on for about %d more seconds."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The quiet and the loud moments are almost equally loud, so drums and accents lose their punch."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The quiet and the loud parts are closer together than in the reference, so the big moments may feel smaller."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The quiet and the loud parts are further apart than in the reference."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The right side is %.1f dB louder than the left over the whole song."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The rumble"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/app/TrackReceiptUiResults.cpp
+msgid "The song has changed since this was measured."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The song is silent"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The track is connected only to %s."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The track is sent only to %s."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The whole mix"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The whole song leans to the left speaker."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "The whole song leans to the right speaker."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Thicker"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Thicker than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Thinner"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Thinner than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "This part sounds dull"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "This song"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "This song: %.1f LUFS. The reference: %.1f LUFS."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Tone, loudness and contrast are close to it."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Too loud"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Too loud: it may distort"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Track lost in mono"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp src/app/StageView.cpp src/app/TrackerPages.cpp
+msgid "Tracks"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "True peak over 0 dB"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Try this"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Turn it down a little and listen on one speaker."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Turn it up, move it to a range where it has room, or leave it out."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Turn off the reverb on the track itself and listen again."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Turn the Master down a little, or put a Limiter last on it."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Turn the Master down by about %.0f dB, or lower the ceiling of its Limiter by as much."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Turn the Master down by about %.0f dB, or put a Limiter last on it."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Turn the Master down, or ease off its Limiter."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Turn them off one at a time and keep the ones you miss."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Two reverbs on one track"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Two speakers"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Weaker"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Weaker middle"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Weaker middle than the reference"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Weaker on one speaker"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "What is below 20 Hz is only %.0f dB under the whole mix."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Whole song   Loudness %.1f LUFS   Mono loss %.1f dB"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Why"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Your song plays louder than the reference from start to end."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "Your song plays quieter than the reference from start to end. Finished songs are made louder in the last step."
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "adds bass"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgctxt "many"
+msgid "Show %d marked as intended"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgctxt "one"
+msgid "Show %d marked as intended"
+msgstr ""
+
+#: src/app/MixCheckUi.cpp
+msgid "raises lows"
+msgstr ""
+
 #: src/app/MixerHideUi.cpp
 msgid "A slim strip with only the name, the meter, mute and solo"
 msgstr ""
@@ -23577,10 +24619,6 @@ msgstr ""
 
 #: src/app/MixerView.cpp
 msgid "Feeds only the destination's sidechain input, with no audio"
-msgstr ""
-
-#: src/app/MixerView.cpp src/packs/synths/matrixfm_info.cpp src/packs/utility/utility_curveeq_ui.cpp
-msgid "Flat"
 msgstr ""
 
 #: src/app/MixerView.cpp
@@ -29934,10 +30972,6 @@ msgstr ""
 msgid "HSh"
 msgstr ""
 
-#: src/app/PluginEditorsMisc.cpp src/core/PluginInfo.cpp src/packs/tideline/tideline_info.cpp src/packs/tideline/tideline_ui.cpp
-msgid "Highs"
-msgstr ""
-
 #: src/app/PluginEditorsMisc.cpp
 msgid "LSh"
 msgstr ""
@@ -31804,14 +32838,6 @@ msgstr ""
 
 #: src/app/RecordMoreUi.cpp
 msgid "Latency check..."
-msgstr ""
-
-#: src/app/RecordMoreUi.cpp src/packs/edison/edison_repair_ui.cpp
-msgid "Measure"
-msgstr ""
-
-#: src/app/RecordMoreUi.cpp
-msgid "Measure again"
 msgstr ""
 
 #: src/app/RecordMoreUi.cpp
@@ -33831,10 +34857,6 @@ msgstr ""
 msgid "Caption"
 msgstr ""
 
-#: src/app/SettingsKeysTheme.cpp src/packs/dynamics/masterfl_ui.cpp
-msgid "Change"
-msgstr ""
-
 #: src/app/SettingsKeysTheme.cpp
 msgid "Change / fine"
 msgstr ""
@@ -35131,16 +36153,8 @@ msgstr ""
 msgid "%d to place yourself"
 msgstr ""
 
-#: src/app/StagePanel.cpp src/app/StageRoomsUi.cpp src/app/StageTrackerUi.cpp src/app/StageView.cpp src/app/TrackerPages.cpp
-msgid "%d track"
-msgstr ""
-
 #: src/app/StagePanel.cpp
 msgid "%d track · nothing selected"
-msgstr ""
-
-#: src/app/StagePanel.cpp src/app/StageRoomsUi.cpp src/app/StageTrackerUi.cpp src/app/StageView.cpp src/app/TrackerPages.cpp
-msgid "%d tracks"
 msgstr ""
 
 #: src/app/StagePanel.cpp
@@ -36226,10 +37240,6 @@ msgstr ""
 
 #: src/app/StageView.cpp
 msgid "They keep their places and take on its sound"
-msgstr ""
-
-#: src/app/StageView.cpp src/app/TrackerPages.cpp
-msgid "Tracks"
 msgstr ""
 
 #: src/app/StageView.cpp
@@ -37784,10 +38794,6 @@ msgstr ""
 
 #: src/app/TrackReceiptUiResults.cpp
 msgid "Share %"
-msgstr ""
-
-#: src/app/TrackReceiptUiResults.cpp
-msgid "The song has changed since this was measured."
 msgstr ""
 
 #: src/app/TrackReceiptUiResults.cpp
@@ -44205,10 +45211,6 @@ msgstr ""
 msgid "File system"
 msgstr ""
 
-#: src/core/FileDialogModel.cpp src/packs/spectral/pitch_ui.cpp src/packs/spectral/spectral_info.cpp
-msgid "Music"
-msgstr ""
-
 #: src/core/Harmony.cpp
 msgid "11th"
 msgstr ""
@@ -46055,10 +47057,6 @@ msgstr ""
 
 #: src/core/Params.cpp
 msgid "Soft pedal (CC 67)"
-msgstr ""
-
-#: src/core/Params.cpp
-msgid "Stereo separation"
 msgstr ""
 
 #: src/core/Params.cpp
@@ -70927,10 +71925,6 @@ msgstr ""
 
 #: src/packs/synths/matrixfm_info.cpp
 msgid "Attenuate ringing"
-msgstr ""
-
-#: src/packs/synths/matrixfm_info.cpp
-msgid "Brighter"
 msgstr ""
 
 #: src/packs/synths/matrixfm_info.cpp

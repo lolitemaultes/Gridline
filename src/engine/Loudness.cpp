@@ -57,29 +57,35 @@ double bs1770Weight(size_t channels, size_t c) {
   return c < 2 ? 1.0 : 0.0;  // stereo, and any other count: its first two (as ever)
 }
 
+std::vector<double> weightedBlocks(const AudioBuffer& buf, int sampleRate, size_t blockFrames) {
+  if (buf.channels == 0 || sampleRate <= 0 || blockFrames == 0) return {};
+  const size_t n = buf.frames / blockFrames;
+  std::vector<double> out(n, 0.0);
+  for (size_t c = 0; c < buf.channels; ++c) {
+    const double w = bs1770Weight(buf.channels, c);
+    if (w <= 0) continue;
+    Biquad shelf, hp;
+    kWeighting(sampleRate, shelf, hp);
+    const float* x = buf.plane(c);
+    for (size_t b = 0; b < n; ++b) {
+      double acc = 0;
+      for (size_t i = b * blockFrames, e = i + blockFrames; i < e; ++i) {
+        const double y = hp.run(shelf.run(x[i]));
+        acc += y * y;
+      }
+      out[b] += acc / static_cast<double>(blockFrames) * w;
+    }
+  }
+  return out;
+}
+
 double integratedLoudness(const AudioBuffer& buf, int sampleRate) {
   if (buf.channels == 0 || buf.frames == 0 || sampleRate <= 0) return kSilentLufs;
   const double sr = sampleRate;
   const size_t sub = std::max<size_t>(1, static_cast<size_t>(std::llround(sr * 0.1)));  // 100 ms
   const size_t nSub = buf.frames / sub;
   if (nSub < 4) return kSilentLufs;
-  // Mean square of the K-weighted signal per 100 ms sub-block, summed over channels.
-  std::vector<double> subE(nSub, 0.0);
-  for (size_t c = 0; c < buf.channels; ++c) {
-    const double w = bs1770Weight(buf.channels, c);
-    if (w <= 0) continue;
-    Biquad shelf, hp;
-    kWeighting(sr, shelf, hp);
-    const float* x = buf.plane(c);
-    for (size_t b = 0; b < nSub; ++b) {
-      double acc = 0;
-      for (size_t i = b * sub, e = i + sub; i < e; ++i) {
-        const double y = hp.run(shelf.run(x[i]));
-        acc += y * y;
-      }
-      subE[b] += acc / static_cast<double>(sub) * w;
-    }
-  }
+  const std::vector<double> subE = weightedBlocks(buf, sampleRate, sub);
   // 400 ms blocks every 100 ms.
   std::vector<double> blocks;
   blocks.reserve(nSub - 3);

@@ -765,6 +765,9 @@ msgstr "Marcadores"
 msgid "Master chain"
 msgstr "Cadena maestra"
 
+msgid "Mix check"
+msgstr "Revisión de la mezcla"
+
 msgid "Master volume"
 msgstr "Volumen maestro"
 

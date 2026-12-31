@@ -132,6 +132,7 @@ View > History timeline			e-
 View > Performance			e-
 View > Groove editor			e-
 View > Stage			e-
+View > Panels > Mix check			e-
 View > Panels > Inspector			e-
 View > Panels > Library			e-
 View > Panels > Lists			e-
