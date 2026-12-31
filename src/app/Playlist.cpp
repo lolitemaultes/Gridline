@@ -1340,7 +1340,10 @@ void start(App& a, ClipKind kind, ObjectId id) {
     au.on = true, au.kind = kind;
   } else if (kind == ClipKind::Pattern && s.pattern(id) && !a.engine.playing()) {
     au.on = true, au.kind = kind, au.transport = true, au.mode = a.engine.mode(), au.seek = a.engine.seekPosition();
-    if (a.engine.mode() != PlayMode::Pattern) a.engine.setMode(PlayMode::Pattern);
+    if (a.engine.mode() != PlayMode::Pattern) {
+      a.engine.setMode(PlayMode::Pattern);
+      a.rackReveal.quietSwitch(PlayMode::Pattern);  // the rack coming up would take the press and cover the playlist
+    }
     a.engine.setPattern(id);
     a.engine.setPosition(0, false);
     a.engine.play();
@@ -1463,6 +1466,16 @@ std::vector<ObjectId> pickerRows(const App& a, int tab) {
     const std::string find = a.playlist.pickerFind;
     out.erase(std::remove_if(out.begin(), out.end(), [&](ObjectId id) { return !ops::clipSourceMatches(s, pickerKind(tab), id, find); }), out.end());
   }
+  return out;
+}
+
+// The sources a drag of `src` carries, in list order: the picker's selection when it holds `src`, else just `src`.
+std::vector<pltools::Source> draggedSources(const App& a, const pltools::Source& src) {
+  std::vector<pltools::Source> out;
+  if (pickerKind(a.playlist.pickerTab) == src.kind && pickerTargets(a, src.id).size() > 1)
+    for (const ObjectId id : pickerRows(a, a.playlist.pickerTab))
+      if (a.playlist.pickerSel.count(id)) out.push_back({src.kind, id});
+  if (out.empty()) out.push_back(src);
   return out;
 }
 
@@ -2078,7 +2091,12 @@ void drawPlaylist(App& a) {
       if (ImGui::BeginDragDropSource()) {
         const ClipSrcPayload pl{static_cast<int>(ps.kind), ps.id};
         ImGui::SetDragDropPayload("GL_CLIPSRC", &pl, sizeof pl);
-        ui::DragPreview(ps.kind == ClipKind::Audio ? ui::Icon::Wave : ui::Icon::Pattern, name.c_str(), theme::content(color));
+        const long n = static_cast<long>(draggedSources(a, ps).size());
+        const std::string label = n < 2                          ? name
+                                  : ps.kind == ClipKind::Pattern ? i18n::plural(n, "%d pattern", "%d patterns")
+                                  : ps.kind == ClipKind::Audio   ? i18n::plural(n, "%d audio clip", "%d audio clips")
+                                                                 : i18n::plural(n, "%d automation clip", "%d automation clips");
+        ui::DragPreview(ps.kind == ClipKind::Audio ? ui::Icon::Wave : ui::Icon::Pattern, label.c_str(), theme::content(color));
         ImGui::EndDragDropSource();
       }
       if (ImGui::BeginPopupContextItem("##pmenu")) {
@@ -2162,7 +2180,7 @@ void drawPlaylist(App& a) {
         if (searching && !found.count(p.id)) continue;
         ImGui::PushID(static_cast<int>(p.id));
         const ObjectId pid = p.id;
-        pickerRow({ClipKind::Pattern, p.id}, p.name, p.color, "Click: current source \xC2\xB7 drag into the playlist \xC2\xB7 double-click: edit \xC2\xB7 right-click: menu",
+        pickerRow({ClipKind::Pattern, p.id}, p.name, p.color, "Click: current source \xC2\xB7 Ctrl / Shift+click: select several \xC2\xB7 drag into the playlist \xC2\xB7 double-click: edit \xC2\xB7 right-click: menu",
                   [&a, pid]() { patternSourceMenu(a, pid); });
         ImGui::PopID();
         ++shown;
@@ -6169,60 +6187,95 @@ void drawPlaylist(App& a) {
   // which in Clips is a control of the track headers drawn over the lanes: nothing dragged from
   // the browser (an instrument, a pattern) could be dropped on the lanes there.
   if (ImGui::BeginDragDropTargetCustom(arrRect, arrId)) {
-    if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("GL_PATTERN")) {
-      ObjectId pid = *static_cast<const ObjectId*>(pl->Data);
-      ObjectId id = a.doc.addClip(pid, trackAt(m.y), std::max<Tick>(0, timeline::snapTick(mm, tickAt(m.x), snapG, Snap::Cell)));
-      if (id) st.selected = {id};
-    }
-    if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("GL_CLIPSRC")) {
-      const ClipSrcPayload ps = *static_cast<const ClipSrcPayload*>(pl->Data);
-      const pltools::Source dsrc{static_cast<ClipKind>(ps.kind), ps.id};
+    // Ghost clips where a drag will land, gliding from cell to cell like a clip drag.
+    struct Ghost {
+      Tick tick;
+      int track;
+      Tick length;
+      ImU32 color;
+      std::string name;
+    };
+    auto rowY = [&](int r) { return yOf(r) + static_cast<float>(std::max(0, r - nTracks)) * trackH; };  // new tracks go on under the last one
+    auto drawGhosts = [&](const std::vector<Ghost>& ghosts) {
+      const auto& P = pal();
+      dl->PushClipRect(gMin, gMax, true);
+      uint64_t key = 0x4A37354700000000ull;  // "J75G"
+      for (const Ghost& g : ghosts) {
+        const double gt = scrollui::glide(key++, static_cast<double>(g.tick), true, 0.5);
+        const double gr = scrollui::glide(key++, static_cast<double>(g.track), true, 1e-3);
+        const int r0 = static_cast<int>(std::floor(gr));
+        const float fr = static_cast<float>(gr - r0);
+        const float y0 = rowY(r0) + (rowY(r0 + 1) - rowY(r0)) * fr;
+        const float h = r0 < nTracks ? hOf(r0) : trackH;
+        const float x0 = gMin.x + static_cast<float>(gt) * st.pxPerTick - st.scrollX;
+        const float x1 = x0 + std::max(6.0f, static_cast<float>(g.length) * st.pxPerTick);
+        dl->AddRectFilled(ImVec2(x0, y0 + 1), ImVec2(x1, y0 + h - 1), theme::withAlpha(g.color, 0.28f), theme::radiusSm());
+        dl->AddRect(ImVec2(x0, y0 + 1), ImVec2(x1, y0 + h - 1), theme::withAlpha(g.color, 0.95f), theme::radiusSm(), 1.5f, 0);
+        if (!g.name.empty() && x1 - x0 > 24)
+          theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption + 1, ImVec2(x0 + 5, y0 + 4), x1 - x0 - 10, P.text, g.name.c_str());
+      }
+      dl->PopClipRect();
+    };
+    auto sourceDrop = [&](const std::vector<pltools::Source>& src, const pltools::Source& held, bool delivered) {  // true: placed
       const int tr = trackAt(m.y);
       const Tick at = std::max<Tick>(0, timeline::snapTick(mm, tickAt(m.x), snapG, Snap::Cell));
-      if (pltools::sourceValid(s, dsrc) && !trackLocked(tr) && !clipAllowed(pltools::makeClip(s, dsrc, tr, at).kind, tr)) {
-        a.notify(clipRefused(tr), true);  // PL-08, R09-01
-      } else if (pltools::sourceValid(s, dsrc) && !trackLocked(tr)) {
-        ObjectId id = kNoId;
-        a.doc.editSong("add clip", [&](Song& x) {
-          Clip c = pltools::makeClip(x, dsrc, tr, at);
-          c.id = x.allocateId();
-          x.playlist.push_back(c);
-          id = c.id;
-        });
-        if (a.doc.song().clip(id)) st.selected = {id};
-        setSource(a, dsrc);
+      if (!pltools::sourceValid(s, held)) return false;
+      if (trackLocked(tr)) {
+        if (delivered) a.doc.refuseLocked(tr);
+        return false;
       }
+      if (!clipAllowed(held.kind, tr)) {
+        if (delivered) a.notify(clipRefused(tr), true);  // PL-08, R09-01
+        return false;
+      }
+      std::vector<char> hidden(static_cast<size_t>(nTracks), 0);
+      for (int i = 0; i < nTracks; ++i) hidden[static_cast<size_t>(i)] = hOf(i) < 1;
+      const std::vector<int> rows = pltools::dropTracks(s, held.kind, src.size(), tr, hidden);
+      if (!delivered) {
+        std::vector<Ghost> ghosts;
+        for (size_t k = 0; k < rows.size(); ++k) {
+          const Pattern* p = src[k].kind == ClipKind::Pattern ? s.pattern(src[k].id) : nullptr;
+          const Channel* c = src[k].kind == ClipKind::Audio ? s.channel(src[k].id) : nullptr;
+          const AutomationClip* u = src[k].kind == ClipKind::Automation ? s.automation(src[k].id) : nullptr;
+          if (!p && !c && !u) continue;
+          ghosts.push_back({at, rows[k], pltools::sourceLength(s, src[k]), theme::content(p ? p->color : c ? c->color : u->color), p ? p->name : c ? c->name : u->name});
+        }
+        drawGhosts(ghosts);
+        return false;
+      }
+      if (rows.empty()) {
+        a.notify(i18n::tr("Not enough tracks from here down for all of them: drop them higher up"), true);
+        return false;
+      }
+      std::vector<ObjectId> ids;
+      if (!a.doc.editSong(src.size() > 1 ? "add clips" : "add clip", [&](Song& x) { ids = pltools::dropSources(x, src, rows, at); })) return false;
+      st.selected = std::set<ObjectId>(ids.begin(), ids.end());
+      return true;
+    };
+    if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("GL_PATTERN", ImGuiDragDropFlags_AcceptBeforeDelivery)) {
+      const pltools::Source held{ClipKind::Pattern, *static_cast<const ObjectId*>(pl->Data)};
+      sourceDrop({held}, held, pl->IsDelivery());
+    }
+    if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("GL_CLIPSRC", ImGuiDragDropFlags_AcceptBeforeDelivery)) {
+      const ClipSrcPayload ps = *static_cast<const ClipSrcPayload*>(pl->Data);
+      const pltools::Source held{static_cast<ClipKind>(ps.kind), ps.id};
+      if (sourceDrop(draggedSources(a, held), held, pl->IsDelivery())) setSource(a, held);
     }
     // Browser files (J-16): samples become audio clips at the drop point.
     browserui::DropPlace place;
     place.track = trackAt(m.y);
     place.tick = std::max<Tick>(0, timeline::snapTick(mm, tickAt(m.x), snapG, Snap::Cell));  // K-193: cells of the meter map
     browserui::acceptFileDrop(a, browse::DropTarget::Playlist, place);
-    // J-75: ghost clips where the dropped files will land (sized to the audio
-    // when its length is known), gliding from cell to cell like a clip drag.
+    // J-75: ghost clips where the dropped files will land (sized to the audio when its length is known).
     if (const browserui::HoverPlan* hp = browserui::hoverPlan(browse::DropTarget::Playlist)) {
-      const auto& P = pal();
-      dl->PushClipRect(gMin, gMax, true);
-      uint64_t key = 0x4A37354700000000ull;  // "J75G"
+      std::vector<Ghost> ghosts;
       for (const xdrop::Step& sp : hp->plan.steps) {
         if (sp.action != browse::DropAction::AudioClip && sp.action != browse::DropAction::MidiPatternClip) continue;
-        const double gt = scrollui::glide(key++, static_cast<double>(sp.tick), true, 0.5);
-        const double gr = scrollui::glide(key++, static_cast<double>(sp.track), true, 1e-3);
-        const int r0 = static_cast<int>(std::floor(gr));
-        const float fr = static_cast<float>(gr - r0);
-        const float y0 = yOf(r0) + (yOf(r0 + 1) - yOf(r0)) * fr;
-        const float h = hOf(r0);
-        const float x0 = gMin.x + static_cast<float>(gt) * st.pxPerTick - st.scrollX;
-        const float x1 = x0 + std::max(6.0f, static_cast<float>(sp.length) * st.pxPerTick);
         const bool audio = sp.action == browse::DropAction::AudioClip;
-        const ImU32 col = audio ? theme::rgb(theme::role::kPaint) : theme::rgb(theme::role::kDraw);
-        dl->AddRectFilled(ImVec2(x0, y0 + 1), ImVec2(x1, y0 + h - 1), theme::withAlpha(col, 0.28f), theme::radiusSm());
-        dl->AddRect(ImVec2(x0, y0 + 1), ImVec2(x1, y0 + h - 1), theme::withAlpha(col, 0.95f), theme::radiusSm(), 1.5f, 0);
-        if (sp.item < hp->items.size() && x1 - x0 > 24)
-          theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption + 1, ImVec2(x0 + 5, y0 + 4), x1 - x0 - 10, P.text,
-                              xdrop::displayName(hp->items[sp.item]).c_str());
+        ghosts.push_back({sp.tick, sp.track, sp.length, audio ? theme::rgb(theme::role::kPaint) : theme::rgb(theme::role::kDraw),
+                          sp.item < hp->items.size() ? xdrop::displayName(hp->items[sp.item]) : std::string()});
       }
-      dl->PopClipRect();
+      drawGhosts(ghosts);
     }
     // J-208: a plugin dropped on a track (header or lane) is the track's: an instrument makes it an
     // instrument track (or replaces its instrument), an effect goes onto its mixer track. The track lights up.

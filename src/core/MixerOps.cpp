@@ -853,6 +853,7 @@ std::string trackStateText(const MixerTrack& t) {
   j.object.erase("sends");
   j.object.erase("solo");
   j.object.erase("dock");
+  j.object.erase("namedBy");
   j.object.erase("group");
   j.object.erase("groupLink");  // K-238
   j.object.erase("hidden");  // GitHub #58: how the mixer shows the strip belongs to the project

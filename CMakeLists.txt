@@ -979,6 +979,10 @@ add_executable(gridline_tests_playlist_view tests/test_playlist_view.cpp)
 target_link_libraries(gridline_tests_playlist_view PRIVATE gridline_core)
 target_compile_options(gridline_tests_playlist_view PRIVATE ${GL_WARN})
 add_test(NAME playlist_view COMMAND gridline_tests_playlist_view WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+add_executable(gridline_tests_pattern_drop tests/test_pattern_drop.cpp)
+target_link_libraries(gridline_tests_pattern_drop PRIVATE gridline_core)
+target_compile_options(gridline_tests_pattern_drop PRIVATE ${GL_WARN})
+add_test(NAME pattern_drop COMMAND gridline_tests_pattern_drop WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 add_executable(gridline_tests_mixer_parity tests/test_mixer_parity.cpp)
 target_link_libraries(gridline_tests_mixer_parity PRIVATE gridline_core)
 target_compile_options(gridline_tests_mixer_parity PRIVATE ${GL_WARN})
@@ -9124,6 +9128,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/j208_playlist -P ${CMAKE_SOURCE_DIR}/tests/j208_playlist_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(j208_playlist_app PROPERTIES TIMEOUT 400)
+
+    # Patterns selected in the playlist's picker dropped together, and their names on the tracks.
+    add_test(NAME pattern_drop_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/pattern_drop -P ${CMAKE_SOURCE_DIR}/tests/pattern_drop_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(pattern_drop_app PROPERTIES TIMEOUT 200)
 
     # K-17: audio dragged out of Loupe onto playlist tracks (whole file / selection), edited audio in the PROJECT tab.
     add_test(NAME k17_loupe_drag

@@ -64,6 +64,8 @@ bool restoreKeptSends(Song& s);
 // The track's aux send to `to` (a plain send after its output), -1 when it has none.
 int auxSendIndex(const MixerTrack& m, ObjectId to);
 const Channel* linkedChannel(const Song& s, int track);
+// The one mixer track (not the master) every channel with steps or notes in the pattern plays into (nullptr: none or several).
+const MixerTrack* patternMixer(const Song& s, ObjectId pattern);
 // Track of the current arrangement linked to a mixer track as an audio track
 // (-1 = none), and the instrument track of a channel.
 int audioTrackOf(const Song& s, ObjectId mixer);
@@ -212,6 +214,10 @@ bool trackNumbersStale(const Song& s);
 // `extra` edits the track in the same step.
 int followTrackName(Song& s, int track, const std::string& was);  // the names changed
 bool renameTrack(Document& d, int track, const std::string& name, const std::function<void(PlaylistTrack&)>& extra = {});
+// A pattern dropped on a track: the track (an ordinary one) and patternMixer take its name when they have none of their own.
+void nameFromPattern(Song& s, int track, ObjectId pattern);
+// A pattern renamed from `was`: the tracks and mixer tracks it named (namedBy) that are still called that follow, in every arrangement.
+int followPatternName(Song& s, ObjectId pattern, const std::string& was);  // the names changed
 // Checkpoint 52 (N51-03): Clips' Delete and Duplicate of tracks: a group brings all its tracks. Delete
 // frees a group's mixer track and shortens the groups around; Duplicate puts the copies (clips too,
 // audio tracks on new mixer tracks, a group copy with its tracks routed into it) right after the

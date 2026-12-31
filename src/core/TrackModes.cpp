@@ -339,6 +339,25 @@ const MixerTrack* playedMixer(const Song& s, int track) {
   return s.mixerTrack(bus);
 }
 
+const MixerTrack* patternMixer(const Song& s, ObjectId pattern) {
+  const Pattern* p = s.pattern(pattern);
+  if (!p) return nullptr;
+  ObjectId mix = kNoId;
+  bool several = false;
+  auto take = [&](ObjectId channel) {
+    const Channel* c = s.channel(channel);
+    if (!c) return;
+    const ObjectId m = c->mixerTrack != kNoId ? c->mixerTrack : s.masterId();
+    several = several || (mix != kNoId && mix != m);
+    mix = m;
+  };
+  for (const auto& [ch, v] : p->steps)
+    if (std::any_of(v.begin(), v.end(), [](uint8_t x) { return x != 0; })) take(ch);
+  for (const auto& [ch, v] : p->notes)
+    if (!v.empty()) take(ch);
+  return several || mix == s.masterId() ? nullptr : s.mixerTrack(mix);
+}
+
 const Channel* linkedChannel(const Song& s, int track) {
   return modeOf(s, track) == TrackMode::Instrument ? s.channel(s.tracks[static_cast<size_t>(track)].channel) : nullptr;
 }
@@ -1163,6 +1182,29 @@ std::vector<ObjectId> loopingShortSlotClips(const Song& s) {
     }
   }
   return v;
+}
+
+void nameFromPattern(Song& s, int track, ObjectId pattern) {
+  const Pattern* p = s.pattern(pattern);
+  if (!p || !validTrack(s, track)) return;
+  PlaylistTrack& t = s.tracks[static_cast<size_t>(track)];
+  if (modeOf(s, track) == TrackMode::Unassigned && (t.name.empty() || t.name == "Track " + std::to_string(track + 1))) t.name = p->name, t.namedBy = pattern;
+  if (const MixerTrack* pm = patternMixer(s, pattern)) {
+    MixerTrack& m = *s.mixerTrack(pm->id);
+    if (m.name.empty() || m.name == "Insert " + std::to_string(s.mixerIndex(m.id))) m.name = p->name, m.namedBy = pattern;
+  }
+}
+
+int followPatternName(Song& s, ObjectId pattern, const std::string& was) {
+  const Pattern* p = s.pattern(pattern);
+  if (!p || was.empty() || p->name == was) return 0;
+  int n = 0;
+  auto follow = [&](auto& t) {
+    if (t.namedBy == pattern && t.name == was) t.name = p->name, ++n;
+  };
+  forEachTrackList(s, [&](std::vector<PlaylistTrack>& tracks, bool) { std::for_each(tracks.begin(), tracks.end(), follow); });
+  std::for_each(s.mixer.begin(), s.mixer.end(), follow);
+  return n;
 }
 
 bool renameTrack(Document& d, int track, const std::string& name, const std::function<void(PlaylistTrack&)>& extra) {

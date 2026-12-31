@@ -29,6 +29,11 @@ Tick sourceLength(const Song& s, const Source& src);
 // The source a clip plays.
 Source sourceOf(const Clip& c);
 
+// The tracks `n` sources dropped on `track` land on, the next ones that suit them (new tracks count; empty: no room for all).
+std::vector<int> dropTracks(const Song& s, ClipKind kind, size_t n, int track, const std::vector<char>& hidden = {});
+// Places the sources at `at`, the k-th on tracks[k]; a pattern names its track (trackmodes::nameFromPattern). Locked tracks take none. Returns the ids.
+std::vector<ObjectId> dropSources(Song& s, const std::vector<Source>& sources, const std::vector<int>& tracks, Tick at);
+
 // J-118: the clip brush. Clicking a clip in the playlist makes it the current
 // source *as it is*: draw / paint then place copies of that clip (its length,
 // content offset / audio start and end, fades, gain, pitch, stretch, tempo

@@ -3342,11 +3342,11 @@ msgstr ""
 msgid "the eye in the browser's header shows hidden folders"
 msgstr ""
 
-#: src/app/BrowserDrop.cpp src/app/TrackerView.cpp
+#: src/app/BrowserDrop.cpp src/app/Playlist.cpp src/app/TrackerView.cpp
 msgid "%d audio clip"
 msgstr ""
 
-#: src/app/BrowserDrop.cpp src/app/TrackerView.cpp
+#: src/app/BrowserDrop.cpp src/app/Playlist.cpp src/app/TrackerView.cpp
 msgid "%d audio clips"
 msgstr ""
 
@@ -13055,11 +13055,11 @@ msgstr ""
 msgid "%d mixer tracks"
 msgstr ""
 
-#: src/app/Dialogs.cpp src/app/XmExportUi.cpp
+#: src/app/Dialogs.cpp src/app/Playlist.cpp src/app/XmExportUi.cpp
 msgid "%d pattern"
 msgstr ""
 
-#: src/app/Dialogs.cpp src/app/XmExportUi.cpp
+#: src/app/Dialogs.cpp src/app/Playlist.cpp src/app/XmExportUi.cpp
 msgid "%d patterns"
 msgstr ""
 
@@ -25461,6 +25461,14 @@ msgstr ""
 msgid "this instrument has no per-note pitch: the vibrato goes out as channel pitch bend, shared by notes that overlap"
 msgstr ""
 
+#: src/app/Playlist.cpp src/app/TrackerView.cpp
+msgid "%d automation clip"
+msgstr ""
+
+#: src/app/Playlist.cpp src/app/TrackerView.cpp
+msgid "%d automation clips"
+msgstr ""
+
 #: src/app/Playlist.cpp
 msgid "%d clip: content offset %s"
 msgstr ""
@@ -25911,6 +25919,10 @@ msgstr ""
 
 #: src/app/Playlist.cpp
 msgid "Normalize the selection together"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Not enough tracks from here down for all of them: drop them higher up"
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -40951,14 +40963,6 @@ msgstr ""
 
 #: src/app/TrackerView.cpp
 msgid " is on or off: it shows 01 whatever the digits (Delete turns it off)"
-msgstr ""
-
-#: src/app/TrackerView.cpp
-msgid "%d automation clip"
-msgstr ""
-
-#: src/app/TrackerView.cpp
-msgid "%d automation clips"
 msgstr ""
 
 #: src/app/TrackerView.cpp

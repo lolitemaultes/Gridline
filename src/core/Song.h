@@ -520,8 +520,9 @@ struct PlaylistTrack {
   ObjectId id = kNoId;
   // K-100: the track's crossfader side in the Pads view (0 none, 1 A, 2 B). Song data; written only when set.
   uint8_t xfade = 0;
+  ObjectId namedBy = kNoId;  // the pattern whose drop gave the track its name: a rename of it renames the track. Written only when set.
   bool operator==(const PlaylistTrack& o) const {
-    return xfade == o.xfade && id == o.id && name == o.name && color == o.color && muted == o.muted && height == o.height && launch == o.launch &&
+    return xfade == o.xfade && namedBy == o.namedBy && id == o.id && name == o.name && color == o.color && muted == o.muted && height == o.height && launch == o.launch &&
            pad == o.pad && follow == o.follow && syncStart == o.syncStart && groupSize == o.groupSize && folded == o.folded && gridFolded == o.gridFolded &&
            locked == o.locked && takeLanes == o.takeLanes && flIcon == o.flIcon && icon == o.icon && mode == o.mode && mixer == o.mixer && channel == o.channel &&
            laneShown == o.laneShown && laneSet == o.laneSet && laneOwner == o.laneOwner && laneIndex == o.laneIndex &&
@@ -754,6 +755,7 @@ struct MixerTrack {
   int icon = 0;               // in-house track icon (0 = none, see core/TrackIconSet.h)
   bool disabled = false;      // bypassed: input passes straight through (no effects, EQ or strip), no CPU
   int dock = 0;               // MixerDock: where the strip sits in the mixer
+  ObjectId namedBy = kNoId;   // the pattern that gave the track its name (PlaylistTrack::namedBy)
   int latencyOffset = 0;      // manual latency in samples, added to the effects' latency for compensation
   bool threaded = true;       // may run on a worker thread (off: always on the audio thread)
   std::string group;          // mixer track group ("" = none)
@@ -822,7 +824,7 @@ struct MixerTrack {
     return id == o.id && name == o.name && color == o.color && volume == o.volume && pan == o.pan &&
            stereoSep == o.stereoSep && depth == o.depth && focus == o.focus && muted == o.muted && solo == o.solo && invertPolarity == o.invertPolarity &&
            swapLR == o.swapLR && slots == o.slots && sends == o.sends && eqGain == o.eqGain && eqFreq == o.eqFreq &&
-           eqQ == o.eqQ && icon == o.icon && disabled == o.disabled && dock == o.dock &&
+           eqQ == o.eqQ && namedBy == o.namedBy && icon == o.icon && disabled == o.disabled && dock == o.dock &&
            latencyOffset == o.latencyOffset && threaded == o.threaded && group == o.group && groupLink == o.groupLink && hidden == o.hidden && narrow == o.narrow &&
            groupFolded == o.groupFolded && groupArm == o.groupArm && input == o.input &&
            inputStereo == o.inputStereo && monitor == o.monitor && armed == o.armed && recordSafe == o.recordSafe && recPoint == o.recPoint &&
