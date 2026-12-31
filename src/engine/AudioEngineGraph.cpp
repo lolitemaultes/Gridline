@@ -405,7 +405,7 @@ void AudioEngine::runChannel(size_t ci, int worker) {
     // K-142 (0.7.8): voices start only in a block the instrument runs: resting with no event
     // waiting, it has none (it began to rest with none), so their walk through every voice is left out.
     const bool voiceless = rt->resting && !rt->mutedRest && !g.hasEvents();
-    calm = !g.hasEvents() && rt->pendingCount == 0 && rt->liveCount == 0 && !g.notesHeld() && !g.ownPlayback() &&
+    calm = !g.hasEvents() && rt->pendingCount == 0 && rt->liveCount == 0 && !g.notesHeld(rt->artKey) && !g.ownPlayback() &&
            !g.wantsNoteLookahead() && !(g.tailKnown() && !voiceless && g.active()) && g.smoothersSettled() &&
            !rt->editorOpen.load(std::memory_order_relaxed) && !moved && !liveAudio && !clipsNear();
     // K-546: a jump of the transport (a start, a locate, a loop going round) wakes it for that block, but
@@ -427,7 +427,7 @@ void AudioEngine::runChannel(size_t ci, int worker) {
     rt->faintQuiet = false;
   }
   if (mayRest && rt->resting) {  // at rest: the block is silence, nothing runs
-    if (rt->mutedRest) rt->gen->dropEvents();
+    if (rt->mutedRest) rt->gen->dropEvents(), rt->forgetArtKey();
     rt->gen->rested(n);
     rt->sounding.store(false, std::memory_order_relaxed);
     rt->restBlocks.fetch_add(1, std::memory_order_relaxed);
@@ -629,7 +629,7 @@ void AudioEngine::noteQuiet(ChannelRuntime& rt, float peak, bool calm, bool mute
   if (!calm || (rt.selfSound && !muted) || static_cast<double>(rt.quietFrames) < hold) return;
   rt.resting = true;
   rt.mutedRest = muted;
-  if (muted) rt.gen->kill();  // (inaudible: the strip is at zero) its voices end; it starts clean when heard again
+  if (muted) rt.gen->kill(), rt.forgetArtKey();  // (inaudible: the strip is at zero) its voices end; it starts clean when heard again
 }
 
 void AudioEngine::noteEffectQuiet(EffectRuntime& rt, const float* L, const float* R, bool silentIn, bool may, int n) {

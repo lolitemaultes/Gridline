@@ -1,5 +1,6 @@
 // Gridline - the tracker view of a pattern (K-106). See TrackerGrid.h.
 #include "TrackerGrid.h"
+#include "Articulations.h"
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
@@ -1015,6 +1016,12 @@ void maskCopied(std::vector<Note>& block, const Masks& m) {
       if (!m.copy[static_cast<int>(p)]) copyPart(def, n, p);
 }
 
+std::vector<Note> Block::notesFor(size_t i, const std::vector<Articulation>& to) const {
+  std::vector<Note> out = tracks[i];
+  if (i < maps.size()) arts::carry(out, maps[i], to);
+  return out;
+}
+
 Result pasteRowsMasked(std::vector<Note>& notes, std::vector<uint8_t>& steps, const Grid& g, int row, int rows, const std::vector<Note>& block,
                        const bool carried[kParts], const Masks& m) {
   if (row < 0 || row >= g.rows || rows <= 0) return refuse("outside the pattern");
@@ -1064,7 +1071,7 @@ Result pasteRowsMasked(std::vector<Note>& notes, std::vector<uint8_t>& steps, co
       for (size_t k = 0; k < s.size(); ++k) {
         Note n = k < d.size() ? notes[d[k]] : Note{};
         n.start = s[k].start + a, n.length = s[k].length, n.pitch = s[k].pitch, n.frac = s[k].frac, n.endFrac = s[k].endFrac;
-        n.bend = s[k].bend, n.vib = s[k].vib, n.step = s[k].step;  // K-262: the vibrato travels with the note, as its bend
+        n.bend = s[k].bend, n.vib = s[k].vib, n.step = s[k].step, n.articulation = s[k].articulation;  // K-262: the vibrato travels with the note, as its bend
         if (const Tick pe = g.tickOf(g.rows); n.start + n.length > pe) n.length = std::max<Tick>(1, pe - n.start);  // R7-03: ends at the pattern end
         takeParts(s[k], n);
         added.push_back(n);

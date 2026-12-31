@@ -1878,6 +1878,7 @@ std::vector<Tool> buildTools() {
                              {"timbre", arrP("Per-note timbre (MPE): points [time in beats, -0.5..0.5, curve, tension]", prop("array", "one point"), 256)},
                              {"vib", withDesc(vibrato, "The note's vibrato")},
                              {"program", intP("Program change just before the note (-1 = none)", -1, 127)},
+                             {"articulation", intP("Id of an entry in the channel's articulation map (0: the first)", 0, 1000000000)},
                              {"frac", numP("Start of the note inside its tick, 0..1 (recorded notes keep their exact moment)", 0, 1)},
                              {"endFrac", numP("End of the note inside its tick, -1..1", -1, 1)},
                              {"word", strP("The word or syllable written under the note in the Score (\"-\" holds the word before). Left out, a note "

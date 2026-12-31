@@ -10,6 +10,7 @@
 #include "McpUi.h"
 #include "OscUi.h"
 #include "App.h"
+#include "ArticulationUi.h"
 #include "PreviewPlayer.h"
 #include "FlkeyUi.h"
 #include "Surfaces.h"
@@ -754,6 +755,7 @@ void App::startProject(Song s) {
   engine.stopToStart();
   engine.panic(false);  // (the project is replaced: no fade over the new one)
   doc.reset(std::move(s));  // the new project is the "saved" baseline, with no history
+  artui::reset();
   cacheui::projectChanged(*this, nullptr);  // K-45: the closed project's unpacked copy can go
   trimSamplesAt_ = now + 1.0;  // J-30: the old project's samples leave the cache once its program is retired
   projectPath.clear();
@@ -1248,7 +1250,11 @@ ObjectId App::addInstrument(const std::string& pluginType, const std::string& sa
   int index = doc.song().channelIndex(selChannel);
   doc.beginGroup("add channel");
   ObjectId id = doc.addChannel(name, pluginType, index >= 0 ? index + 1 : -1);
-  if (!samplePath.empty()) doc.editChannel(id, "", [&](Channel& c) { c.plugin.data = samplePath; });
+  if (!samplePath.empty())
+    doc.editChannel(id, "", [&](Channel& c) {
+      c.plugin.data = samplePath;
+      artui::fillNew(c);
+    });
   doc.endGroup();
   selectChannel(id);
   return id;

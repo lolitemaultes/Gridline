@@ -24,6 +24,8 @@
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "App.h"
+#include "ArticulationUi.h"
+#include "../core/Articulations.h"
 #include "ScrollBarUi.h"
 #include "SmoothScrollUi.h"
 #include "TrackpadGestureUi.h"
@@ -144,6 +146,7 @@ struct Gesture {
   multinote::Selection msel;  // the selection at the press (target included)
   multinote::Selection editSelBefore;
   int anchorPitch = 60, anchorVel = 100;  // the pressed note (preview, scale snap)
+  int anchorArt = 0;
   Tick anchorStart = 0, anchorLen = 1;
   bool multiCopy = false;            // Shift+drag: copies move, the originals stay
   ObjectId anchorCh = kNoId;         // an edited channel's note pressed (not the target's)
@@ -362,18 +365,19 @@ void multiApply(App& a, ObjectId pat, ObjectId ch, const std::function<void(Note
   splitSel(a, ch, std::move(out));
 }
 
-void previewOn(App& a, ObjectId ch, int pitch, int vel) {
+void previewOn(App& a, ObjectId ch, int pitch, int vel, int art = -1) {
   if (g.previewPitch == pitch) return;
   if (g.previewPitch >= 0) a.engine.noteOff(ch, g.previewPitch);
-  a.engine.noteOn(ch, pitch, vel / 127.0f);
+  a.engine.auditionNote(ch, pitch, vel / 127.0f, art);
   g.previewPitch = pitch;
 }
 // K-422: note editing previews play only when stopped unless the user opted in.
 bool canPreviewNote(const App& a) {
   return !a.engine.playing() || a.settings.getBool("piano.previewWhilePlaying");
 }
-void previewNoteOn(App& a, ObjectId ch, int pitch, int vel) {
-  if (canPreviewNote(a)) previewOn(a, ch, pitch, vel);
+void previewNoteOn(App& a, ObjectId ch, int pitch, int vel, int articulation) {
+  const Channel* c = a.doc.song().channel(ch);
+  if (canPreviewNote(a)) previewOn(a, ch, pitch, vel, c ? articulationIndex(c->articulations, articulation) : -1);
 }
 void previewOff(App& a, ObjectId ch) {
   if (g.previewPitch >= 0) a.engine.noteOff(ch, g.previewPitch);
@@ -1180,7 +1184,9 @@ void drawPianoRoll(App& a) {
   avail.x = std::max(avail.x, 160.0f);
   avail.y = std::max(avail.y, 140.0f);
   // K-171: the lower lane's height: dragged on its splitter (saved), 0 = automatic.
-  const float laneMaxH = std::max(40.0f, std::round(avail.y * 0.6f));
+  const std::vector<Articulation> artMap = chan ? chan->articulations : std::vector<Articulation>{};
+  const float artH = artui::stripHeight(a, chan, avail.y);
+  const float laneMaxH = std::max(40.0f, std::round(avail.y * 0.6f) - artH);
   const float laneSetH = static_cast<float>(a.settings.getNumber("piano.laneHeight"));
   const float laneMinH = 40.0f;
   // Left to right: a slim vertical scroller, the keyboard, the grid; above the
@@ -1206,7 +1212,8 @@ void drawPianoRoll(App& a) {
 
   const float keysX0 = origin.x + vbarW, rulerTop = origin.y + hbarH;
   const ImVec2 gridMin(keysX0 + keyW, origin.y + rulerH);
-  const ImVec2 gridMax(origin.x + avail.x, origin.y + avail.y - velH);
+  const ImVec2 gridMax(origin.x + avail.x, origin.y + avail.y - velH - artH);
+  const float laneTop = gridMax.y + artH;
   const float gridW = gridMax.x - gridMin.x, gridH = gridMax.y - gridMin.y;
   // K-410: consume trackpad gestures for the piano roll canvas once per frame.
   float pinchMag = 0.0f;
@@ -1404,8 +1411,10 @@ void drawPianoRoll(App& a) {
     }
     if (kb.has) {
       std::vector<Note> ns = rollNotes(a, patId, chId);
+      const size_t had = ns.size();
       const a11y::GridEdit e = a11y::pianoKey(ns, kbCursor, kb.key, grid, defLen, defVel, std::max<Tick>(patLen, pm.baseBar()));
       if (e.changed) {
+        if (ns.size() > had) ns.back().articulation = artui::current(chId, artMap);
         std::vector<bool> sel(ns.size(), false);
         if (e.select >= 0 && static_cast<size_t>(e.select) < sel.size()) sel[static_cast<size_t>(e.select)] = true;
         commit(a, patId, chId, ns, sel, e.label.c_str(), 0);
@@ -1437,7 +1446,8 @@ void drawPianoRoll(App& a) {
     wheelY += panDy;
     notchX = notchY = false;
   } else {
-    if (hovered && io.MouseWheel != 0 && !vibWheel) {
+    const bool artWheel = io.MousePos.y >= gridMax.y && io.MousePos.y < laneTop && artui::stripScrolls(a, artMap, artH);
+    if (hovered && io.MouseWheel != 0 && !vibWheel && !artWheel) {
       if (io.KeyCtrl) {
         // zoomed above (J-188)
       } else if (io.KeyAlt) {
@@ -1471,8 +1481,8 @@ void drawPianoRoll(App& a) {
                      ImVec2(gridMin.x, gridMax.y));
     canchor::publish(canchor::PianoRuler, patId, chId, ImVec2(o.x, rulerTop), ImVec2(pxT, gridMin.y - rulerTop), ImVec2(gridMin.x, rulerTop),
                      ImVec2(gridMax.x, gridMin.y));
-    canchor::publish(canchor::PianoVelocity, patId, chId, ImVec2(o.x, gridMax.y), ImVec2(pxT, std::max(1.0f, bottom - gridMax.y)),
-                     ImVec2(gridMin.x, gridMax.y), ImVec2(gridMax.x, bottom));
+    canchor::publish(canchor::PianoVelocity, patId, chId, ImVec2(o.x, laneTop), ImVec2(pxT, std::max(1.0f, bottom - laneTop)),
+                     ImVec2(gridMin.x, laneTop), ImVec2(gridMax.x, bottom));
   }
 
   // ---------------- draw: grid ----------------
@@ -1718,6 +1728,9 @@ void drawPianoRoll(App& a) {
     if (n.muted && x1 - x0 > 6) dl->AddLine(ImVec2(n0.x + 2, n1.y - 2), ImVec2(n1.x - 2, n0.y + 2), theme::withAlpha(theme::rgb(theme::role::kMute), 0.7f), 1.2f);
     if (x1 - x0 > 10 && rowH >= 9 && !squareNotes)
       dl->AddRectFilled(n0, ImVec2(std::min(n1.x, n0.x + 4), n1.y), theme::mix(body, P.ink, 0.25f), theme::radiusSm(), ImDrawFlags_RoundCornersLeft);
+    const int artIx = n.slide ? -1 : articulationIndex(artMap, n.articulation);
+    if (artIx >= 0 && x1 - x0 > 6)
+      dl->AddRectFilled(n0, ImVec2(n0.x + 4, n1.y), theme::withAlpha(theme::content(artMap[static_cast<size_t>(artIx)].color), n.muted ? 0.4f : 1.0f), nr, ImDrawFlags_RoundCornersLeft);
     if (!squareNotes) dl->AddLine(ImVec2(n0.x + 1, n0.y + 0.5f), ImVec2(n1.x - 1, n0.y + 0.5f), theme::withAlpha(P.paper, 0.35f));
     {  // K-276: the rim stroked wholly inside the note (a selected one reached into the gap)
       const float rimIn = pixelgrid::strokeIn(sel ? 1.5f : 1.0f);
@@ -1749,7 +1762,12 @@ void drawPianoRoll(App& a) {
     if (n.porta) dl->AddCircleFilled(ImVec2(x0 + 4, y + rowH * 0.5f), std::max(1.5f, rowH * 0.14f), theme::contrastText(fill), 8);
     if (x1 - x0 > 28 && rowH >= 11.0f) {  // K-28: drawn after the bend lines (labelPass below), so a line never hides a name
       const std::string* kn = keyLabel(n.pitch);
-      labels.push_back({i, x0, x1, y, fill, kn ? *kn : noteName(n.pitch)});
+      std::string text = kn ? *kn : noteName(n.pitch);
+      if (artIx >= 0) {
+        const std::string& an = artMap[static_cast<size_t>(artIx)].name;
+        if (x1 - x0 > 7.0f * static_cast<float>(text.size() + an.size() + 2) + 12) text += "  " + an;
+      }
+      labels.push_back({i, x0, x1, y, fill, std::move(text)});
     }
     if (hovered && io.MousePos.x >= x0 && io.MousePos.x < x1 && io.MousePos.y >= y && io.MousePos.y < y + rowH &&
         io.MousePos.y < gridMax.y && io.MousePos.x > gridMin.x) {
@@ -2462,17 +2480,30 @@ void drawPianoRoll(App& a) {
   }
 
   // ---------------- velocity lane ----------------
+  bool artTook = false;
+  if (artH > 0) {
+    artui::StripView sv;
+    sv.pattern = patId, sv.channel = chId, sv.map = &artMap, sv.notes = &notes, sv.selected = &st.selected;
+    for (const NoteBox& b : noteBoxes) sv.x0.push_back(b.x0), sv.x1.push_back(b.x1);
+    sv.left = origin.x, sv.min = ImVec2(gridMin.x, gridMax.y), sv.max = ImVec2(gridMax.x, laneTop);
+    sv.hovered = hovered && !laneSplit.on && g.kind == Gesture::None, sv.active = active && g.kind == Gesture::None;
+    artTook = artui::strip(a, dl, sv, [&](const std::vector<size_t>& hit, int id, uint64_t key) {
+      std::vector<Note> ns = notes;
+      for (size_t i : hit) ns[i].articulation = id;
+      commit(a, patId, chId, ns, selVector(a, ns.size()), "set articulation", key);
+    });
+  }
   // K-112D: a hidden lane (Smooth) draws nothing: its drawing goes into an empty clip.
   const bool laneHidden = velH <= 0.0f;
   if (laneHidden) dl->PushClipRect(ImVec2(0, 0), ImVec2(0, 0), false);
-  const ImVec2 vMin(gridMin.x, gridMax.y + 8), vMax(gridMax.x, std::max(gridMax.y + 8, origin.y + avail.y - 4));
+  const ImVec2 vMin(gridMin.x, laneTop + 8), vMax(gridMax.x, std::max(laneTop + 8, origin.y + avail.y - 4));
   // Event lane: dark well under the grid, separated by a raised splitter bar.
-  dl->AddRectFilled(ImVec2(origin.x, gridMax.y), ImVec2(gridMax.x, origin.y + avail.y), P.dark ? P.field : P.surface950);
-  dl->AddRectFilled(ImVec2(origin.x, gridMax.y), ImVec2(gridMax.x, gridMax.y + 3), P.dark ? P.surface800 : P.lineStrong);
-  dl->AddLine(ImVec2(origin.x, gridMax.y + 3), ImVec2(gridMax.x, gridMax.y + 3), P.dark ? P.ink : P.lineStrong);
+  dl->AddRectFilled(ImVec2(origin.x, laneTop), ImVec2(gridMax.x, origin.y + avail.y), P.dark ? P.field : P.surface950);
+  dl->AddRectFilled(ImVec2(origin.x, laneTop), ImVec2(gridMax.x, laneTop + 3), P.dark ? P.surface800 : P.lineStrong);
+  dl->AddLine(ImVec2(origin.x, laneTop + 3), ImVec2(gridMax.x, laneTop + 3), P.dark ? P.ink : P.lineStrong);
   bool chipTook = false;
   {  // lane selector: the property shown and edited in the lane
-    const ImVec2 l0(origin.x + 4, gridMax.y + 5), l1(gridMin.x - 4, gridMax.y + 5 + theme::kFontLabel + 6);
+    const ImVec2 l0(origin.x + 4, laneTop + 5), l1(gridMin.x - 4, laneTop + 5 + theme::kFontLabel + 6);
     const bool lh = hovered && io.MousePos.x >= l0.x && io.MousePos.x < l1.x && io.MousePos.y >= l0.y && io.MousePos.y < l1.y;
     if (lh) dl->AddRectFilled(l0, l1, P.surface800, theme::radius());
     const std::string autoLabel = patternLaneLabel(a);  // J-5: pattern automation lane shown instead
@@ -2482,7 +2513,7 @@ void drawPianoRoll(App& a) {
   }
   // K-171: the automation lane's draw-curve chip under the lane name (when there is room).
   if (pianoAutomationLane().owner != kNoId) {
-    const float cy0 = gridMax.y + 5 + theme::kFontLabel + 6 + 4, cy1 = cy0 + theme::kFontLabel + 6;
+    const float cy0 = laneTop + 5 + theme::kFontLabel + 6 + 4, cy1 = cy0 + theme::kFontLabel + 6;
     if (cy1 <= origin.y + avail.y - 3)
       chipTook = drawLaneCurveChip(a, dl, ImVec2(origin.x + 4, cy0), ImVec2(gridMin.x - 4, cy1), patId, hovered, ImGui::IsMouseClicked(ImGuiMouseButton_Left));
   }
@@ -2494,7 +2525,7 @@ void drawPianoRoll(App& a) {
   const int laneGridMode = propLane ? notelane::clampGridMode(curProp, static_cast<int>(std::lround(a.settings.getNumber(notelane::gridSettingKey(curProp))))) : 0;
   const int laneGridSteps = propLane ? notelane::gridSteps(curProp, laneGridMode) : 0;
   if (propLane && !laneHidden) {
-    const float gy0 = gridMax.y + 5 + theme::kFontLabel + 6 + 4;
+    const float gy0 = laneTop + 5 + theme::kFontLabel + 6 + 4;
     const float gy1 = gy0 + theme::kFontLabel + 6;
     const float gx0 = origin.x + 4, gx1 = gridMin.x - 4;
     if (gy1 <= origin.y + avail.y - 2 && gx1 - gx0 >= 28.0f) {
@@ -2654,8 +2685,8 @@ void drawPianoRoll(App& a) {
   const bool overGrid = m.x >= gridMin.x && m.x < gridMax.x && m.y >= gridMin.y && m.y < gridMax.y;
   const bool inGrid = overGrid;
   const bool inRuler = m.y >= rulerTop && m.y < gridMin.y && m.x >= gridMin.x;
-  const bool inVel = m.y >= gridMax.y && m.x >= gridMin.x;
-  const bool inLaneLabel = m.y >= gridMax.y && m.x >= origin.x && m.x < gridMin.x;
+  const bool inVel = m.y >= laneTop && m.x >= gridMin.x;
+  const bool inLaneLabel = m.y >= laneTop && m.x >= origin.x && m.x < gridMin.x;
   // K-25: the other notes a bend edit applies to: a selected note's edit gives every selected
   // note the same line (a chord bends as one); an unselected note bends alone.
   auto bendTargets = [&](size_t ni) {
@@ -2692,7 +2723,7 @@ void drawPianoRoll(App& a) {
       }
     }
   }
-  if (hovered && hOver == Part::None && vOver == Part::None) {
+  if (hovered && !artTook && hOver == Part::None && vOver == Part::None) {
     if (inGrid && (scaleHandle.hover || g.kind == Gesture::Scale)) {  // K-499 (GitHub #93)
       ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
       a.setHint(i18n::tr("Drag to stretch the selected notes in time \xC2\xB7 Alt: around their end \xC2\xB7 Shift: off the grid"));
@@ -2774,10 +2805,10 @@ void drawPianoRoll(App& a) {
     }
   }
 
-  bool lClick = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-  bool rClick = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+  bool lClick = hovered && !artTook && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+  bool rClick = hovered && !artTook && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
   {  // K-171: the splitter above the lane: drag to resize it, double-click for the automatic height
-    const bool onSplit = hovered && !laneHidden && m.y >= gridMax.y - 3 && m.y < gridMax.y + 4 && m.x >= origin.x && m.x < gridMax.x;
+    const bool onSplit = hovered && !laneHidden && m.y >= laneTop - 3 && m.y < laneTop + 4 && m.x >= origin.x && m.x < gridMax.x;
     if (onSplit || laneSplit.on) {
       ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
       if (!laneSplit.on) a.setHint(i18n::tr("Drag to resize the lane \xC2\xB7 double-click: automatic height"));
@@ -3058,7 +3089,7 @@ void drawPianoRoll(App& a) {
             g.kind = Gesture::Move;
             g.anchor = -1;
             g.anchorCh = ghostHover.ch, g.anchorIdx = gi;
-            g.anchorPitch = ens[gi].pitch, g.anchorVel = ens[gi].velocity, g.anchorStart = ens[gi].start, g.anchorLen = ens[gi].length;
+            g.anchorPitch = ens[gi].pitch, g.anchorVel = ens[gi].velocity, g.anchorArt = ens[gi].articulation, g.anchorStart = ens[gi].start, g.anchorLen = ens[gi].length;
             g.multi = true;
             g.multiCopy = io.KeyShift;
             g.msel = unionSel(a, chId);
@@ -3123,12 +3154,12 @@ void drawPianoRoll(App& a) {
             g.copyPending = false;
             g.msel = unionSel(a, chId);
             g.mbase = multinote::lists(s, patId, g.msel);
-            g.anchorPitch = hn0.pitch, g.anchorVel = hn0.velocity, g.anchorStart = hn0.start, g.anchorLen = hn0.length;
+            g.anchorPitch = hn0.pitch, g.anchorVel = hn0.velocity, g.anchorArt = hn0.articulation, g.anchorStart = hn0.start, g.anchorLen = hn0.length;
           }
           a.doc.beginGroup(shiftCopy ? "copy notes" : hoverEdge ? "resize notes" : "move notes");  // one undo step (empty: none)
           g.grouped = true;
           const Note& hn = notes[static_cast<size_t>(hoverNote)];
-          previewNoteOn(a, chId, hn.pitch, hn.velocity);
+          previewNoteOn(a, chId, hn.pitch, hn.velocity, hn.articulation);
           st.lastLength = hn.length;
           st.lastVelocity = hn.velocity;
           st.lastSet = true;
@@ -3142,6 +3173,7 @@ void drawPianoRoll(App& a) {
           n.velocity = defVel;
           n.color = newColor;
           n.slide = newSlide;
+          n.articulation = artui::current(chId, artMap);
           std::vector<Note> ns = notes;
           std::vector<bool> sel(ns.size(), false);
           for (const Note& x : notesToAdd(st, n)) {  // one note or a chord stamp
@@ -3161,7 +3193,7 @@ void drawPianoRoll(App& a) {
             g.kind = io.KeyShift ? Gesture::Resize : Gesture::Move;
             g.drawResize = io.KeyShift;
             g.drawn = true;
-            previewNoteOn(a, chId, n.pitch, n.velocity);
+            previewNoteOn(a, chId, n.pitch, n.velocity, n.articulation);
           }
         }
       }
@@ -3221,7 +3253,7 @@ void drawPianoRoll(App& a) {
           g.moved = true;
           splitSel(a, chId, multinote::transform(a.doc, patId, g.mbase, g.msel, [&](Note& n) { n.start += dt, n.pitch += dp; }, g.multiCopy,
                                                  g.multiCopy ? "copy notes" : "move notes", g.key));
-          if (g.anchor >= 0) previewNoteOn(a, chId, g.anchorPitch + dp, g.anchorVel);
+          if (g.anchor >= 0) previewNoteOn(a, chId, g.anchorPitch + dp, g.anchorVel, g.anchorArt);
           break;
         }
         if (g.anchor < 0 || static_cast<size_t>(g.anchor) >= g.base.size()) break;
@@ -3254,7 +3286,7 @@ void drawPianoRoll(App& a) {
             ns[i].pitch += dp;
           }
         commit(a, patId, chId, ns, g.sel, "move notes", g.key);
-        previewNoteOn(a, chId, an.pitch + dp, an.velocity);
+        previewNoteOn(a, chId, an.pitch + dp, an.velocity, an.articulation);
         break;
       }
       case Gesture::Resize: {
@@ -3348,9 +3380,10 @@ void drawPianoRoll(App& a) {
           pn.velocity = defVel;  // hunt-1119: as a drawn note (it took 100 where a click drew 80 in Smooth)
           pn.color = newColor;
           pn.slide = newSlide;
+          pn.articulation = artui::current(chId, artMap);
           for (const Note& x : notesToAdd(st, pn)) ns.push_back(x);
           commit(a, patId, chId, ns, std::vector<bool>(ns.size(), false), "paint notes", g.key);
-          previewNoteOn(a, chId, curPitch, defVel);
+          previewNoteOn(a, chId, curPitch, defVel, artui::current(chId, artMap));
         }
         break;
       }
@@ -4034,6 +4067,7 @@ void drawPianoRoll(App& a) {
         st.multiClipboard.clear();
         for (size_t i = 0; i < ns.size(); ++i)
           if (sel[i]) st.clipboard.push_back(ns[i]);
+        st.clipboardMap = artMap;
         a.notify(i18n::plural(static_cast<long>(st.clipboard.size()), "%d note copied", "%d notes copied"));
       }
       if (!laneKeys && keys::pressed("piano.cut") && anySel) {
@@ -4041,6 +4075,7 @@ void drawPianoRoll(App& a) {
         st.multiClipboard.clear();
         std::vector<Note> keep;
         for (size_t i = 0; i < ns.size(); ++i) (sel[i] ? st.clipboard : keep).push_back(ns[i]);
+        st.clipboardMap = artMap;
         commit(a, patId, chId, keep, {}, "cut notes", 0);
       }
     }
@@ -4055,12 +4090,14 @@ void drawPianoRoll(App& a) {
         if (cid != chId) st.editChannels.insert(cid);
       splitSel(a, chId, std::move(out));
     } else if (!laneKeys && keys::pressed("piano.paste") && !st.clipboard.empty()) {
+      std::vector<Note> pasted = st.clipboard;
+      arts::carry(pasted, st.clipboardMap, artMap);
       // Paste after the end of the copied block.
       Tick lo = st.clipboard[0].start, hi = 0;
       for (const auto& n : st.clipboard) lo = std::min(lo, n.start), hi = std::max(hi, n.start + n.length);
       Tick shift = snapNearest(hi - lo, std::max<Tick>(grid, 1));
       std::vector<bool> nsel(ns.size(), false);
-      for (auto n : st.clipboard) {
+      for (auto n : pasted) {
         n.start += shift;
         ns.push_back(n);
         nsel.push_back(true);

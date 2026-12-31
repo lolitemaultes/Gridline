@@ -762,6 +762,30 @@ msgstr "マクロ"
 msgid "Markers"
 msgstr "マーカー"
 
+msgid "Articulation"
+msgstr "アーティキュレーション"
+
+msgid "Articulations..."
+msgstr "アーティキュレーション..."
+
+msgid "Edit articulations..."
+msgstr "アーティキュレーションを編集..."
+
+msgid "Copy map"
+msgstr "マップをコピー"
+
+msgid "Paste map"
+msgstr "マップを貼り付け"
+
+msgid "Save map..."
+msgstr "マップを保存..."
+
+msgid "Load map"
+msgstr "マップを読み込む"
+
+msgid "Fill from the SFZ instrument"
+msgstr "SFZ音源から取り込む"
+
 msgid "Master chain"
 msgstr "マスターチェーン"
 

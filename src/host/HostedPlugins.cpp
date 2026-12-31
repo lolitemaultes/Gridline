@@ -1587,9 +1587,9 @@ class HostedGenerator final : public Generator {
   bool active() const override { return true; }  // tails are the plugin's business
   // K-277: the engine listens for the end of the tail; the notes Gridline started and has not ended.
   bool tailKnown() const override { return false; }
-  bool notesHeld() const override {
+  bool notesHeld(uint32_t besides) const override {
     for (const auto& n : notes_)
-      if (n.used) return true;
+      if (n.used && (besides == 0 || n.id != besides)) return true;
     for (bool down : sustain_)  // K-546: a sustain pedal down holds what it was playing
       if (down) return true;
     return deferredCount_ > 0 || !gate_.idle();  // K-567: cut: it runs on until its output opens again

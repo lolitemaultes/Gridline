@@ -313,6 +313,7 @@ void pushNote(lua_State* L, const Note& n, bool selected) {
     lua_setfield(L, -2, k);
   };
   if (n.program >= 0) num("program", n.program);
+  if (n.articulation > 0) num("articulation", n.articulation);
   if (n.group > 0) num("group", n.group);
   if (n.vib.active()) {
     lua_createtable(L, 0, 12);
@@ -495,6 +496,8 @@ bool readNote(lua_State* L, int t, Note& n, bool& selected, std::string* err) {
   // K-687
   if (!intField(L, t, "program", -1, -1, 127, &v, err)) return false;
   n.program = static_cast<int>(v);
+  if (!intField(L, t, "articulation", 0, 0, 1000000000, &v, err)) return false;
+  n.articulation = static_cast<int>(v);
   if (!intField(L, t, "group", 0, 0, 1000000000, &v, err)) return false;
   n.group = static_cast<int>(v);
   n.vib = NoteVibrato{};

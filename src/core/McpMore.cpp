@@ -137,6 +137,7 @@ const std::vector<Kind>& kinds() {
         {"keyLo", "lowest key that plays"},
         {"keyHi", "highest key that plays"},
         {"swingTruncate", "swung steps end at their unswung end"},
+        {"articulations", "the articulation map: per entry id, name, color (RGB), kind (0 key, 1 controller, 2 program), number, value (controllers); a note picks one by its id"},
         {"score", "how the Score writes it: clef (treble, bass, alto, tenor, grand, drums; none: automatic), written (semitones it is written above what sounds, 2 for a B flat clarinet; the sound stays)"},
         {"automationLanes", "the rack's automation lanes for this channel's parameters, kept across patterns: index, name, color"},
         {"audioClip", "a playlist audio clip source"},

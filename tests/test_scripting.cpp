@@ -834,11 +834,11 @@ void testPreviewBudget() {
 // in its vibrato) this does not compile. Give the field a value here and carry it through pushNote / readNote.
 Note fullNote() {
   Note n;
-  auto& [start, length, pitch, velocity, pan, fine, release, modX, modY, color, slide, porta, muted, group, program, frac, endFrac, bend, pressure, timbre, vib,
+  auto& [start, length, pitch, velocity, pan, fine, release, modX, modY, color, slide, porta, muted, group, program, articulation, frac, endFrac, bend, pressure, timbre, vib,
          step, tracker, writtenAs, word] = n;
   start = 101, length = 53, pitch = 61, velocity = 87, pan = -21, fine = 330, release = 12, modX = 200, modY = 31, color = 7;
   slide = porta = muted = step = true;
-  group = 5, program = 0, frac = 0.3f, endFrac = -0.7f;
+  group = 5, program = 0, articulation = 3, frac = 0.3f, endFrac = -0.7f;
   bend = {BendPoint(0, -1.25f, 2, 0.4f), BendPoint(30.5f, 7.1f, 1, -0.3f)};
   pressure = {BendPoint(1, 0.3f, 1, 0.2f)};
   timbre = {BendPoint(2, -0.2f, 1, -0.6f)};
@@ -851,7 +851,7 @@ Note fullNote() {
   const NoteVibrato v;
   expect(start != d.start && length != d.length && pitch != d.pitch && velocity != d.velocity && pan != d.pan && fine != d.fine && release != d.release &&
              modX != d.modX && modY != d.modY && color != d.color && slide != d.slide && porta != d.porta && muted != d.muted && group != d.group &&
-             program != d.program && frac != d.frac && endFrac != d.endFrac && !bend.empty() && !pressure.empty() && !timbre.empty() && step != d.step &&
+             program != d.program && articulation != d.articulation && frac != d.frac && endFrac != d.endFrac && !bend.empty() && !pressure.empty() && !timbre.empty() && step != d.step &&
              !tracker.empty() && spelling::counts(n) && word.goesOn && !word.sounds.empty() && !word.text.empty() && depth != v.depth && rate != v.rate && sync != v.sync && delay != v.delay && fadeIn != v.fadeIn && fadeOut != v.fadeOut &&
              fadeInCurve != v.fadeInCurve && fadeOutCurve != v.fadeOutCurve && shape != v.shape && phase != v.phase && rateEnd != v.rateEnd && centre != v.centre,
          "note fields: every one of the test note is away from its default");

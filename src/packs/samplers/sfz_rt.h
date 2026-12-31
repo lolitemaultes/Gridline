@@ -483,6 +483,11 @@ class Player {
     keyVel_[static_cast<size_t>(key)] = vel;
     keyOn_[static_cast<size_t>(key)] = now;
     keyHeld_[static_cast<size_t>(key)] = true;
+    if (onlySwitch(key)) {  // no note: it takes no part in first / legato, the key before or the random values
+      keyId_[static_cast<size_t>(key)] = id;
+      lastSwitch_ = key;
+      return;
+    }
     cc_[kCcVelocity] = vel;
     cc_[kCcKey] = static_cast<float>(key) / 127.f;
     cc_[kCcGate] = 1.f;
@@ -617,9 +622,12 @@ class Player {
 
  private:
   // ---- selection
+  bool onlySwitch(int key) const {
+    return data_ && key >= data_->ins.swLokey && key <= data_->ins.swHikey && data_->attack[static_cast<size_t>(key)].empty();
+  }
   bool anyHeld() const {
-    for (bool k : keyHeld_)
-      if (k) return true;
+    for (int k = 0; k < 128; ++k)
+      if (keyHeld_[static_cast<size_t>(k)] && !onlySwitch(k)) return true;
     return false;
   }
   bool matches(const Region& r, int key, float vel, int chan, float rnd) const {

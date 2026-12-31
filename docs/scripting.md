@@ -179,6 +179,7 @@ unchanged, and a copy of a note takes them along; a note table made from nothing
 |---|---|
 | `vib` | the note's vibrato: `{depth (cents, 0..1200), rate (Hz, or beats per cycle with sync = true), sync, delay, fadeIn, fadeOut (parts of the note, 0..1), inCurve, outCurve (-1..1), shape (0 sine, 1 triangle, 2 square, 3 saw up, 4 saw down), phase (0..1), rateEnd (0 = steady), centre (0..1)}`; `vib = nil` takes it off |
 | `program` | a program change (0..127) sent just before the note |
+| `articulation` | the id of its entry in the channel's [articulation map](piano-roll.md) (none: the first entry) |
 | `group` | number of the note group it belongs to (1 and up) |
 | `step` | true for a Channel rack step shown in the piano roll |
 | `frac`, `endFrac` | the start's and the end's part of a tick (0 up to 1, and -1 to 1) of a note recorded with exact timing |

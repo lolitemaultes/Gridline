@@ -12,6 +12,7 @@
 #include "core/I18n.h"
 #include "MenuParityUi.h"
 #include "App.h"
+#include "ArticulationUi.h"
 #include "AutomationEditor.h"
 #include "PluginUI.h"
 #include "ScriptUi.h"
@@ -717,6 +718,7 @@ void App::processMidi() {
       lastCcTime_ = now;
       continue;
     }
+    artui::midi(*this, m);
 
     // K-99: an MPE controller (Settings > MIDI): a member channel's pitch bend, pressure and
     // CC 74 belong to its note (the engine plays them); a recording keeps them in the note's lanes.

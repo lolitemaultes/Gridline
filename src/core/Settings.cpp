@@ -179,6 +179,7 @@ Settings::Settings() {
       {"piano.laneGrid.modX", Json::makeNumber(0)},
       {"piano.laneGrid.modY", Json::makeNumber(0)},
       {"piano.recentChords", Json::makeString("")},    // the chord stamp's recent chords (chord indices, most recent first)
+      {"piano.articulationsFolded", b(false)},         // the articulation rows show their heading only
       {"piano.laneHeight", Json::makeNumber(0)},       // K-171: the lower lane's height in px (0 = automatic)
       {"piano.autoDrawCurve", Json::makeNumber(1)},    // K-171/K-202: curve the lane and the clip editor draw: 0 stepped, 1 linear (default), 2 smooth
       // K-554: the Browser preview's choices (BrowserDrop.cpp)

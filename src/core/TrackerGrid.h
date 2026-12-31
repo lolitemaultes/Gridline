@@ -165,8 +165,11 @@ Result interpolate(std::vector<Note>& notes, const Grid& g, int r0, int r1, Fiel
 struct Block {
   int rows = 0;
   std::vector<std::vector<Note>> tracks;
+  std::vector<std::vector<Articulation>> maps;  // each track's articulation map, as it was copied
   bool carried[4] = {true, true, true, true};  // the parts it holds (Part order: note, volume, pan, effect; the copy mask)
   bool empty() const { return tracks.empty() || rows <= 0; }
+  // The notes of track `i` for a channel with map `to`.
+  std::vector<Note> notesFor(size_t i, const std::vector<Articulation>& to) const;
 };
 std::vector<Note> copyRows(const std::vector<Note>& notes, const std::vector<uint8_t>& steps, const std::vector<StepProps>& props,
                            const Grid& g, int r0, int r1);

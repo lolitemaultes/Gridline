@@ -4,6 +4,8 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <utility>
+#include <vector>
 #include "../core/Lanes.h"
 #include "../core/MenuOps.h"
 #include "../core/Params.h"
@@ -50,6 +52,7 @@ std::vector<Note> burnNoteFx(const Song& song, ObjectId channel, const std::vect
     NoteMsg m;
   };
   std::vector<Ev> evs;
+  std::map<int64_t, std::vector<std::pair<int, int>>> arts;  // input notes by start: key and articulation
   uint32_t id = 1;
   Tick end = length;
   for (const auto& n : notes) {
@@ -67,6 +70,7 @@ std::vector<Note> burnNoteFx(const Song& song, ObjectId channel, const std::vect
     NoteMsg off = on;
     off.kind = NoteMsg::Off;
     evs.push_back({static_cast<int64_t>(n.start) * kSpt, on});
+    if (!n.slide) arts[static_cast<int64_t>(n.start) * kSpt].emplace_back(n.pitch, n.articulation);
     evs.push_back({static_cast<int64_t>(n.start + std::max<Tick>(1, n.length)) * kSpt, off});
     end = std::max(end, n.start + n.length);
   }
@@ -100,6 +104,13 @@ std::vector<Note> burnNoteFx(const Song& song, ObjectId channel, const std::vect
     n.release = std::clamp(static_cast<int>(std::lround(m.release * 127.0f)), 0, 127);
     n.modX = std::clamp(static_cast<int>(std::lround(m.modX * kNoteModMax)), 0, kNoteModMax);
     n.modY = std::clamp(static_cast<int>(std::lround(m.modY * kNoteModMax)), 0, kNoteModMax);
+    auto art = arts.upper_bound(static_cast<int64_t>(n.start + 1) * kSpt - 1);
+    if (art != arts.begin()) {  // the last input note's, as playback switches it (of a chord, its own key's)
+      const auto& from = std::prev(art)->second;
+      n.articulation = from.back().second;
+      for (const auto& [key, id] : from)
+        if (key == n.pitch) n.articulation = id;
+    }
     if (n.start < length || length <= 0) out.push_back(n);
     open.erase(it);
   };

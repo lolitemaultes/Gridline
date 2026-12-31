@@ -762,6 +762,30 @@ msgstr "Makros"
 msgid "Markers"
 msgstr "Marker"
 
+msgid "Articulation"
+msgstr "Artikulation"
+
+msgid "Articulations..."
+msgstr "Artikulationen..."
+
+msgid "Edit articulations..."
+msgstr "Artikulationen bearbeiten..."
+
+msgid "Copy map"
+msgstr "Zuordnung kopieren"
+
+msgid "Paste map"
+msgstr "Zuordnung einfügen"
+
+msgid "Save map..."
+msgstr "Zuordnung speichern..."
+
+msgid "Load map"
+msgstr "Zuordnung laden"
+
+msgid "Fill from the SFZ instrument"
+msgstr "Aus dem SFZ-Instrument übernehmen"
+
 msgid "Master chain"
 msgstr "Master-Kette"
 

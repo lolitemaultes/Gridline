@@ -374,11 +374,11 @@ void writerCoverage() {
 void noteFieldRoundTrip() {
   // Every field of Note, by name. A new one stops this from compiling: give it a row below, or a reason to be left out.
   const Note plain;
-  const auto& [start, length, pitch, velocity, pan, fine, release, modX, modY, color, slide, porta, muted, group, program, frac, endFrac, bend, pressure, timbre,
+  const auto& [start, length, pitch, velocity, pan, fine, release, modX, modY, color, slide, porta, muted, group, program, articulation, frac, endFrac, bend, pressure, timbre,
                vib, step, tracker, writtenAs, word] = plain;
   // Both ways or not at all. Left out: tracker (a module's own cells, meant for the Tracker Sampler, not for an assistant).
   (void)start, (void)length, (void)pitch, (void)velocity, (void)pan, (void)fine, (void)release, (void)modX, (void)modY, (void)color, (void)slide, (void)porta;
-  (void)muted, (void)group, (void)program, (void)frac, (void)endFrac, (void)bend, (void)pressure, (void)timbre, (void)vib, (void)step, (void)tracker, (void)writtenAs, (void)word;
+  (void)muted, (void)group, (void)program, (void)articulation, (void)frac, (void)endFrac, (void)bend, (void)pressure, (void)timbre, (void)vib, (void)step, (void)tracker, (void)writtenAs, (void)word;
   const std::vector<std::pair<const char*, std::function<void(Note&)>>> fields = {
       {"start", [](Note& n) { n.start = 24; }},
       {"length", [](Note& n) { n.length = 48; }},
@@ -395,6 +395,7 @@ void noteFieldRoundTrip() {
       {"muted", [](Note& n) { n.muted = true; }},
       {"group", [](Note& n) { n.group = 7; }},
       {"program", [](Note& n) { n.program = 40; }},
+      {"articulation", [](Note& n) { n.articulation = 3; }},
       {"frac", [](Note& n) { n.frac = 0.25f; }},
       {"endFrac", [](Note& n) { n.endFrac = -0.5f; }},
       {"bend", [](Note& n) { n.bend = {BendPoint(0, 0), BendPoint(48, 2, 1, 0.5f)}; }},

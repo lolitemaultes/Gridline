@@ -457,6 +457,158 @@ msgstr ""
 msgid "this plug-in has no window of its own (its edits still play)"
 msgstr ""
 
+#: src/app/ArticulationUi.cpp
+msgid "A new entry, with the switch after the last one"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Add articulation"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Articulation"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Articulation %d"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Articulations"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp src/app/MidiUi.cpp src/app/SettingsKeysTheme.cpp src/app/SettingsPages.cpp src/packs/platter/platter_console_ui.cpp
+msgid "Controller"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Copy map"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Copy, save and load the whole map"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Edit articulations..."
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Fill from the SFZ instrument"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Fold the articulation rows"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp src/app/Browser.cpp src/app/ContextMenus.cpp src/app/HarmonyUi.cpp src/app/LayoutSettingsUi.cpp src/app/LoopStarterUi.cpp src/app/PluginEditorsEqRef.cpp src/app/PluginEditorsInstr.cpp src/app/PluginEditorsInstrSlicer.cpp src/packs/autox/autox_info.cpp src/packs/autox/autox_ui.cpp src/packs/models/membranekit_ui.cpp src/packs/models/strings_info.cpp src/packs/modulation/modulation_duck_ui.cpp src/packs/modulation/modulation_info.cpp src/packs/modulation/notefx_keymap_ui.cpp src/packs/scribe/scribe_canvas_ui.cpp src/packs/seltmann/seltmann_tracker_ui.cpp src/packs/spectral/spectral_info.cpp src/packs/synths/dco_info.cpp src/packs/synths/synths_info.cpp
+msgid "Key"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp src/packs/edison/edison_repair_ui.cpp src/packs/platter/platter_ui.cpp
+msgid "Learn"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Load map"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Map name"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Map..."
+msgstr ""
+
+#: src/app/ArticulationUi.cpp src/app/CollabUi.cpp src/app/CollabUiTracker.inc src/app/CompVersionsUi.cpp src/app/ContextMenus.cpp src/app/ExportUi.cpp src/app/FileDialogUi.cpp src/app/LayoutParts.cpp src/app/LayoutSettingsUi.cpp src/app/LfoUi.cpp src/app/MeterUi.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/PluginManager.cpp src/app/RecordSetupsUi.cpp src/app/SamplerRenderUi.cpp src/app/TrackReceiptUiRelease.cpp src/app/TrackerFrame.cpp src/app/TrackerPages.cpp src/packs/edison/edison_form_ui.cpp src/packs/modulation/modulation_g2ctl_ui.cpp src/packs/modulation/modulation_patcher_ui.cpp src/packs/plasma/plasma_browser_ui.cpp src/packs/plasma/plasma_seq_ui.cpp src/packs/plasma/plasma_wted_ui.cpp src/packs/tracker/tracker_ui.cpp
+msgid "Name"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Name the instrument's articulations and what switches to each. Every note then keeps its own, and the switch is sent just before it."
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Paste map"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp src/app/TrackerEditors.cpp src/app/TrackerFrame.cpp src/core/PluginInfo.cpp src/packs/dynamics/dynamics_info.cpp src/packs/models/spectramorph_ui.cpp src/packs/models/stepbass_ui.cpp src/packs/samplers/dwave_ui.cpp src/packs/tracker/tracker_ui.cpp
+msgid "Program"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Remove this articulation; its notes play the first one"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp src/app/ContextMenus.cpp src/app/DeviceChainUi.cpp src/app/ExportUi.cpp src/app/LayoutParts.cpp src/app/TrackerFrame.cpp src/packs/samplers/patchplayer_info.cpp src/packs/samplers/patchplayer_ui.cpp src/packs/tracker/tracker_rail.inc
+msgid "Replace"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Same switch as %s"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp src/app/AutomationEditor.cpp src/app/BraidUi.cpp src/app/ContextMenus.cpp src/app/HelpDev.cpp src/app/HistoryTimelineUi.cpp src/app/LayerEditor.cpp src/app/LfoUi.cpp src/app/Menus.cpp src/app/NoteEdit.cpp src/app/StageRoomsUi.cpp src/app/TemplateUi.cpp src/core/Keymap.cpp src/packs/chater/chater_pages_ui.cpp src/packs/plasma/plasma_browser_ui.cpp src/packs/platter/platter_ui.cpp src/packs/seltmann/seltmann_column_ui.cpp src/packs/seltmann/seltmann_tracker_ui.cpp
+msgid "Save"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Save map..."
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Show the articulation rows"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp src/app/OnOffPair.h src/app/WorkspacesUi.cpp
+msgid "Switch"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Takes the next key, controller or program from your MIDI keyboard"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "The controller's number: drag, or double-click to type"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "The key that switches (its MIDI number in brackets): drag, or double-click to type the number"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "The program, counted from 0: drag, or double-click to type"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "The value that chooses this articulation: drag, or double-click to type"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "This file is not an articulation map"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "This instrument has no keyswitches"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp src/packs/modulation/modulation_cvout_ui.cpp
+msgid "Value"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "Waiting"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "click or drag over notes to set it (selected notes only when one of them is hit) · right-click: edit the map"
+msgstr ""
+
+#: src/app/ArticulationUi.cpp
+msgid "click: the selected and the next notes · right-click: edit the map"
+msgstr ""
+
 #: src/app/AsioUi.cpp
 msgid "%d in, %d out · %s"
 msgstr ""
@@ -1367,10 +1519,6 @@ msgstr ""
 
 #: src/app/AutomationEditor.cpp src/app/ClipEditor.cpp src/app/EditTools.cpp src/app/RecordCard.cpp
 msgid "START"
-msgstr ""
-
-#: src/app/AutomationEditor.cpp src/app/BraidUi.cpp src/app/ContextMenus.cpp src/app/HelpDev.cpp src/app/HistoryTimelineUi.cpp src/app/LayerEditor.cpp src/app/LfoUi.cpp src/app/Menus.cpp src/app/NoteEdit.cpp src/app/StageRoomsUi.cpp src/app/TemplateUi.cpp src/core/Keymap.cpp src/packs/chater/chater_pages_ui.cpp src/packs/plasma/plasma_browser_ui.cpp src/packs/platter/platter_ui.cpp src/packs/seltmann/seltmann_column_ui.cpp src/packs/seltmann/seltmann_tracker_ui.cpp
-msgid "Save"
 msgstr ""
 
 #: src/app/AutomationEditor.cpp
@@ -2686,10 +2834,6 @@ msgstr ""
 
 #: src/app/Browser.cpp
 msgid "KIT"
-msgstr ""
-
-#: src/app/Browser.cpp src/app/ContextMenus.cpp src/app/HarmonyUi.cpp src/app/LayoutSettingsUi.cpp src/app/LoopStarterUi.cpp src/app/PluginEditorsEqRef.cpp src/app/PluginEditorsInstr.cpp src/app/PluginEditorsInstrSlicer.cpp src/packs/autox/autox_info.cpp src/packs/autox/autox_ui.cpp src/packs/models/membranekit_ui.cpp src/packs/models/strings_info.cpp src/packs/modulation/modulation_duck_ui.cpp src/packs/modulation/modulation_info.cpp src/packs/modulation/notefx_keymap_ui.cpp src/packs/scribe/scribe_canvas_ui.cpp src/packs/seltmann/seltmann_tracker_ui.cpp src/packs/spectral/spectral_info.cpp src/packs/synths/dco_info.cpp src/packs/synths/synths_info.cpp
-msgid "Key"
 msgstr ""
 
 #: src/app/Browser.cpp src/app/HelpCard.cpp src/app/HelpWindow.cpp src/app/PluginManager.cpp src/app/TrackerEditors.cpp src/core/PluginInfo.cpp src/core/TrackIconSet.cpp src/packs/modulation/modulation_envctl_ui.cpp src/packs/samplers/patchplayer_ui.cpp src/packs/samplers/samplers_info.cpp src/packs/samplers/samplers_ui.cpp src/packs/seltmann/seltmann_tracker_ui.cpp
@@ -8772,10 +8916,6 @@ msgstr ""
 msgid "NOTE TO THEM (OPTIONAL)"
 msgstr ""
 
-#: src/app/CollabUi.cpp src/app/CollabUiTracker.inc src/app/CompVersionsUi.cpp src/app/ContextMenus.cpp src/app/ExportUi.cpp src/app/FileDialogUi.cpp src/app/LayoutParts.cpp src/app/LayoutSettingsUi.cpp src/app/LfoUi.cpp src/app/MeterUi.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/PluginManager.cpp src/app/RecordSetupsUi.cpp src/app/SamplerRenderUi.cpp src/app/TrackReceiptUiRelease.cpp src/app/TrackerFrame.cpp src/app/TrackerPages.cpp src/packs/edison/edison_form_ui.cpp src/packs/modulation/modulation_g2ctl_ui.cpp src/packs/modulation/modulation_patcher_ui.cpp src/packs/plasma/plasma_browser_ui.cpp src/packs/plasma/plasma_seq_ui.cpp src/packs/plasma/plasma_wted_ui.cpp src/packs/tracker/tracker_ui.cpp
-msgid "Name"
-msgstr ""
-
 #: src/app/CollabUi.cpp src/app/CollabUiTracker.inc
 msgid "Names are at most %d character: the rest is left out."
 msgstr ""
@@ -10593,6 +10733,10 @@ msgid "Articulate..."
 msgstr ""
 
 #: src/app/ContextMenus.cpp
+msgid "Articulations..."
+msgstr ""
+
+#: src/app/ContextMenus.cpp
 msgid "At the snap grid"
 msgstr ""
 
@@ -11794,10 +11938,6 @@ msgstr ""
 
 #: src/app/ContextMenus.cpp
 msgid "Renders the instrument note by note into a multisampled Folio instrument"
-msgstr ""
-
-#: src/app/ContextMenus.cpp src/app/DeviceChainUi.cpp src/app/ExportUi.cpp src/app/LayoutParts.cpp src/app/TrackerFrame.cpp src/packs/samplers/patchplayer_info.cpp src/packs/samplers/patchplayer_ui.cpp src/packs/tracker/tracker_rail.inc
-msgid "Replace"
 msgstr ""
 
 #: src/app/ContextMenus.cpp
@@ -22839,10 +22979,6 @@ msgstr ""
 msgid "Control surfaces"
 msgstr ""
 
-#: src/app/MidiUi.cpp src/app/SettingsKeysTheme.cpp src/app/SettingsPages.cpp src/packs/platter/platter_console_ui.cpp
-msgid "Controller"
-msgstr ""
-
 #: src/app/MidiUi.cpp
 msgid "Controller moves go to"
 msgstr ""
@@ -24235,10 +24371,6 @@ msgstr ""
 
 #: src/app/NotesPanel.cpp
 msgid "Song-level project notes"
-msgstr ""
-
-#: src/app/OnOffPair.h src/app/WorkspacesUi.cpp
-msgid "Switch"
 msgstr ""
 
 #: src/app/OnOffPair.h
@@ -38476,10 +38608,6 @@ msgstr ""
 
 #: src/app/TrackerEditors.cpp
 msgid "Preview: the clip alone (its channel and effects), from its start (Alt+P)"
-msgstr ""
-
-#: src/app/TrackerEditors.cpp src/app/TrackerFrame.cpp src/core/PluginInfo.cpp src/packs/dynamics/dynamics_info.cpp src/packs/models/spectramorph_ui.cpp src/packs/models/stepbass_ui.cpp src/packs/samplers/dwave_ui.cpp src/packs/tracker/tracker_ui.cpp
-msgid "Program"
 msgstr ""
 
 #: src/app/TrackerEditors.cpp
@@ -54053,10 +54181,6 @@ msgstr ""
 msgid "LEVEL"
 msgstr ""
 
-#: src/packs/edison/edison_repair_ui.cpp src/packs/platter/platter_ui.cpp
-msgid "Learn"
-msgstr ""
-
 #: src/packs/edison/edison_repair_ui.cpp
 msgid "Learn again from the selection"
 msgstr ""
@@ -57752,10 +57876,6 @@ msgstr ""
 
 #: src/packs/modulation/modulation_cvout_ui.cpp
 msgid "Unipolar +"
-msgstr ""
-
-#: src/packs/modulation/modulation_cvout_ui.cpp
-msgid "Value"
 msgstr ""
 
 #: src/packs/modulation/modulation_cvout_ui.cpp

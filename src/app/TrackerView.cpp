@@ -20,6 +20,7 @@
 #include <vector>
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "../core/Articulations.h"
 #include "../core/I18n.h"
 #include "../core/LayoutHomes.h"
 #include "../core/MenuOps.h"
@@ -482,6 +483,8 @@ void copyBlock(const View& v, bool cut, App& a, Buf which = Buf::Block) {
     b.rows = r1 - r0 + 1;
     for (int t = t0; t <= t1 && t < static_cast<int>(v.tracks.size()); ++t) {
       const Rows r = rowsOf(*v.p, v.tracks[static_cast<size_t>(t)].channel);
+      const Channel* c = a.doc.song().channel(v.tracks[static_cast<size_t>(t)].channel);
+      b.maps.push_back(c ? c->articulations : std::vector<Articulation>{});
       b.tracks.push_back(trk::copyRows(r.notes, r.steps, r.props, v.g, r0, r1));
       if (gMasking) trk::maskCopied(b.tracks.back(), gMasks);  // the copy mask: the parts left out are not taken
     }
@@ -518,9 +521,11 @@ void pasteBlock(const View& v, App& a, Buf which = Buf::Block) {
   for (size_t i = 0; i < b.tracks.size(); ++i) {
     const int t = s.cur.track + static_cast<int>(i);
     if (t >= static_cast<int>(v.tracks.size())) break;
+    const Channel* c = a.doc.song().channel(v.tracks[static_cast<size_t>(t)].channel);
+    const std::vector<Note> notes = b.notesFor(i, c ? c->articulations : std::vector<Articulation>{});
     applyEdit(a, v, t, "paste rows", [&](Rows& x, const trk::Track&, const trk::Grid& g) {
-      return gMasking ? trk::pasteRowsMasked(x.notes, x.steps, g, row, b.rows, b.tracks[i], b.carried, gMasks)
-                      : trk::pasteRows(x.notes, x.steps, g, row, b.rows, b.tracks[i]);
+      return gMasking ? trk::pasteRowsMasked(x.notes, x.steps, g, row, b.rows, notes, b.carried, gMasks)
+                      : trk::pasteRows(x.notes, x.steps, g, row, b.rows, notes);
     });
   }
   a.doc.endGroup(false);
@@ -635,7 +640,9 @@ void moveToChannel(App& a, const View& v, int ti, int noteIndex, int target) {
   if (from == to) return;  // (compared by channel: tracks skip audio clips' source channels, so a track's place is not its number)
   std::vector<Note> src = rowsOf(*v.p, from).notes, dst = rowsOf(*v.p, to).notes;
   if (noteIndex < 0 || noteIndex >= static_cast<int>(src.size())) return;
-  const Note n = src[static_cast<size_t>(noteIndex)];
+  std::vector<Note> moved = {src[static_cast<size_t>(noteIndex)]};
+  if (const Channel* c = s.channel(from)) arts::carry(moved, c->articulations, s.channels[static_cast<size_t>(target)].articulations);
+  const Note n = moved[0];
   src.erase(src.begin() + noteIndex);
   dst.push_back(n);
   trk::normalize(dst);

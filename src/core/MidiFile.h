@@ -17,6 +17,7 @@ namespace gl {
 struct MidiNote {
   int64_t start = 0, length = 0;  // in file ticks
   int pitch = 60, velocity = 100, channel = 0;
+  int articulation = -1;  // exports: index into the channel's articulation map
 };
 
 // Controller / pitch bend event. controller 0..127 = CC (value 0..127),

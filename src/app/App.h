@@ -104,6 +104,7 @@ struct PianoRollState {
   bool smoothGhostNotes = false;
   bool& ghosts(bool smooth) { return smooth ? smoothGhostNotes : ghostNotes; }
   std::vector<Note> clipboard;
+  std::vector<Articulation> clipboardMap;  // the articulation map of the channel they came from
   // J-11 helpers.
   int stampChord = -1;        // tools::chords() index drawn by Draw / Paint (-1 = single notes)
   int stampInversion = 0;

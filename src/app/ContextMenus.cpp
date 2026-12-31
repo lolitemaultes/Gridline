@@ -74,6 +74,8 @@
 #include "../core/TrackIconSet.h"
 #include "ChannelRoute.h"
 #include "App.h"
+#include "ArticulationUi.h"
+#include "../core/Articulations.h"
 #include "FocusGuard.h"
 #include "StageView.h"
 #include "EditTools.h"
@@ -458,6 +460,7 @@ void pianoToolItems(App& a) {
     if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Slide notes fade the notes they slide from their velocity to the slide's own (from 0%, a note fades in)"));
     ImGui::EndMenu();
   }
+  artui::noteMenu(a, ok);
   if (ImGui::BeginMenu(i18n::tr("Colour group"), ok)) {
     for (int k = 0; k < kNoteColors; ++k) {
       const std::string l = keycaps::fill(k == 0 ? i18n::N_("Group %s (channel colour)") : i18n::N_("Group %s"), {std::to_string(k + 1)});
@@ -538,6 +541,7 @@ namespace {
 struct RackClip {
   std::vector<uint8_t> steps;
   std::vector<Note> notes;
+  arts::Map map;  // the articulations its notes name
   bool valid = false;
 };
 RackClip rackClip;
@@ -578,6 +582,7 @@ void editCopy(App& a) {
       rackClip = {};
       if (auto it = p->steps.find(a.selChannel); it != p->steps.end()) rackClip.steps = it->second;
       if (auto it = p->notes.find(a.selChannel); it != p->notes.end()) rackClip.notes = it->second;
+      if (const Channel* from = s.channel(a.selChannel)) rackClip.map = from->articulations;
       rackClip.valid = true;
       a.notify("Copied " + s.channel(a.selChannel)->name + " in " + p->name);
       break;
@@ -596,6 +601,8 @@ void editCopy(App& a) {
       a.piano.clipboard.clear();
       for (size_t i = 0; i < notes.size(); ++i)
         if (!any || sel[i]) a.piano.clipboard.push_back(notes[i]);
+      const Channel* from = s.channel(a.selChannel);
+      a.piano.clipboardMap = from ? from->articulations : arts::Map{};
       a.notify(i18n::plural(static_cast<long>(a.piano.clipboard.size()), "%d note copied", "%d notes copied"));
     }
   }
@@ -672,7 +679,9 @@ void editPaste(App& a) {
       a.doc.beginGroup("paste channel steps");
       for (ObjectId c : selectedChannels(a)) {
         a.doc.setSteps(a.curPattern, c, rackClip.steps);
-        a.doc.setNotes(a.curPattern, c, rackClip.notes);
+        std::vector<Note> notes = rackClip.notes;
+        if (const Channel* to = s.channel(c)) arts::carry(notes, rackClip.map, to->articulations);
+        a.doc.setNotes(a.curPattern, c, notes);
       }
       a.doc.endGroup();
       break;
@@ -685,13 +694,15 @@ void editPaste(App& a) {
     default: {
       auto& clip = a.piano.clipboard;
       if (clip.empty()) return;
+      std::vector<Note> pasted = clip;
+      if (const Channel* to = s.channel(a.selChannel)) arts::carry(pasted, a.piano.clipboardMap, to->articulations);
       Tick lo = clip[0].start, hi = 0;
       for (const auto& n : clip) lo = std::min(lo, n.start), hi = std::max(hi, n.start + n.length);
       Tick grid = pianoGrid(a);
       Tick shift = std::max(grid, (hi - lo + grid - 1) / grid * grid);
       pianoEdit(a, "paste notes", [&](auto& n, auto& sel) {
         sel.assign(n.size(), false);
-        for (auto x : clip) {
+        for (auto x : pasted) {
           x.start += shift;
           n.push_back(x);
           sel.push_back(true);
@@ -957,6 +968,7 @@ void channelContextMenu(App& a, ObjectId id) {
                          (c->plugin.data.find('\n') == std::string::npos || kerfmarks::hasNames(c->plugin.data));  // J-182: Kerf's names
   if (ImGui::MenuItem(i18n::tr("Piano roll"), keys::label("view.pianoRoll"))) a.openPianoRoll(id);
   if (ImGui::MenuItem(i18n::tr("Channel settings"))) a.settingsChannel = id;
+  if (ImGui::MenuItem(i18n::tr("Articulations..."))) a.later([&a, id] { artui::openEditor(a, id); });
   if (p) {
     if (ImGui::MenuItem(i18n::tr("Graph editor"), keys::label("rack.graphEditor"), a.rack.showGraph && a.rack.graphLane != static_cast<int>(tools::StepLane::Pitch)))
       a.rack.showGraph = true, a.rack.graphLane = 0, a.selectChannel(id);
@@ -2354,6 +2366,7 @@ void sendNotesItems(App& a, bool move) {
     const bool anySel = std::find(sel.begin(), sel.end(), true) != sel.end();
     std::vector<Note> send, keep;
     for (size_t i = 0; i < notes.size(); ++i) (!anySel || sel[i] ? send : keep).push_back(notes[i]);
+    if (const Channel* from = a.doc.song().channel(a.selChannel)) arts::carry(send, from->articulations, c.articulations);
     if (ops::sendNotesToChannel(a.doc, a.curPattern, a.selChannel, c.id, send, move, keep)) {
       a.notify(std::to_string(send.size()) + (move ? " notes moved to " : " notes copied to ") + c.name);
       if (move) a.piano.selected.clear();

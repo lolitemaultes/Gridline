@@ -170,6 +170,7 @@
 #include "KeysSdl.h"
 #include "KeyGlide.h"
 #include "App.h"
+#include "ArticulationUi.h"
 #include "CaptureUi.h"
 #include "FlkeyUi.h"
 #include "../core/RackSelect.h"
@@ -3716,6 +3717,8 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       gDevCornerReport = true;
     } else if (l.cmd == "toolbar") {  // K-256: the control bars (ToolbarUi.h): dump, hide/show/always/move a part, pin, unpin, icon, run, reset, list, find
       toolbarui::devCommand(app, l.args);
+    } else if (l.cmd == "artic") {
+      artui::devCommand(app, l.args);
     } else {
       nextPart = true;
     }
@@ -7082,6 +7085,7 @@ int main(int argc, char** argv) {
       drawMixer(app);
       lfoui::drawBoard(app);   // K-247: the LFO board (a tab beside the mixer in Studio)
       lfoui::drawDetail(app);
+      artui::draw(app);
     }
     {
       prof::Scope ps("plugin_editors");
