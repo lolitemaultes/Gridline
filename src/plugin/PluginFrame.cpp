@@ -62,6 +62,7 @@
 #include "../app/PluginUI.h"
 #include "../app/WindowRaise.h"
 #include "../app/Windows.h"
+#include "../app/MixCheckUi.h"
 #include "../core/HeldFeatures.h"
 #include "../core/I18n.h"
 #include "../core/Platform.h"
@@ -590,6 +591,9 @@ void Frame::shutdown() {
   if (rendererReady_) ImGui_ImplOpenGL3_Shutdown();
   rendererReady_ = false;
   edzoomui::windowGone();
+#ifndef GRIDLINE_SINGLE
+  mixcheckui::shutdown(&inst_.app());  // a measurement does not outlive its window
+#endif
   helpwindow::windowGone(), helpcard::windowGone(), gsf::live::windowGone();  // K-621
   ImGui::DestroyContext(mine);
   ctx_ = nullptr;
@@ -700,6 +704,7 @@ void Frame::draw(int winW, int winH, int fbW, int fbH) {
   clipeditor::drawWindow(app);  // K-615: the audio clip window
   drawLivePads(app);
   drawMasterPanel(app);
+  mixcheckui::draw(app);
   layoutparts::draw(app);  // K-615: View > Panels
   drawPianoRoll(app);
   scorepanel::drawWindow(app);  // K-560

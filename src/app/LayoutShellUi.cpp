@@ -72,6 +72,7 @@ const std::vector<WindowFlag>& windowFlags(App& a) {
       {"Keyboard shortcuts", &a.showShortcuts}, {"Project info", &a.showInfo},
       {"Plugin manager", &a.showPluginManager}, {"Collaboration", &a.showCollab},
       {"Sync review", &a.showSyncReview}, {"Chat", &a.showChat}, {"Groove editor", &a.showGroove},
+      {"Mix check", &a.showMixCheck},
       {"LFO board", &a.showLfoBoard},   {"LFO detail", &a.showLfoDetail},  // K-247
   };
   for (const layout::Item& it : layout::items())

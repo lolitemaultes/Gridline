@@ -248,6 +248,7 @@ const WinDef kWindows[] = {
     {"Browser", "Browser", &App::showBrowser, "view.browser"},
     {"Plugin picker", "Plugin picker", nullptr, "view.pluginPicker"},
     {"Master chain", "Master chain", &App::showMaster, nullptr},
+    {"Mix check", "Mix check", &App::showMixCheck, nullptr},
     {"Live pads", "Pads", &App::showLivePads, nullptr},
     {"Undo history", "Undo history", &App::showHistory, "edit.history"},
     {"Project history timeline", "History timeline", &App::showHistoryTimeline, nullptr},  // K-98

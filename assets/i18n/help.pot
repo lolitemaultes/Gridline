@@ -120744,22 +120744,22 @@ msgctxt "settings/ui/clipDoubleClick"
 msgid "audio clip, double-click, loupe"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:87
+#: help/settings/ui.gsfhelp:110
 msgctxt "settings/ui/clipWindowPanel"
 msgid "Audio clip panel height"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:87
+#: help/settings/ui.gsfhelp:110
 msgctxt "settings/ui/clipWindowPanel"
 msgid "The height you last dragged the audio clip window's settings panel to."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:87
+#: help/settings/ui.gsfhelp:110
 msgctxt "settings/ui/clipWindowPanel"
 msgid "audio clip, panel, height"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:87
+#: help/settings/ui.gsfhelp:110
 msgctxt "settings/ui/clipWindowPanel"
 msgid "Kept as a share of the window's height. 0: it sizes itself to what it shows."
 msgstr ""
@@ -120784,1232 +120784,1272 @@ msgctxt "settings/ui/clipWindowView"
 msgid "Main shows the sample, how it plays, its envelope, filter, LFO and effects on one page. Advanced has every clip, sample and\nchannel setting in tabs, with the waveform editor."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:98
+#: help/settings/ui.gsfhelp:121
 msgctxt "settings/ui/confirmAutoRevert"
 msgid "Confirm changes"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:98
+#: help/settings/ui.gsfhelp:121
 msgctxt "settings/ui/confirmAutoRevert"
 msgid "Size, theme, language and audio changes not kept within 15 seconds undo themselves."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:98
+#: help/settings/ui.gsfhelp:121
 msgctxt "settings/ui/confirmAutoRevert"
 msgid "confirm, revert, safety"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:108
+#: help/settings/ui.gsfhelp:131
 msgctxt "settings/ui/cornerScale"
 msgid "Corners"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:108
+#: help/settings/ui.gsfhelp:131
 msgctxt "settings/ui/cornerScale"
 msgid "How round the corners of buttons, fields, panels and windows are: square, default, round."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:108
+#: help/settings/ui.gsfhelp:131
 msgctxt "settings/ui/cornerScale"
 msgid "corners, round, theme"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:108
+#: help/settings/ui.gsfhelp:131
 msgctxt "settings/ui/cornerScale"
 msgid "Round is twice the default. The Tracker and the plugin editors keep their own corners."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:119
+#: help/settings/ui.gsfhelp:142
 msgctxt "settings/ui/darkTheme"
 msgid "Dark theme (earlier setting)"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:119
+#: help/settings/ui.gsfhelp:142
 msgctxt "settings/ui/darkTheme"
 msgid "The dark or light choice from earlier versions; Theme decides unless it is empty."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:119
+#: help/settings/ui.gsfhelp:142
 msgctxt "settings/ui/darkTheme"
 msgid "theme, dark, light"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:129
+#: help/settings/ui.gsfhelp:152
 msgctxt "settings/ui/detachWindows"
 msgid "Windows outside the main window"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:129
+#: help/settings/ui.gsfhelp:152
 msgctxt "settings/ui/detachWindows"
 msgid "Lets you drag a window out of Gridline by its title bar, even onto another screen."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:129
+#: help/settings/ui.gsfhelp:152
 msgctxt "settings/ui/detachWindows"
 msgid "detach, windows, monitor"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:129
+#: help/settings/ui.gsfhelp:152
 msgctxt "settings/ui/detachWindows"
 msgid "Off: every window stays inside the main window. It is greyed out where the system cannot do it."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:140
+#: help/settings/ui.gsfhelp:163
 msgctxt "settings/ui/devchain/natural/studio"
 msgid "Device chain natural size"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:140
+#: help/settings/ui.gsfhelp:163
 msgctxt "settings/ui/devchain/natural/studio"
 msgid "Devices in Studio's device chain show at their own size instead of filling the panel."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:140
+#: help/settings/ui.gsfhelp:163
 msgctxt "settings/ui/devchain/natural/studio"
 msgid "device chain, natural size, zoom"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:140
+#: help/settings/ui.gsfhelp:163
 msgctxt "settings/ui/devchain/natural/studio"
 msgid "Built-in editors show at most 100 %. Set with Plugins at 100 % in the menu of the device chain."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:151
+#: help/settings/ui.gsfhelp:174
 msgctxt "settings/ui/devchain/natural/tracker"
 msgid "Device chain natural size in the Tracker"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:151
+#: help/settings/ui.gsfhelp:174
 msgctxt "settings/ui/devchain/natural/tracker"
 msgid "Devices in the Tracker's device chain show at their own size."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:151
+#: help/settings/ui.gsfhelp:174
 msgctxt "settings/ui/devchain/natural/tracker"
 msgid "device chain, natural size, tracker"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:161
+#: help/settings/ui.gsfhelp:184
 msgctxt "settings/ui/dialogSizes"
 msgid "Window size"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:161
+#: help/settings/ui.gsfhelp:184
 msgctxt "settings/ui/dialogSizes"
 msgid "The sizes you gave Settings and other resizable windows; Reset window layout clears them."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:161
+#: help/settings/ui.gsfhelp:184
 msgctxt "settings/ui/dialogSizes"
 msgid "window, size, resize, reset"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:171
+#: help/settings/ui.gsfhelp:194
 msgctxt "settings/ui/editorZoom"
 msgid "Editor size per plugin"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:171
+#: help/settings/ui.gsfhelp:194
 msgctxt "settings/ui/editorZoom"
 msgid "The editor size you chose for each kind of plugin, over the global plugin window size."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:171
+#: help/settings/ui.gsfhelp:194
 msgctxt "settings/ui/editorZoom"
 msgid "editor size, plugin, zoom"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:171
+#: help/settings/ui.gsfhelp:194
 msgctxt "settings/ui/editorZoom"
 msgid "Chosen in a plugin window's menu, Editor size: Automatic, or 100 % to 200 %."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:182
+#: help/settings/ui.gsfhelp:205
 msgctxt "settings/ui/elasticEdges"
 msgid "Elastic edges"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:182
+#: help/settings/ui.gsfhelp:205
 msgctxt "settings/ui/elasticEdges"
 msgid "Scrolling past the start or end of a view stretches it a little, then it springs back."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:182
+#: help/settings/ui.gsfhelp:205
 msgctxt "settings/ui/elasticEdges"
 msgid "scroll, elastic, motion"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:182
+#: help/settings/ui.gsfhelp:205
 msgctxt "settings/ui/elasticEdges"
 msgid "Off while animations are off or the system asks for reduced motion."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:193
+#: help/settings/ui.gsfhelp:216
 msgctxt "settings/ui/hintDelay"
 msgid "Tooltip delay"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:193
+#: help/settings/ui.gsfhelp:216
 msgctxt "settings/ui/hintDelay"
 msgid "How long the mouse rests on a control before its tooltip shows, 0 to 2 seconds."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:193
+#: help/settings/ui.gsfhelp:216
 msgctxt "settings/ui/hintDelay"
 msgid "tooltip, delay, hint"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:193
+#: help/settings/ui.gsfhelp:216
 msgctxt "settings/ui/hintDelay"
 msgid "The hint bar changes at once, whatever this is."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:204
+#: help/settings/ui.gsfhelp:227
 msgctxt "settings/ui/layout"
 msgid "Layout"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:204
+#: help/settings/ui.gsfhelp:227
 msgctxt "settings/ui/layout"
 msgid "Which window layout Gridline uses: Studio or the Tracker."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:204
+#: help/settings/ui.gsfhelp:227
 msgctxt "settings/ui/layout"
 msgid "layout, studio, tracker"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:204
+#: help/settings/ui.gsfhelp:227
 msgctxt "settings/ui/layout"
 msgid "A saved Clips or Smooth choice opens Studio, with a notice once."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:442
+#: help/settings/ui.gsfhelp:465
 msgctxt "settings/ui/layoutBefore"
 msgid "Previous layout"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:442
+#: help/settings/ui.gsfhelp:465
 msgctxt "settings/ui/layoutBefore"
 msgid "The Clips or Smooth layout you used before; kept for when both return."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:442
+#: help/settings/ui.gsfhelp:465
 msgctxt "settings/ui/layoutBefore"
 msgid "layout, clips, smooth"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:215
+#: help/settings/ui.gsfhelp:238
 msgctxt "settings/ui/layoutChosen"
 msgid "Layout chosen"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:215
+#: help/settings/ui.gsfhelp:238
 msgctxt "settings/ui/layoutChosen"
 msgid "Set once a layout was picked or setup finished; the first-run choice is not offered again."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:215
+#: help/settings/ui.gsfhelp:238
 msgctxt "settings/ui/layoutChosen"
 msgid "layout, first run"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:225
+#: help/settings/ui.gsfhelp:248
 msgctxt "settings/ui/layoutDev"
 msgid "Developer layouts"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:225
+#: help/settings/ui.gsfhelp:248
 msgctxt "settings/ui/layoutDev"
 msgid "Turns on the developer layout commands in development builds only; releases ignore it."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:225
+#: help/settings/ui.gsfhelp:248
 msgctxt "settings/ui/layoutDev"
 msgid "layout, developer"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:235
+#: help/settings/ui.gsfhelp:258
 msgctxt "settings/ui/layoutLinkKeys"
 msgid "Matching shortcuts"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:235
+#: help/settings/ui.gsfhelp:258
 msgctxt "settings/ui/layoutLinkKeys"
 msgid "Choosing a layout also switches to that layout's own shortcut set."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:235
+#: help/settings/ui.gsfhelp:258
 msgctxt "settings/ui/layoutLinkKeys"
 msgid "layout, shortcuts, keys"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:245
+#: help/settings/ui.gsfhelp:268
 msgctxt "settings/ui/layoutLinkMenus"
 msgid "Matching menus"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:245
+#: help/settings/ui.gsfhelp:268
 msgctxt "settings/ui/layoutLinkMenus"
 msgid "Choosing a layout also switches to that layout's own menu bar style."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:245
+#: help/settings/ui.gsfhelp:268
 msgctxt "settings/ui/layoutLinkMenus"
 msgid "layout, menus"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:245
+#: help/settings/ui.gsfhelp:268
 msgctxt "settings/ui/layoutLinkMenus"
 msgid "It never changes the theme or the colours."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:256
+#: help/settings/ui.gsfhelp:279
 msgctxt "settings/ui/layoutVersion"
 msgid "Studio layout version"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:256
+#: help/settings/ui.gsfhelp:279
 msgctxt "settings/ui/layoutVersion"
 msgid "Which default workspace Studio's saved window layout was built from."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:256
+#: help/settings/ui.gsfhelp:279
 msgctxt "settings/ui/layoutVersion"
 msgid "layout, version, workspace"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:256
+#: help/settings/ui.gsfhelp:279
 msgctxt "settings/ui/layoutVersion"
 msgid "When a newer default arrives, the saved layout is replaced once by it."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:267
+#: help/settings/ui.gsfhelp:290
 msgctxt "settings/ui/layoutVersion/tracker"
 msgid "Tracker layout version"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:267
+#: help/settings/ui.gsfhelp:290
 msgctxt "settings/ui/layoutVersion/tracker"
 msgid "Which default workspace the Tracker's saved window layout was built from."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:267
+#: help/settings/ui.gsfhelp:290
 msgctxt "settings/ui/layoutVersion/tracker"
 msgid "layout, version, tracker"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:277
+#: help/settings/ui.gsfhelp:300
 msgctxt "settings/ui/lfoHideOnKnobs"
 msgid "Song LFOs on knobs"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:277
+#: help/settings/ui.gsfhelp:300
 msgctxt "settings/ui/lfoHideOnKnobs"
 msgid "Hides the swing range and moving dot of song LFOs on the knobs they move."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:277
+#: help/settings/ui.gsfhelp:300
 msgctxt "settings/ui/lfoHideOnKnobs"
 msgid "lfo, knobs, modulation"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:277
+#: help/settings/ui.gsfhelp:300
 msgctxt "settings/ui/lfoHideOnKnobs"
 msgid "Set with Show on knobs in the LFO menu: this is on when that is unticked."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:288
+#: help/settings/ui.gsfhelp:311
 msgctxt "settings/ui/loupePinned"
 msgid "Audio editor docked"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:288
+#: help/settings/ui.gsfhelp:311
 msgctxt "settings/ui/loupePinned"
 msgid "Loupe, the audio editor, sits as a panel in the main layout instead of a floating window."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:288
+#: help/settings/ui.gsfhelp:311
 msgctxt "settings/ui/loupePinned"
 msgid "loupe, audio editor, dock"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:298
+#: help/settings/ui.gsfhelp:321
 msgctxt "settings/ui/menuStyle"
 msgid "Menu style"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:298
+#: help/settings/ui.gsfhelp:321
 msgctxt "settings/ui/menuStyle"
 msgid "Which layout's menu bar style is used, Studio's or the Tracker's."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:298
+#: help/settings/ui.gsfhelp:321
 msgctxt "settings/ui/menuStyle"
 msgid "menus, layout"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:298
+#: help/settings/ui.gsfhelp:321
 msgctxt "settings/ui/menuStyle"
 msgid "Set by choosing a layout with Matching menus on. A saved Clips or Smooth style uses the current layout's menus."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:309
+#: help/settings/ui.gsfhelp:332
 msgctxt "settings/ui/mix/roomFilter"
 msgid "Mixer room filter"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:309
+#: help/settings/ui.gsfhelp:332
 msgctxt "settings/ui/mix/roomFilter"
 msgid "The Mix view shows every track, or only those in the room the Stage shows."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:309
+#: help/settings/ui.gsfhelp:332
 msgctxt "settings/ui/mix/roomFilter"
 msgid "mixer, room, stage"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:309
+#: help/settings/ui.gsfhelp:332
 msgctxt "settings/ui/mix/roomFilter"
 msgid "The button on the mixer toolbar appears only when the song has more than one room."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:320
+#: help/settings/ui.gsfhelp:99
+msgctxt "settings/ui/mixCheckReference"
+msgid "Mix check reference song"
+msgstr ""
+
+#: help/settings/ui.gsfhelp:99
+msgctxt "settings/ui/mixCheckReference"
+msgid "The finished song Mix check compares yours with; empty compares with none."
+msgstr ""
+
+#: help/settings/ui.gsfhelp:99
+msgctxt "settings/ui/mixCheckReference"
+msgid "mix check, reference, compare"
+msgstr ""
+
+#: help/settings/ui.gsfhelp:99
+msgctxt "settings/ui/mixCheckReference"
+msgid "Choose it in Mix check with Compare with a song. The file is only read, never changed and never put in the project."
+msgstr ""
+
+#: help/settings/ui.gsfhelp:87
+msgctxt "settings/ui/mixCheckView"
+msgid "Mix check view"
+msgstr ""
+
+#: help/settings/ui.gsfhelp:87
+msgctxt "settings/ui/mixCheckView"
+msgid "Mix check speaks in everyday words (Main) or with its measurements (Advanced)."
+msgstr ""
+
+#: help/settings/ui.gsfhelp:87
+msgctxt "settings/ui/mixCheckView"
+msgid "mix check, main, advanced, measurements"
+msgstr ""
+
+#: help/settings/ui.gsfhelp:87
+msgctxt "settings/ui/mixCheckView"
+msgid "Main says what is worth checking and what to try. Advanced says the same with the levels, frequencies and names of the\nmeasurements."
+msgstr ""
+
+#: help/settings/ui.gsfhelp:343
 msgctxt "settings/ui/mixer/fold/effects"
 msgid "Inspector effects folded"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:320
+#: help/settings/ui.gsfhelp:343
 msgctxt "settings/ui/mixer/fold/effects"
 msgid "Whether the mixer inspector's Effects section is folded."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:320
+#: help/settings/ui.gsfhelp:343
 msgctxt "settings/ui/mixer/fold/effects"
 msgid "mixer, inspector, fold"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:330
+#: help/settings/ui.gsfhelp:353
 msgctxt "settings/ui/mixer/fold/eq"
 msgid "Inspector EQ folded"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:330
+#: help/settings/ui.gsfhelp:353
 msgctxt "settings/ui/mixer/fold/eq"
 msgid "Whether the mixer inspector's EQ section is folded; unset, it folds while the EQ is flat."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:330
+#: help/settings/ui.gsfhelp:353
 msgctxt "settings/ui/mixer/fold/eq"
 msgid "mixer, inspector, eq, fold"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:340
+#: help/settings/ui.gsfhelp:363
 msgctxt "settings/ui/mixer/fold/sends"
 msgid "Inspector sends folded"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:340
+#: help/settings/ui.gsfhelp:363
 msgctxt "settings/ui/mixer/fold/sends"
 msgid "Whether the mixer inspector's Sends section is folded."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:340
+#: help/settings/ui.gsfhelp:363
 msgctxt "settings/ui/mixer/fold/sends"
 msgid "mixer, inspector, sends, fold"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:350
+#: help/settings/ui.gsfhelp:373
 msgctxt "settings/ui/mixer/fold/strip"
 msgid "Inspector strip folded"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:350
+#: help/settings/ui.gsfhelp:373
 msgctxt "settings/ui/mixer/fold/strip"
 msgid "Whether the mixer inspector's Strip section is folded."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:350
+#: help/settings/ui.gsfhelp:373
 msgctxt "settings/ui/mixer/fold/strip"
 msgid "mixer, inspector, fold"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:360
+#: help/settings/ui.gsfhelp:383
 msgctxt "settings/ui/mixerInspector"
 msgid "Mixer inspector"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:360
+#: help/settings/ui.gsfhelp:383
 msgctxt "settings/ui/mixerInspector"
 msgid "Shows or hides the mixer inspector with the selected track's effects, sends and EQ."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:360
+#: help/settings/ui.gsfhelp:383
 msgctxt "settings/ui/mixerInspector"
 msgid "mixer, inspector"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:370
+#: help/settings/ui.gsfhelp:393
 msgctxt "settings/ui/mixerInspectorH"
 msgid "Inspector height under the strips"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:370
+#: help/settings/ui.gsfhelp:393
 msgctxt "settings/ui/mixerInspectorH"
 msgid "The height you dragged the mixer inspector to while it is below the strips (0: automatic)."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:370
+#: help/settings/ui.gsfhelp:393
 msgctxt "settings/ui/mixerInspectorH"
 msgid "mixer, inspector, height"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:380
+#: help/settings/ui.gsfhelp:403
 msgctxt "settings/ui/mixerInspectorW"
 msgid "Inspector width, normal strips"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:380
+#: help/settings/ui.gsfhelp:403
 msgctxt "settings/ui/mixerInspectorW"
 msgid "The width you dragged the mixer inspector to with normal strips (0: automatic)."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:380
+#: help/settings/ui.gsfhelp:403
 msgctxt "settings/ui/mixerInspectorW"
 msgid "mixer, inspector, width"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:390
+#: help/settings/ui.gsfhelp:413
 msgctxt "settings/ui/mixerInspectorW/compact"
 msgid "Inspector width, compact strips"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:390
+#: help/settings/ui.gsfhelp:413
 msgctxt "settings/ui/mixerInspectorW/compact"
 msgid "The width you dragged the mixer inspector to with compact strips (0: automatic)."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:390
+#: help/settings/ui.gsfhelp:413
 msgctxt "settings/ui/mixerInspectorW/compact"
 msgid "mixer, inspector, width"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:400
+#: help/settings/ui.gsfhelp:423
 msgctxt "settings/ui/mixerInspectorW/wide"
 msgid "Inspector width, wide strips"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:400
+#: help/settings/ui.gsfhelp:423
 msgctxt "settings/ui/mixerInspectorW/wide"
 msgid "The width you dragged the mixer inspector to with wide strips (0: automatic)."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:400
+#: help/settings/ui.gsfhelp:423
 msgctxt "settings/ui/mixerInspectorW/wide"
 msgid "mixer, inspector, width"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:410
+#: help/settings/ui.gsfhelp:433
 msgctxt "settings/ui/mixerLayout"
 msgid "Mixer strip width"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:410
+#: help/settings/ui.gsfhelp:433
 msgctxt "settings/ui/mixerLayout"
 msgid "How wide the mixer strips are: compact, normal or wide."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:410
+#: help/settings/ui.gsfhelp:433
 msgctxt "settings/ui/mixerLayout"
 msgid "mixer, strips, width"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:420
+#: help/settings/ui.gsfhelp:443
 msgctxt "settings/ui/mixerView"
 msgid "Mixer view"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:420
+#: help/settings/ui.gsfhelp:443
 msgctxt "settings/ui/mixerView"
 msgid "Whether the mixer window shows the strips (Mix) or the Stage."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:420
+#: help/settings/ui.gsfhelp:443
 msgctxt "settings/ui/mixerView"
 msgid "mixer, mix, stage"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:430
+#: help/settings/ui.gsfhelp:453
 msgctxt "settings/ui/mixerWheel"
 msgid "Wheel over controls"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:430
+#: help/settings/ui.gsfhelp:453
 msgctxt "settings/ui/mixerWheel"
 msgid "What the wheel does over mixer and rack controls in panes that scroll."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:430
+#: help/settings/ui.gsfhelp:453
 msgctxt "settings/ui/mixerWheel"
 msgid "wheel, scroll, mixer"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:430
+#: help/settings/ui.gsfhelp:453
 msgctxt "settings/ui/mixerWheel"
 msgid "Adjust the control, scroll the pane, or Auto: scroll only when the pane can scroll. While it scrolls, turn the wheel with Ctrl\nheld to change a control."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:452
+#: help/settings/ui.gsfhelp:475
 msgctxt "settings/ui/notice/k534"
 msgid "Layout notice pending"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:452
+#: help/settings/ui.gsfhelp:475
 msgctxt "settings/ui/notice/k534"
 msgid "Set when a saved Clips or Smooth choice opened Studio; the next start shows a notice once."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:452
+#: help/settings/ui.gsfhelp:475
 msgctxt "settings/ui/notice/k534"
 msgid "layout, notice"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:462
+#: help/settings/ui.gsfhelp:485
 msgctxt "settings/ui/paletteRecent"
 msgid "Recent commands"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:462
+#: help/settings/ui.gsfhelp:485
 msgctxt "settings/ui/paletteRecent"
 msgid "The command palette's recent entries, newest first."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:462
+#: help/settings/ui.gsfhelp:485
 msgctxt "settings/ui/paletteRecent"
 msgid "palette, recent, commands"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:472
+#: help/settings/ui.gsfhelp:495
 msgctxt "settings/ui/plasmaFull"
 msgid "Plasma full view"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:472
+#: help/settings/ui.gsfhelp:495
 msgctxt "settings/ui/plasmaFull"
 msgid "The Plasma synth's editor opens in its Full view instead of Simple."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:472
+#: help/settings/ui.gsfhelp:495
 msgctxt "settings/ui/plasmaFull"
 msgid "plasma, editor, view"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:482
+#: help/settings/ui.gsfhelp:505
 msgctxt "settings/ui/playlistTrackHeight"
 msgid "Playlist track height"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:482
+#: help/settings/ui.gsfhelp:505
 msgctxt "settings/ui/playlistTrackHeight"
 msgid "The playlist's vertical zoom, as the track height in pixels from 24 to 120."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:482
+#: help/settings/ui.gsfhelp:505
 msgctxt "settings/ui/playlistTrackHeight"
 msgid "playlist, zoom, height"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:482
+#: help/settings/ui.gsfhelp:505
 msgctxt "settings/ui/playlistTrackHeight"
 msgid "Set by zooming vertically: turn the wheel with Alt held, or drag the scroller's ends. Default track height resets it."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:493
+#: help/settings/ui.gsfhelp:516
 msgctxt "settings/ui/playlistTrackHeightSet"
 msgid "Track height chosen"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:493
+#: help/settings/ui.gsfhelp:516
 msgctxt "settings/ui/playlistTrackHeightSet"
 msgid "Set once you chose a track height; until then each layout uses its own."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:493
+#: help/settings/ui.gsfhelp:516
 msgctxt "settings/ui/playlistTrackHeightSet"
 msgid "playlist, height"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:503
+#: help/settings/ui.gsfhelp:526
 msgctxt "settings/ui/playlistTrackPlus"
 msgid "Track plus button"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:503
+#: help/settings/ui.gsfhelp:526
 msgctxt "settings/ui/playlistTrackPlus"
 msgid "Shows a + on the playlist track header under the mouse, to give the track an instrument."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:503
+#: help/settings/ui.gsfhelp:526
 msgctxt "settings/ui/playlistTrackPlus"
 msgid "playlist, track, instrument"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:513
+#: help/settings/ui.gsfhelp:536
 msgctxt "settings/ui/pluginWindowFit"
 msgid "Larger small plugin windows"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:513
+#: help/settings/ui.gsfhelp:536
 msgctxt "settings/ui/pluginWindowFit"
 msgid "Small built-in plugin windows open larger on big screens."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:513
+#: help/settings/ui.gsfhelp:536
 msgctxt "settings/ui/pluginWindowFit"
 msgid "plugin, window, size"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:513
+#: help/settings/ui.gsfhelp:536
 msgctxt "settings/ui/pluginWindowFit"
 msgid "Installed plugins, and kinds of plugin with a chosen editor size, keep their own size."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:524
+#: help/settings/ui.gsfhelp:547
 msgctxt "settings/ui/pluginWindowSize"
 msgid "Plugin window size"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:524
+#: help/settings/ui.gsfhelp:547
 msgctxt "settings/ui/pluginWindowSize"
 msgid "Size of the built-in instrument and effect windows, 60 % to 150 %."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:524
+#: help/settings/ui.gsfhelp:547
 msgctxt "settings/ui/pluginWindowSize"
 msgid "plugin, window, size, zoom"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:524
+#: help/settings/ui.gsfhelp:547
 msgctxt "settings/ui/pluginWindowSize"
 msgid "It applies on top of the interface scale; a plugin's own Editor size wins over it. Right-click resets it to 100 %."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:535
+#: help/settings/ui.gsfhelp:558
 msgctxt "settings/ui/pluginsInDeviceChain"
 msgid "Channel plugins in the Device chain"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:535
+#: help/settings/ui.gsfhelp:558
 msgctxt "settings/ui/pluginsInDeviceChain"
 msgid "In Studio, a channel click shows its plugin in the Device chain, not in a window."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:535
+#: help/settings/ui.gsfhelp:558
 msgctxt "settings/ui/pluginsInDeviceChain"
 msgid "plugins, window, channel, rack, device chain"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:535
+#: help/settings/ui.gsfhelp:558
 msgctxt "settings/ui/pluginsInDeviceChain"
 msgid "It applies while the Device chain is in view in its Row view, to clicks in the Channel rack and to new instruments. Otherwise, and for a plugin that cannot open inside Gridline, the window opens as before. Off at first."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:546
+#: help/settings/ui.gsfhelp:569
 msgctxt "settings/ui/pluginsInside"
 msgid "Open installed plugins"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:546
+#: help/settings/ui.gsfhelp:569
 msgctxt "settings/ui/pluginsInside"
 msgid "Installed plugins open inside Gridline's plugin windows or in windows of their own."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:546
+#: help/settings/ui.gsfhelp:569
 msgctxt "settings/ui/pluginsInside"
 msgid "plugins, window, vst"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:546
+#: help/settings/ui.gsfhelp:569
 msgctxt "settings/ui/pluginsInside"
 msgid "A choice made in a plugin window's menu is kept for that plugin."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:557
+#: help/settings/ui.gsfhelp:580
 msgctxt "settings/ui/rack/nameW"
 msgid "Rack name width"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:557
+#: help/settings/ui.gsfhelp:580
 msgctxt "settings/ui/rack/nameW"
 msgid "Width of the channel rack's name column, 64 to 320 pixels (0: automatic)."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:557
+#: help/settings/ui.gsfhelp:580
 msgctxt "settings/ui/rack/nameW"
 msgid "channel rack, name, width"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:557
+#: help/settings/ui.gsfhelp:580
 msgctxt "settings/ui/rack/nameW"
 msgid "Drag the column's edge; double-click it, or choose Automatic name width, to reset."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:568
+#: help/settings/ui.gsfhelp:591
 msgctxt "settings/ui/rack/size"
 msgid "Rack size"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:568
+#: help/settings/ui.gsfhelp:591
 msgctxt "settings/ui/rack/size"
 msgid "Size of the channel rack: normal, large or extra large; knobs and steps grow with it."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:568
+#: help/settings/ui.gsfhelp:591
 msgctxt "settings/ui/rack/size"
 msgid "channel rack, size"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:578
+#: help/settings/ui.gsfhelp:601
 msgctxt "settings/ui/scale"
 msgid "Interface scale"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:578
+#: help/settings/ui.gsfhelp:601
 msgctxt "settings/ui/scale"
 msgid "Scales the whole interface, 75 % to 200 %; it asks whether to keep a new size."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:578
+#: help/settings/ui.gsfhelp:601
 msgctxt "settings/ui/scale"
 msgid "scale, size, zoom"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:588
+#: help/settings/ui.gsfhelp:611
 msgctxt "settings/ui/scaleAuto"
 msgid "Follow the system's display scale"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:588
+#: help/settings/ui.gsfhelp:611
 msgctxt "settings/ui/scaleAuto"
 msgid "The interface scale is multiplied by the scale in the system's display settings."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:588
+#: help/settings/ui.gsfhelp:611
 msgctxt "settings/ui/scaleAuto"
 msgid "scale, display, hidpi"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:588
+#: help/settings/ui.gsfhelp:611
 msgctxt "settings/ui/scaleAuto"
 msgid "Not on macOS. Off: the interface scale is used as it is."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:599
+#: help/settings/ui.gsfhelp:622
 msgctxt "settings/ui/setupDone"
 msgid "Setup finished"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:599
+#: help/settings/ui.gsfhelp:622
 msgctxt "settings/ui/setupDone"
 msgid "Set once the first-run setup was finished or dismissed, so it is not offered again."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:599
+#: help/settings/ui.gsfhelp:622
 msgctxt "settings/ui/setupDone"
 msgid "setup, first run"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:609
+#: help/settings/ui.gsfhelp:632
 msgctxt "settings/ui/showHints"
 msgid "Hints for the control under the mouse"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:609
+#: help/settings/ui.gsfhelp:632
 msgctxt "settings/ui/showHints"
 msgid "The hint bar shows the hint for the control under the mouse."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:609
+#: help/settings/ui.gsfhelp:632
 msgctxt "settings/ui/showHints"
 msgid "hints, status bar"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:619
+#: help/settings/ui.gsfhelp:642
 msgctxt "settings/ui/showPlayedChords"
 msgid "Played chords in the hint bar"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:619
+#: help/settings/ui.gsfhelp:642
 msgctxt "settings/ui/showPlayedChords"
 msgid "The hint bar names the chord you hold on a MIDI keyboard."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:619
+#: help/settings/ui.gsfhelp:642
 msgctxt "settings/ui/showPlayedChords"
 msgid "chords, midi, hint bar"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:629
+#: help/settings/ui.gsfhelp:652
 msgctxt "settings/ui/smoothScroll"
 msgid "Smooth scrolling"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:629
+#: help/settings/ui.gsfhelp:652
 msgctxt "settings/ui/smoothScroll"
 msgid "Wheel scroll steps glide into place; trackpads still follow the fingers."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:629
+#: help/settings/ui.gsfhelp:652
 msgctxt "settings/ui/smoothScroll"
 msgid "scroll, smooth, motion"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:629
+#: help/settings/ui.gsfhelp:652
 msgctxt "settings/ui/smoothScroll"
 msgid "Off while animations are off or the system asks for reduced motion."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:640
+#: help/settings/ui.gsfhelp:663
 msgctxt "settings/ui/smoothSnap"
 msgid "Smooth snapping"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:640
+#: help/settings/ui.gsfhelp:663
 msgctxt "settings/ui/smoothSnap"
 msgid "Snapped drags glide from grid line to grid line instead of jumping."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:640
+#: help/settings/ui.gsfhelp:663
 msgctxt "settings/ui/smoothSnap"
 msgid "snap, smooth, drag"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:650
+#: help/settings/ui.gsfhelp:673
 msgctxt "settings/ui/smoothZoom"
 msgid "Smooth zooming"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:650
+#: help/settings/ui.gsfhelp:673
 msgctxt "settings/ui/smoothZoom"
 msgid "Zoom steps glide, keeping the point under the pointer in place."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:650
+#: help/settings/ui.gsfhelp:673
 msgctxt "settings/ui/smoothZoom"
 msgid "zoom, smooth, motion"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:650
+#: help/settings/ui.gsfhelp:673
 msgctxt "settings/ui/smoothZoom"
 msgid "In the playlist, the piano roll and the automation editor. Trackpads follow the fingers."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:661
+#: help/settings/ui.gsfhelp:684
 msgctxt "settings/ui/smpteRate"
 msgid "Timecode frame rate"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:661
+#: help/settings/ui.gsfhelp:684
 msgctxt "settings/ui/smpteRate"
 msgid "The frame rate the timecode song position counts in, 23.976 to 120 fps."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:661
+#: help/settings/ui.gsfhelp:684
 msgctxt "settings/ui/smpteRate"
 msgid "timecode, smpte, fps"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:661
+#: help/settings/ui.gsfhelp:684
 msgctxt "settings/ui/smpteRate"
 msgid "The default is 24 fps."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:672
+#: help/settings/ui.gsfhelp:695
 msgctxt "settings/ui/stage/compactGroups"
 msgid "Compact groups"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:672
+#: help/settings/ui.gsfhelp:695
 msgctxt "settings/ui/stage/compactGroups"
 msgid "Tracks sharing a spot on the Stage rest as a chip that opens when clicked."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:672
+#: help/settings/ui.gsfhelp:695
 msgctxt "settings/ui/stage/compactGroups"
 msgid "stage, groups"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:672
+#: help/settings/ui.gsfhelp:695
 msgctxt "settings/ui/stage/compactGroups"
 msgid "Off: their trays are always open."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:683
+#: help/settings/ui.gsfhelp:706
 msgctxt "settings/ui/stage/labels"
 msgid "Stage names"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:683
+#: help/settings/ui.gsfhelp:706
 msgctxt "settings/ui/stage/labels"
 msgid "Shows track names under the tokens on the Stage."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:683
+#: help/settings/ui.gsfhelp:706
 msgctxt "settings/ui/stage/labels"
 msgid "stage, names, labels"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:693
+#: help/settings/ui.gsfhelp:716
 msgctxt "settings/ui/stage/pickBuses"
 msgid "Include the buses they play into"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:693
+#: help/settings/ui.gsfhelp:716
 msgctxt "settings/ui/stage/pickBuses"
 msgid "Tracks taken onto the Stage bring the buses and groups they send into."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:693
+#: help/settings/ui.gsfhelp:716
 msgctxt "settings/ui/stage/pickBuses"
 msgid "stage, buses, pick"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:703
+#: help/settings/ui.gsfhelp:726
 msgctxt "settings/ui/stage/pickMuted"
 msgid "Include muted clips"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:703
+#: help/settings/ui.gsfhelp:726
 msgctxt "settings/ui/stage/pickMuted"
 msgid "Muted clips and muted tracks count when picking tracks for the Stage."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:703
+#: help/settings/ui.gsfhelp:726
 msgctxt "settings/ui/stage/pickMuted"
 msgid "stage, muted, pick"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:713
+#: help/settings/ui.gsfhelp:736
 msgctxt "settings/ui/stage/roomHinted"
 msgid "Room hint shown"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:713
+#: help/settings/ui.gsfhelp:736
 msgctxt "settings/ui/stage/roomHinted"
 msgid "Set once the Stage's hint about picking a room has been shown."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:713
+#: help/settings/ui.gsfhelp:736
 msgctxt "settings/ui/stage/roomHinted"
 msgid "stage, room, hint"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:723
+#: help/settings/ui.gsfhelp:746
 msgctxt "settings/ui/stage/roomsList"
 msgid "Rooms column"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:723
+#: help/settings/ui.gsfhelp:746
 msgctxt "settings/ui/stage/roomsList"
 msgid "Whether the rooms column beside the Stage is open."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:723
+#: help/settings/ui.gsfhelp:746
 msgctxt "settings/ui/stage/roomsList"
 msgid "stage, rooms"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:733
+#: help/settings/ui.gsfhelp:756
 msgctxt "settings/ui/stage/roomsWidth"
 msgid "Rooms column width"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:733
+#: help/settings/ui.gsfhelp:756
 msgctxt "settings/ui/stage/roomsWidth"
 msgid "Width of the Stage's rooms column, 240 to 360 pixels."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:733
+#: help/settings/ui.gsfhelp:756
 msgctxt "settings/ui/stage/roomsWidth"
 msgid "stage, rooms, width"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:733
+#: help/settings/ui.gsfhelp:756
 msgctxt "settings/ui/stage/roomsWidth"
 msgid "Dragged narrower than 150 pixels, it folds to a slim rail."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:744
+#: help/settings/ui.gsfhelp:767
 msgctxt "settings/ui/stage/snap"
 msgid "Stage snap"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:744
+#: help/settings/ui.gsfhelp:767
 msgctxt "settings/ui/stage/snap"
 msgid "Stage drags land on five distances and stick to the centre."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:744
+#: help/settings/ui.gsfhelp:767
 msgctxt "settings/ui/stage/snap"
 msgid "stage, snap"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:744
+#: help/settings/ui.gsfhelp:767
 msgctxt "settings/ui/stage/snap"
 msgid "Hold Ctrl while dragging to place freely."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:755
+#: help/settings/ui.gsfhelp:778
 msgctxt "settings/ui/stage/trackerFold"
 msgid "Tracker Stage boxes folded"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:755
+#: help/settings/ui.gsfhelp:778
 msgctxt "settings/ui/stage/trackerFold"
 msgid "Which of the Tracker's Stage boxes are open, folded or automatic."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:755
+#: help/settings/ui.gsfhelp:778
 msgctxt "settings/ui/stage/trackerFold"
 msgid "stage, tracker, fold"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:755
+#: help/settings/ui.gsfhelp:778
 msgctxt "settings/ui/stage/trackerFold"
 msgid "One letter per box (Arrange, Track, Place, Level): a for automatic, o for open, f for folded."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:766
+#: help/settings/ui.gsfhelp:789
 msgctxt "settings/ui/stage/tracks"
 msgid "Every insert track"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:766
+#: help/settings/ui.gsfhelp:789
 msgctxt "settings/ui/stage/tracks"
 msgid "The Stage shows every insert track, or only the tracks in use."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:766
+#: help/settings/ui.gsfhelp:789
 msgctxt "settings/ui/stage/tracks"
 msgid "stage, tracks"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:766
+#: help/settings/ui.gsfhelp:789
 msgctxt "settings/ui/stage/tracks"
 msgid "In use: a track with a channel, effects, an input, a name or a place."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:777
+#: help/settings/ui.gsfhelp:800
 msgctxt "settings/ui/stage/welcomed"
 msgid "Stage welcome card"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:777
+#: help/settings/ui.gsfhelp:800
 msgctxt "settings/ui/stage/welcomed"
 msgid "Set once the Stage's welcome card was answered or closed."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:777
+#: help/settings/ui.gsfhelp:800
 msgctxt "settings/ui/stage/welcomed"
 msgid "stage, welcome"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:787
+#: help/settings/ui.gsfhelp:810
 msgctxt "settings/ui/systemMenuBar"
 msgid "Menus in the system menu bar"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:787
+#: help/settings/ui.gsfhelp:810
 msgctxt "settings/ui/systemMenuBar"
 msgid "Layouts with a menu row move their menus to the system menu bar where there is one."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:787
+#: help/settings/ui.gsfhelp:810
 msgctxt "settings/ui/systemMenuBar"
 msgid "menus, menu bar, macos"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:787
+#: help/settings/ui.gsfhelp:810
 msgctxt "settings/ui/systemMenuBar"
 msgid "The macOS menu bar, or a Linux desktop's global menu. Studio keeps its menus in its top bar."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:798
+#: help/settings/ui.gsfhelp:821
 msgctxt "settings/ui/timeFormat"
 msgid "Song position format"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:798
+#: help/settings/ui.gsfhelp:821
 msgctxt "settings/ui/timeFormat"
 msgid "How the song position shows: bars, minutes and seconds, or timecode."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:798
+#: help/settings/ui.gsfhelp:821
 msgctxt "settings/ui/timeFormat"
 msgid "time, song position, smpte"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:808
+#: help/settings/ui.gsfhelp:831
 msgctxt "settings/ui/timeSteps"
 msgid "Bars, steps and ticks"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:808
+#: help/settings/ui.gsfhelp:831
 msgctxt "settings/ui/timeSteps"
 msgid "With the bars format, the song position shows bars, steps and ticks instead of beats."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:808
+#: help/settings/ui.gsfhelp:831
 msgctxt "settings/ui/timeSteps"
 msgid "time, steps, song position"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:818
+#: help/settings/ui.gsfhelp:841
 msgctxt "settings/ui/trackPlusPattern"
 msgid "Start a pattern with it"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:818
+#: help/settings/ui.gsfhelp:841
 msgctxt "settings/ui/trackPlusPattern"
 msgid "An instrument added from a track's + button also gets a first pattern in the piano roll."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:818
+#: help/settings/ui.gsfhelp:841
 msgctxt "settings/ui/trackPlusPattern"
 msgid "track, pattern, instrument"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:828
+#: help/settings/ui.gsfhelp:851
 msgctxt "settings/ui/windowSystem"
 msgid "Window system"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:828
+#: help/settings/ui.gsfhelp:851
 msgctxt "settings/ui/windowSystem"
 msgid "On Linux: run through X11 (XWayland) or native Wayland; applies on the next start."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:828
+#: help/settings/ui.gsfhelp:851
 msgctxt "settings/ui/windowSystem"
 msgid "wayland, x11, linux"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:828
+#: help/settings/ui.gsfhelp:851
 msgctxt "settings/ui/windowSystem"
 msgid "Automatic uses X11 when there is one, so plugin interfaces sit inside plugin windows and panels can be detached. Native Wayland\nputs plugin interfaces in their own windows and keeps panels inside the main window."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:840
+#: help/settings/ui.gsfhelp:863
 msgctxt "settings/ui/workspaceStrip"
 msgid "Workspace strip"
 msgstr ""
 
-#: help/settings/ui.gsfhelp:840
+#: help/settings/ui.gsfhelp:863
 msgctxt "settings/ui/workspaceStrip"
 msgid "When the workspace strip shows: always, with two or more workspaces, or never."
 msgstr ""
 
-#: help/settings/ui.gsfhelp:840
+#: help/settings/ui.gsfhelp:863
 msgctxt "settings/ui/workspaceStrip"
 msgid "workspaces, strip"
 msgstr ""

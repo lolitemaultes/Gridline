@@ -216,6 +216,7 @@
 #include "RecordRowsUi.h"
 #include "CompVersionsUi.h"
 #include "Windows.h"
+#include "MixCheckUi.h"
 #include "RecordMoreUi.h"
 #include "TrackModeUi.h"
 #include "TrackPlusUi.h"
@@ -2867,6 +2868,12 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
     if (packs::devCommand(app, l.cmd, l.args)) continue;  // K-15: loupe [pin <tab|below|left|right|float> | unpin]
     if (livetake::devCommand(app, l.cmd, l.args, frame)) continue;  // J-217: live recording checks
     if (idsweep::devCommand(l.cmd, l.args, frame)) continue;
+    if (l.cmd == "mixcheck") {  // mixcheck measure | wide | narrow | advanced | main | open <n> | intended <n> | report
+      std::string what;
+      for (const std::string& x : l.args) what += (what.empty() ? "" : " ") + x;
+      mixcheckui::dev(app, what);
+      continue;
+    }
     if (windowDevCommand(app, l.cmd, l.a0)) continue;  // K-459: devmenu <name> | off · show <window> | none  // 0.7.8: idconflicts · idsweep <windows> [max] [dwell] | stop | demo (IdSweep.h)
     if (recordrows::devCommand(app, l.cmd, l.args, frame)) continue;  // K-123: takes, input filter, recover, arming
     if (compui::devCommand(app, l.cmd, l.args, frame)) continue;  // K-358 R4: comp versions
@@ -6056,6 +6063,7 @@ int main(int argc, char** argv) {
         app.presetImport.running = true, app.presetImport.done = 1234, app.presetImport.total = 5678;
       }
       else if (w == "livepads") app.showLivePads = true;
+      else if (w == "mixcheck") app.showMixCheck = true;
       else if (w == "master") app.showMaster = true;  // RN-09 (GRIDLINE_MASTER_DEMO=1 adds the chain to the demo song)
       else if (w == "autoedit") devAutoEdit = 1;  // automation clip editor on a demo clip
       else if (w == "autolfo") devAutoEdit = 2;   // … with the LFO tool open
@@ -7035,6 +7043,7 @@ int main(int argc, char** argv) {
     {
       prof::Scope ps("master");
       drawMasterPanel(app);  // RN-09
+      mixcheckui::draw(app);
     }
     menutreeui::devFrame(app, frameNo);  // K-112 (dev): menu tree dumps
     livelook::devCentreFrame(app);        // K-112 (dev): the text centring report
@@ -8326,6 +8335,7 @@ int main(int argc, char** argv) {
   // locked the destroyed class registry mutex: "mutex lock failed", abort on quit).
   host::shutdownScan();        // the scanner child is killed; unscanned entries wait for the next start
   renderui::shutdown();        // K-254: a render preview still running stops
+  mixcheckui::shutdown();      // a running Mix check too
   exportui::shutdown();        // a running audio export / render to sampler is cancelled and joined
   stemsui::shutdown();         // J-191: a running stem split / model download likewise
   cliptoolsui::shutdown();     // a running Audio tools job likewise

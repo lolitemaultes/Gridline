@@ -1433,6 +1433,11 @@ void songExtrasToJson(const Song& s, Json& j) {
     for (const auto& [lay, text] : s.workspaceCopy) jw.object[lay] = Json::makeString(text);
     j.object["workspaces"] = std::move(jw);
   }
+  if (!s.mixIntended.empty()) {  // Mix check: the findings marked as intended
+    Json jm = Json::makeArray();
+    for (const std::string& k : s.mixIntended) jm.array.push_back(Json::makeString(k));
+    j.object["mixCheckIntended"] = std::move(jm);
+  }
   if (!s.portLinks.empty()) {  // K-357: per-computer JACK / PipeWire port connections [[own, peer], ...]
     Json jl = Json::makeArray();
     for (const Song::PortLink& l : s.portLinks) {
@@ -1641,6 +1646,9 @@ bool songExtrasFromJson(const Json& j, Song& s, const std::function<bool(const J
     for (const auto& [lay, v] : jw->object)
       if ((lay == "studio" || lay == "live" || lay == "logic" || lay == "tracker") && v.is(Json::Type::String) && !v.str.empty() && v.str.size() <= 262144)
         s.workspaceCopy[lay] = v.str;
+  if (const Json* jm = j.find("mixCheckIntended"); jm && jm->is(Json::Type::Array))
+    for (const Json& k : jm->array)
+      if (k.is(Json::Type::String) && !k.str.empty() && k.str.size() <= 64 && s.mixIntended.size() < 1000) s.mixIntended.push_back(k.str);
   // K-297 (round 9): open plugin windows; one naming nothing in the song (or twice) is left out.
   if (const Json* jw = j.find("pluginWindows"); jw && jw->is(Json::Type::Array)) {
     for (const Json& e : jw->array) {

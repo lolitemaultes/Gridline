@@ -116,6 +116,8 @@ struct RenderJob {
   // before the part renders; the pass it returns is that part's tapPass (one provenance recorder
   // per part). Null: every part takes tapPass.
   std::function<const tap::Pass*(const Song& part)> partTap;
+  // Hears every mixer track's output while the whole mix renders (renderAudio only), on the rendering thread.
+  std::function<void(const TrackOut&)> trackOut;
 };
 
 struct RenderResult {

@@ -6,6 +6,7 @@
 // blocks with 75 % overlap, an absolute gate at -70 LUFS and a relative gate
 // 10 LU below the ungated mean.
 #pragma once
+#include <vector>
 #include "../core/AudioBuffer.h"
 
 namespace gl {
@@ -13,6 +14,9 @@ namespace gl {
 inline constexpr double kSilentLufs = -144.0;  // what silence (or a buffer shorter than one block) measures
 
 double integratedLoudness(const AudioBuffer& buf, int sampleRate);
+// Mean square of the K-weighted signal in blocks of `blockFrames`, summed over the channels with their
+// weights (whole blocks only): what the measurements here and Mix check's bars are made of.
+std::vector<double> weightedBlocks(const AudioBuffer& buf, int sampleRate, size_t blockFrames);
 // K-480 S6a: channel c's BS.1770-4 weight in a buffer of `channels` (WAVE / SMPTE order): 1.0 for a
 // speaker within 60 degrees of the front or beyond 120; 1.41 between 60 and 120 (5.1's surrounds at
 // +-110, 7.1's side pair at +-90); 0 for the LFE. Stereo 1, 1; mono 2 (it counts as both sides); any

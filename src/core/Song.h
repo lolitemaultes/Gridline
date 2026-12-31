@@ -1454,6 +1454,8 @@ struct Song {
   // project opens only for a layout where the person has no workspaces of their own. View state: not
   // compared (no undo step); written only when present, so older projects read and write as before.
   std::map<std::string, std::string> workspaceCopy;
+  // Mix check: the findings the person marked as intended (mixcheck::keyOf). Written only when present.
+  std::vector<std::string> mixIntended;
   // K-86 part 2 (0.7.9): collaboration chat history. Persisted in project JSON only when non-empty
   // so empty / non-collab projects serialize byte-identically to 0.7.8. Synced peer-to-peer under
   // meta/chat:* without touching undo history; not compared by operator==.
@@ -1562,7 +1564,7 @@ struct Song {
            channels == o.channels && patterns == o.patterns && playlist == o.playlist && tracks == o.tracks &&
            mixer == o.mixer && links == o.links && modLinks == o.modLinks && lfos == o.lfos && automations == o.automations &&
            rackAutoLanes == o.rackAutoLanes &&
-           ownWords == o.ownWords && unknownParts == o.unknownParts &&
+           ownWords == o.ownWords && unknownParts == o.unknownParts && mixIntended == o.mixIntended &&
            markers == o.markers && channelGroups == o.channelGroups && patternGroups == o.patternGroups && live == o.live && perform == o.perform && keptSends == o.keptSends &&
            arrangements == o.arrangements && recordSetups == o.recordSetups && takeComps == o.takeComps && cycleStart == o.cycleStart && cycleEnd == o.cycleEnd && cycleOn == o.cycleOn && projectEnd == o.projectEnd &&
            currentArrangement == o.currentArrangement && autoCrossfades == o.autoCrossfades && panLaw == o.panLaw && stage == o.stage && stageRooms == o.stageRooms && surround == o.surround && trackReceipt == o.trackReceipt && flExportGridline == o.flExportGridline && flOrigin == o.flOrigin &&

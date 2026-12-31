@@ -204,6 +204,8 @@ Settings::Settings() {
       {"ui.loupePinned", b(false)},          // K-15: Loupe is a panel of the main layout
       {"ui.clipDoubleClick", Json::makeString("editor")},
       {"ui.clipWindowView", Json::makeString("main")},  // 0.7.8: the Audio clip window's view: "main" (one page) or "advanced" (the tabs)
+      {"ui.mixCheckView", Json::makeString("main")},  // Mix check's words: "main" (plain) or "advanced" (the measurements)
+      {"ui.mixCheckReference", Json::makeString("")},  // the finished song Mix check compares with (a file; "": none)
       {"ui.clipWindowPanel", Json::makeNumber(0)},  // 0.7.8: the Audio clip window's settings, a share of its height as last dragged (0: as they need)  // K-249: a double-click on an audio clip opens "editor", "channel" (channel settings) or "loupe"
       {"export.clipsDir", Json::makeString("")},  // K-251: the folder the last "each clip to a file" went to
       {"render.lastOptions", Json::makeString("")},  // K-254: the render sheet's remembered options

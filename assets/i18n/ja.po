@@ -765,6 +765,9 @@ msgstr "マーカー"
 msgid "Master chain"
 msgstr "マスターチェーン"
 
+msgid "Mix check"
+msgstr "ミックスチェック"
+
 msgid "Master volume"
 msgstr "マスター音量"
 

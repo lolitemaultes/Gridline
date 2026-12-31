@@ -90,6 +90,22 @@ namespace tap {
 class Pass;
 }
 
+// One mixer track's output (after its effects, fader and pan) in one block of the graph. No sound: L and R are null.
+struct TrackOut {
+  ObjectId track;
+  const float* L;
+  const float* R;
+  int frames;
+  int latency;  // samples it comes late against the song (delay compensation)
+  // What entered it, before its effects: the Master, and tracks others play into (else null).
+  const float* inL = nullptr;
+  const float* inR = nullptr;
+  int inLatency = 0;
+  // Its sound before the fader: tracks with a send that takes it there (else null).
+  const float* preL = nullptr;
+  const float* preR = nullptr;
+};
+
 class AudioEngine {
  public:
   static constexpr int kMaxBlock = kEngineMaxBlock;
@@ -167,6 +183,13 @@ class AudioEngine {
   // processing starts). Every graph task binds it on the thread that runs it. The live
   // engine has none, so playing never marks into a receipt that is measuring.
   void setTapPass(const tap::Pass* p) { tapPass_ = fixedTap_ = p; }
+  // Every mixer track's output, block by block (RenderJob::trackOut), on the processing thread. Set before processing
+  // starts; the function outlives the engine.
+  void setTrackOut(const std::function<void(const TrackOut&)>* f) {
+    trackOut_ = f && *f ? f : nullptr;
+    inL_.assign(trackOut_ ? busL_.size() : 0, {});
+    inR_.assign(inL_.size(), {});
+  }
   // K-321n: a live pass (a recording's trail, prov::Recorder) the playing engine marks into, set on
   // the interface thread (null: none). The audio thread takes it up at its next block; `keep`
   // holds the pass and is let go once the audio thread has passed it. Returns the engine block
@@ -1346,6 +1369,8 @@ class AudioEngine {
   bool tPlaying_ = false, tLoop_ = true;
   bool offline_ = false;         // offline render (see setOffline)
   const tap::Pass* tapPass_ = nullptr;  // K-322 (see setTapPass)
+  const std::function<void(const TrackOut&)>* trackOut_ = nullptr;
+  std::vector<std::vector<float>> inL_, inR_;  // (TrackOut::inL)
   const tap::Pass* fixedTap_ = nullptr;  // K-321n: setTapPass's (it wins over a live pass)
   std::atomic<const tap::Pass*> liveTap_{nullptr};  // K-321n (setLiveTapPass)
   std::shared_ptr<const void> liveTapKeep_;

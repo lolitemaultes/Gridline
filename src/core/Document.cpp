@@ -877,6 +877,7 @@ namespace {
   X(pluginWindows)            \
   X(unknownParts)             \
   X(workspaceCopy)            \
+  X(mixIntended)              \
   X(collabChat)               \
   X(portLinks)                \
   X(videoRow)                 \

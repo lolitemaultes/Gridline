@@ -329,6 +329,7 @@ void copyRest(Song& t, const Song& c) {
   t.strictXm = c.strictXm;                  // K-433 (GitHub #81): Strict .xm compatibility mode
   t.xmChannels = c.xmChannels;
   t.workspaceCopy = c.workspaceCopy;        // K-314 B-01: View > Workspaces > Keep a copy in the project
+  t.mixIntended = c.mixIntended;  // Mix check: what is marked as intended
   t.ownWords = c.ownWords;  // K-603: how words are sung
   t.unknownParts = c.unknownParts;  // what a later Gridline put in and this one does not know: told on every computer
   t.rackAutoLanes = c.rackAutoLanes;  // the rack's song and mixer automation lanes kept across patterns

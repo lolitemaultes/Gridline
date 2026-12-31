@@ -539,7 +539,9 @@ const md::Menu& viewDef() {
       md::toggle(N_("Performance"), nullptr, [](App& a) { return &a.showPerformance; }),
       md::toggle(N_("Groove editor"), nullptr, [](App& a) { return &a.showGroove; }),  // K-151
       md::toggle(N_("Stage"), "view.stage", [](App& a) { return &a.showStage; }),
-      md::submenu(N_("Panels"), {md::provider([](App& a) { layoutparts::panelsMenu(a); }),  // the layout parts, in every layout
+      md::submenu(N_("Panels"), {md::toggle(N_("Mix check"), nullptr, [](App& a) { return &a.showMixCheck; }),  // (here: View stays one screen tall)
+                                 md::separator(),
+                                 md::provider([](App& a) { layoutparts::panelsMenu(a); }),  // the layout parts, in every layout
                                  md::provider([](App& a) { harmonyui::viewItems(a); })}),  // K-102: the chord lane (View stays one screen tall)
       md::heading(nullptr).text([](App& a) {
         return std::string(zoomScore(a) ? i18n::tr("Zoom (Score)") : zoomPiano(a) ? i18n::tr("Zoom (piano roll)") : i18n::tr("Zoom (playlist)"));
