@@ -1188,6 +1188,7 @@ const PlaylistTrack kEmptyTrack{};  // K-314 B-03: what a track shown on this co
 
 void trackExtrasToJson(const PlaylistTrack& t, Json& jt) {
   if (t.id != kNoId) jt.object["noteId"] = num(static_cast<double>(t.id));  // c080: note references
+  if (t.namedBy != kNoId) jt.object["namedBy"] = num(static_cast<double>(t.namedBy));
   if (t.xfade != 0) jt.object["xfade"] = num(t.xfade);  // K-100: the crossfader side
   if (t.launch != LaunchGrid::FourBeats) jt.object["launch"] = num(static_cast<int>(t.launch));
   if (t.pad != PadMode::Trigger) jt.object["pad"] = num(static_cast<int>(t.pad));
@@ -1226,6 +1227,7 @@ void trackExtrasToJson(const PlaylistTrack& t, Json& jt) {
 
 void trackExtrasFromJson(const Json& jt, PlaylistTrack& t) {
   t.id = static_cast<ObjectId>(std::clamp(jt.num("noteId", 0), 0.0, 4e9));  // c080: note references
+  t.namedBy = static_cast<ObjectId>(std::clamp(jt.num("namedBy", 0), 0.0, 4e9));
   t.xfade = static_cast<uint8_t>(std::clamp(jt.num("xfade", 0), 0.0, 2.0));  // K-100
   auto e =[&](const char* k, int dflt, int count) { return jsonInt<int>(gl::clampSafe(jt.num(k, dflt), 0.0, static_cast<double>(count - 1))); };
   t.launch = static_cast<LaunchGrid>(e("launch", static_cast<int>(LaunchGrid::FourBeats), static_cast<int>(LaunchGrid::Count)));
@@ -2036,6 +2038,7 @@ Json mixerTrackToJson(const MixerTrack& m) {
   // --- J-12 mixer parity (additive, written only when non-default) ---
   if (m.icon || m.flIcon) jm.object["icon"] = num(m.icon);
   if (m.disabled) jm.object["disabled"] = boolean(true);
+  if (m.namedBy != kNoId) jm.object["namedBy"] = num(static_cast<double>(m.namedBy));
   if (m.dock) jm.object["dock"] = num(m.dock);
   if (m.latencyOffset) jm.object["latencyOffset"] = num(m.latencyOffset);
   if (!m.threaded) jm.object["threaded"] = boolean(false);
@@ -2717,6 +2720,7 @@ void mixerTrackFromJson(const Json& jm, MixerTrack& m) {
     }
   m.icon = iconFromJson(jm, m.flIcon);  // J-211 (flIcon is read above)
   m.disabled = flag(jm, "disabled");
+  m.namedBy = static_cast<ObjectId>(std::clamp(jm.num("namedBy", 0), 0.0, 4e9));
   m.dock = jsonInt<int>(std::clamp(jm.num("dock", 0), -1.0, 1.0));
   m.latencyOffset = jsonInt<int>(std::clamp(jm.num("latencyOffset", 0), 0.0, static_cast<double>(kMaxManualLatency)));
   m.threaded = flag(jm, "threaded", true);

@@ -1490,7 +1490,16 @@ ObjectId Document::clonePattern(ObjectId id) {
 }
 
 bool Document::renamePattern(ObjectId id, const std::string& name) {
-  return editPattern(id, "rename pattern", [&](Pattern& p) { p.name = name; });
+  const Pattern* cur = song_.pattern(id);
+  if (!cur) return false;
+  const std::string was = cur->name;
+  Song probe = song_;
+  probe.pattern(id)->name = name;
+  if (trackmodes::followPatternName(probe, id, was) == 0) return editPattern(id, "rename pattern", [&](Pattern& p) { p.name = name; });
+  return editSong("rename pattern", [&](Song& s) {
+    s.pattern(id)->name = name;
+    trackmodes::followPatternName(s, id, was);
+  });
 }
 
 bool Document::setPatternLength(ObjectId id, int bars, int stepsPerBar) {

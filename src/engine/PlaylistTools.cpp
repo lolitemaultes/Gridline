@@ -10,6 +10,7 @@
 #include "../core/ClipLoop.h"
 #include "../core/ClipRate.h"
 #include "../core/PluginParams.h"
+#include "../core/TrackModes.h"
 #include "Sample.h"
 #include "Slicing.h"
 #include "../core/ClampSafe.h"
@@ -77,6 +78,39 @@ Clip makeClip(const Song& s, const Source& src, int track, Tick start) {
   }
   if (src.kind == ClipKind::Audio) c.length = sourceLength(s, src);
   return c;
+}
+
+std::vector<int> dropTracks(const Song& s, ClipKind kind, size_t n, int track, const std::vector<char>& hidden) {
+  std::vector<int> out;
+  const int first = std::max(0, track), count = static_cast<int>(s.tracks.size());
+  const std::vector<char> lanes = kind != ClipKind::Automation && n > 1 ? trackmodes::automationLanes(s, count) : std::vector<char>();
+  auto suits = [&](int t) {
+    const size_t i = static_cast<size_t>(t);
+    if (t >= count) return true;
+    if (s.tracks[i].locked || (i < hidden.size() && hidden[i]) || !trackmodes::clipAllowed(s, kind, t)) return false;
+    if (t == first || kind == ClipKind::Automation) return true;
+    return !(i < lanes.size() && lanes[i]) && !trackmodes::isGroupTrack(s, t) && !(kind == ClipKind::Pattern && trackmodes::modeOf(s, t) == TrackMode::Audio);
+  };
+  for (int t = first; t < kMaxPlaylistTracks && out.size() < n; ++t)
+    if (suits(t)) out.push_back(t);
+  if (out.size() < n) out.clear();
+  return out;
+}
+
+std::vector<ObjectId> dropSources(Song& s, const std::vector<Source>& sources, const std::vector<int>& tracks, Tick at) {
+  std::vector<ObjectId> ids;
+  for (size_t k = 0; k < sources.size() && k < tracks.size(); ++k) {
+    if (!sourceValid(s, sources[k])) continue;
+    const size_t t = static_cast<size_t>(tracks[k]);
+    if (t >= s.tracks.size()) s.tracks.resize(t + 1);
+    if (s.tracks[t].locked) continue;
+    Clip c = makeClip(s, sources[k], tracks[k], at);
+    c.id = s.allocateId();
+    ids.push_back(c.id);
+    s.playlist.push_back(c);
+    if (sources[k].kind == ClipKind::Pattern) trackmodes::nameFromPattern(s, tracks[k], sources[k].id);
+  }
+  return ids;
 }
 
 Clip makeClipLike(const Clip& brush, int track, Tick start) {

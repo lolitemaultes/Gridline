@@ -1143,9 +1143,10 @@ ToolResult tEditPattern(Environment& env, const Json& a) {
   const Pattern* p = patternAt(d.song(), argInt(a, "pattern"), err);
   if (!p) return fail(err);
   const ObjectId id = p->id;
+  const int bars = p->bars, stepsPerBar = p->stepsPerBar;  // the rename may replace the pattern list
   if (has(a, "name")) d.renamePattern(id, clipName(argStr(a, "name")));
   if (has(a, "bars") || has(a, "stepsPerBar"))
-    if (!d.setPatternLength(id, static_cast<int>(argInt(a, "bars", p->bars)), static_cast<int>(argInt(a, "stepsPerBar", p->stepsPerBar))))
+    if (!d.setPatternLength(id, static_cast<int>(argInt(a, "bars", bars)), static_cast<int>(argInt(a, "stepsPerBar", stepsPerBar))))
       return fail("invalid pattern length");
   if (has(a, "color")) {
     Rgb col;

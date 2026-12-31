@@ -34,6 +34,7 @@
 #include "core/Project.h"
 #include "core/ProjectScript.h"
 #include "core/VideoSoundFile.h"
+#include "engine/PlaylistTools.h"
 
 using namespace gl;
 using namespace gl::mcp;
@@ -368,6 +369,14 @@ void toolTests() {
   }
   f.edit("edit_pattern", jobj({{"pattern", jnum(pat)}, {"bars", jnum(4)}, {"name", jstr("AI beat 2")}}), "edit_pattern");
   expect(s.patterns.back().bars == 4 && s.patterns.back().name == "AI beat 2", "edit_pattern: values");
+  {
+    const ObjectId pid = s.patterns.back().id;
+    f.env.doc.editSong("drop", [pid](Song& x) { pltools::dropSources(x, {{ClipKind::Pattern, pid}}, {static_cast<int>(x.tracks.size())}, 0); });
+    const int steps = s.patterns.back().stepsPerBar;
+    f.edit("edit_pattern", jobj({{"pattern", jnum(pat)}, {"bars", jnum(2)}, {"name", jstr("AI beat 3")}}), "edit_pattern renames its track");
+    expect(s.patterns.back().bars == 2 && s.patterns.back().stepsPerBar == steps && s.tracks.back().name == "AI beat 3", "edit_pattern: name, length and track");
+    f.edit("edit_pattern", jobj({{"pattern", jnum(pat)}, {"bars", jnum(4)}, {"name", jstr("AI beat 2")}}), "edit_pattern back");
+  }
   // K-179: a pattern's own meter, and back to the song's.
   f.edit("edit_pattern", jobj({{"pattern", jnum(pat)}, {"meter", jstr("7/8")}}), "edit_pattern meter");
   expect(s.patterns.back().meterNum == 7 && s.patterns.back().meterDen == 8, "edit_pattern: meter 7/8");

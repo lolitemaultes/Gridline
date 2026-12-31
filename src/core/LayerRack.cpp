@@ -277,6 +277,7 @@ Json presetToJson(const Song& s, ObjectId layer, std::vector<std::string>* leftO
       if (const MixerTrack* m = s.mixerTrack(c->mixerTrack)) {
         Json jm = mixerTrackToJson(*m);
         jm.object.erase("sends");  // a loaded insert sends to the master
+        jm.object.erase("namedBy");
         jm.object.erase("roomId");  // K-224: the Stage room is the project's, never part of the preset
         jm.object["id"] = Json::makeNumber(static_cast<double>(m->id));
         e.object["insert"] = std::move(jm);

@@ -37,6 +37,25 @@ Groups stay together:
 Each move is one undo step, is saved with the project and reaches collaborators. Moving tracks
 changes only the arrangement you are working on.
 
+## Placing and moving several patterns
+
+To place several patterns at once, select them in the list on the playlist's left (Ctrl+click, or
+Cmd+click on macOS, adds one; Shift+click selects a range) and drag any of them onto the playlist. They
+land one under another, in the order of the list, all starting where you drop them; while you drag, ghost
+clips show the places. Locked tracks, tracks folded into a group, a group's title, automation lanes and
+(for patterns) audio tracks are passed over. Audio clips and automation clips of the list go the same
+way. One Undo takes them all back.
+
+To move several clips that are already there, Ctrl+drag (Cmd+drag on macOS) a box over them, then drag any
+one of them with the Draw tool: the others go along, in time and across tracks. The Select tool draws the
+box without Ctrl, but it does not move clips.
+
+A pattern dropped on a track gives it its name when the track has none of its own ("Track 5"), and
+names the mixer track it plays into in the same way ("Insert 5"). Names you gave stay. The mixer track is
+left alone when the pattern plays into the master or into several mixer tracks; the routing never
+changes. When you rename the pattern later, the tracks it named follow, in every arrangement, unless you
+renamed them since.
+
 ## Locking a track
 
 **Lock** in the track menu keeps the track's clips as they are: which clips it has, their place,
