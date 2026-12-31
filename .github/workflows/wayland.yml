@@ -35,12 +35,13 @@ jobs:
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_WERROR=ON -DGRIDLINE_GUI_TESTS=ON
       - name: Build
         run: cmake --build build -j4 -- -k 0
-      - name: Pack the build (programs, test files; no object files)
-        run: tar -cf build.tar --exclude='*.o' --exclude='*.a' --exclude='build/_deps/*/src' build
+      - name: Pack the build
+        run: apt-get install -y -q --no-install-recommends zstd && sh tools/ci/build-artifact.sh pack build build.tar.zst
       - uses: actions/upload-artifact@v4
         with:
           name: wayland-build
-          path: build.tar
+          path: build.tar.zst
+          compression-level: 0
           retention-days: 2
 
   gui:
@@ -63,7 +64,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: wayland-build
-      - run: tar -xf build.tar && rm build.tar
+      - run: apt-get install -y -q --no-install-recommends zstd && sh tools/ci/build-artifact.sh unpack build build.tar.zst
       - name: ctest -L gui on Weston (${{ matrix.mode }})
         run: |
           # Shard 1: the slowest tests (k147_plugin_fit_app alone is about 24 min, k164_plasma_editor about 30);
@@ -127,7 +128,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: wayland-build
-      - run: tar -xf build.tar && rm build.tar
+      - run: apt-get install -y -q --no-install-recommends zstd && sh tools/ci/build-artifact.sh unpack build build.tar.zst
       - name: Live checks
         run: |
           set -- ${{ matrix.compositor }} ${{ matrix.mode }} --scale ${{ matrix.scale }} --outputs ${{ matrix.outputs }} -- \

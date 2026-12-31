@@ -183,7 +183,7 @@ def main(argv):
                     quiet.setdefault((tag, m[1]), []).append(ratio)
             # the messages in the waveform: a file that is gone, one that is no sound, a sound that waits for its start (a bar of 24 s)
             script = f'5 toasts clear\n8 layout open Browser\n10 browser addtab {lib}\n12 browser preview sync 1\n30 browser select {song_midi}\n44 browser preview panel\n45 shot "{shot("midi")}"\n'
-            script += f'50 browser select {os.path.join(lib, 'gone.wav')}\n64 browser preview panel\n65 shot "{shot("gone")}"\n70 browser select {loop}\n76 tempo 10\n78 key space\n84 browser preview play\n90 browser preview panel\n91 shot "{shot("waits")}"\n'
+            script += f'50 browser select {os.path.join(lib, "gone.wav")}\n64 browser preview panel\n65 shot "{shot("gone")}"\n70 browser select {loop}\n76 tempo 10\n78 key space\n84 browser preview play\n90 browser preview panel\n91 shot "{shot("waits")}"\n'
             rc, _ = run(tag + '_messages', script + '94 quit discard\n', 110)
             with open(os.path.join(out, tag + '_messages.log')) as f:
                 looks = f.read().split('previewpanel frame')[1:]

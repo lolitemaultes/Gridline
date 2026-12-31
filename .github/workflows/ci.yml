@@ -32,38 +32,26 @@ jobs:
           if git ls-files --eol | grep 'i/crlf' | grep -v 'attr/-text'; then echo "CRLF line endings above"; exit 1; fi
 
   linux:
-    name: Linux ${{ matrix.name }}${{ matrix.shard && format(' (tests {0}/8)', matrix.shard) || '' }}
+    name: Linux ${{ matrix.name }}
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
-    # The GUI jobs run the window tests under Xvfb on top of the rest: all of them in one job needed
-    # more than four hours, so they are split into eight shards (ctest -I shard,,8), each its own job. Two at a time: with
-    # four, a slow machine made window tests run out of their own time (K-754).
-    timeout-minutes: ${{ matrix.gui == 'ON' && 240 || 210 }}  # (K-782: Arch on a slow machine: 83 min to build, 66 for 1,059 of 1,099 tests)
+    timeout-minutes: 210  # (K-782: Arch on a slow machine: 83 min to build, 66 for 1,059 of 1,099 tests)
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Ubuntu 22.04, image: "ubuntu:22.04", pm: apt, werror: "ON", gui: "OFF" }
-          # FFmpeg here so the M4A / AAC decode through the FFmpeg program is tested on Linux too.
-          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 1 }
-          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 2 }
-          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 3 }
-          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 4 }
-          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 5 }
-          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 6 }
-          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 7 }
-          - { name: Ubuntu 24.04, image: "ubuntu:24.04", pm: apt, werror: "ON", gui: "ON", extra: ffmpeg, shard: 8 }
+          - { name: Ubuntu 22.04, image: "ubuntu:22.04", pm: apt, werror: "ON" }
           # K-475 A7: built without the screen-reader bridge on purpose (GRIDLINE_A11Y=OFF: no Rust at all).
-          - { name: Debian 12, image: "debian:12", pm: apt, werror: "ON", gui: "OFF", a11y: "OFF" }
+          - { name: Debian 12, image: "debian:12", pm: apt, werror: "ON", a11y: "OFF" }
           # The system the Linux release is built on (GCC 10, glibc 2.31); its .deb goes on to the
           # Debian 11, 12 and 13 install checks below.
-          - { name: Debian 11 (release base), image: "debian:11", pm: apt, werror: "ON", gui: "OFF", a11y: "ON", deb: true }
+          - { name: Debian 11 (release base), image: "debian:11", pm: apt, werror: "ON", a11y: "ON", deb: true }
           # Q-16: built as Fedora builds its packages, with libstdc++'s checks on (a std::clamp with crossed
           # bounds, an index past the end, front() of an empty vector... stop the test that hits them).
-          - { name: Fedora, image: "fedora:latest", pm: dnf, werror: "OFF", gui: "OFF", cxxflags: "-D_GLIBCXX_ASSERTIONS" }
-          - { name: Arch, image: "archlinux:latest", pm: pacman, werror: "OFF", gui: "OFF" }
-          - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed:latest", pm: zypper, werror: "OFF", gui: "OFF" }
-          - { name: Alpine (musl), image: "alpine:latest", pm: apk, werror: "OFF", gui: "OFF" }
+          - { name: Fedora, image: "fedora:latest", pm: dnf, werror: "OFF", cxxflags: "-D_GLIBCXX_ASSERTIONS" }
+          - { name: Arch, image: "archlinux:latest", pm: pacman, werror: "OFF" }
+          - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed:latest", pm: zypper, werror: "OFF" }
+          - { name: Alpine (musl), image: "alpine:latest", pm: apk, werror: "OFF" }
     steps:
       - name: Bootstrap (shell for the checkout)
         if: matrix.pm == 'apk'
@@ -73,25 +61,12 @@ jobs:
         run: |
           if [ "${{ matrix.pm }}" = apt ]; then sh tools/ci/debian-archive.sh; fi
           sh tools/ci/install-deps.sh ${{ matrix.pm }}
-          if [ -n "${{ matrix.extra }}" ]; then apt-get install -y -q --no-install-recommends ${{ matrix.extra }}; fi
-          # The window tests look at Japanese pages too: a font with those characters, as on a desktop.
-          if [ "${{ matrix.gui }}" = ON ]; then apt-get install -y -q --no-install-recommends fonts-wqy-zenhei python3-pil; fi
-      # K-475 A7: the screen-reader bridge (Rust, AccessKit) and its AT-SPI test, in the GUI jobs: Rust at the
-      # bridge's oldest supported version (rust/a11y_bridge/Cargo.toml), the crates cached by Cargo.lock.
-      - name: Rust and AT-SPI (screen-reader bridge)
-        if: matrix.gui == 'ON'
-        run: |
-          apt-get install -y -q --no-install-recommends curl ca-certificates dbus at-spi2-core python3-gi gir1.2-atspi-2.0
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.87.0 --no-modify-path
-          # (the Windows and macOS adapters type-check here too: tests k475_a7_bridge_check_*)
-          "$HOME/.cargo/bin/rustup" target add x86_64-pc-windows-msvc aarch64-apple-darwin
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       # K-763: the release is built with the bridge on Debian 11, so this job is too, with the same installer.
       - name: Rust (release base)
         if: matrix.deb
         run: sh tools/ci/install-rust.sh
       - name: Cargo cache (screen-reader bridge)
-        if: matrix.gui == 'ON' || matrix.deb
+        if: matrix.deb
         uses: actions/cache@v4
         with:
           path: |
@@ -100,35 +75,20 @@ jobs:
           key: cargo-a11y-${{ matrix.image }}-${{ hashFiles('rust/a11y_bridge/Cargo.lock') }}
       - name: Configure
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_WERROR=${{ matrix.werror }} -DGRIDLINE_GUI_TESTS=${{ matrix.gui }} \
-            -DGRIDLINE_A11Y=${{ matrix.a11y || (matrix.gui == 'ON' && 'ON') || 'AUTO' }} \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_WERROR=${{ matrix.werror }} -DGRIDLINE_GUI_TESTS=OFF \
+            -DGRIDLINE_A11Y=${{ matrix.a11y || 'AUTO' }} \
             ${{ matrix.deb && '-DCMAKE_INSTALL_PREFIX=/usr -DGRIDLINE_INSTALL_PLUGINS=ON' || '' }} \
             ${{ matrix.cxxflags && format('-DCMAKE_CXX_FLAGS={0}', matrix.cxxflags) || '' }}
       - name: Build
         run: cmake --build build -j4 -- -k 0
       - name: Tests
         run: |
-          if [ "${{ matrix.gui }}" = "ON" ]; then
-            xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build -j2 --timeout 1500 --output-on-failure -I ${{ matrix.shard }},,8 -LE catalogue
-          else
-            # (a few tests open a plugin's window whatever GRIDLINE_GUI_TESTS says)
-            xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build -j4 --timeout 1500 --output-on-failure
-          fi
+          # (a few tests open a plugin's window whatever GRIDLINE_GUI_TESTS says)
+          xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build -j4 --timeout 1500 --output-on-failure
       - name: Smoke
         run: bash tools/ci/smoke.sh build/gridline
-      # K-474 (0.8.0): the paced engine benchmark (silent, no device), reported only for its first weeks.
-      - name: Engine benchmark (report only)
-        if: matrix.shard == 1
-        continue-on-error: true
-        run: build/gridline bench --realtime @light @wide --buffers 64,256 --threads 1,auto --seconds 5 --warmup 1 --json bench-realtime.json && build/gridline bench --micro
       - name: App starts (Xvfb)
         run: xvfb-run -a -s '-screen 0 1280x1024x24' sh -c 'build/gridline-app --version && GRIDLINE_CONFIG_HOME=$PWD/build/appcfg build/gridline-app --hidden --size 800x600 --screenshot build/app.ppm --frames 5 --no-ui-sounds' && test -s build/app.ppm
-      - name: Window class and icon (X11), installed icons (K-14)
-        if: matrix.gui == 'ON'
-        run: |
-          xvfb-run -a -s '-screen 0 1280x1024x24' bash tools/ci/check-x11-window.sh build/gridline-app "$PWD/build/wincfg"
-          DESTDIR="$PWD/build/inst" cmake --install build --prefix /usr > /dev/null
-          bash tools/ci/check-linux-icons.sh build/inst/usr
       - name: Package (.deb)
         if: matrix.deb
         run: |
@@ -143,6 +103,102 @@ jobs:
           name: gridline-deb-debian11
           path: dist/Gridline-*.deb
           retention-days: 7
+
+  # The window tests need hours under Xvfb: one job builds, eight test, shared out by time (tools/ci/test_shard.py).
+  linux-gui-build:
+    name: Linux Ubuntu 24.04 (build)
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    timeout-minutes: 120
+    outputs:
+      build: ${{ steps.upload.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        # FFmpeg: the M4A / AAC decode through it is tested here; the font: the window tests look at Japanese pages too.
+        run: |
+          sh tools/ci/debian-archive.sh && sh tools/ci/install-deps.sh apt
+          apt-get install -y -q --no-install-recommends ffmpeg fonts-wqy-zenhei python3-pil zstd curl ca-certificates dbus at-spi2-core python3-gi gir1.2-atspi-2.0
+      # Rust at the bridge's oldest supported version (rust/a11y_bridge/Cargo.toml); the other two systems type-check here (k475_a7_bridge_check_*).
+      - name: Rust (screen-reader bridge)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.87.0 --no-modify-path
+          "$HOME/.cargo/bin/rustup" target add x86_64-pc-windows-msvc aarch64-apple-darwin
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Cargo cache (screen-reader bridge)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-a11y-ubuntu:24.04-${{ hashFiles('rust/a11y_bridge/Cargo.lock') }}
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_WERROR=ON -DGRIDLINE_GUI_TESTS=ON -DGRIDLINE_A11Y=ON
+      - name: Build
+        run: cmake --build build -j4 -- -k 0
+      - name: Pack the build
+        run: sh tools/ci/build-artifact.sh pack build build.tar.zst
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: linux-gui-build
+          path: build.tar.zst
+          compression-level: 0
+          retention-days: 2
+      - name: Smoke
+        run: bash tools/ci/smoke.sh build/gridline
+      # K-474 (0.8.0): the paced engine benchmark (silent, no device), reported only for its first weeks.
+      - name: Engine benchmark (report only)
+        continue-on-error: true
+        run: build/gridline bench --realtime @light @wide --buffers 64,256 --threads 1,auto --seconds 5 --warmup 1 --json bench-realtime.json && build/gridline bench --micro
+      - name: App starts (Xvfb)
+        run: xvfb-run -a -s '-screen 0 1280x1024x24' sh -c 'build/gridline-app --version && GRIDLINE_CONFIG_HOME=$PWD/build/appcfg build/gridline-app --hidden --size 800x600 --screenshot build/app.ppm --frames 5 --no-ui-sounds' && test -s build/app.ppm
+      - name: Window class and icon (X11), installed icons (K-14)
+        run: |
+          xvfb-run -a -s '-screen 0 1280x1024x24' bash tools/ci/check-x11-window.sh build/gridline-app "$PWD/build/wincfg"
+          DESTDIR="$PWD/build/inst" cmake --install build --prefix /usr > /dev/null
+          bash tools/ci/check-linux-icons.sh build/inst/usr
+
+  linux-gui:
+    name: Linux Ubuntu 24.04 (tests ${{ matrix.shard }}/8)
+    needs: linux-gui-build
+    if: ${{ !cancelled() && needs.linux-gui-build.outputs.build == 'success' }}  # (a red check after the build does not hold the tests back)
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        # FFmpeg: the M4A / AAC decode through it is tested here; the font: the window tests look at Japanese pages too.
+        run: |
+          sh tools/ci/debian-archive.sh && sh tools/ci/install-deps.sh apt
+          apt-get install -y -q --no-install-recommends ffmpeg fonts-wqy-zenhei python3-pil zstd curl ca-certificates dbus at-spi2-core python3-gi gir1.2-atspi-2.0
+      # Rust at the bridge's oldest supported version (rust/a11y_bridge/Cargo.toml); the other two systems type-check here (k475_a7_bridge_check_*).
+      - name: Rust (screen-reader bridge)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.87.0 --no-modify-path
+          "$HOME/.cargo/bin/rustup" target add x86_64-pc-windows-msvc aarch64-apple-darwin
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Cargo cache (screen-reader bridge)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-a11y-ubuntu:24.04-${{ hashFiles('rust/a11y_bridge/Cargo.lock') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-gui-build
+      - run: sh tools/ci/build-artifact.sh unpack build build.tar.zst
+      # Two at a time: with four, a slow machine made window tests run out of their own time (K-754).
+      - name: Tests
+        run: |
+          python3 -I tools/ci/test_shard.py pick build ${{ matrix.shard }} 8 tools/ci/test_times.tsv -LE catalogue > shard.txt
+          xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build -j2 --timeout 1500 --output-on-failure -I "$PWD/shard.txt"
 
   debian:
     # The .deb built on Debian 11 above, installed with apt into fresh Debian 11, 12 and 13
@@ -329,7 +385,7 @@ jobs:
           CXXFLAGS: ${{ matrix.cxxflags }}  # read by CMake at the first configure, before its own defaults
         run: |
           extra=""
-          if [ "${{ matrix.arch }}" = "amd64_arm64" ]; then extra="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64"; fi
+          if [ "${{ matrix.arch }}" = "amd64_arm64" ]; then extra="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64 -DGRIDLINE_BUILD_TESTS=OFF"; fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cc }} \
             -DGRIDLINE_BUNDLED_SDL2=ON -DGRIDLINE_WERROR=${{ matrix.werror }} -DGRIDLINE_GUI_TESTS=OFF $extra \
             "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -Ob2 -DNDEBUG -Zi" "-DCMAKE_C_FLAGS_RELEASE=-O2 -Ob2 -DNDEBUG -Zi" \

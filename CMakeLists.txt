@@ -1768,7 +1768,7 @@ add_test(NAME k328_collab_quit COMMAND gridline_tests_collab_quit WORKING_DIRECT
 set_tests_properties(k328_collab_quit PROPERTIES TIMEOUT 120)
 # K-174: the real ICE agents behind simulated home routers on 127.0.0.1 (no special rights):
 # a late reply code, an old invite behind a router that forgets idle ports, a symmetric router.
-# Runs in real time (about 8 minutes).
+# Runs in real time: every scenario at once, each in its own process (about 3 minutes).
 if(GRIDLINE_COLLAB AND NOT WIN32)
   add_executable(gridline_tests_collab_nat tests/test_collab_nat.cpp)
   target_link_libraries(gridline_tests_collab_nat PRIVATE gridline_core gridline_juice)
@@ -4170,6 +4170,9 @@ target_link_libraries(gridline_tests_qa_cross PRIVATE gridline_core)
 target_include_directories(gridline_tests_qa_cross PRIVATE tests)
 target_compile_options(gridline_tests_qa_cross PRIVATE ${GL_WARN})
 add_test(NAME qa_cross COMMAND gridline_tests_qa_cross WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+if(UNIX AND Python3_Interpreter_FOUND AND NOT CMAKE_SYSTEM_NAME MATCHES "BSD")
+  add_test(NAME ci_test_shard_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/ci/test_shard.py --self-test)
+endif()
 foreach(ft flp flp-export fst project sample midi browser-index zip lua lua-project lua-audio song-flp fx-preset)
   add_test(NAME fuzz_${ft} COMMAND gridline_fuzz ${ft} 3 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 endforeach()
@@ -4760,6 +4763,10 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
        ${CMAKE_SOURCE_DIR}/src/app/DragOut.cpp ${CMAKE_SOURCE_DIR}/src/app/DragOutX11.cpp  # K-559: file drags out of the program's windows
        ${CMAKE_SOURCE_DIR}/src/app/LinuxGestures.cpp)  # the Linux pinch gestures read the program's SDL window
   add_library(gridline_ui OBJECT ${GRIDLINE_APP_SRC})
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13)
+    # GCC 12 on ARM warns of a wrong delete in MiscPageCheck.h that is not there.
+    set_property(SOURCE ${CMAKE_SOURCE_DIR}/src/app/ChannelSettings.cpp APPEND PROPERTY COMPILE_OPTIONS -Wno-error=free-nonheap-object)
+  endif()
   target_link_libraries(gridline_ui PRIVATE gridline_core imgui_core rtmidi gridline_sdl_headers)
   gridline_wait_for_sdl_headers(gridline_ui)
   target_compile_options(gridline_ui PRIVATE ${GL_WARN_LOOSE} ${GRIDLINE_UI_OPTIMISE})

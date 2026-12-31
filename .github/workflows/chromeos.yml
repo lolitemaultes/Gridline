@@ -2,7 +2,7 @@ name: ChromeOS
 
 # Chromebooks: the container image ChromeOS installs for its Linux development environment
 # (Google's own, newest milestone, both architectures), and the older Debian 11 image that
-# Chromebooks set up before. Gridline is built and tested inside it (four jobs share the tests;
+# Chromebooks set up before. Gridline is built once inside each and tested there (four jobs share the tests;
 # the whole-catalogue audits are left out, as in the main CI), then the .deb made there installs
 # into a fresh copy of it and runs (tools/ci/chromeos-check.sh). It takes hours, so it runs every
 # Monday, on a version tag and on "Run workflow"; the release workflow installs and starts each
@@ -23,10 +23,57 @@ env:
   GRIDLINE_NO_PLUGIN_SCAN: "1"
 
 jobs:
+  build:
+    name: ChromeOS Linux ${{ matrix.arch }} (${{ matrix.label }}, build)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
+        label: [newest container, Debian 11 container]
+        include:
+          - { arch: x86_64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+          - { label: newest container, release: "", slug: newest }
+          - { label: Debian 11 container, release: bullseye, slug: debian11 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: The Chromebook container image
+        run: |
+          sudo apt-get install -y -q squashfs-tools
+          bash tools/ci/crostini-docker.sh "$RUNNER_TEMP/crostini" "${{ matrix.release }}"
+      - name: Build and .deb inside it
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w -e CI gridline-crostini bash -c '
+            set -e
+            sh tools/ci/debian-archive.sh
+            sh tools/ci/install-deps.sh apt
+            apt-get install -y -q --no-install-recommends dpkg-dev zstd
+            git config --global --add safe.directory /w  # (the checkout belongs to the runner user)
+            cmake -S . -B build-cros -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DGRIDLINE_WERROR=ON \
+              -DGRIDLINE_GUI_TESTS=ON -DGRIDLINE_INSTALL_PLUGINS=ON -DGRIDLINE_TEST_TIMEOUT_SCALE=2
+            cmake --build build-cros -j4 -- -k 0
+            sh tools/ci/build-artifact.sh pack build-cros build.tar.zst
+            (cd build-cros && cpack -G DEB)
+            mkdir -p dist-cros && mv build-cros/Gridline-*.deb dist-cros/
+            bash tools/release/deb-depends.sh dist-cros/Gridline-*.deb'
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}  # (a red .deb check does not hold the tests back)
+        with:
+          name: chromeos-build-${{ matrix.arch }}-${{ matrix.slug }}
+          path: build.tar.zst
+          compression-level: 0
+          retention-days: 2
+      - name: The .deb installs and runs in a fresh Chromebook container
+        run: docker run --rm -v "$PWD:/w" -w /w gridline-crostini bash tools/ci/chromeos-check.sh dist-cros/*.deb
+
   chromeos:
     name: ChromeOS Linux ${{ matrix.arch }} (${{ matrix.label }}, tests ${{ matrix.shard }}/4)
+    needs: build
+    if: ${{ !cancelled() }}  # (one image that does not build leaves the others tested)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 330  # (GitHub allows 360) all the tests in one job no longer fit: four shards (ctest -I shard,,4), as in the main CI
+    timeout-minutes: 330  # (GitHub allows 360)
     strategy:
       fail-fast: false
       max-parallel: 8  # a version tag starts the release's own jobs too: they must not wait for these 16
@@ -37,15 +84,18 @@ jobs:
         include:
           - { arch: x86_64, os: ubuntu-24.04 }
           - { arch: arm64, os: ubuntu-24.04-arm }
-          - { label: newest container, release: "" }
-          - { label: Debian 11 container, release: bullseye }
+          - { label: newest container, release: "", slug: newest }
+          - { label: Debian 11 container, release: bullseye, slug: debian11 }
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: chromeos-build-${{ matrix.arch }}-${{ matrix.slug }}
       - name: The Chromebook container image
         run: |
           sudo apt-get install -y -q squashfs-tools
           bash tools/ci/crostini-docker.sh "$RUNNER_TEMP/crostini" "${{ matrix.release }}"
-      - name: Build, tests and .deb inside it
+      - name: Tests inside it
         # CI goes in too: the tests allow for CI's slow, software-rendered frames as on the other runners.
         # Each test's own time limit is doubled: the ARM runners render these frames slowest.
         run: |
@@ -53,16 +103,8 @@ jobs:
             set -e
             sh tools/ci/debian-archive.sh
             sh tools/ci/install-deps.sh apt
-            apt-get install -y -q --no-install-recommends dpkg-dev fonts-wqy-zenhei  # (the font: the window tests look at Japanese pages too)
+            apt-get install -y -q --no-install-recommends fonts-wqy-zenhei python3-pil zstd  # (the font: the window tests look at Japanese pages too)
             git config --global --add safe.directory /w  # (the checkout belongs to the runner user)
-            cmake -S . -B build-cros -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DGRIDLINE_WERROR=ON \
-              -DGRIDLINE_GUI_TESTS=ON -DGRIDLINE_INSTALL_PLUGINS=ON -DGRIDLINE_TEST_TIMEOUT_SCALE=2
-            cmake --build build-cros -j4 -- -k 0
-            xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build-cros -j4 --timeout 1500 --output-on-failure -I ${{ matrix.shard }},,4 -LE catalogue
-            if [ "${{ matrix.shard }}" != 1 ]; then exit 0; fi  # one .deb is enough
-            (cd build-cros && cpack -G DEB)
-            mkdir -p dist-cros && mv build-cros/Gridline-*.deb dist-cros/
-            bash tools/release/deb-depends.sh dist-cros/Gridline-*.deb'
-      - name: The .deb installs and runs in a fresh Chromebook container
-        if: matrix.shard == 1
-        run: docker run --rm -v "$PWD:/w" -w /w gridline-crostini bash tools/ci/chromeos-check.sh dist-cros/*.deb
+            sh tools/ci/build-artifact.sh unpack build-cros build.tar.zst
+            python3 -I tools/ci/test_shard.py pick build-cros ${{ matrix.shard }} 4 tools/ci/test_times.tsv -LE catalogue > shard.txt
+            xvfb-run -a -s "-screen 0 2560x1700x24" ctest --test-dir build-cros -j4 --timeout 1500 --output-on-failure -I /w/shard.txt'
