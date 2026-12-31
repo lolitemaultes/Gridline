@@ -367,7 +367,7 @@ void sampler() {
     std::vector<float> L(480), R(480);
     float heard[2] = {};
     for (int i = 0; i < 150; ++i) {
-      if (i == 35 && choke) e.midiEvent(0xB0, 120, 0);
+      if (i == 35 && choke) e.endMidiNotes(-1, -1, true);
       if (i == 35 && !choke) {
         strings(k).plugin.data = "articulations_b.sfz";
         e.setProgram(pb.build(k));
@@ -375,7 +375,7 @@ void sampler() {
       e.process(L.data(), R.data(), 480);
       for (float x : L) heard[i >= 50 ? 1 : 0] = std::max(heard[i >= 50 ? 1 : 0], std::fabs(x));
     }
-    expect(heard[0] > 0.001f && heard[1] > 0.001f, choke ? "SFZ: the switch goes again after All Sound Off" : "SFZ: ... and after the instrument loads another file");
+    expect(heard[0] > 0.001f && heard[1] > 0.001f, choke ? "SFZ: the switch goes again after the host chokes the notes" : "SFZ: ... and after the instrument loads another file");
   }
 }
 

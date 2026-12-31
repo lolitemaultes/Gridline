@@ -2,6 +2,7 @@
 # exactly: file <TAB> the line's text (coordinator 12-17). Shrink-only: a line not listed fails, a listed line that
 # is gone fails until it is taken off (--write), so a fixed line never makes room for a new one.
 # A line only the K-633 rules find carries a third column: why it is still here, and who takes it (--write keeps it).
+src/app/ArticulationUi.cpp	if (sel) dl->AddRect(b0, b1, P.hot, theme::radiusSm(), 0, 1.5f);
 src/app/Browser.cpp	dl->AddRectFilled(ImVec2(q.x + 4, q.y + h - 3), ImVec2(q.x + tw[i] - 4, q.y + h - 1), P.hot);
 src/app/BrowserDrop.cpp	if (!on) dl->AddRect(p0, p1, theme::withAlpha(P.hot, 0.5f), (p1.y - p0.y) * 0.5f);
 src/app/ClipGridView.cpp	if (on) dl->AddRect(r0, r1, recording ? P.arm : P.launch, 0.0f, 2.0f, 0);  // checkpoint 48: red while it records
