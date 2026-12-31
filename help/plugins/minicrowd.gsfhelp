@@ -1,0 +1,66 @@
+--- topic
+id: plugin[gl.minicrowd]
+kind: window
+title: Crowd
+summary: An ensemble that thickens the sound with up to 12 drifting voices.
+keywords: [ensemble, unison, chorus, thicken]
+tags: [plugins, effects]
+status: draft
+---
+Detune and Spread set how far the voices drift and how widely they spread across the stereo field, starting from a mono copy. Motion picks a slow drift or a faster swirl that rotates the voices.
+
+--- topic
+id: plugin[gl.minicrowd]/params/voices
+kind: pluginParam
+param: 0
+title: Voices
+summary: How many voices, 2 to 12.
+keywords: [voices, chorus]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minicrowd]/params/detune
+kind: pluginParam
+param: 1
+title: Detune
+summary: How much the voices drift out of tune.
+keywords: [detune, chorus]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minicrowd]/params/spread
+kind: pluginParam
+param: 2
+title: Spread
+summary: How widely the voices are spread across the stereo field.
+keywords: [spread, width]
+tags: [plugins, effects]
+status: draft
+---
+The voices start from a mono copy of the sound.
+
+--- topic
+id: plugin[gl.minicrowd]/params/motion
+kind: pluginParam
+param: 3
+title: Motion
+summary: Drift moves slowly; swirl moves faster and rotates the voices.
+keywords: [motion, drift, swirl]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minicrowd]/params/mix
+kind: pluginParam
+param: 4
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

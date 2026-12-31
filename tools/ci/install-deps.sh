@@ -59,8 +59,10 @@ case "${1:?platform}" in
       alsa-devel Mesa-dri xvfb-run xauth which file python3 rpm-build gzip tar
     ;;
   apk)
+    # (tar: BusyBox's own cannot unpack an xz with the plugin downloads' large dictionary; k308_suite_installer runs the
+    # macOS package's script, which does that with the Mac's tar)
     apk add --no-cache build-base curl cmake samurai pkgconf git sdl2-dev mesa-dev libx11-dev alsa-lib-dev \
-      linux-headers xvfb-run xauth mesa-dri-gallium bash python3 file
+      linux-headers xvfb-run xauth mesa-dri-gallium bash python3 file xz tar
     ;;
   brew)
     brew install --quiet sdl2 ninja || true
@@ -80,7 +82,8 @@ case "${1:?platform}" in
     ;;
   openbsd)
     # X11 (Xlib, Mesa's libGL, Xvfb) and sndio are part of the base system.
-    pkg_add -I cmake ninja sdl2 git bash python3 || pkg_add -I cmake ninja sdl2 git bash python%3
+    # xz: packs the plugin files for the release (tools/ci/bsd-build.sh); OpenBSD has it only as a package.
+    pkg_add -I cmake ninja sdl2 git bash python3 xz || pkg_add -I cmake ninja sdl2 git bash python%3 xz
     ;;
   netbsd)
     # X11 (Xlib, Mesa's libGL, Xvfb) is part of the base sets; sndio from pkgsrc.

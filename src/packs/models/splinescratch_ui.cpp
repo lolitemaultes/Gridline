@@ -6,6 +6,7 @@
 // flips with a click. Every colour comes from the theme.
 // Grid: cards 12 px from the edges and 8 px apart; every knob and switch of Playback on one baseline.
 #include <filesystem>
+#include "../../app/GsfLive.h"
 #include "../../app/App.h"
 #include "../../app/UrlImportUi.h"
 #include "../../app/Widgets.h"
@@ -13,6 +14,7 @@
 #include "../spacefx/hb2_row.h"
 #include "../spacefx/k401fx_ui.h"
 #include "metal_widgets.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models::metal {
 
@@ -52,6 +54,7 @@ bool splineEdit(App& a, const dusk::Canvas& cv, ImVec2 q0, ImVec2 q1, std::vecto
   auto sy = [&](float y) { return q1.y - y * H; };
   ImGui::SetCursorScreenPos(q0);
   ImGui::InvisibleButton("##spl", ImVec2(std::max(1.0f, W), std::max(1.0f, H)), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Spline"));  // K-475 A8c: the patch's curve (drawn with the pointer)
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   const ImVec2 m = ImGui::GetIO().MousePos;
   const float hitR = cv.d(6.0f);
@@ -80,7 +83,7 @@ bool splineEdit(App& a, const dusk::Canvas& cv, ImVec2 q0, ImVec2 q1, std::vecto
     SsPoint& p = pts[static_cast<size_t>(sel)];
     const float lo = sel > 0 ? pts[static_cast<size_t>(sel) - 1].x : 0.0f;
     const float hi = sel + 1 < static_cast<int>(pts.size()) ? pts[static_cast<size_t>(sel) + 1].x : 1.0f;
-    if (sel > 0 && sel + 1 < static_cast<int>(pts.size())) p.x = std::clamp((m.x - q0.x) / W, lo, hi);
+    if (sel > 0 && sel + 1 < static_cast<int>(pts.size())) p.x = gl::clampSafe((m.x - q0.x) / W, lo, hi);
     p.y = std::clamp((q1.y - m.y) / H, 0.0f, 1.0f);
     changed = true;
   }
@@ -147,9 +150,13 @@ void drawSplineScratch(App& a, const PluginTarget& t, float width) {
   k401fx::titleBand(a, cv, "gl.splinescratch", kW, hdr ? 0 : 152);
   if (!hdr) {
     const PluginTarget tt = t;
-    if (dusk::button(cv, "##load", kW - 12 - 144, 9, 68, 24, "Load", false, i18n::tr("Load a sample to scratch"), 11.0f))
+    const bool loadHit = dusk::button(cv, "##load", kW - 12 - 144, 9, 68, 24, "Load", false, i18n::tr("Load a sample to scratch"), 11.0f);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Load a sample to scratch"));  // K-475 A8c
+    if (loadHit)
       openSampleDialog(a, i18n::tr("Load sample"), [&a, tt](const std::string& p) { loadSplineScratchAudio(a, tt, p); });
-    if (dusk::button(cv, "##url", kW - 12 - 68, 9, 68, 24, "URL", false, i18n::tr("Import from URL: a web link's audio to scratch"), 11.0f))
+    const bool urlHit = dusk::button(cv, "##url", kW - 12 - 68, 9, 68, 24, "URL", false, i18n::tr("Import from URL: a web link's audio to scratch"), 11.0f);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Import from URL"));  // K-475 A8c
+    if (urlHit)
       urlimportui::openForPlugin(a, t, 0);
   }
   const std::string patchName = noteName(d.current) + (cur.name.empty() ? std::string() : "  \xC2\xB7  " + cur.name);
@@ -192,7 +199,7 @@ void drawSplineScratch(App& a, const PluginTarget& t, float width) {
       std::snprintf(b, sizeof b, "%.0f%%", v / 100.0);
       return std::string(b);
     };
-    k401fx::knob(a, t, cv, SsStartWave, k401fx::cellX(x + 4, w - 8, 0, 2), 86, "Start", col, 90, pctW, 36);
+    k401fx::knob(a, t, cv, SsStartWave, k401fx::cellX(x + 4, w - 8, 0, 2), 86, C_("start position", "Start"), col, 90, pctW, 36);
     k401fx::knob(a, t, cv, SsEndWave, k401fx::cellX(x + 4, w - 8, 1, 2), 86, "End", col, 90, pctW, 36);
   }
 
@@ -232,8 +239,12 @@ void drawSplineScratch(App& a, const PluginTarget& t, float width) {
     std::snprintf(right, sizeof right, "%s %s  \xC2\xB7  %s %s %s %s", i18n::tr("patch"), noteName(d.current).c_str(), i18n::tr("keys"),
                   noteName(u.oct * 12).c_str(), i18n::tr("to"), noteName(std::min(kSsKeys - 1, u.oct * 12 + 23)).c_str());
     k401fx::section(cv, 12, 280, kW - 24, 100, "PATCHES", col, right);
-    if (dusk::button(cv, "##octdn", 22, 306, 28, 64, "<", false, i18n::tr("Octave down"), 12.0f)) u.oct = std::max(0, u.oct - 1);
-    if (dusk::button(cv, "##octup", kW - 22 - 28, 306, 28, 64, ">", false, i18n::tr("Octave up"), 12.0f)) u.oct = std::min(8, u.oct + 1);
+    const bool octDnHit = dusk::button(cv, "##octdn", 22, 306, 28, 64, "<", false, i18n::tr("Octave down"), 12.0f);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Octave down"));  // K-475 A8c
+    if (octDnHit) u.oct = std::max(0, u.oct - 1);
+    const bool octUpHit = dusk::button(cv, "##octup", kW - 22 - 28, 306, 28, 64, ">", false, i18n::tr("Octave up"), 12.0f);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Octave up"));
+    if (octUpHit) u.oct = std::min(8, u.oct + 1);
     const ImVec2 k0 = cv.p(58, 306), k1 = cv.p(kW - 58, 370);
     const int first = u.oct * 12, whites = 14;
     const float kw = (k1.x - k0.x) / whites;
@@ -249,31 +260,51 @@ void drawSplineScratch(App& a, const PluginTarget& t, float width) {
       d.current = key;
       commit(a, t, st, d, "select patch");
     };
-    for (int w = 0; w < whites; ++w) {
+    // K-539: the keyboard is one control (the black keys lay over the white ones as separate buttons, and the white
+    // key, laid out first, took a click on a black key): the pointer finds the black key first, then the white one
+    auto whiteRect = [&](int w) { return std::pair<ImVec2, ImVec2>(ImVec2(k0.x + w * kw + 1, k0.y), ImVec2(k0.x + (w + 1) * kw - 1, k1.y)); };
+    auto blackRect = [&](int w) { return std::pair<ImVec2, ImVec2>(ImVec2(k0.x + (w + 0.65f) * kw, k0.y), ImVec2(k0.x + (w + 1.35f) * kw, k0.y + (k1.y - k0.y) * 0.6f)); };
+    auto blackKey = [&](int w) {  // the black key right of white key w, or -1
+      const int semi = kWsemi[w % 7];
+      if (semi == 4 || semi == 11) return -1;
+      const int key = first + (w / 7) * 12 + semi + 1;
+      return key < kSsKeys ? key : -1;
+    };
+    auto whiteKey = [&](int w) {
       const int key = first + (w / 7) * 12 + kWsemi[w % 7];
-      if (key >= kSsKeys) break;
-      const ImVec2 a0(k0.x + w * kw + 1, k0.y), a1(k0.x + (w + 1) * kw - 1, k1.y);
+      return key < kSsKeys ? key : -1;
+    };
+    for (int w = 0; w < whites; ++w) {
+      const int key = whiteKey(w);
+      if (key < 0) break;
+      const auto [a0, a1] = whiteRect(w);
       dl->AddRectFilled(a0, a1, keyFace(key, false), cv.d(2.0f));
       dl->AddRect(a0, a1, C.cardBorder, cv.d(2.0f));
-      if (key % 12 == 0) k401fx::tag(cv, (a0.x - cv.o.x) / cv.s + 4, 370 - 14, noteName(key).c_str(), key == d.current ? P.ink : C.textDim);
-      ImGui::SetCursorScreenPos(a0);
-      ImGui::PushID(key);
-      if (ImGui::InvisibleButton("##w", ImVec2(std::max(1.0f, a1.x - a0.x), std::max(1.0f, a1.y - a0.y)))) pick(key);
-      if (ImGui::IsItemHovered()) a.setHint(std::string(i18n::tr("Patch")) + " " + noteName(key) + "   (" + i18n::tr("click to edit its spline") + ")");
-      ImGui::PopID();
+      if (key % 12 == 0) k401fx::tag(cv, (a0.x - cv.o.x) / cv.s + 4, 370 - 14, noteName(key).c_str(), key == d.current ? P.ink : theme::mix(keyFace(key, false), P.keyBlack, 0.8f));
     }
     for (int w = 0; w < whites; ++w) {
-      const int semi = kWsemi[w % 7];
-      if (semi == 4 || semi == 11) continue;
-      const int key = first + (w / 7) * 12 + semi + 1;
-      if (key >= kSsKeys) break;
-      const ImVec2 a0(k0.x + (w + 0.65f) * kw, k0.y), a1(k0.x + (w + 1.35f) * kw, k0.y + (k1.y - k0.y) * 0.6f);
+      const int key = blackKey(w);
+      if (key < 0) continue;
+      const auto [a0, a1] = blackRect(w);
       dl->AddRectFilled(a0, a1, keyFace(key, true), cv.d(2.0f));
-      ImGui::SetCursorScreenPos(a0);
-      ImGui::PushID(1000 + key);
-      if (ImGui::InvisibleButton("##b", ImVec2(std::max(1.0f, a1.x - a0.x), std::max(1.0f, a1.y - a0.y)))) pick(key);
-      if (ImGui::IsItemHovered()) a.setHint(std::string(i18n::tr("Patch")) + " " + noteName(key) + "   (" + i18n::tr("click to edit its spline") + ")");
-      ImGui::PopID();
+    }
+    ImGui::SetCursorScreenPos(k0);
+    const bool keysHit = ImGui::InvisibleButton("##keys", ImVec2(std::max(1.0f, k1.x - k0.x), std::max(1.0f, k1.y - k0.y)));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Keyboard"));  // K-475 A8c: the patch keys (played with the pointer)
+    gsf::live::item("keys");
+    const bool keysHover = ImGui::IsItemHovered();
+    if (keysHit || keysHover) {
+      const ImVec2 m = ImGui::GetIO().MousePos;
+      auto inside = [&](const std::pair<ImVec2, ImVec2>& r) { return m.x >= r.first.x && m.x < r.second.x && m.y >= r.first.y && m.y < r.second.y; };
+      int at = -1;
+      for (int w = 0; w < whites && at < 0; ++w)
+        if (blackKey(w) >= 0 && inside(blackRect(w))) at = blackKey(w);
+      for (int w = 0; w < whites && at < 0; ++w)
+        if (whiteKey(w) >= 0 && m.x >= k0.x + w * kw && m.x < k0.x + (w + 1) * kw) at = whiteKey(w);
+      if (at >= 0) {
+        if (keysHit) pick(at);
+        if (keysHover) a.setHint(std::string(i18n::tr("Patch")) + " " + noteName(at) + "   (" + i18n::tr("click to edit its spline") + ")");
+      }
     }
   }
 
@@ -288,9 +319,12 @@ void drawSplineScratch(App& a, const PluginTarget& t, float width) {
     static const char* const kViews[2] = {"Position", "Volume"};
     for (int i = 0; i < 2; ++i) {
       ImGui::PushID(i);
-      if (dusk::button(cv, "##view", kW - 22 - 176 + 92 * static_cast<float>(i), 393, 84, 22, kViews[i], u.volume == (i == 1),
-                       i18n::tr("Which spline of the patch to edit (a view: the patch keeps both)"), 10.5f) &&
-          u.volume != (i == 1))
+      const bool viewHit = dusk::button(cv, "##view", kW - 22 - 176 + 92 * static_cast<float>(i), 393, 84, 22, kViews[i], u.volume == (i == 1), i18n::tr("Which spline of the patch to edit (a view: the patch keeps both)"), 10.5f); gsf::live::item(("view[#option:" + std::to_string(i) + "]").c_str());
+      if (a11ytree::collecting()) {  // K-475 A8c: which spline is edited
+        a11ytree::node(a11y::Role::Radio, i18n::tr(kViews[i]));
+        if (u.volume == (i == 1)) a11ytree::states(a11y::state::Selected);
+      }
+      if (viewHit && u.volume != (i == 1))
         u.volume = i == 1, u.sel = -1;
       ImGui::PopID();
     }
@@ -311,6 +345,8 @@ void drawSplineScratch(App& a, const PluginTarget& t, float width) {
     }
     ImGui::SetCursorScreenPos(m0);
     ImGui::InvisibleButton("##mute", ImVec2(std::max(1.0f, m1.x - m0.x), std::max(1.0f, m1.y - m0.y)));
+    gsf::live::item("muteSteps");
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Mute steps"));  // K-475 A8c: the steps' sound on / off (clicked with the pointer)
     if (ImGui::IsItemClicked(0)) {  // flip the step under the pointer
       const float x = std::clamp((ImGui::GetIO().MousePos.x - m0.x) / (m1.x - m0.x), 0.0f, 1.0f);
       const int i = std::clamp(static_cast<int>(x * kSteps), 0, kSteps - 1);
@@ -331,7 +367,7 @@ void drawSplineScratch(App& a, const PluginTarget& t, float width) {
       const float x = std::clamp((ImGui::GetIO().MousePos.x - m0.x) / (m1.x - m0.x), 0.0f, 1.0f);
       const int i = std::clamp(static_cast<int>(x * kSteps), 0, kSteps - 1);
       char h[120];
-      std::snprintf(h, sizeof h, "%s %d / %d: %s   (%s)", i18n::tr("Step"), i + 1, kSteps, ssSoundOn(cur, (i + 0.5f) / kSteps) ? i18n::tr("sound") : i18n::tr("muted"),
+      std::snprintf(h, sizeof h, "%s %d / %d: %s   (%s)", i18n::tr(C_("grid step", "Step")), i + 1, kSteps, ssSoundOn(cur, (i + 0.5f) / kSteps) ? i18n::tr("sound") : i18n::tr("muted"),
                     i18n::tr("click to mute or unmute this step of the patch"));
       a.setHint(h);
     }

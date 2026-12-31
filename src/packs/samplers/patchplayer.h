@@ -24,8 +24,13 @@ enum PpParam {
   PpBank, PpPatch, PpVolume, PpPan, PpReverb, PpChorus, PpTranspose, PpFine, PpBendRange, PpGlide, PpPolyphony, PpMono,
   PpVelocity, PpCutoff, PpResonance, PpKeyTrack, PpEnvMode, PpAttackScale, PpDecayScale, PpSustainScale, PpReleaseScale,
   PpAttack, PpDecay, PpSustain, PpRelease, PpVibMode, PpVibDepth, PpVibRate, PpVibDelay, PpModWheel,
+  // K-499 batch 4 (GitHub #93): the built-in reverb and chorus (states saved before open To mixer).
+  PpRevOn, PpRevRoute, PpRevAmount, PpRevRoom, PpChoOn, PpChoRoute, PpChoAmount, PpChoRate, PpChoDepth, PpRevTone,
   PpCount
 };
+// Where an effect plays: inside the player (each voice sends its zone's own amount, generators 15 / 16) or
+// on outputs 2 and 3 at the Reverb / Chorus send levels, for mixer tracks (routePatchSends).
+enum PpRoute { PpRouteBuiltIn, PpRouteMixer };
 enum PpEnvMode { PpEnvPatch, PpEnvScale, PpEnvReplace };
 enum PpVelCurve { PpVelNormal, PpVelSoft, PpVelHard, PpVelFixed };
 enum PpVibMode { PpVibPatch, PpVibOwn };
@@ -79,9 +84,10 @@ bool setPatchNearest(PluginState& st, const std::string& path, int bank, int pro
 // without a program change program 0.
 bool setPatchForMidiTrack(PluginState& st, const std::string& path, int midiChannel, int bank, int program);
 
-// Reverb and chorus: the player's outputs 2 and 3 carry the patch at the send levels. This routes
+// Reverb and chorus To mixer: the player's outputs 2 and 3 carry the patch at the send levels. This routes
 // them to two mixer tracks (unused ones, else new ones) holding Gridline's reverb and chorus,
-// fully wet, named after the channel. False when `channel` is not a Patch Player. One edit.
+// fully wet, named after the channel, and sets both effects To mixer. False when `channel` is not a
+// Patch Player. One edit.
 bool routePatchSends(Song& s, ObjectId channel);
 // The tracks the sends reach now (kNoId: not routed).
 std::pair<ObjectId, ObjectId> patchSendTracks(const Song& s, ObjectId channel);

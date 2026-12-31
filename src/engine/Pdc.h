@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <vector>
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -25,7 +26,7 @@ class PdcDelay {
     l_.assign(c, 0.f);
     r_.assign(c, 0.f);
     mask_ = c - 1;
-    cur_ = next_ = std::clamp(initial, 0, static_cast<int>(mask_));
+    cur_ = next_ = gl::clampSafe(initial, 0, static_cast<int>(mask_));
     filled_ = static_cast<int64_t>(c);  // silence counts as history
     quiet_ = filled_;
   }
@@ -37,7 +38,7 @@ class PdcDelay {
   // Writes in*level (silence when inL is null) and adds the signal delayed by
   // `target` samples (crossfading from the previous delay) to acc.
   void run(int target, const float* inL, const float* inR, float level, float* accL, float* accR, int n) {
-    target = std::clamp(target, 0, static_cast<int>(mask_));
+    target = gl::clampSafe(target, 0, static_cast<int>(mask_));
     // K-142 (0.7.8): silence going into a line whose whole history is silence, at a settled delay,
     // adds exact zeros and leaves the line as it was (relative to its write position): skip it.
     const int64_t cap = static_cast<int64_t>(mask_) + 1;
@@ -92,7 +93,7 @@ class PdcDelay {
   // K-142 (0.7.8): run(target) with silence in would add nothing and change nothing (see run).
   bool settledSilent(int target) const {
     const int64_t cap = static_cast<int64_t>(mask_) + 1;
-    return quiet_ >= cap && fade_ == 0 && std::clamp(target, 0, static_cast<int>(mask_)) == cur_ && filled_ >= cap;
+    return quiet_ >= cap && fade_ == 0 && gl::clampSafe(target, 0, static_cast<int>(mask_)) == cur_ && filled_ >= cap;
   }
 
  private:

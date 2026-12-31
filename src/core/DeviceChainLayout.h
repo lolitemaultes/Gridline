@@ -1,15 +1,19 @@
 // Gridline - K-404: pure geometry and visibility culling for the Studio Device chain.
 //
 // Each device card snaps to the Device chain panel's full inner height. Built-in plugin editors
-// scale crisply to fit the available body height (clamped to [kMinScale, kMaxScale]); collapsed
-// devices become slim vertical strips (kCollapsedW) and off-screen devices are culled (visible =
-// false) so neither runs editor drawing, scopes or meters.
+// scale crisply to fill the available body height (Fill: up to kFillMax, within the view's width
+// share; Natural: never above 100 %, the tallest device sets the row height); editors sit at the
+// top of their card body. Collapsed devices become slim vertical strips (kCollapsedW) and
+// off-screen devices are culled (visible = false) so neither runs editor drawing, scopes or meters.
+// An installed plugin's own interface always embeds at a size it accepts: one taller than the
+// panel sits at the top of its card and the card body scrolls (bodyScrolls, contentH).
 //
 // Pure header (no ImGui / SDL dependency), unit-tested in tests/test_k404_device_chain.cpp.
 #pragma once
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include "ClampSafe.h"
 
 namespace gl::devchain {
 
@@ -17,44 +21,52 @@ namespace gl::devchain {
 enum class ViewMode : int { Row = 0 };
 enum class Orientation : int { Horizontal = 0, Vertical = 1 };
 
-constexpr float kTopBarH = 26.0f;       // sleek Device chain top context & action bar height
-constexpr float kCanvasPad = 4.0f;      // clean breathing room around cards inside the scroll canvas
-constexpr float kHeaderH = 26.0f;       // consistent sleek device header bar across every slot
-constexpr float kCollapsedW = 30.0f;    // slim vertical strip when collapsed horizontally (zero scopes/editor)
-constexpr float kHostedCardW = 296.0f;  // compact card width for installed third-party plugins (untruncated titles)
+constexpr float kTopBarH = 34.0f;       // the bar above the cards: 22 px buttons with 6 px above and below
+constexpr float kCanvasPad = 8.0f;      // from the window's edges to the cards
+constexpr float kHeaderH = 30.0f;       // a card's header
+constexpr float kCollapsedW = 32.0f;    // a folded card, side by side
+constexpr float kHostedCardW = 320.0f;  // the card of an installed plugin that does not show its interface
 constexpr float kCompactNaturalH = 296.0f;  // natural compact card height in tall horizontal docks
 constexpr float kVerticalCompactBodyH = 196.0f;  // snug compact card body height in vertical stack mode
-constexpr float kAddCardW = 136.0f;     // "+ Add effect" end-of-chain card width (horizontal mode)
-constexpr float kVerticalAddCardH = 74.0f;  // end-of-chain "+ Add effect" card height (vertical stack mode)
-constexpr float kGap = 4.0f;            // crisp edge-to-edge seam between cards
-constexpr float kSignalGap = 14.0f;     // slim signal-flow chevron gap after the instrument
-constexpr float kPadX = 4.0f;           // inner horizontal padding around the scaled editor body
-constexpr float kPadY = 4.0f;           // inner vertical padding around the scaled editor body
+constexpr float kAddCardW = 132.0f;     // the "Add effect" place at the end of the chain, side by side
+constexpr float kVerticalAddCardH = 44.0f;  // the same, stacked
+constexpr float kGap = 8.0f;            // between two cards
+constexpr float kSignalGap = 8.0f;      // after the instrument
+constexpr float kPadX = 8.0f;           // inside a card, left and right of its body
+constexpr float kPadY = 8.0f;           // inside a card, above and below its body
 constexpr float kMinCardH = 88.0f;      // minimum card height even in a tiny panel
 constexpr float kMinExpandedW = 212.0f; // minimum expanded card width so header buttons never collide
-constexpr float kMinScale = 0.35f;      // smallest crisp vector fit scale (compact lower pane)
-constexpr float kMaxScale = 1.0f;       // never upscale built-in editors above 100% native resolution
-constexpr float kMaxChainNativeW = 820.0f;  // cap single resizable hosted plugin width inside Device chain
-constexpr float kMaxChainNativeH = 520.0f;  // cap single resizable hosted plugin height inside Device chain
-constexpr float kPortraitMaxW = 460.0f; // narrow sidebar width threshold for auto Vertical Stack mode
-constexpr float kPortraitAspect = 1.25f;    // height > width * 1.25 triggers Vertical Stack mode
-constexpr float kScrollbarH = 16.0f;    // dedicated Gridline horizontal scrollbar strip height
-constexpr float kScrollbarW = 16.0f;    // dedicated Gridline vertical scrollbar strip width
+constexpr float kMinScale = 0.75f;      // below it a built-in shows its main knobs instead; asked for whole, it scrolls
+constexpr float kSpare = 16.0f;         // room beyond that before a card goes back from its main knobs to the whole plugin
+constexpr float kNarrowMinScale = 0.35f;  // the stack's own sums allow it; the window shows main knobs below kMinScale
+constexpr float kMaxScale = 1.0f;       // Natural size and the vertical stack: built-in editors at most 100 %
+constexpr float kFillMax = 1.25f;       // Fill: built-in editors grow up to 125 % so the next devices stay in view
+constexpr float kBodyScrollW = 8.0f;    // slim vertical scrollbar inside a card whose interface is taller than the panel
+constexpr float kPortraitMaxW = 460.0f; // a narrower window stacks the cards, from kStackMinH on
+constexpr float kStackMinH = 240.0f;    // lower than this the cards stay side by side
+constexpr float kScrollbarH = 11.0f;    // the scrollbar under the cards
+constexpr float kScrollbarW = 11.0f;    // the scrollbar beside the stack
 constexpr float kScrollbarMinThumb = 28.0f;  // minimum draggable thumb length (px)
 constexpr int kMinNativeW = 64;         // smallest valid embedded native view width (window units)
 constexpr int kMinNativeH = 48;         // smallest valid embedded native view height (window units)
 constexpr int kNativeFitTolerance = 2;  // rounding tolerance when checking if native view fits panel
 constexpr int kMaxNativeW = 2000;       // defensive cap on negotiated native view width
 
-// Auto-orientation: narrow portrait docks (e.g. docked right beside Mixer) stack cleanly top-to-bottom.
+// How built-in editors use the Device chain's room (per layout, the top bar's "Natural size" option).
+enum class SizeMode : int {
+  Fill = 0,     // every card is the panel's height; editors scale to fill it (up to kFillMax, width share)
+  Natural = 1,  // editors at most 100 %; the tallest device sets the row height; shorter ones centred
+};
+
+// Narrow windows (docked beside the Mixer, say) stack the cards top to bottom.
 inline Orientation chooseOrientation(float viewW, float availH) {
-  if (viewW > 0.0f && viewW < kPortraitMaxW && availH > viewW * kPortraitAspect) return Orientation::Vertical;
+  if (viewW > 0.0f && viewW < kPortraitMaxW && availH >= kStackMinH) return Orientation::Vertical;
   return Orientation::Horizontal;
 }
 
 // K-404 part 2: how an installed third-party plugin slot is presented inside Studio's Device chain.
 enum class HostedSlotMode : int {
-  CompactCard = 0,    // fallback compact card (Wayland, sandboxed, generic, too tall, no UI, refused)
+  CompactCard = 0,    // fallback compact card (Wayland, sandboxed, generic, no UI, refused)
   NativeEmbed = 1,    // real native interface embedded inline (VST3 / CLAP / AU / LV2)
   ShownInWindow = 2,  // single-editor guarantee: plugin's floating / standalone window is open
 };
@@ -65,7 +77,7 @@ enum class EmbedFallbackReason : int {
   WaylandUnsupported,  // Wayland cannot host embedded X11/child plugin views
   SandboxedProcess,    // out-of-process sandboxed plugin falls back to compact card
   NoNativeInterface,   // plugin has no UI, is loading/crashed, or user chose Generic editor
-  TooTallForPanel,     // plugin's minimum / fixed height exceeds Device chain panel body height
+  TooTallForPanel,     // kept for saved diagnostics; no longer produced (a tall interface embeds and scrolls)
   EmbedRefused,        // plugin returned external() or attach() failed
 };
 
@@ -80,46 +92,63 @@ enum class EmbedAction : int {
 struct SizeProposal {
   int width = 0;
   int height = 0;
-  bool fits = false;
+  bool fits = false;     // the interface can embed at width x height (false only for an invalid size)
+  bool scrolls = false;  // its height is more than availH: it sits at the top and the card body scrolls
 };
 
-// Queries a plugin editor's nearest supported size to fit `availH` (native window units).
+// Queries a plugin editor's nearest supported size for `availH` (native window units).
 // `constrainFn(int& w, int& h)` wraps VST3 IPlugView::checkSizeConstraint / CLAP gui->adjust_size.
-// Fixed-size editors fit iff their natural height <= availH + kNativeFitTolerance.
-// Resizable editors propose an aspect-preserving size matching `availH` through `constrainFn`,
-// falling back to smaller probes if a plugin snaps discrete sizes upward past `availH`.
+// The panel is the only limit and size alone never refuses an interface: a fixed-size editor
+// embeds at its own size (scrolls when taller than availH + kNativeFitTolerance); a resizable
+// editor proposes an aspect-preserving size matching `availH` through `constrainFn`, falling back
+// to smaller probes if a plugin snaps discrete sizes upward past `availH`, and when no size it
+// accepts fits, the smallest one it accepts (which then scrolls).
 template <typename ConstrainFn>
 inline SizeProposal negotiateNativeSize(int natW, int natH, bool canResize, int availH, int maxW, ConstrainFn&& constrainFn) {
   SizeProposal out;
   const int limW = maxW > kMinNativeW ? std::min(maxW, kMaxNativeW) : kMaxNativeW;
-  if (natW < kMinNativeW || natH < kMinNativeH || availH < kMinNativeH) return out;
+  if (natW < kMinNativeW || natH < kMinNativeH) return out;
+  availH = std::max(availH, kMinNativeH);
   if (!canResize) {
     out.width = natW;
     out.height = natH;
-    out.fits = natH <= availH + kNativeFitTolerance && natW <= limW;
+    out.fits = true;
+    out.scrolls = natH > availH + kNativeFitTolerance;
     return out;
   }
   const double aspect = static_cast<double>(natW) / static_cast<double>(natH);
+  int bestW = 0, bestH = 0;  // smallest accepted size seen (when nothing fits)
   auto tryProbe = [&](int targetH) -> bool {
-    int pw = std::clamp(static_cast<int>(std::lround(static_cast<double>(targetH) * aspect)), kMinNativeW, limW);
+    int pw = gl::clampSafe(static_cast<int>(std::lround(static_cast<double>(targetH) * aspect)), kMinNativeW, limW);
     int ph = std::max(kMinNativeH, targetH);
     constrainFn(pw, ph);
-    if (pw >= kMinNativeW && ph >= kMinNativeH && ph <= availH + kNativeFitTolerance && pw <= limW) {
+    if (pw < kMinNativeW || ph < kMinNativeH) return false;
+    if (ph <= availH + kNativeFitTolerance && pw <= limW) {
       out.width = pw;
       out.height = ph;
       out.fits = true;
+      out.scrolls = false;
       return true;
     }
-    if (out.width == 0) {
-      out.width = pw;
-      out.height = ph;
-    }
+    if (bestH == 0 || ph < bestH || (ph == bestH && pw < bestW)) bestW = pw, bestH = ph;
     return false;
   };
   if (tryProbe(availH)) return out;
   const int smaller = std::max(kMinNativeH, (availH * 3) / 4);
   if (smaller < availH && tryProbe(smaller)) return out;
   if (kMinNativeH < smaller && tryProbe(kMinNativeH)) return out;
+  if (bestH > 0) {
+    out.width = bestW;
+    out.height = bestH;
+    out.fits = true;
+    out.scrolls = bestH > availH + kNativeFitTolerance;
+  } else {
+    // The plugin answered no usable size: keep its own size.
+    out.width = natW;
+    out.height = natH;
+    out.fits = true;
+    out.scrolls = natH > availH + kNativeFitTolerance;
+  }
   return out;
 }
 
@@ -133,7 +162,7 @@ struct EmbedStateInput {
   bool platformSupportsEmbed = true;  // macOS / Windows / X11 (false on Wayland)
   bool sandboxed = false;             // out-of-process sandboxed plugin -> compact card
   bool hasNativeInterface = true;     // plugin reports editorAvailable() && !genericEditor
-  bool fitsPanel = true;              // negotiated native size fits Device chain panel height
+  bool fitsPanel = true;              // negotiated native size is valid (size alone never refuses an interface)
   bool embedRefused = false;          // plugin returned external() or attach() failed
 };
 
@@ -228,6 +257,8 @@ struct DeviceSpec {
   float nativeW = 0.0f;        // K-404 part 2: negotiated native view width (logical ImGui px)
   float nativeH = 0.0f;        // K-404 part 2: negotiated native view height (logical ImGui px)
   bool nativeEmbedded = false; // K-404 part 2: true when real native view embeds inline
+  bool knobs = false;          // the main-knobs arrangement: nativeW x nativeH is the card body it takes
+  bool page = false;           // K-568: one of the channel's own pages (Misc, Envelope), not an editor: always at 100 %, scrolls when taller
 };
 
 struct DeviceBox {
@@ -240,6 +271,10 @@ struct DeviceBox {
   float scale = 1.0f;    // vector scale for built-in editor (1.0 for hosted / collapsed)
   float scaledW = 0.0f;  // floor(designW * scale)
   float scaledH = 0.0f;  // ceil(designH * scale)
+  float offX = 0.0f;     // editor's left offset inside the body (centred when the card is wider)
+  float offY = 0.0f;     // editor's top offset inside the body (0: top-aligned; Natural row centres)
+  float contentH = 0.0f; // full height of the body's content (an embedded interface's own height)
+  bool bodyScrolls = false;  // content taller than the body: the body scrolls (slim scrollbar of kBodyScrollW)
   bool visible = true;   // intersects active scroll viewport
 };
 
@@ -251,6 +286,7 @@ struct RowLayout {
   float totalW = 0.0f;  // total scrollable row width
   float totalH = 0.0f;  // total scrollable stack height
   float cardH = 0.0f;   // snapped height of every card in horizontal row mode
+  SizeMode mode = SizeMode::Fill;
 };
 
 // Vector scale that fits an editor of `designH` design pixels into `bodyH` logical pixels.
@@ -289,17 +325,75 @@ inline float naturalRowCardHeight(const std::vector<DeviceSpec>& specs, float pa
   return std::max(kMinCardH, std::min(avail, std::floor(maxNatH)));
 }
 
+// Quantise a scale to 0.5 % steps (floor) so fractional heights never shimmer.
+inline float quantScale(float sc) { return std::floor(sc * 200.0f + 0.001f) / 200.0f; }
+
+// Card geometry of an installed plugin's slot (native embed or compact card) for a body `bodyH` high.
+inline void hostedBox(const DeviceSpec& sp, float bodyH, DeviceBox& b) {
+  b.scale = 1.0f;
+  if (sp.nativeEmbedded && sp.nativeW > 0.0f && sp.nativeH > 0.0f) {
+    const float nw = std::ceil(sp.nativeW);
+    const float nh = std::ceil(sp.nativeH);
+    b.contentH = nh;
+    b.bodyScrolls = nh > bodyH + static_cast<float>(kNativeFitTolerance);
+    const float sbW = b.bodyScrolls ? kBodyScrollW + 2.0f : 0.0f;
+    b.w = std::max(kMinExpandedW, nw + 2.0f * kPadX + sbW);
+    b.bodyW = std::max(40.0f, b.w - 2.0f * kPadX);
+    b.scaledW = std::min(b.bodyW - sbW, nw);
+    b.scaledH = std::min(bodyH, nh);
+  } else {
+    b.w = kHostedCardW;
+    b.bodyW = std::max(40.0f, b.w - 2.0f * kPadX);
+    b.scaledW = b.bodyW;
+    b.scaledH = bodyH;
+    b.contentH = bodyH;
+  }
+}
+
 // Computes snapped edge-to-edge card geometry and horizontal viewport culling for the chain row.
-inline RowLayout computeRow(const std::vector<DeviceSpec>& specs, float panelH, float scrollX, float viewW, bool hasAddCard = true) {
+// Fill (default): every card is the panel's height and each built-in editor's scale is
+// min(body height / its design height, its width share: no wider than the visible view on its
+// own, kFillMax), never below the 100 %-or-height fit; editors are top-aligned and the row
+// scrolls sideways when the cards are wider than the view (as at 100 %). Natural: the pre-0.8.0 look (at most 100 %, the
+// tallest device sets the row height, shorter editors centred). A built-in editor too tall for the
+// body even at kMinScale scrolls in it (K-569), as an installed plugin's does.
+inline RowLayout computeRow(const std::vector<DeviceSpec>& specs, float panelH, float scrollX, float viewW, bool hasAddCard = true,
+                            SizeMode mode = SizeMode::Fill) {
   RowLayout out;
   out.orientation = Orientation::Horizontal;
-  out.cardH = naturalRowCardHeight(specs, panelH);
+  out.mode = mode;
+  const bool fill = mode == SizeMode::Fill;
+  out.cardH = fill ? std::max(kMinCardH, std::floor(panelH)) : naturalRowCardHeight(specs, panelH);
   const float bodyH = std::max(24.0f, out.cardH - kHeaderH - 2.0f * kPadY);
   const float view0 = scrollX;
   const float view1 = scrollX + std::max(0.0f, viewW);
+  const float maxBodyW = std::max(kMinExpandedW - 2.0f * kPadX, viewW - 2.0f * kPadX - 10.0f);
+
+  // Per built-in: design size, the scale it would have at most 100 % (height fit, one-card view
+  // width) and, in Fill, the height fit up to kFillMax within the view's width.
+  const size_t n = specs.size();
+  std::vector<float> dws(n, 0.0f), dhs(n, 0.0f), baseSc(n, 1.0f), fillSc(n, 1.0f);
+  for (size_t i = 0; i < n; ++i) {
+    const DeviceSpec& sp = specs[i];
+    if (sp.collapsed || sp.hosted || sp.knobs) continue;
+    const float dw = std::max(160.0f, sp.designW);
+    const float dh = sp.designH > 16.0f ? sp.designH : estimateDesignHeight(dw);
+    dws[i] = dw;
+    dhs[i] = dh;
+    if (sp.page) continue;  // (100 %)
+    float sc = fitScale(bodyH, dh);
+    if (viewW > 0.0f && dw * sc > maxBodyW) sc = std::min(sc, quantScale(std::clamp(maxBodyW / dw, kMinScale, kMaxScale)));
+    baseSc[i] = sc;
+    fillSc[i] = sc;
+    if (fill) {
+      float up = std::clamp(bodyH / dh, kMinScale, kFillMax);
+      if (viewW > 0.0f) up = std::min(up, std::max(kMinScale, maxBodyW / dw));
+      fillSc[i] = std::max(sc, up);
+    }
+  }
   float x = 0.0f;
-  out.boxes.reserve(specs.size());
-  for (size_t i = 0; i < specs.size(); ++i) {
+  out.boxes.reserve(n);
+  for (size_t i = 0; i < n; ++i) {
     const DeviceSpec& sp = specs[i];
     if (i > 0) {
       x += specs[i - 1].isInstrument ? kSignalGap : kGap;
@@ -315,38 +409,31 @@ inline RowLayout computeRow(const std::vector<DeviceSpec>& specs, float panelH, 
       b.scale = 1.0f;
       b.scaledW = 0.0f;
       b.scaledH = 0.0f;
+    } else if (sp.knobs) {
+      b.w = sp.nativeW + 2.0f * kPadX;
+      b.bodyW = sp.nativeW;
+      b.scaledW = b.bodyW;
+      b.scaledH = b.contentH = bodyH;
     } else if (sp.hosted) {
-      if (sp.nativeEmbedded && sp.nativeW > 0.0f && sp.nativeH > 0.0f) {
-        const float nw = std::ceil(sp.nativeW);
-        const float nh = std::ceil(sp.nativeH);
-        b.w = std::max(kMinExpandedW, nw + 2.0f * kPadX);
-        b.bodyW = std::max(40.0f, b.w - 2.0f * kPadX);
-        b.scale = 1.0f;
-        b.scaledW = std::min(b.bodyW, nw);
-        b.scaledH = std::min(bodyH, nh);
-      } else {
-        b.w = kHostedCardW;
-        b.bodyW = std::max(40.0f, b.w - 2.0f * kPadX);
-        b.scale = 1.0f;
-        b.scaledW = b.bodyW;
-        b.scaledH = bodyH;
+      hostedBox(sp, bodyH, b);
+      if (sp.nativeEmbedded && !fill && !b.bodyScrolls) {
+        b.offX = std::max(0.0f, std::floor((b.bodyW - b.scaledW) * 0.5f));
+        b.offY = std::max(0.0f, std::floor((b.bodyH - b.scaledH) * 0.5f));
+      } else if (sp.nativeEmbedded) {
+        const float sbW = b.bodyScrolls ? kBodyScrollW + 2.0f : 0.0f;
+        b.offX = std::max(0.0f, std::floor((b.bodyW - sbW - b.scaledW) * 0.5f));
       }
     } else {
-      const float dw = std::max(160.0f, sp.designW);
-      const float dh = sp.designH > 16.0f ? sp.designH : estimateDesignHeight(dw);
-      float sc = fitScale(bodyH, dh);
-      if (viewW > 0.0f) {
-        const float maxBodyW = std::max(kMinExpandedW - 2.0f * kPadX, viewW - 2.0f * kPadX - 10.0f);
-        if (dw * sc > maxBodyW) {
-          const float wScale = std::clamp(maxBodyW / dw, kMinScale, kMaxScale);
-          sc = std::min(sc, std::floor(wScale * 200.0f + 0.001f) / 200.0f);
-        }
-      }
-      b.scale = sc;
-      b.scaledW = std::floor(dw * b.scale + 0.01f);
-      b.scaledH = std::ceil(dh * b.scale - 0.01f);
-      b.w = std::max(kMinExpandedW, b.scaledW + 2.0f * kPadX);
+      b.scale = fillSc[i];
+      b.scaledW = std::floor(dws[i] * b.scale + 0.01f);
+      b.scaledH = std::ceil(dhs[i] * b.scale - 0.01f);
+      b.contentH = b.scaledH;
+      b.bodyScrolls = b.scaledH > bodyH + static_cast<float>(kNativeFitTolerance);
+      const float sbW = b.bodyScrolls ? kBodyScrollW + 2.0f : 0.0f;
+      b.w = std::max(kMinExpandedW, b.scaledW + sbW + 2.0f * kPadX);
       b.bodyW = std::max(40.0f, b.w - 2.0f * kPadX);
+      b.offX = std::max(0.0f, std::floor((b.bodyW - sbW - b.scaledW) * 0.5f));
+      b.offY = fill || sp.page ? 0.0f : std::max(0.0f, std::floor((b.bodyH - b.scaledH) * 0.5f));
     }
     // Viewport culling: a card is visible iff it overlaps [view0, view1] by > 1 px.
     b.visible = (viewW <= 0.0f) ? true : (b.x + b.w > view0 + 1.0f && b.x < view1 - 1.0f);
@@ -366,8 +453,9 @@ inline RowLayout computeRow(const std::vector<DeviceSpec>& specs, float panelH, 
 }
 
 // Vertical stack layout for narrow/portrait docked panes (e.g. docked right beside Mixer):
-// each card fills the column width cleanly with snug content height (zero empty vertical voids)
-// and culls off-screen cards along Y.
+// each card fills the column width cleanly with snug content height (zero empty vertical voids),
+// editors at the top of their body, and culls off-screen cards along Y. An installed plugin's own
+// interface keeps its height (the stack scrolls).
 inline RowLayout computeVerticalStack(const std::vector<DeviceSpec>& specs, float viewW, float scrollY, float viewH,
                                       bool hasAddCard = true) {
   RowLayout out;
@@ -394,29 +482,40 @@ inline RowLayout computeVerticalStack(const std::vector<DeviceSpec>& specs, floa
       b.scale = 1.0f;
       b.scaledW = 0.0f;
       b.scaledH = 0.0f;
+    } else if (sp.knobs) {
+      b.bodyH = sp.nativeH;
+      b.h = kHeaderH + 2.0f * kPadY + b.bodyH;
+      b.scaledW = bodyW;
+      b.scaledH = b.contentH = b.bodyH;
     } else if (sp.hosted) {
-      if (sp.nativeEmbedded && sp.nativeW > 0.0f && sp.nativeH > 0.0f && sp.nativeW <= bodyW + kNativeFitTolerance) {
-        b.bodyH = std::min(kMaxChainNativeH, std::ceil(sp.nativeH));
+      if (sp.nativeEmbedded && sp.nativeW > 0.0f && sp.nativeH > 0.0f) {
+        b.bodyH = std::ceil(sp.nativeH);
         b.h = kHeaderH + 2.0f * kPadY + b.bodyH;
         b.scale = 1.0f;
         b.scaledW = std::min(bodyW, std::ceil(sp.nativeW));
         b.scaledH = b.bodyH;
+        b.contentH = b.bodyH;
+        b.offX = std::max(0.0f, std::floor((bodyW - b.scaledW) * 0.5f));
       } else {
         b.bodyH = kVerticalCompactBodyH;
         b.h = kHeaderH + 2.0f * kPadY + b.bodyH;
         b.scale = 1.0f;
         b.scaledW = bodyW;
         b.scaledH = b.bodyH;
+        b.contentH = b.bodyH;
       }
     } else {
       const float dw = std::max(160.0f, sp.designW);
       const float dh = sp.designH > 16.0f ? sp.designH : estimateDesignHeight(dw);
-      const float rawSc = std::clamp(bodyW / dw, kMinScale, kMaxScale);
+      const float rawSc = std::clamp(bodyW / dw, kNarrowMinScale, kMaxScale);
       b.scale = std::floor(rawSc * 200.0f + 0.001f) / 200.0f;
       b.scaledW = std::floor(dw * b.scale + 0.01f);
       b.scaledH = std::ceil(dh * b.scale - 0.01f);
       b.bodyH = std::max(48.0f, b.scaledH);
       b.h = kHeaderH + 2.0f * kPadY + b.bodyH;
+      b.contentH = b.scaledH;
+      b.offX = std::max(0.0f, std::floor((bodyW - b.scaledW) * 0.5f));
+      b.offY = 0.0f;  // top-aligned (no centring band under a short editor)
     }
     b.visible = (viewH <= 0.0f) ? true : (b.y + b.h > view0 + 1.0f && b.y < view1 - 1.0f);
     y += b.h;
@@ -437,6 +536,11 @@ inline RowLayout computeVerticalStack(const std::vector<DeviceSpec>& specs, floa
   return out;
 }
 
+// Body scroll of a card whose content is taller than its body: the clamped offset.
+inline float clampBodyScroll(float scrollY, float contentH, float bodyH) {
+  return gl::clampSafe(scrollY, 0.0f, std::max(0.0f, contentH - bodyH));
+}
+
 // Pure horizontal scrollbar geometry & interaction math for Studio's Device chain.
 struct ScrollbarGeom {
   bool scrollable = false;   // totalW > viewW + 0.5f
@@ -455,7 +559,7 @@ inline ScrollbarGeom computeScrollbar(float railX0, float railX1, float viewW, f
   const float tw = std::max(vw, totalW);
   g.maxScroll = std::max(0.0f, tw - vw);
   g.scrollable = g.maxScroll > 0.5f;
-  g.clampedScroll = std::clamp(scrollX, 0.0f, g.maxScroll);
+  g.clampedScroll = gl::clampSafe(scrollX, 0.0f, g.maxScroll);
   if (!g.scrollable) {
     g.thumbX0 = g.railX0;
     g.thumbX1 = g.railX1;

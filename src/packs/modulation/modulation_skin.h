@@ -35,11 +35,6 @@ bool vslider(const EditTarget& e, int param, ImVec2 tl, ImVec2 size, const skin:
 bool hslider(const EditTarget& e, int param, ImVec2 tl, ImVec2 size, const skin::Skin& k, ImU32 fill = 0);
 // LED check box with a caption to the right (toggle parameter).
 bool check(const EditTarget& e, int param, ImVec2 tl, ImVec2 size, const skin::Skin& k, const char* text);
-// Push button lit while a toggle parameter is on.
-bool toggle(const EditTarget& e, int param, ImVec2 tl, ImVec2 size, const skin::Skin& k, const char* text = nullptr);
-// Tab selector over a choice parameter (cells across `cols` columns; labels default to the choices).
-bool selector(const EditTarget& e, int param, ImVec2 tl, ImVec2 size, const skin::Skin& k, const std::vector<std::string>* labels = nullptr,
-              int cols = 0);
 // Sober drop-down over a choice parameter.
 bool menuBox(const EditTarget& e, int param, ImVec2 tl, ImVec2 size, const skin::Skin& k);
 // Digit box: drag / wheel steps, double-click types (any parameter); `text` overrides the shown value.
@@ -62,7 +57,5 @@ void text(ImDrawList* dl, const skin::Form& F, float x, float y, const skin::Ski
           ImU32 col = 0);
 // Labelled value read-out ("PEAK 42.0%") in an LCD.
 void readout(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const skin::Skin& k, const char* label, float v01);
-// Sober push button (unbound).
-bool button(const char* id, ImVec2 tl, ImVec2 size, const skin::Skin& k, const char* text, bool on = false);
 
 }  // namespace gl::packs::modulation::sk

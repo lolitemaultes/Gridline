@@ -48,7 +48,7 @@ enum ConvParam {
   CvEqMix,      // blend of the EQ-curve-filtered IR (EQ curve in PluginState::data)
   CvEnvOn,      // apply the IR amplitude envelope (points in PluginState::data)
   CvStretchMode,// Resample (pitch follows) / Keep pitch (spectral)
-  CvLatency,    // samples, informational (reported, not applied)
+  CvLatency,    // samples: reported to the engine (delay compensation); the dry path is delayed by it (K-535)
   // J-42: IR build model — 0 Gridline editing chain, 1 FL reference chain (normalise to a
   // 300 ms RMS peak, pan / volume / separation envelopes, self-convolution, stretch + rate
   // conversion, zero-phase EQ curve FIR, tail trim; spec j35_convolver.md). Old states → 0.

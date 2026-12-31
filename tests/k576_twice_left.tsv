@@ -1,0 +1,3 @@
+# K-576: settings one view still draws by two switches: type <TAB> setting <TAB> switch. Shrink-only: take a row off
+# when its editor is fixed; never add one.
+gl.gate	Duck (inverse)	switch

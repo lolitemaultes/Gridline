@@ -2,6 +2,7 @@
 #include "Perform.h"
 #include <algorithm>
 #include <cmath>
+#include "ClipLock.h"
 #include "Document.h"
 #include "MenuParity.h"
 #include "TrackModes.h"
@@ -112,7 +113,7 @@ ObjectId addLayerPattern(Song& s, const Clip& base, const std::map<ObjectId, std
   p.stepsPerBar = bp->stepsPerBar;
   p.meterNum = bp->meterNum, p.meterDen = bp->meterDen;
   const Tick bar = std::max<Tick>(1, s.patternBarTicks(*bp));
-  p.bars = std::max(1, static_cast<int>((std::max<Tick>(1, s.clipLength(base)) + bar - 1) / bar));
+  p.bars = static_cast<int>(std::clamp<Tick>((s.clipLength(base) + bar - 1) / bar, 1, kMaxPatternBars));
   for (const auto& [ch, ns] : notes)
     if (!ns.empty()) p.notes[ch] = ns;
   s.patterns.push_back(std::move(p));
@@ -183,7 +184,7 @@ bool mergeMidiLayers(Song& s, ObjectId clip) {
         }
     }
     const Tick bar = std::max<Tick>(1, s.patternBarTicks(*p));
-    p->bars = std::max(p->bars, static_cast<int>((clipLen + bar - 1) / bar));
+    p->bars = std::max(p->bars, static_cast<int>(std::min<Tick>((clipLen + bar - 1) / bar, kMaxPatternBars)));
   }
   for (auto& [ch, ns] : add) {
     auto& dst = p->notes[ch];
@@ -217,6 +218,40 @@ bool addMidiLayer(Document& d, ObjectId clip, const std::map<ObjectId, std::vect
     ok = pid != kNoId && appendLayer(s, clip, l);
   });
   return ok;
+}
+
+ObjectId layerAsClip(Document& d, ObjectId clip, const std::map<ObjectId, std::vector<Note>>& notes) {
+  const Clip* c = d.song().clip(clip);
+  bool any = false;
+  for (const auto& [ch, ns] : notes) any = any || !ns.empty();
+  if (!c || c->kind != ClipKind::Pattern || !any) return kNoId;
+  const Tick a = c->start, len = std::max<Tick>(1, d.song().clipLength(*c));
+  const int to = cliplock::freeTrack(d.song(), c->track, a, a + len);
+  if (to < 0) return kNoId;
+  ObjectId made = kNoId;
+  d.editSong("record layer", [&](Song& s) {
+    const Clip* base = s.clip(clip);
+    const ObjectId pid = base ? addLayerPattern(s, *base, notes) : kNoId;
+    if (pid == kNoId) return;
+    if (static_cast<int>(s.tracks.size()) <= to) s.tracks.resize(static_cast<size_t>(to) + 1);
+    Clip n;
+    n.id = made = s.allocateId();
+    n.pattern = pid, n.track = to, n.start = a, n.length = len;
+    s.playlist.push_back(n);
+  });
+  return made;
+}
+
+long passesEnded(double last, double played, double now, double len) {
+  if (!(len > 0)) return 0;
+  return std::max(0L, std::lround((last + std::max(0.0, played) - now) / len));
+}
+
+ObjectId recordPass(Document& d, ObjectId clip, ObjectId into, const std::map<ObjectId, std::vector<Note>>& notes) {
+  const Song& s = d.song();
+  if (!cliplock::locked(s, clip)) return addMidiLayer(d, clip, notes) ? clip : kNoId;
+  if (s.clip(into) && !cliplock::locked(s, into)) return addMidiLayer(d, into, notes) ? into : kNoId;
+  return layerAsClip(d, clip, notes);
 }
 
 bool undoLayer(Document& d, ObjectId clip) {
@@ -299,6 +334,28 @@ int makeClipGrid(Document& d) {
   // Nothing to place: an empty grid of four scenes to drop clips into or record into.
   ops::extendLiveArea(d, st * 4);
   return trackmodes::sceneCount(d.song());
+}
+
+bool removeClipGrid(Document& d) {
+  const Tick area = d.song().live.areaEnd;
+  if (area <= 0) return false;
+  // A grid made since K-489 (gridOnly) moved the loop range, Project End and chord lane with the song; a 0.7.9
+  // grid and Studio's own live area moved only the clips and markers, so only those move back.
+  const bool movedMarks = d.song().live.gridOnly;
+  d.editSong("remove the clip grid", [area, movedMarks](Song& x) {
+    x.playlist.erase(std::remove_if(x.playlist.begin(), x.playlist.end(), [area](const Clip& c) { return c.start < area; }), x.playlist.end());
+    for (Clip& c : x.playlist) c.start -= area;
+    for (Marker& m : x.markers)
+      if (m.pos >= area) m.pos -= area;
+    std::stable_sort(x.markers.begin(), x.markers.end(), [](const Marker& p, const Marker& q) { return p.pos < q.pos; });
+    if (movedMarks) trackmodes::shiftAfterArea(x, area, -area);
+    for (PlaylistTrack& t : x.tracks) t.noStop.clear();
+    x.live.areaEnd = 0;
+    x.live.sceneLen = 0;
+    x.live.scenes.clear();
+    x.live.gridOnly = false;
+  });
+  return true;
 }
 
 }  // namespace gl::perform

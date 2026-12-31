@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include "../core/ClampSafe.h"
 
 namespace gl::dsp {
 
@@ -58,6 +59,15 @@ enum class Shape { Sine = 0, Triangle, Saw, Square, Noise, RoundSaw, Pulse25 };
 struct Osc {
   double phase = 0.0;  // 0..1
   double triState = 0.0;
+  // K-481: the triangle's integrator starts at the triangle's own value for the phase it starts from (on its
+  // first triangle sample), so a note's first cycles swing -1..+1, not 0..+1 (an offset that took ~20 cycles to
+  // leak away). restart() starts a reused oscillator again at `ph`.
+  bool triStarted = false;
+  void restart(double ph) {
+    phase = ph - std::floor(ph);
+    triState = 0.0;
+    triStarted = false;
+  }
   // One sample at frequency `hz` (per-sample increment dt = hz / sr).
   double next(Shape shape, double dt, Noise& noise) {
     double out = 0.0;
@@ -72,6 +82,7 @@ struct Osc {
       }
       case Shape::Triangle: {
         // Integrated band-limited square (leaky).
+        if (!triStarted) triState = phase < 0.5 ? -1.0 + 4.0 * phase : 3.0 - 4.0 * phase, triStarted = true;
         double sq = phase < 0.5 ? 1.0 : -1.0;
         sq += polyBlep(phase, dt);
         sq -= polyBlep(std::fmod(phase + 0.5, 1.0), dt);
@@ -158,9 +169,12 @@ struct Adsr {
 struct Svf {
   double ic1 = 0, ic2 = 0;
   double g = 0, k = 1, a1 = 0, a2 = 0, a3 = 0;
-  void set(double sr, double hz, double resonance01) {
-    hz = std::clamp(hz, 10.0, sr * 0.49);
-    g = std::tan(kPi * hz / sr);
+  void set(double sr, double hz, double resonance01) { setG(gOf(sr, hz), resonance01); }
+  // The two halves of set(), for a caller that sets several filters to one frequency: gOf once (its tan is the
+  // cost), then setG on each (Q-16: the same arithmetic as set(), so the result is bit-identical).
+  static double gOf(double sr, double hz) { return std::tan(kPi * gl::clampSafe(hz, 10.0, sr * 0.49) / sr); }
+  void setG(double gain, double resonance01) {
+    g = gain;
     k = 2.0 - 1.98 * std::clamp(resonance01, 0.0, 1.0);
     a1 = 1.0 / (1.0 + g * (g + k));
     a2 = g * a1;
@@ -186,7 +200,7 @@ struct Biquad {
   double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
   enum Type { LowShelf, HighShelf, Peak, LowPass, HighPass, BandPass, Notch };
   void set(Type t, double sr, double hz, double q, double gainDb) {
-    hz = std::clamp(hz, 10.0, sr * 0.49);
+    hz = gl::clampSafe(hz, 10.0, sr * 0.49);
     double A = std::pow(10.0, gainDb / 40.0);
     double w = kTwoPi * hz / sr, cw = std::cos(w), sw = std::sin(w);
     double alpha = sw / (2.0 * std::max(q, 0.05));
@@ -244,7 +258,7 @@ struct Biquad {
 struct OnePole {
   double z = 0, a = 0;
   void setTime(double sr, double seconds) { a = std::exp(-1.0 / std::max(1.0, seconds * sr)); }
-  void setFreq(double sr, double hz) { a = std::exp(-kTwoPi * std::clamp(hz, 1.0, sr * 0.49) / sr); }
+  void setFreq(double sr, double hz) { a = std::exp(-kTwoPi * gl::clampSafe(hz, 1.0, sr * 0.49) / sr); }
   double process(double x) { return z = x + (z - x) * a; }
 };
 
@@ -267,7 +281,7 @@ struct DcBlock {
 struct Allpass1 {
   double a = 0, z = 0;
   void setFreq(double sr, double hz) {
-    double t = std::tan(kPi * std::clamp(hz, 5.0, sr * 0.49) / sr);
+    double t = std::tan(kPi * gl::clampSafe(hz, 5.0, sr * 0.49) / sr);
     a = (t - 1) / (t + 1);
   }
   double process(double x) {
@@ -289,9 +303,9 @@ struct FixedDelay {
     w = (w + 1) & (N - 1);
   }
   // Sample written d samples ago (d >= 1).
-  float tap(int d) const { return buf[(w - std::clamp(d, 1, N - 1)) & (N - 1)]; }
+  float tap(int d) const { return buf[(w - gl::clampSafe(d, 1, N - 1)) & (N - 1)]; }
   float tapFrac(double d) const {
-    d = std::clamp(d, 1.0, static_cast<double>(N - 2));
+    d = gl::clampSafe(d, 1.0, static_cast<double>(N - 2));
     int i = static_cast<int>(d);
     float fr = static_cast<float>(d - i);
     return tap(i) * (1 - fr) + tap(i + 1) * fr;

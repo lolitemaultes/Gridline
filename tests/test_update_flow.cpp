@@ -400,7 +400,7 @@ int main() {
   {
     Rig g("unlisted");
     testsrv::Route sums;
-    sums.body = "0000000000000000000000000000000000000000000000000000000000000000  Gridline-0.9.0-windows-x64-setup.exe\n";
+    sums.body = "0000000000000000000000000000000000000000000000000000000000000000  Gridline-0.9.0-windows-x64-installer.exe\n";
     g.srv.set("/dl/" + g.sumsName(), sums);
     Snapshot s = g.run();
     expect(s.outcome == Outcome::Failed && g.untouched(), "a file not in SHA256SUMS: refused");

@@ -169,6 +169,9 @@ int main() {
       std::raise(s);
     });
   gl::test::hermeticTestEnv("param_audit");
+  // K-859: the audit's sample carries the process number in its name, and Seltmann and Kerf take a bare 60 to 200
+  // in a file name for the tempo. A test that happened to be process 130 heard other beats than the baseline's.
+  gl::platform::setEnv("SELTMANN_NO_HINTS", "1");
   phase = "full audit";
   testFullAudit();
   phase = "baseline";

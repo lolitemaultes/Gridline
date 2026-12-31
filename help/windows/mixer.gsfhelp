@@ -1,0 +1,416 @@
+--- topic
+id: mixer
+kind: window
+title: Mixer
+summary: Every track's level, pan and effects, side by side, ending at the master.
+keywords: [mixer, tracks, strips, master, effects]
+tags: [mixer, mixing]
+see: [docs/mixer.md#the-master-zone-the-strips-and-the-inspector, docs/mixer.md#surround]
+status: draft
+---
+Each strip is one mixer track. Channels play into the track their rack row routes to; tracks send on to the
+master or to other tracks.
+
+The inspector beside the strips shows the selected track: its effect slots, its sends and where its input
+comes from.
+
+A track's menu has **Render selected tracks to audio clips**: each selected track's sound over the song as an audio clip at the song's start.
+
+With surround on (5.1 or 7.1), a placed track's pan knob becomes a position puck (right-click it for Sub send,
+Surround bus and Show on Stage) and its width knob becomes Spread. The Master shows one meter bar per speaker
+and a Listen on chip. The Master's and the surround buses' effects work on every channel; an installed plugin takes
+two channels, so its slot is marked 2.0 and the surround mix passes it by.
+
+--- topic
+id: mixer/inspector/effects/header
+kind: control
+title: Effects section
+summary: Folds or opens this section
+tags: [mixer]
+status: draft
+---
+Click to fold the section away or open it again. Gridline remembers your choice on this computer; it is not
+part of the project.
+
+--- topic
+id: mixer/inspector/eq/header
+kind: control
+title: EQ section
+summary: Folds or opens this section
+tags: [mixer]
+status: draft
+---
+Click to fold the section away or open it again. Until you choose, the equaliser stays folded while it is flat;
+folded, the header shows a short summary of its bands. Gridline remembers your choice on this computer.
+
+--- topic
+id: mixer/inspector/input/clip
+kind: control
+title: Clip lamp
+summary: Lights when the input reaches 0 dBFS
+tags: [mixer]
+status: draft
+---
+Lights when the input, after the trim, reaches 0 dBFS, and stays lit so a short peak is not missed. Click it
+to clear it.
+
+The lamp is only a warning on screen: it is not saved with the project. Lower the trim, or the level at the
+source, until it stays dark.
+
+--- topic
+id: mixer/inspector/input/polarity
+kind: control
+title: Input polarity
+summary: Invert the input's polarity (before the effects and the recording)
+tags: [mixer]
+status: draft
+---
+Turns the device input's polarity over before the meter, monitoring, recording and the effects. Use it when a
+microphone or cable arrives upside down.
+
+It is separate from Polarity in the track section, which turns the track's sound over after its effects. Off
+by default; one click is one undo step.
+
+--- topic
+id: mixer/inspector/input/source
+kind: control
+title: Input source
+summary: Device input feeding this track · no input device open: Settings → Audio
+tags: [mixer]
+status: draft
+---
+Picks which input of the audio device this track records from: a stereo pair, a single input, or none.
+Choosing none also disarms the track.
+
+When no input device is open the hint says so; open one in Settings, Audio. The master track has no input
+section.
+
+--- topic
+id: mixer/inspector/input/trim
+kind: control
+title: Input trim
+summary: Input gain before the track's effects, -24 to +24 dB (double-click: 0 dB)
+tags: [mixer]
+status: draft
+---
+Raises or lowers the device input before anything else on the track hears it: the input meter, monitoring,
+recording and the effects. Drag up or down to change it in 0.1 dB steps, from -24 to +24 dB; double-click
+returns it to 0 dB.
+
+It changes only the track shown in the inspector, and a whole drag is one undo step. The master track has no
+input section.
+
+--- topic
+id: mixer/inspector/sends/header
+kind: control
+title: Sends section
+summary: Folds or opens this section
+tags: [mixer]
+status: draft
+---
+Click to fold the section away or open it again. Gridline remembers your choice on this computer; it is not
+part of the project. The master track has no sends.
+
+--- topic
+id: mixer/inspector/sends/row[#mixer:*]/pre
+kind: control
+title: Pre-fader
+summary: Taps the track before its volume and pan
+tags: [mixer]
+status: draft
+---
+Moves where this send takes the track's sound: on, it is taken after the effects, EQ and stereo settings but
+before the track's volume and pan, so the fader no longer changes how much is sent. Off (new sends start off),
+the send follows the fader.
+
+It works for sidechain sends too.
+
+--- topic
+id: mixer/inspector/sends/row[#mixer:*]/remove
+kind: control
+title: Remove send
+summary: Remove send
+tags: [mixer]
+status: draft
+---
+Removes this send. Nothing replaces it: when a track has no sends left, it is not routed anywhere and plays
+nothing, and the section says so in red.
+
+Undo brings the send back.
+
+--- topic
+id: mixer/inspector/sends/row[#mixer:*]/sidechainOnly
+kind: control
+title: Sidechain only
+summary: Feeds only the destination's sidechain input, with no audio
+tags: [mixer]
+status: draft
+---
+Sends this track to the destination's sidechain input only: a compressor or gate there can listen to it, but
+none of its sound is added to the destination's mix.
+
+Turn it off to send audio again.
+
+--- topic
+id: mixer/inspector/strip/disable
+kind: control
+title: Disable track
+summary: The input passes straight through (no effects, EQ, fader) and costs no CPU
+tags: [mixer]
+status: draft
+---
+Lets the track's input pass straight through: its effects, EQ and fader are skipped and use no CPU.
+Pre-fader sends still get the signal. Turn it off again and the fader fades back in.
+
+It applies to every selected track at once, as one undo step, and the master can be disabled too.
+
+--- topic
+id: mixer/inspector/strip/header
+kind: control
+title: Track section
+summary: Folds or opens this section
+tags: [mixer]
+status: draft
+---
+Click to fold the section away or open it again. Gridline remembers your choice on this computer; it is not
+part of the project.
+
+--- topic
+id: mixer/inspector/strip/mono
+kind: control
+title: Mono
+summary: Make the track mono (width at 0%) or stereo again
+tags: [mixer]
+status: draft
+---
+Folds the track's stereo image down to mono, or brings it back to normal width. It sets the same value as the
+strip's width knob: full left of that knob is mono.
+
+It applies to every selected track, as one undo step.
+
+--- topic
+id: mixer/inspector/strip/polarity
+kind: control
+title: Polarity
+summary: Reverse polarity (selected tracks)
+tags: [mixer]
+status: draft
+---
+Turns the track's sound over after its effects and EQ; pre-fader sends get the turned signal too. Use it to
+fix a recording that cancels against another one.
+
+It applies to every selected track, as one undo step. The input section has its own polarity switch, which acts
+before the effects.
+
+--- topic
+id: mixer/inspector/strip/swapLR
+kind: control
+title: Swap left and right
+summary: Swap left and right (selected tracks)
+tags: [mixer]
+status: draft
+---
+Swaps the left and right sides of the track, after its stereo width and before the pre-fader sends and the
+fader.
+
+It applies to every selected track, as one undo step.
+
+--- topic
+id: mixer/inspector/strip/threaded
+kind: control
+title: Threaded processing
+summary: Allow threaded processing (off: the track always runs on the audio thread)
+tags: [mixer]
+status: draft
+---
+On (the default), the track may be processed on another CPU core alongside the others. Off, it always runs
+on the audio thread itself, which some plugins need.
+
+It applies to every selected track, as one undo step.
+
+--- topic
+id: mixer/strips/addtrack
+kind: control
+title: Add track
+summary: Add a mixer track
+tags: [mixer]
+status: draft
+---
+Adds a new mixer track at the end of the mixer, sending to the master, and selects it. The Mixer menu can add
+several at once.
+
+The mixer holds up to 500 tracks.
+
+--- topic
+id: mixer/strips/strip[#mixer:*]/plate
+kind: control
+title: Mixer track
+summary: One mixer track: its name, colour and number at the top of its strip.
+keywords: [track, strip, insert, rename, select]
+tags: [mixer]
+related: [mixer, mixer/strips/strip[#mixer:*]/solo]
+hint: runtime (the track's name, latency and CPU, then its mouse actions)
+status: draft
+---
+Click to select the track. Ctrl adds it to the selection or takes it out; Shift selects every track from the
+selected one to this one. Double-click to rename the track, drag to move it, and right-click for the track menu.
+Drop an effect here to put it in the track's first free slot. The master can be selected but not renamed or moved.
+
+--- topic
+id: mixer/strips/strip[#mixer:*]/solo
+kind: control
+title: Solo
+summary: Plays only this track and the tracks routed to and from it
+tags: [mixer]
+status: draft
+---
+Plays only the soloed tracks, together with the tracks they feed and the tracks that feed them, so a bus
+still hears its sources. The master always plays. Click again to unsolo.
+
+Linked tracks solo together, as one undo step. The master has no solo button.
+
+--- topic
+id: mixer/toolbar/hold
+kind: control
+title: Peak hold
+summary: Meters hold their peaks for a moment
+tags: [mixer]
+status: draft
+---
+Holds each meter's highest level for a moment as a small mark, so short peaks are easier to read.
+
+In a narrow mixer the button may not fit; the Mixer menu has it too.
+
+--- topic
+id: mixer/toolbar/meter[#option:*]
+kind: control
+title: Meter mode
+summary: Shows peak, RMS (average level) or both
+tags: [mixer]
+status: draft
+---
+Chooses what the strip meters show: the peak level, the RMS (average) level, or both together.
+
+The Mixer menu has the same choice.
+
+--- topic
+id: mixer/toolbar/routing
+kind: control
+title: Routing
+summary: Routing overview: every route between the tracks
+tags: [mixer]
+status: draft
+---
+Opens a window that draws every route between the mixer's tracks, sources on the left and the master on the
+right. Click a track there to select it.
+
+Only tracks that have routes or channels are drawn.
+
+--- topic
+id: mixer/toolbar/rows[#option:*]
+kind: control
+title: Strip rows
+summary: Wraps the inserts into this many rows
+tags: [mixer]
+status: draft
+---
+Wraps the mixer's tracks into one to four rows, so more of them fit on screen at once. The master and docked
+tracks span every row.
+
+In a narrow mixer the tracks wrap on their own; the Mixer menu still has the choice.
+
+--- topic
+id: mixer/toolbar/slots
+kind: control
+title: Effects on strips
+summary: Show each strip's effects on the strip (name and on / off)
+tags: [mixer]
+status: draft
+---
+Shows each track's effects on its strip, with their names and on/off state, so you can see a whole chain
+without opening the inspector. The strips grow taller to fit.
+
+The Mixer menu has the same switch.
+
+--- topic
+id: mixer/inspector/input/arm
+kind: control
+title: Arm for recording
+summary: Arms the track so the record button records its input.
+actions: Right-click: record safe
+statusline: Disk record: arm this track (the record button then records its input). {actions}
+keywords: [arm, record, input, safe]
+tags: [mixer, recording]
+status: draft
+---
+
+--- topic
+id: mixer/toolbar/menu
+kind: control
+title: Mixer menu
+summary: Opens the mixer's menu.
+statusline: Mixer menu: disk recording, delay compensation, view, tracks
+keywords: [menu, mixer, options]
+tags: [mixer, menus]
+status: draft
+---
+
+--- topic
+id: mixer/toolbar/waveforms
+kind: control
+title: Waveforms
+summary: Shows each track's waveform on its strip.
+statusline: Waveforms on the strips ({key})
+commands: [mixer.waveforms]
+keywords: [waveform, strips, view]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/toolbar/inspector
+kind: control
+title: Inspector
+summary: Shows or hides the inspector beside the strips.
+statusline: Inspector: show or hide the selected track's effects, sends and EQ ({key})
+commands: [mixer.inspector]
+keywords: [inspector, effects, sends, eq]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/strip/latency
+kind: control
+title: Manual latency
+summary: Manual latency: tells delay compensation this track is late by this much
+actions: e.g. external hardware
+keywords: [latency, delay compensation, hardware]
+tags: [mixer]
+status: draft
+---
+Use it for external hardware or anything else that delays the track. Drag to change it, or double-click to type a number; the readout next to it shows the same time in ms. The menu beside it sets it in ms, samples or beats, or resets it.
+
+--- topic
+id: mixer/strips/strip[#mixer:*]/sendLevel
+kind: control
+title: Send level
+summary: How much of the selected track is sent to this one.
+keywords: [send, level, route]
+tags: [mixer]
+hint: runtime (built from value)
+status: draft
+---
+It shows on a track the selected track already sends to. 1.00 is the full level and the top is 1.25. Drag up or down to change it; hold Shift for finer steps. Double-click or click with Ctrl held to reset it, and right-click for the menu. Turning it to 0 keeps the send; click the send arrow next to it to remove it.
+
+--- topic
+id: mixer/toolbar/layout[#option:*]
+kind: control
+title: Strip width
+summary: How wide the mixer strips are: compact, normal or wide.
+keywords: [strips, width, layout]
+tags: [mixer]
+hint: runtime (state: Compact strips/Normal strips/Wide strips)
+status: draft
+---
+Only wide strips show a mix knob on each effect slot. The choice is your own, not saved with the project. When the mixer is a thin column, the width is chosen for you and this switch is hidden.

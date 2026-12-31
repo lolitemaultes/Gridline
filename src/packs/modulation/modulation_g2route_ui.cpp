@@ -14,6 +14,7 @@
 #include "modulation.h"
 #include "modulation_dsp.h"
 #include "modulation_editors.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::modulation {
 
@@ -100,7 +101,7 @@ void sendEditorB(App& a, const PluginTarget& t, float width) {
       if (routed) {
         const std::vector<int> outs = self >= 0 ? flRouteOutputs(s, self) : std::vector<int>{};
         for (size_t k = 1; k < outs.size(); ++k) {
-          const std::string l = fmt("Route %.0f", static_cast<double>(k)) + "  " + trackLabel(s, outs[k]);
+          const std::string l = keycaps::fill(i18n::N_("Route %s"), {std::to_string(k)}) + "  " + trackLabel(s, outs[k]);
           if (ImGui::MenuItem(l.c_str(), nullptr, static_cast<int>(k) == target) && static_cast<int>(k) != target) a.doc.setParam(t.pid(SnTarget), static_cast<double>(k), false);
         }
         if (outs.size() <= 1) ImGui::TextDisabled("%s", i18n::tr("This track has no routes yet"));
@@ -114,16 +115,37 @@ void sendEditorB(App& a, const PluginTarget& t, float width) {
       ImGui::EndPopup();
     }
     // Number targets by: Mixer track | Route of this track. Switching keeps the same destination when it can (one step).
-    const float sy = y + h - kIn - kCtl, lw = 112, bw = (cw - 2 * kIn - lw - 8) / 2.0f;
-    lg::text(cv, nullptr, lg::kFLabel, kM + kIn, sy + 6, cv.c.textDim, i18n::tr("Number targets by"));
+    // K-542 (batch 5): one choice of two is one track (it was two lit buttons); its right cell shares the left edge and
+    // width of the node column above it (the dry and target boxes)
+    const float sy = y + h - kIn - kCtl, tx1 = kM + cw - kIn, tx0 = tx1 - 2.0f * (tx1 - g.dry.x);
+    rowLabel(cv, kM + kIn, sy, kCtl, i18n::tr("Number targets by"), cv.c.textDim);
     static const char* modes[2] = {"Mixer track", "Route of this track"};
     static const char* hints[2] = {"The target is a mixer track number", "The target is the n-th route out of this track (it follows the routing)"};
     const ParamId rp = t.pid(SnRoute);
     auto rdesc = describeParam(s, rp);
+    const ImVec2 ta = cv.p(tx0, sy), tb = cv.p(tx1, sy + kCtl);
+    dusk::segTrack(cv, ta, tb);
     for (int m = 0; m < 2; ++m) {
-      const float bx = kM + kIn + lw + static_cast<float>(m) * (bw + 8);
+      const float bx = m == 0 ? tx0 : g.dry.x, bw = m == 0 ? g.dry.x - tx0 : tx1 - g.dry.x;
       ImGui::PushID(m + 700);
-      if (lg::button(cv, modes[m], bx, sy, bw, kCtl, modes[m], routed == (m == 1), hints[m], colHot()) && routed != (m == 1)) {
+      const ImVec2 p0 = cv.p(bx, sy), p1 = cv.p(bx + bw, sy + kCtl);
+      ImGui::SetCursorScreenPos(p0);
+      const bool hit = ImGui::InvisibleButton(modes[m], ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
+      a11ytree::node(a11y::Role::Radio, i18n::tr(modes[m]));  // K-475
+      a11ytree::states(routed == (m == 1) ? a11y::state::Selected : 0);
+      const bool hov = ImGui::IsItemHovered(), on = routed == (m == 1);
+      if (hov) a.setHint(i18n::tr(hints[m]));
+      {  // the faces drawn here (not segInTrack's even split): the right one starts exactly on the node column's left edge
+        const ImVec2 f0(m == 0 ? ta.x + cv.d(2.0f) : cv.p(g.dry.x, 0).x, ta.y + cv.d(2.0f)),
+            f1(m == 0 ? cv.p(g.dry.x, 0).x - cv.d(2.0f) : tb.x - cv.d(2.0f), tb.y - cv.d(2.0f));
+        const theme::FaceLook l = ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), on, hov, ImGui::IsItemActive(), false, colHot(), "send::numbering");
+        lg::geo("face", modes[m], (f0.x - cv.p(0, 0).x) / cv.d(1.0f), sy + 2, (f1.x - f0.x) / cv.d(1.0f), kCtl - 4);
+        ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(lg::kFBody));
+        theme::centreText(cv.dl, ImGui::GetFont(), cv.font(lg::kFBody), f0, f1, l.text, i18n::tr(modes[m]));
+        ImGui::PopFont();
+      }
+      lg::geo("btn", modes[m], bx, sy, bw, kCtl);
+      if (hit && !on) {
         PluginState ns = st;
         ns.params[SnRoute] = static_cast<float>(m);
         ns.params[SnTarget] = static_cast<float>(convertTarget(s, self, target, m == 1));
@@ -133,6 +155,7 @@ void sendEditorB(App& a, const PluginTarget& t, float width) {
         if (m == 0) pui::devItemHere(rp);
         pui::paramMenuItem(a, rp, *rdesc);
       }
+      pui::nameParamItem(rp, m);  // K-482 H1: both cells of the numbering switch: params/targetNumbering[#option:m]
       ImGui::PopID();
     }
   }
@@ -168,16 +191,18 @@ void sendEditorB(App& a, const PluginTarget& t, float width) {
     cv.dl->AddLine(ImVec2(xp, pw.first.y + 2), ImVec2(xp, pw.second.y - 2), theme::withAlpha(cv.c.textHi, 0.5f), 1.0f);
     dusk::glowDot(cv.dl, ImVec2(xp, q1.y - static_cast<float>(g.ll) * (q1.y - q0.y)), cv.d(3.5f), cL, cv.c.dark);
     dusk::glowDot(cv.dl, ImVec2(xp, q1.y - static_cast<float>(g.rr) * (q1.y - q0.y)), cv.d(3.5f), cR, cv.c.dark);
-    k401fx::tag(cv, gx + 6, y + h - kIn - 14, "L", cL);
-    k401fx::tag(cv, gx + gw - 6, y + h - kIn - 14, "R", cR, 1);
+    // K-539: each letter under the flat end of its own curve (in the bottom corners the other curve ran through it)
+    k401fx::tag(cv, gx + 6, y + 39, "L", cL);
+    k401fx::tag(cv, gx + gw - 6, y + 39, "R", cR, 1);
     if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(pw.first, pw.second)) {
       const double p = std::clamp(-1.0 + 2.0 * (ImGui::GetIO().MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x), -1.0, 1.0);
       const g2::SendGains h2 = g2::sendGains(routed, p);
       std::string r = panText(p) + ": " + fmt("left %.0f%%", h2.ll * 100.0) + fmt(", right %.0f%%", h2.rr * 100.0);
       if (routed) r += fmt(" (+%.0f%% folded across)", std::max(h2.lr, h2.rl) * 100.0);
-      dusk::graphReadout(r);
-      a.setHint(r + "   (" + (routed ? "the route pan law: the far side folds in at half weight, dashed" : "the balance law: the far side fades, centre is unity") +
-                "; line: the Pan now)");
+      dusk::graphReadout(r, pw.first, pw.second);
+      a.setHint(keycaps::fill(routed ? i18n::N_("%s   (the route pan law: the far side folds in at half weight, dashed; line: the Pan now)")
+                                     : i18n::N_("%s   (the balance law: the far side fades, centre is unity; line: the Pan now)"),
+                              {r}));
     }
   }
   dusk::end(cv);

@@ -1,0 +1,290 @@
+template	window	kind	hinted	screens	hint	texts	type
+browser/addFolder	browser	item	1	studio,piano,settings,channel,effect,wide,narrow	Add a folder of samples or projects to the browser (it is indexed for search)	1	button.push
+browser/filters/chip[#chip:*]	browser	item	1	studio,piano,settings,channel,effect,wide,narrow	Sounds that fit the song's key and tempo, best first	6	
+browser/newFolder	browser	item	1	studio,piano,settings,channel,effect,wide,narrow,preview	New folder (click to choose where)	2	button.icon
+browser/pvsync[#option:*]	browser	item	1	preview	Tempo sync: previews (and audio clips dropped on the playlist) follow the song tempo when the file's tempo is known	2	choice.segmented
+browser/refresh	browser	item	1	studio,piano,settings,channel,effect,wide,narrow	Re-reads the folders and indexes new or changed files	1	button.icon
+browser/tabs/addTab	browser	item	1	studio,piano,settings,channel,effect,wide,narrow	Add a tab: a folder, or a tab you closed	1	
+browser/tabs/tab[#tab:*]	browser	item	1	studio,piano,settings,channel,effect,wide,narrow	Favourite plugins and starred files   (right-click: move or close this tab)	5	
+browser/toolbar/collapse	browser	item	1	studio,piano,settings,channel,effect,wide,narrow	Collapse all folders	1	button.icon
+browser/toolbar/picker	browser	item	1	studio,piano,settings,channel,effect,wide,narrow	Plugin picker (F8)	1	button.icon
+browser/toolbar/search	browser	item	1	studio,piano,settings,channel,effect,wide,narrow	Search plugins, presets and files · filters: type:audio|midi|preset|project|effect  tag:kick  bpm:120-130  key:Am  len:<2	0	
+browser/toolbar/toolbar	browser	container	0	studio,piano,settings,channel,effect,wide,narrow		0	
+browser/tree	browser	container	0	studio,piano,settings,channel,effect,wide,narrow		0	
+browser/tree/row[#node:*]	browser	item	0	studio,piano,settings,channel,effect,wide,narrow		0	
+browser/tree/section[#node:*]	browser	item	1	studio,piano,settings,channel,effect,wide,narrow	/tmp/gridline-help-audit/studio/cfg/gridline/Clipboard files   (right-click: new folder)	22	
+channelRack/add	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Add an instrument channel	1	button.icon
+channelRack/addChannel	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Add an instrument channel (or drop an instrument / audio file onto the rack)	1	
+channelRack/barsdn	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Shorter pattern	1	button.icon
+channelRack/barsup	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Longer pattern	1	button.icon
+channelRack/graph	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Graph editor (Ctrl+K): step velocity, pan, release, fine pitch, mod X / Y, shift and keyboard (note) of the selected channel	1	button.icon
+channelRack/group	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Shows all channels or one group (groups are saved with the project)	1	choice.dropdown
+channelRack/menubtn	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Channel rack menu: selected channels, sorting, colours	1	button.icon
+channelRack/row[#channel:*]/mixerTrack	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Drag up or down, or scroll, to change it; right-click to pick (M = master)	1	
+channelRack/row[#channel:*]/mute	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Click: mute this channel · right-click: solo it, again: back to normal · Shift+click: select	1	
+channelRack/row[#channel:*]/name	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Graphite Mallet	23	
+channelRack/row[#channel:*]/notes	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Click to edit these notes in the piano roll	1	
+channelRack/row[#channel:*]/pan	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Drag to change, Ctrl+wheel to fine-tune	5	knob.bipolar
+channelRack/row[#channel:*]/select	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Select: click adds or removes this channel · right-click: this one only · Shift+click: a run · the keyboard plays every selected channel	1	
+channelRack/row[#channel:*]/step[#step:*]	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Step 15   (click/drag: paint · right-drag: erase · Insert / Delete: insert or remove a step here)	32	
+channelRack/row[#channel:*]/volume	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Volume: 44%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)   Drag to change, Ctrl+wheel to fine-tune	1	knob.unipolar
+channelRack/rows	channelRack	container	0	studio,piano,settings,channel,effect,wide,narrow		0	
+channelRack/spb	channelRack	item	1	studio,piano,settings,channel,effect,wide	Steps per bar	1	choice.dropdown
+channelRack/swing	channelRack	item	1	studio,piano,settings,channel,effect,wide,narrow	Swing: 0%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	knob.unipolar
+channelRack/swingpreset	channelRack	item	1	studio,piano,settings,channel,effect,wide	Swing preset: Straight pattern steps (click for presets, save and the groove editor)	1	choice.dropdown
+channelRack/timescroll	channelRack	item	1	narrow	Steps: drag to scroll the pattern (Shift+wheel or a sideways swipe over the steps also scrolls)	1	
+channelRack/toolbar	channelRack	container	0	studio,piano,settings,channel,effect,wide,narrow		0	
+channelSettings[#channel:*]/a	channelSettings[#channel:*]	item	1	channel	Compare: state A	1	button.push
+channelSettings[#channel:*]/b	channelSettings[#channel:*]	item	1	channel	Compare: state B	1	button.push
+channelSettings[#channel:*]/color	channelSettings[#channel:*]	item	1	channel	Channel colour	1	
+channelSettings[#channel:*]/copyab	channelSettings[#channel:*]	item	1	channel	Copy the current state to the other compare slot	1	button.icon
+channelSettings[#channel:*]/envelopeView	channelSettings[#channel:*]	item	1	channel	Dual Body Shell (amber) and Snare Wire (cyan) envelopes overlaid on composite waveform	2	
+channelSettings[#channel:*]/hdrmenu	channelSettings[#channel:*]	item	1	channel	Instrument menu: presets, state, channel	1	button.icon
+channelSettings[#channel:*]/header/name	channelSettings[#channel:*]	item	1	channel	Snare	2	
+channelSettings[#channel:*]/inst	channelSettings[#channel:*]	item	1	channel	Instrument	1	choice.dropdown
+channelSettings[#channel:*]/keyboard	channelSettings[#channel:*]	item	1	channel	D#4, velocity 41%   (click to hear the drum; higher on the key plays softer)	1	
+channelSettings[#channel:*]/name	channelSettings[#channel:*]	item	1	channel	Channel name	1	
+channelSettings[#channel:*]/next	channelSettings[#channel:*]	item	1	channel	Next preset	1	button.icon
+channelSettings[#channel:*]/params/bodyDecay	channelSettings[#channel:*]	item	1	channel	Body decay: 150 ms   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/bodyHarmonics	channelSettings[#channel:*]	item	1	channel	Body harmonics: 0%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/click	channelSettings[#channel:*]	item	1	channel	Click: 10%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/noiseBand	channelSettings[#channel:*]	item	1	channel	Noise band: 3.00 kHz   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/noiseDecay	channelSettings[#channel:*]	item	1	channel	Noise decay: 160 ms   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/noiseWidth	channelSettings[#channel:*]	item	1	channel	Noise width: 80%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/pan	channelSettings[#channel:*]	item	1	channel	Pan: Centred   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/pitchSweep	channelSettings[#channel:*]	item	1	channel	Pitch sweep: +4 st   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/ringMod	channelSettings[#channel:*]	item	1	channel	Ring mod: 0%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/snappy	channelSettings[#channel:*]	item	1	channel	Snappy: 58%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/sweepTime	channelSettings[#channel:*]	item	1	channel	Sweep time: 15 ms   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/tone	channelSettings[#channel:*]	item	1	channel	Tone: 55%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	2	
+channelSettings[#channel:*]/params/toneTilt	channelSettings[#channel:*]	item	1	channel	Tone tilt: -5.0 dB   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/tune	channelSettings[#channel:*]	item	1	channel	Tune: 205 Hz   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/velocityToTone	channelSettings[#channel:*]	item	1	channel	Velocity to tone: 0%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+channelSettings[#channel:*]/params/volume	channelSettings[#channel:*]	item	1	channel	Volume: 100%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	2	
+channelSettings[#channel:*]/preset	channelSettings[#channel:*]	item	1	channel	Factory sounds, your saved presets and imported libraries (type to search)	1	choice.dropdown
+channelSettings[#channel:*]/prev	channelSettings[#channel:*]	item	1	channel	Previous preset	1	button.icon
+channelSettings[#channel:*]/route	channelSettings[#channel:*]	item	1	channel	Mixer track this channel plays through	1	choice.dropdown
+channelSettings[#channel:*]/routefree	channelSettings[#channel:*]	item	1	channel	This channel already has a mixer track of its own: click to name the track after the channel	1	button.icon
+channelSettings[#channel:*]/save	channelSettings[#channel:*]	item	1	channel	Save as a user preset	1	button.icon
+channelSettings[#channel:*]/spectrumView	channelSettings[#channel:*]	item	1	channel	Wires: the noise filter with Tilt (blue); body: the two shell tones (amber)	1	
+channelSettings[#channel:*]/strip	channelSettings[#channel:*]	item	1	channel	Show the channel strip (volume, pan, pitch, keyboard)	1	button.icon
+channelSettings[#channel:*]/winpages[#option:*]	channelSettings[#channel:*]	item	1	channel	Tuning, timing, polyphony, cut groups, echo, layering and display group of this channel	2	choice.segmented
+channelSettings[#channel:*]/zoomGrip	channelSettings[#channel:*]	item	1	channel	Drag to resize the editor; its size is remembered for this plugin  (100 %)	1	
+dockHost/dockSpace	dockHost	container	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+fitToChords/cancel	fitToChords	item	1	piano	Close without changing anything (Esc)	1	button.push
+fitToChords/copy[#option:*]	fitToChords	item	1	piano	This clip gets its own copy of the pattern, fitted; the other places keep the original	2	choice.segmented
+fitToChords/fit	fitToChords	item	1	piano	Fit the notes (Enter): one undo step	1	button.push
+fitToChords/mode[#option:*]	fitToChords	item	1	piano	Every note moves with the chord's root, from the first chord (for riffs and bass lines).	3	choice.segmented
+fxEditor[#mixer:*/slot:*]/a	fxEditor[#mixer:*/slot:*]	item	1	effect	Compare: state A	1	button.push
+fxEditor[#mixer:*/slot:*]/b	fxEditor[#mixer:*/slot:*]	item	1	effect	Compare: state B	1	button.push
+fxEditor[#mixer:*/slot:*]/compareFlip	fxEditor[#mixer:*/slot:*]	item	1	effect	Flip with the spare state (A/B compare)	1	
+fxEditor[#mixer:*/slot:*]/compareStore	fxEditor[#mixer:*/slot:*]	item	1	effect	Store this state as the spare (A/B compare)	1	
+fxEditor[#mixer:*/slot:*]/copyab	fxEditor[#mixer:*/slot:*]	item	1	effect	Copy the current state to the other compare slot	1	button.icon
+fxEditor[#mixer:*/slot:*]/hdrmenu	fxEditor[#mixer:*/slot:*]	item	1	effect	Effect menu: presets, state, slot	1	button.icon
+fxEditor[#mixer:*/slot:*]/header/name	fxEditor[#mixer:*/slot:*]	item	1	effect	Parametric EQ	1	
+fxEditor[#mixer:*/slot:*]/macros/fold	fxEditor[#mixer:*/slot:*]	item	1	effect	The eight macro knobs of this mixer track: each can drive controls of any effect on it	1	
+fxEditor[#mixer:*/slot:*]/mix	fxEditor[#mixer:*/slot:*]	item	1	effect	Mix: 100%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	knob.unipolar
+fxEditor[#mixer:*/slot:*]/next	fxEditor[#mixer:*/slot:*]	item	1	effect	Next preset	1	button.icon
+fxEditor[#mixer:*/slot:*]/on	fxEditor[#mixer:*/slot:*]	item	1	effect	Turns this effect on or off (off bypasses it)	1	button.push
+fxEditor[#mixer:*/slot:*]/options	fxEditor[#mixer:*/slot:*]	item	1	effect	Settings: band solo on Shift, tokens, phase rotation, histogram, heat map	1	
+fxEditor[#mixer:*/slot:*]/params/band1Enabled	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 1: click: hear this band only (again: all bands) · Ctrl+click: mute or unmute · right-click: parameter menu	1	
+fxEditor[#mixer:*/slot:*]/params/band1Freq	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 1 freq: 28.0 Hz   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band1Gain	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 1 gain: +0.0 dB   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band1Order	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 1 order: Normal (2)   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band1Type	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 1 type: Low cut   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band1Width	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 1 width: 61%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band2Enabled	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 2: click: hear this band only (again: all bands) · Ctrl+click: mute or unmute · right-click: parameter menu	1	
+fxEditor[#mixer:*/slot:*]/params/band2Freq	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 2 freq: 200 Hz   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band2Gain	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 2 gain: -4.5 dB   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band2Order	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 2 order: Normal (2)   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band2Type	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 2 type: Peak   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band2Width	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 2 width: 39%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band3Enabled	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 3: click: hear this band only (again: all bands) · Ctrl+click: mute or unmute · right-click: parameter menu	1	
+fxEditor[#mixer:*/slot:*]/params/band3Freq	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 3 freq: 380 Hz   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band3Gain	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 3 gain: -2.5 dB   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band3Order	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 3 order: Normal (2)   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band3Type	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 3 type: Peak   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band3Width	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 3 width: 39%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band4Enabled	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 4: click: hear this band only (again: all bands) · Ctrl+click: mute or unmute · right-click: parameter menu	1	
+fxEditor[#mixer:*/slot:*]/params/band4Freq	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 4 freq: 632 Hz   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band4Gain	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 4 gain: +0.0 dB   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band4Order	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 4 order: Normal (2)   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band4Type	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 4 type: Peak   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band4Width	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 4 width: 39%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band5Enabled	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 5: click: hear this band only (again: all bands) · Ctrl+click: mute or unmute · right-click: parameter menu	1	
+fxEditor[#mixer:*/slot:*]/params/band5Freq	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 5 freq: 1.36 kHz   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band5Gain	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 5 gain: +0.0 dB   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band5Order	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 5 order: Normal (2)   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band5Type	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 5 type: Peak   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band5Width	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 5 width: 39%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band6Enabled	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 6: click: hear this band only (again: all bands) · Ctrl+click: mute or unmute · right-click: parameter menu	1	
+fxEditor[#mixer:*/slot:*]/params/band6Freq	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 6 freq: 3.80 kHz   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band6Gain	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 6 gain: +1.5 dB   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band6Order	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 6 order: Normal (2)   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band6Type	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 6 type: Peak   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band6Width	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 6 width: 39%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band7Enabled	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 7: click: hear this band only (again: all bands) · Ctrl+click: mute or unmute · right-click: parameter menu	1	
+fxEditor[#mixer:*/slot:*]/params/band7Freq	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 7 freq: 6.32 kHz   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band7Gain	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 7 gain: +0.0 dB   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/band7Order	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 7 order: Normal (2)   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band7Type	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 7 type: High shelf   (click: list · wheel: step)	1	
+fxEditor[#mixer:*/slot:*]/params/band7Width	fxEditor[#mixer:*/slot:*]	item	1	effect	Band 7 width: 61%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/linearPhase	fxEditor[#mixer:*/slot:*]	item	1	effect	Linear phase: off (2048 taps, latency 70 ms)   (click or scroll to change)	1	
+fxEditor[#mixer:*/slot:*]/params/listen	fxEditor[#mixer:*/slot:*]	item	1	effect	Listen: Off   (click or scroll to change)	1	
+fxEditor[#mixer:*/slot:*]/params/mainLevel	fxEditor[#mixer:*/slot:*]	item	1	effect	Main level: +0.0 dB   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	
+fxEditor[#mixer:*/slot:*]/params/monitor	fxEditor[#mixer:*/slot:*]	item	1	effect	Monitor: Off	1	
+fxEditor[#mixer:*/slot:*]/params/monitor[#option:*]	fxEditor[#mixer:*/slot:*]	item	1	effect	Monitor: In	2	
+fxEditor[#mixer:*/slot:*]/params/quality	fxEditor[#mixer:*/slot:*]	item	1	effect	Quality: off   (click Off or On)	1	
+fxEditor[#mixer:*/slot:*]/params/quality[#option:*]	fxEditor[#mixer:*/slot:*]	item	1	effect	Quality: off   (click Off or On)	1	
+fxEditor[#mixer:*/slot:*]/preset	fxEditor[#mixer:*/slot:*]	item	1	effect	Factory sounds, your saved presets and imported libraries (type to search)	1	choice.dropdown
+fxEditor[#mixer:*/slot:*]/prev	fxEditor[#mixer:*/slot:*]	item	1	effect	Previous preset	1	button.icon
+fxEditor[#mixer:*/slot:*]/responseGraph	fxEditor[#mixer:*/slot:*]	item	0	effect		0	
+fxEditor[#mixer:*/slot:*]/save	fxEditor[#mixer:*/slot:*]	item	1	effect	Save as a user preset	1	button.icon
+fxEditor[#mixer:*/slot:*]/tooltip00	fxEditor[#mixer:*/slot:*]	item	1	effect	4.72 kHz · D8 · -11.8 dB   (drag: output level · wheel: output level · double-click: add a band here)	1	
+fxEditor[#mixer:*/slot:*]/zoomGrip	fxEditor[#mixer:*/slot:*]	item	1	effect	Drag to resize the editor; its size is remembered for this plugin  (100 %)	1	
+menuBar/add	menuBar	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+menuBar/edit	menuBar	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+menuBar/file	menuBar	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+menuBar/help	menuBar	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+menuBar/options	menuBar	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+menuBar/patterns	menuBar	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+menuBar/tools	menuBar	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+menuBar/view	menuBar	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+mixer/inspector	mixer	container	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+mixer/inspector/effects/header	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Folds or opens this section	0	
+mixer/inspector/effects/slot[#slot:*]/editor	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Show the plugin's window	2	button.icon
+mixer/inspector/effects/slot[#slot:*]/effect	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Click to insert an effect (or drop one from the browser)	2	
+mixer/inspector/effects/slot[#slot:*]/enable	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Empty slot	2	
+mixer/inspector/effects/slot[#slot:*]/mix	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Drag to change, Ctrl+wheel to fine-tune	2	knob.unipolar
+mixer/inspector/eq/header	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Folds or opens this section	0	
+mixer/inspector/input/arm	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Disk record: arm this track (the record button then records its input). Right-click: record safe	1	button.push
+mixer/inspector/input/clip	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Lights when the input reaches 0 dBFS	1	
+mixer/inspector/input/level	mixer	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+mixer/inspector/input/monitor[#option:*]	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Never hear the input (it is still recorded)	3	choice.segmented
+mixer/inspector/input/polarity	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Invert the input's polarity (before the effects and the recording)	1	button.push
+mixer/inspector/input/source	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Device input feeding this track · no input device open: Settings → Audio	1	choice.dropdown
+mixer/inspector/input/trim	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Input gain before the track's effects, -24 to +24 dB (double-click: 0 dB)	1	
+mixer/inspector/sends/header	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Folds or opens this section	0	
+mixer/inspector/sends/routeChannelsHere	mixer	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	button.push
+mixer/inspector/sends/row[#mixer:*]/level	mixer	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+mixer/inspector/sends/row[#mixer:*]/pre	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Taps the track before its volume and pan	1	button.push
+mixer/inspector/sends/row[#mixer:*]/remove	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Remove send	1	button.icon
+mixer/inspector/sends/row[#mixer:*]/sidechainOnly	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Feeds only the destination's sidechain input, with no audio	1	button.push
+mixer/inspector/strip/disable	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	The input passes straight through (no effects, EQ, fader) and costs no CPU	1	button.push
+mixer/inspector/strip/header	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Folds or opens this section	0	
+mixer/inspector/strip/latency	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Manual latency: tells delay compensation this track is late by this much (e.g. external hardware)	1	
+mixer/inspector/strip/latencyMenu	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Track latency: reset, set in ms / samples / beats	1	button.icon
+mixer/inspector/strip/mono	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Make the track mono (width at 0%) or stereo again	1	button.push
+mixer/inspector/strip/polarity	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Reverse polarity (selected tracks)	1	button.push
+mixer/inspector/strip/swapLR	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Swap left and right (selected tracks)	1	button.push
+mixer/inspector/strip/threaded	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Allow threaded processing (off: the track always runs on the audio thread)	1	button.push
+mixer/strips/addtrack	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Add a mixer track	1	button.icon
+mixer/strips/strip[#mixer:*]/mute	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Turn off	1	
+mixer/strips/strip[#mixer:*]/pan	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Drag to change, Ctrl+wheel to fine-tune	2	knob.bipolar
+mixer/strips/strip[#mixer:*]/plate	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Space   (click: select · Ctrl/Shift: add to selection · double-click: rename · drag: move · right-click: track menu · drop an effect here)	44	
+mixer/strips/strip[#mixer:*]/route	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Send Kick to this track (right-click: route only / sidechain / pre-fader)	3	
+mixer/strips/strip[#mixer:*]/sendLevel	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Send level: 1.00   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)   Drag to change, Ctrl+wheel to fine-tune	2	knob.unipolar
+mixer/strips/strip[#mixer:*]/separation	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Stereo separation: 0.00   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)   Drag to change, Ctrl+wheel to fine-tune	2	knob.bipolar
+mixer/strips/strip[#mixer:*]/solo	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Plays only this track and the tracks routed to and from it	1	
+mixer/strips/strip[#mixer:*]/volume	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Volume: 80%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)   Drag to change, Ctrl+wheel to fine-tune	22	fader.volume
+mixer/strips/strips	mixer	container	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+mixer/toolbar	mixer	container	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+mixer/toolbar/hold	mixer	item	1	mixer	Meters hold their peaks for a moment	1	button.push
+mixer/toolbar/inspector	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Inspector: show or hide the selected track's effects, sends and EQ (Ctrl+I)	1	button.toggle
+mixer/toolbar/layout[#option:*]	mixer	item	1	mixer	Wide strips	1	choice.segmented
+mixer/toolbar/menu	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Mixer menu: disk recording, delay compensation, view, tracks	1	button.icon
+mixer/toolbar/meter[#option:*]	mixer	item	1	mixer,wide	Shows peak, RMS (average level) or both	1	choice.segmented
+mixer/toolbar/routing	mixer	item	1	mixer	Routing overview: every route between the tracks	1	button.push
+mixer/toolbar/rows[#option:*]	mixer	item	1	mixer	Wraps the inserts into this many rows	1	choice.segmented
+mixer/toolbar/slots	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Show each strip's effects on the strip (name and on / off)	1	button.push
+mixer/toolbar/view[#option:*]	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Stage: place the tracks on a stage (left and right, near and far)	2	
+mixer/toolbar/waveforms	mixer	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Waveforms on the strips (Alt+W)	1	button.toggle
+notificationCards/notifications	notificationCards	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+notifications/card[~toast:*]	notifications	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+openSound/pvsync[#option:*]	openSound	item	1	openSound	Tempo sync: previews (and audio clips dropped on the playlist) follow the song tempo when the file's tempo is known	2	choice.segmented
+pianoRoll/channel	pianoRoll	item	1	piano	The channel being edited (tick others in the list to edit them here too)	1	
+pianoRoll/menubtn	pianoRoll	item	1	piano	Piano roll menu: tools, selection, chords, snap, view	1	button.icon
+pianoRoll/notes	pianoRoll	item	0	piano		0	
+pianoRoll/pattern	pianoRoll	item	1	piano	Double the pattern's length (its notes and automation repeat)	1	
+pianoRoll/pianoToolBend	pianoRoll	item	1	piano	Pitch bend (N): drag anywhere on a note to bend its pitch like an automation line (semitone steps, Alt: free); right-click a point: its curve menu, Shift+click: its next curve; double-click a point to remove it, a curve to straighten it, the note to reset its line	1	button.icon
+pianoRoll/pianoToolDelete	pianoRoll	item	1	piano	Delete (D): click or drag over notes to delete them	1	button.icon
+pianoRoll/pianoToolDetune	pianoRoll	item	1	piano	Detune (U): drag a note up / down to change its fine pitch (Shift: finer)	1	button.icon
+pianoRoll/pianoToolDraw	pianoRoll	item	1	piano	Draw (P): click to add, Shift+click and drag to set the new note's length, drag to move, drag the end to resize, right-click deletes	1	button.icon
+pianoRoll/pianoToolMute	pianoRoll	item	1	piano	Mute (T): click or drag over notes to mute / unmute them	1	button.icon
+pianoRoll/pianoToolPaint	pianoRoll	item	1	piano	Paint (B): paint notes while dragging	1	button.icon
+pianoRoll/pianoToolPlay	pianoRoll	item	1	piano	Playback (Y): hold and move to hear the notes under the pointer	1	button.icon
+pianoRoll/pianoToolSelect	pianoRoll	item	1	piano	Select (E): drag a box; Ctrl+drag selects with any tool	1	button.icon
+pianoRoll/pianoToolSlice	pianoRoll	item	1	piano	Slice (C): drag across notes to cut them	1	button.icon
+pianoRoll/pianoToolVibrato	pianoRoll	item	1	piano	Vibrato (V): drag up on a note: vibrato depth; sideways or the wheel: its rate; the round handles: fade in and out (up or down: their curve); right-click: shape, sync, presets, copy and paste	1	button.icon
+pianoRoll/pianoToolZoom	pianoRoll	item	1	piano	Zoom (Z): drag a range to fill the view, click zooms in, right-click zooms out	1	button.icon
+pianoRoll/prfollow	pianoRoll	item	1	piano	Auto scrolling is on: the piano roll and channel rack follow the pattern position while it plays (click to keep the view still)	1	button.icon
+pianoRoll/snap	pianoRoll	item	1	piano	Snap: Line and Cell follow the zoom (free at the deepest zoom); hold Alt while dragging to invert snapping	1	choice.dropdown
+pianoRoll/snapicon	pianoRoll	item	1	piano	Snap: snap to the grid chosen beside it (hold Alt while dragging to bypass)	1	button.icon
+pianoRoll/stamp	pianoRoll	item	1	piano	Picks a chord for Draw and Paint to place (the clicked key is its root)	1	button.icon
+pianoRoll/toolbar	pianoRoll	container	0	piano		0	
+pianoRoll/zoomIn	pianoRoll	item	1	piano	Zoom in (PgUp, Ctrl+wheel)	1	button.icon
+pianoRoll/zoomOut	pianoRoll	item	1	piano	Zoom out (PgDn, Ctrl+wheel)	1	button.icon
+playlist/arrangement	playlist	item	0	studio,settings,channel,effect,wide,narrow		0	
+playlist/picker	playlist	container	0	studio,settings,channel,effect,wide		0	
+playlist/picker/clearSearch	playlist	item	1	search	Clear search	1	button.icon
+playlist/picker/matchesIn[#option:*]	playlist	item	1	search	Shows what matches in this list	1	button.push
+playlist/picker/newPattern	playlist	item	1	studio,settings,channel,effect,wide	New pattern: adds one after the last and selects it	1	button.icon
+playlist/picker/newPatternBand	playlist	item	0	studio,settings,channel,effect,wide		0	
+playlist/picker/row[#source:*]	playlist	item	1	studio,settings,channel,effect,wide	Click: current source · drag into the playlist · double-click: edit · right-click: menu	1	
+playlist/picker/search	playlist	item	1	studio,settings,channel,effect,wide	Shows the patterns, audio clips or automation whose name has these words · Enter: use the first one · Esc: clear	1	
+playlist/picker/tab[#option:*]	playlist	item	1	studio,settings,channel,effect,wide	Automation clip sources	3	
+playlist/toolbar	playlist	container	0	studio,settings,channel,effect,wide,narrow		0	
+playlist/toolbar/arrangement	playlist	item	1	studio,settings,channel,effect,wide	Arrangement: switch, add, duplicate, rename or delete arrangements	1	
+playlist/toolbar/follow	playlist	item	1	studio,settings,channel,effect,wide,narrow	Auto scrolling is on: the playlist follows the song position while it plays (click to keep the view still)	1	button.icon
+playlist/toolbar/menubtn	playlist	item	1	studio,settings,channel,effect,wide,narrow	Playlist options: edit, select, snap, view, picker panel, tracks	1	button.icon
+playlist/toolbar/playlistToolDelete	playlist	item	1	studio,settings,channel,effect,wide,narrow	Delete (D): click or drag over clips to delete them	1	button.icon
+playlist/toolbar/playlistToolDraw	playlist	item	1	studio,settings,channel,effect,wide,narrow	Draw (P): click places the current clip source, drag moves, drag an edge to resize / trim, Shift+drag copies, right-click deletes	1	button.icon
+playlist/toolbar/playlistToolMute	playlist	item	1	studio,settings,channel,effect,wide,narrow	Mute (T): click or drag over clips to mute / unmute them	1	button.icon
+playlist/toolbar/playlistToolPaint	playlist	item	1	studio,settings,channel,effect,wide,narrow	Paint (B): paint clips while dragging: the current source, one after another	1	button.icon
+playlist/toolbar/playlistToolPlay	playlist	item	1	studio,settings,channel,effect,wide,narrow	Playback (Y): hold to play from the pointer, drag to scrub	1	button.icon
+playlist/toolbar/playlistToolSelect	playlist	item	1	studio,settings,channel,effect,wide,narrow	Select (E): drag a box (Ctrl+drag selects with any tool, Shift adds)	1	button.icon
+playlist/toolbar/playlistToolSlice	playlist	item	1	studio,settings,channel,effect,wide,narrow	Slice (C): click a clip to cut it, drag up / down to cut every clip the line crosses, drag sideways to cut out a region (Shift: all tracks, Ctrl+Alt: snap to transients)	1	button.icon
+playlist/toolbar/playlistToolSlip	playlist	item	1	studio,settings,channel,effect,wide,narrow	Slip (S): drag inside a clip to move its content without moving the clip	1	button.icon
+playlist/toolbar/playlistToolWarp	playlist	item	1	studio,settings,channel,effect,wide,narrow	Warp (W): click an audio clip to add a warp marker, drag a marker to stretch the audio around it (Alt: off the grid, Shift: slide the audio under it), double-click or right-click removes it	1	button.icon
+playlist/toolbar/playlistToolZoom	playlist	item	1	studio,settings,channel,effect,wide,narrow	Zoom (Z): drag a range to fill the view, click zooms in, right-click zooms out	1	button.icon
+playlist/toolbar/snapicon	playlist	item	1	studio,settings,channel,effect,wide,narrow	Snap: click for the grid menu, right-click turns snapping off / on (Alt while dragging bypasses it)	1	button.icon
+playlist/toolbar/source	playlist	item	1	studio,settings,channel,effect,wide	Current clip source: click to choose, right-click: rename & options	1	
+settings/askToSetUpATrackWhenNothingIsArmed	settings	item	1	settings	Record and Play with no mixer track armed asks whether to arm one with your audio input	1	
+settings/bits[#option:*]	settings	item	0	settings		0	choice.segmented
+settings/bufferSize[#option:*]	settings	item	0	settings		0	choice.segmented
+settings/delayCompensation	settings	item	1	settings	Delays faster paths so tracks with latent effects (look-ahead, linear phase, oversampling) stay in time	1	
+settings/dev	settings	item	0	settings		0	choice.dropdown
+settings/indev	settings	item	1	settings	Device that mixer track inputs record from (the mixer's INPUT selector picks the channels)	1	choice.dropdown
+settings/inputChannels[#option:*]	settings	item	0	settings		0	choice.segmented
+settings/inputOnly	settings	item	1	settings	On: armed tracks in Auto always hear their input. Off: they hear it inside the punch range only, and the playback around it	1	
+settings/jackPipeWire	settings	item	1	settings	Named inputs and outputs that other apps can connect to (JACK, or PipeWire with its JACK support)	1	choice.segmented
+settings/listenOn[#option:*]	settings	item	1	settings	Only projects with surround on; files you export keep every channel	3	choice.segmented
+settings/lowLatency	settings	item	1	settings	While recording, armed tracks skip their effects that add latency, so the performer hears the input sooner	1	
+settings/measure	settings	item	1	settings	Measures the round trip through a loopback cable	1	button.push
+settings/offms	settings	item	1	settings	Manual offset on top of the automatic one (positive = recordings land later)	1	
+settings/outputChannels[#option:*]	settings	item	1	settings	Channels opened on the output device: 3-4, 5-6 and 7-8 are extra pairs for Hardware Insert sends and Voltage Out	1	choice.segmented
+settings/page	settings	container	0	settings		0	
+settings/rate[#option:*]	settings	item	0	settings		0	choice.segmented
+settings/systemAudio	settings	item	1	settings	The operating system's audio: works with every device	1	choice.segmented
+settings/tab[#option:*]	settings	item	0	settings		0	
+settings/threads[#option:*]	settings	item	1	settings	Half the hardware threads, at most 8	2	choice.segmented
+statusBar/status	statusBar	item	0	studio,piano,mixer,settings,channel,effect,wide,narrow		0	
+topBar/capture	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide	Capture what you just played · Ctrl+Alt+R · right-click: options	1	button.icon
+topBar/captureOptions	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide	Capture's options: what to take, the tempo it was played at, how long to keep	1	
+topBar/home	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Recent projects and templates (right-click: main menu)	1	
+topBar/masterPitch	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide	Master pitch: +0 st   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	knob.stepped
+topBar/masterVolume	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide	Volume: 80%   (drag · Shift fine · Ctrl+click reset · double-click reset, at default type · right-click menu)	1	knob.unipolar
+topBar/metronome	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide	Metronome (Ctrl+M)	1	button.toggle
+topBar/mode[#option:*]	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Live mode: launch the clips of the playlist's live area by hand (playlist or pads)	3	choice.segmented
+topBar/more	topBar	item	1	narrow	More controls	1	button.icon
+topBar/newPattern	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	New pattern (F4)	1	button.icon
+topBar/pattern	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Selected pattern: click to choose, scroll to step, right-click: rename & options (edited by the channel rack and piano roll)	1	
+topBar/performance	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide	Master output level and audio processing load (click: Performance window)	1	
+topBar/play	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Play / pause (Space)	1	button.icon
+topBar/position	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide	Song position (right-click for the time format)	1	
+topBar/record	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Record: notes, controller moves and armed mixer inputs (right-click: what to record, punch, count-in)	1	button.icon
+topBar/stop	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Stop and return to the set song position; press again (or double-click) to go back to the beginning and silence everything (right-click: options)	1	button.icon
+topBar/tap	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Tap tempo: click on every beat. The tempo follows from the second tap, and a pause of over 2 seconds starts over. Right-click to link a controller. (Ctrl+Shift+T)	1	button.icon
+topBar/tempo	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide,narrow	Tempo (BPM): drag or scroll the decimals to fine-tune (scroll: 0.1, Shift: 0.01), double-click or right-click to type	1	
+topBar/typing	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide	Typing keyboard to piano (Ctrl+T, right-click: options)	1	button.toggle
+topBar/window[#window:*]	topBar	item	1	studio,piano,mixer,settings,channel,effect,wide	Playlist (F5)	5	button.toggle

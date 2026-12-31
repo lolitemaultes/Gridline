@@ -22,7 +22,7 @@ const char* kActionKeys[] = {"",           "play",        "stop",        "record
                              "nextpattern", "prevpattern", "undo",       "redo",   "taptempo",
                              "launchpad",  "launchscene", "stoptrack",   "stopall", "ringup",
                              "ringdown",   "ringleft",    "ringright",   "nextscene", "prevscene",
-                             "layerrecord", "layerundo",  "backtoarrangement"};
+                             "layerrecord", "layerundo",  "backtoarrangement", "capture"};
 static_assert(sizeof kActionKeys / sizeof kActionKeys[0] == static_cast<size_t>(RemoteAction::Count), "a key per action");
 
 RemoteAction actionFromKey(const std::string& k) {

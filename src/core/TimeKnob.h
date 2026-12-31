@@ -31,6 +31,8 @@ namespace gl::timeknob {
 // magnets are the note values at the song's tempo, one cycle per note).
 enum class Unit { Ticks, Steps, Ms, Seconds, Beats, Hz };
 inline constexpr double kPpq = 192;
+// K-477 rule: the smallest gap between two ticks of a knob with the log travel (a share of the ring).
+inline constexpr double kMinTickGap = 0.08;
 
 struct Spec {
   Unit unit = Unit::Ms;

@@ -21,6 +21,7 @@
 #include "../PluginScan.h"
 #include "../../core/Platform.h"
 #include "ARA_API/ARAAudioUnit.h"  // K-465: ARA 2 for Audio Units (third_party/ara, Apache-2.0)
+#include "../../core/ClampSafe.h"
 
 namespace gl::host {
 
@@ -353,6 +354,7 @@ class AuBackend final : public Backend {
         break;
       case NoteEvent::Tuning:
       case NoteEvent::Expression:
+      case NoteEvent::Choke:
         return;
       case NoteEvent::Midi:
         m.s = n.midi[0];
@@ -384,7 +386,7 @@ class AuBackend final : public Backend {
       pe.element = 0;
       pe.parameter = changes_[i].id;
       pe.eventType = kParameterEvent_Immediate;
-      pe.eventValues.immediate.bufferOffset = static_cast<UInt32>(std::clamp(changes_[i].offset, 0, n - 1));
+      pe.eventValues.immediate.bufferOffset = static_cast<UInt32>(gl::clampSafe(changes_[i].offset, 0, n - 1));
       pe.eventValues.immediate.value = changes_[i].value;
       if (AudioUnitScheduleParameters(unit_, &pe, 1) != noErr)
         AudioUnitSetParameter(unit_, changes_[i].id, kAudioUnitScope_Global, 0, changes_[i].value, 0);

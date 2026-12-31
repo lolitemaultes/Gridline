@@ -12,6 +12,7 @@
 #include "../tideline/tideline.h"
 #include "../tideline/tideline_source.h"
 #include "terrace.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::terrace {
 
@@ -535,7 +536,7 @@ void parse(const char* text, Bank& b) {
         readInt(line, at) && p >= 0 && p < kPatterns && d >= 0 && d < kBands && l >= 0 && l < kLanes) {
       for (long k = at; readInt(line, v); ++k) {
         if (k < 0 || k >= kSteps) continue;
-        if (kind == 'v') b.val[p][d][l][k] = std::clamp(static_cast<float>(v) / 10000.f, l == LnPan ? -1.f : 0.f, 1.f);
+        if (kind == 'v') b.val[p][d][l][k] = gl::clampSafe(static_cast<float>(v) / 10000.f, l == LnPan ? -1.f : 0.f, 1.f);
         else if (kind == 'q') b.chance[p][d][l][k] = static_cast<uint8_t>(std::clamp(v, 0L, 100L));
         else b.hits[p][d][l][k] = static_cast<uint8_t>(std::clamp(v, 1L, 4L));
       }

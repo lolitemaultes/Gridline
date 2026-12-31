@@ -1,0 +1,33 @@
+--- topic
+id: plugin[gl.colormap]
+kind: window
+title: Colour Router
+summary: Sends notes to different channels, sorted by colour, velocity, pitch or octave.
+keywords: [routing, notes, colour, split]
+tags: [plugins, effects]
+status: draft
+---
+A note effect. Notes are sorted into 16 groups. Each group plays on this channel, goes to one of eight target channels, or is muted.
+
+--- topic
+id: plugin[gl.colormap]/params/group{n}
+kind: pluginParam
+param: 0
+title: Group {n}
+summary: Where notes in group {n} go: this channel, a target channel, or muted.
+keywords: [group, route, target]
+tags: [plugins, instruments]
+status: draft
+---
+A target that is not set plays on this channel.
+
+--- topic
+id: plugin[gl.colormap]/params/groupBy
+kind: pluginParam
+param: 16
+title: Group by
+summary: How notes are sorted into groups: by colour, velocity, pitch class or octave.
+keywords: [group, sort]
+tags: [plugins, instruments]
+status: draft
+---

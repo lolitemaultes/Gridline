@@ -170,7 +170,7 @@ if(NOT out MATCHES "stampstate frame 96: on 1 chord 11" OR NOT out MATCHES "stam
 endif()
 message(STATUS "ok - a click on the lit stamp turns it off")
 
-# ---- 5. Alt+C (the default key of "Chord stamp: pick a chord to stamp") opens the picker
+# ---- 5. Alt+C (the default key of "Chord stamp") opens the picker
 run(altc 1440x900 70 "10 move ${cx} ${cy}
 14 stampstate
 20 sdlkey c down alt

@@ -1,0 +1,459 @@
+--- topic
+id: plugin[gl.shaper]
+kind: window
+title: Shaper
+summary: A step sequencer of volume, filter cutoff and pan lanes, synced to the tempo.
+keywords: [steps, gate, filter, pan, rhythm]
+tags: [plugins, effects]
+status: draft
+---
+Each lane has up to 64 steps with its own step size and swing, and the steps can glide or jump. The cutoff lane drives a filter of one to three stages. An envelope follower and an LFO can also move the cutoff.
+
+--- topic
+id: plugin[gl.shaper]/params/volume{n}
+kind: pluginParam
+param: 0
+title: Volume step {n}
+summary: The level of volume step {n}.
+keywords: [volume, step]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/cutoff{n}
+kind: pluginParam
+param: 16
+title: Cutoff step {n}
+summary: The cutoff of step {n}, between cutoff min and max.
+keywords: [cutoff, step]
+tags: [plugins, effects]
+status: draft
+---
+It needs a filter on.
+
+--- topic
+id: plugin[gl.shaper]/params/pan{n}
+kind: pluginParam
+param: 41
+title: Pan step {n}
+summary: Where step {n} is panned.
+keywords: [pan, step]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/volumeSteps
+kind: pluginParam
+param: 69
+title: Volume steps
+summary: How many steps the volume lane has, 1 to 64.
+keywords: [volume, steps]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/volumeStepSize
+kind: pluginParam
+param: 74
+title: Volume step size
+summary: How long each step of the volume lane lasts.
+keywords: [volume, step size]
+tags: [plugins, effects]
+status: draft
+---
+Auto fits 16 steps into the length.
+
+--- topic
+id: plugin[gl.shaper]/params/volumeSwing
+kind: pluginParam
+param: 77
+title: Volume swing
+summary: Delays every other step of the volume lane.
+keywords: [volume, swing]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/cutoffSteps
+kind: pluginParam
+param: 70
+title: Cutoff steps
+summary: How many steps the cutoff lane has, 1 to 64.
+keywords: [cutoff, steps]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/cutoffStepSize
+kind: pluginParam
+param: 75
+title: Cutoff step size
+summary: How long each step of the cutoff lane lasts.
+keywords: [cutoff, step size]
+tags: [plugins, effects]
+status: draft
+---
+Auto fits 16 steps into the length.
+
+--- topic
+id: plugin[gl.shaper]/params/cutoffSwing
+kind: pluginParam
+param: 78
+title: Cutoff swing
+summary: Delays every other step of the cutoff lane.
+keywords: [cutoff, swing]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/panSteps
+kind: pluginParam
+param: 71
+title: Pan steps
+summary: How many steps the pan lane has, 1 to 64.
+keywords: [pan, steps]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/panStepSize
+kind: pluginParam
+param: 76
+title: Pan step size
+summary: How long each step of the pan lane lasts.
+keywords: [pan, step size]
+tags: [plugins, effects]
+status: draft
+---
+Auto fits 16 steps into the length.
+
+--- topic
+id: plugin[gl.shaper]/params/panSwing
+kind: pluginParam
+param: 79
+title: Pan swing
+summary: Delays every other step of the pan lane.
+keywords: [pan, swing]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/length
+kind: pluginParam
+param: 32
+title: Length
+summary: How long the pattern runs before it repeats, a quarter note to 4 bars.
+keywords: [length, pattern]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/smoothing
+kind: pluginParam
+param: 37
+title: Smoothing
+summary: How gently every lane moves from step to step.
+keywords: [smoothing, click]
+tags: [plugins, effects]
+status: draft
+---
+It is shared by all three lanes.
+
+--- topic
+id: plugin[gl.shaper]/params/curve
+kind: pluginParam
+param: 39
+title: Curve
+summary: Hard steps at 0; otherwise glides between steps.
+keywords: [curve, glide]
+tags: [plugins, effects]
+status: draft
+---
+It is shared by all three lanes.
+
+--- topic
+id: plugin[gl.shaper]/params/filter
+kind: pluginParam
+param: 33
+title: Filter
+summary: The filter the cutoff lane drives, or off.
+keywords: [filter, type]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/slope
+kind: pluginParam
+param: 59
+title: Slope
+summary: How many filter stages run: one, two or three.
+keywords: [slope, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/cutoffMin
+kind: pluginParam
+param: 34
+title: Cutoff min
+summary: The cutoff at a step's lowest level.
+keywords: [cutoff, minimum]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/cutoffMax
+kind: pluginParam
+param: 35
+title: Cutoff max
+summary: The cutoff at a step's highest level.
+keywords: [cutoff, maximum]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/resonance
+kind: pluginParam
+param: 36
+title: Resonance
+summary: How sharply the filter rings, or how narrow it is.
+keywords: [resonance, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/filterGain
+kind: pluginParam
+param: 60
+title: Filter gain
+summary: The boost or cut of the shelf and peak filters.
+keywords: [filter, gain]
+tags: [plugins, effects]
+status: draft
+---
+Other filter types ignore it.
+
+--- topic
+id: plugin[gl.shaper]/params/envAmount
+kind: pluginParam
+param: 40
+title: Envelope amount
+summary: How far the cutoff lane moves the filter; negative turns it around.
+keywords: [envelope, cutoff]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/follower
+kind: pluginParam
+param: 61
+title: Follower
+summary: How far the input's level moves the cutoff.
+keywords: [follower, envelope]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/followerAttack
+kind: pluginParam
+param: 62
+title: Follower attack
+summary: How fast the follower rises.
+keywords: [follower, attack]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/followerRelease
+kind: pluginParam
+param: 63
+title: Follower release
+summary: How fast the follower falls.
+keywords: [follower, release]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/lfoAmount
+kind: pluginParam
+param: 64
+title: LFO amount
+summary: How far the LFO moves the cutoff.
+keywords: [lfo, cutoff]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/lfoRate
+kind: pluginParam
+param: 65
+title: LFO rate
+summary: How long one LFO cycle lasts, a 16th to 4 bars.
+keywords: [lfo, rate]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/lfoShape
+kind: pluginParam
+param: 66
+title: LFO shape
+summary: The LFO's wave: sine, triangle, saw or square.
+keywords: [lfo, shape]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/drive
+kind: pluginParam
+param: 57
+title: Drive
+summary: How hard the shaped sound is driven, up to 24 dB.
+keywords: [drive, saturation]
+tags: [plugins, effects]
+status: draft
+---
+It needs drive mix above 0.
+
+--- topic
+id: plugin[gl.shaper]/params/driveMix
+kind: pluginParam
+param: 58
+title: Drive mix
+summary: How much of the driven sound is heard.
+keywords: [drive, mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/band
+kind: pluginParam
+param: 72
+title: Band
+summary: Shape the full sound, or only its lows or highs.
+keywords: [band, split]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/bandSplit
+kind: pluginParam
+param: 73
+title: Band split
+summary: Where the lows and highs are split.
+keywords: [band, crossover]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/input
+kind: pluginParam
+param: 67
+title: Input
+summary: Boosts or cuts the sound going into the shaper.
+keywords: [input, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/output
+kind: pluginParam
+param: 68
+title: Output
+summary: Boosts or cuts the shaped sound.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+With a band chosen, it only acts on that band.
+
+--- topic
+id: plugin[gl.shaper]/params/mix
+kind: pluginParam
+param: 38
+title: Mix
+summary: How much of the shaped sound is heard against the dry sound.
+keywords: [mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/pattern
+kind: pluginParam
+param: 80
+title: Pattern
+summary: Which of the 8 patterns plays.
+keywords: [pattern]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/patternChain
+kind: pluginParam
+param: 81
+title: Pattern chain
+summary: Plays the chain of patterns, one per length.
+keywords: [pattern, chain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/patternNotes
+kind: pluginParam
+param: 82
+title: Pattern notes
+summary: Where notes that pick patterns come from, or off.
+keywords: [pattern, notes]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/patternNotesPort
+kind: pluginParam
+param: 83
+title: Pattern notes port
+summary: The MIDI out port the notes come from, or any.
+keywords: [pattern, port]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.shaper]/params/patternNotesFrom
+kind: pluginParam
+param: 84
+title: Pattern notes from
+summary: The note that picks pattern 1.
+keywords: [pattern, note]
+tags: [plugins, effects]
+status: draft
+---

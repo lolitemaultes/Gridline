@@ -15,7 +15,7 @@ changed: the updater replaces the program only.
 | Installed as | What happens |
 |---|---|
 | AppImage | The new AppImage is downloaded next to the old one, test-run, and swapped in place in one step. |
-| The `.tar.gz` folder (Linux) | Unpacked next to the folder, test-run, and the whole folder is swapped in one step. |
+| The `.tar.gz` folder (Linux) | Unpacked next to the folder, test-run, and the whole folder is swapped in one step. What you keep in that folder yourself (projects, samples, links) comes over to the new one. |
 | macOS app (`Gridline.app` in a folder you can write to) | The disk image is opened in the background, the app is copied out, its code signature, bundle id and minimum macOS version are checked, and the app is swapped in one step. |
 | The `.deb` or `.rpm` package | Downloaded and checked, then the system asks for your password at once (through `pkexec`) and its package manager installs it. The start screen says "Installing Gridline 0.7.9: your system will ask for your password". Without `pkexec` it is shown once as "Couldn't update" (this system has no way to ask for your password); install the new package by hand. |
 | Windows setup | Downloaded and checked, then Gridline closes, Windows asks for permission and the setup runs silently. The start screen says "Installing Gridline 0.7.9: Windows will ask for permission". |
@@ -51,6 +51,8 @@ close the password or permission prompt, Gridline starts as usual and tries agai
   version back and starts it. If the new version fails at its first starts, it puts the old one
   back by itself. Gridline then says once "Gridline 0.7.9 didn't start, so 0.7.8 is back", and does
   not install that version by itself again.
+* In the `.tar.gz` folder, files of your own are brought over before the old version is deleted. If one
+  can't be, the old version stays in the hidden `.gridline-update` folder beside it, and the next start tries again.
 * An update cut short (Gridline killed, the power lost) is finished or undone at the next start.
   Only one Gridline updates at a time. Leftover files are deleted at the next start.
 
@@ -62,6 +64,9 @@ broken answer are quiet and tried again at a later start. Other failures (a dama
 full disk, a folder you can't write to, a version that needs a newer system) are shown once after
 start-up as "Couldn't update to Gridline 0.7.9" with **Details** (the update log) and **Try
 again**. After a failure the next tries wait 1 hour, 4 hours, then a day, then only when you ask.
+Gridline quits for an update only when the watcher runs that starts it again. On Windows, a setup that
+ended with an error or whose permission question was closed counts as a failed try too (its log is
+`updates/setup.log`), and the version you had starts again.
 A cut-off download is resumed where it stopped. Everything is written to `updates/update.log` in
 Gridline's settings folder.
 
@@ -76,7 +81,9 @@ in the background, without holding up the start:
   a day, and whenever you press **Update now** there. Gridline starts as usual while the check
   runs; the job stops by itself after 15 minutes, and quitting Gridline stops it too.
 * **What**: only Gridline's own copies, the ones that came with the app and the ones it installed.
-  A program it has not set up yet is set up on first use, not at start-up. Copies named by
+  A program that is not there yet (the release packages no longer carry them, GitHub #95) is set
+  up at the same start-up check, whatever the day's check did, so it is there before Import from URL
+  is first used; it is also set up on first use. Copies named by
   `GRIDLINE_YTDLP` / `GRIDLINE_FFMPEG`, and the system's own copies (a package manager's yt-dlp or
   ffmpeg, the BSD packages), are never replaced; Settings says that the system updates them.
 * **Where from**: yt-dlp from yt-dlp's newest GitHub release (`yt-dlp_macos`, `yt-dlp.exe` /
@@ -138,7 +145,7 @@ Downloads for each system:
 | System | File |
 |---|---|
 | macOS (Apple silicon and Intel) | `Gridline-<version>-macos-universal.dmg` |
-| Windows x64 / ARM64 | `Gridline-<version>-windows-x64-setup.exe` / `-windows-arm64-setup.exe` |
+| Windows x64 / ARM64 | `Gridline-<version>-windows-x64-installer.exe` / `-windows-arm64-installer.exe` |
 | Debian, Ubuntu and derivatives (Zorin OS, Linux Mint, Pop!_OS, elementary OS, Debian on a Chromebook, ...) | `Gridline-<version>-linux-amd64.deb` / `-linux-arm64.deb` |
 | Fedora, RHEL, openSUSE and derivatives | `Gridline-<version>-linux-x86_64.rpm` / `-linux-aarch64.rpm` |
 | Other Linux x86_64 / aarch64 | `Gridline-<version>-linux-x86_64.AppImage` / `-linux-aarch64.AppImage` (marked executable) |

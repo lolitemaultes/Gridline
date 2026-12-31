@@ -1,13 +1,9 @@
 # Gridline - K-112: the menu bars as data (the menu tree).
-#   For each menu style (Studio, Live, Logic, and Tracker as a development layout) the app dumps its
-#   menu tree and the command palette. Checks:
+#   For each menu style (Studio, and Tracker as a development layout) the app dumps its
+#   menu tree and the command palette. (K-534: Clips' and Smooth's menu styles left with the layouts.) Checks:
 #     - the tree equals the committed one (tests/k112/menutree_<style>.txt): Studio's menus keep
 #       every item, shortcut, command and state they had. The trees are the same on every system but
-#       for two things: the file manager's name ("Show in Finder", "Explorer", "Files": compared as
-#       one) and Smooth's (logic) shortcuts, which use Command on macOS only. So Smooth has two trees:
-#       menutree_logic.txt (macOS) and menutree_logic_ctrl.txt (Linux, the BSDs, Windows). A macOS
-#       run checks both, the second with GRIDLINE_DEV_KEYS_NO_CMD=1 (the set the other systems have);
-#       record the goldens on a Mac (-DRECORD=1) and both are written;
+#       for the file manager's name ("Show in Finder", "Explorer", "Files": compared as one);
 #     - Tracker's menu bar is Studio's, item for item and command for command (shortcuts and states
 #       aside: Tracker's key set, and the Layouts menu checks the active one); it has no menus of its
 #       own yet, so a Tracker user reaches nothing Studio lacks;
@@ -21,22 +17,10 @@ set(ENV{SDL_AUDIODRIVER} "dummy")
 set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
 
 # Passes: P is the pass (and golden) name, L its layout.
-set(passes studio live logic tracker)
-if(CMAKE_HOST_APPLE)
-  list(APPEND passes logic_ctrl)
-endif()
+set(passes studio tracker)
 foreach(P IN LISTS passes)
   set(L "${P}")
   set(golden "${P}")
-  if(P STREQUAL "logic_ctrl")
-    set(L logic)
-    set(ENV{GRIDLINE_DEV_KEYS_NO_CMD} "1")
-  else()
-    unset(ENV{GRIDLINE_DEV_KEYS_NO_CMD})
-    if(P STREQUAL "logic" AND NOT CMAKE_HOST_APPLE)
-      set(golden logic_ctrl)  # Control everywhere but macOS: the tree a Mac checks with GRIDLINE_DEV_KEYS_NO_CMD
-    endif()
-  endif()
   set(cfg "${OUT}/cfg_${P}")
   file(MAKE_DIRECTORY "${cfg}/gridline" "${cfg}/home")
   file(WRITE "${cfg}/gridline/settings.json"
@@ -58,7 +42,7 @@ foreach(P IN LISTS passes)
     continue()
   endif()
   set(tree "${CMAKE_MATCH_1}")
-  # (K-452: one notation; the test runs with GRIDLINE_DEV_KEY_TEXT=1, so Clips' rows read Ctrl as everywhere)
+  # (K-452: one notation; the test runs with GRIDLINE_DEV_KEY_TEXT=1)
   file(WRITE "${OUT}/menutree_${P}.txt" "${tree}")
   # Items, commands and order (shortcuts aside: each layout brings its own key set; states aside).
   string(REGEX REPLACE "\t[e-][c-]\n" "\n" plain "\n${tree}")
@@ -97,7 +81,6 @@ foreach(P IN LISTS passes)
   endif()
   message(STATUS "${P}: ${nrows} palette menu rows, ${missing} missing from the tree")
 endforeach()
-unset(ENV{GRIDLINE_DEV_KEYS_NO_CMD})
 
 # K-106: Tracker has its own bar (File Edit View Pattern Song Options Tools Help); View starts
 # with the pages, named as the header's page strip names them, with the Tracker set's keys.
@@ -133,6 +116,12 @@ if(DEFINED tree_tracker)
       message(SEND_ERROR "FAIL: Tracker's View menu shows a page twice: ${p}")
     endif()
   endforeach()
+  # K-534 D2: one Panels submenu (a hidden Clips Stage row once gave the Tracker a second, undrawn copy).
+  string(REGEX MATCHALL "\nView > Windows and panels > Panels > Inspector\t" panelsRows "${tree_tracker}")
+  list(LENGTH panelsRows panelsCount)
+  if(NOT panelsCount EQUAL 1)
+    message(SEND_ERROR "FAIL: Tracker's View > Windows and panels lists Panels ${panelsCount} times (want 1)")
+  endif()
   # Every command id appears once in the whole bar.
   string(REGEX MATCHALL "\t[a-zA-Z]+\\.[a-zA-Z0-9.]+\t" ids "${raw_tracker}")
   set(seenIds "")
@@ -156,7 +145,7 @@ endif()
 
 # K-314 (C-04, C-05): the record options are one submenu per menu bar (no palette row twice), and
 # the Tracker's Options > Recording and metronome has the Metronome.
-foreach(P studio live logic tracker)
+foreach(P studio tracker)
   if(NOT DEFINED raw_${P})
     continue()
   endif()

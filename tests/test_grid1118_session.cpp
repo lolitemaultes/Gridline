@@ -14,7 +14,9 @@
 #include "core/Arrangements.h"
 #include "core/PluginInfo.h"
 #include "core/Song.h"
+#include "core/TrackModes.h"
 #include "engine/AudioEngine.h"
+#include "engine/PlaylistTools.h"
 #include "engine/Program.h"
 
 using namespace gl;
@@ -289,7 +291,103 @@ void testJump() {
          "after a jump of 4 bars the launched clip's start moved 4 bars: it plays on in its phase");
 }
 
+// K-94: a track the grid has taken stays taken when tracks are put in, deleted or moved around it, launched clip or not.
+void testTracksMove() {
+  Two t;
+  const Tick from = kArea;
+  t.r.start(from);
+  t.r.run(from, kArea + 10);
+  t.r.eng.stopLiveTrack(1);  // track 1 has no clip in the grid: only its "off" says so
+  t.r.run(from, kArea + kBar + 40);
+  expect(t.r.eng.arrangementOverridden(1), "a stopped track is off its arrangement");
+  Tick at = kArea + 2 * kBar;
+  // At a bar's start only the first track's notes sound, at its first half beat only the second's: which of them are heard?
+  const auto heard = [&](const char* what, int off) {
+    t.r.eng.setProgram(t.r.b.build(t.r.s));
+    t.r.run(from, static_cast<double>(at - 10));
+    const float first = t.r.peak(from, static_cast<double>(at + 40));
+    const float second = t.r.peak(from, static_cast<double>(at + 90));
+    at += kBar;
+    bool only = true;
+    for (int k = 0; k < 8; ++k) only = only && t.r.eng.arrangementOverridden(k) == (k == off);
+    expect(only, (std::string(what) + ": the same track is off, no other").c_str());
+    expect(first > 1e-3f && second < first * 0.5f, (std::string(what) + ": the other one still plays, this one is silent").c_str());
+  };
+  heard("nothing changed", 1);
+  Song before = t.r.s;
+  trackmodes::insertTrackAt(t.r.s, 0);
+  heard("a track put in above", 2);
+  t.r.s = before;
+  heard("and undone", 1);
+  trackmodes::insertTrackAt(t.r.s, 0);
+  heard("put in again", 2);
+  t.r.s = before;
+  heard("undone again", 1);
+  trackmodes::insertTrackAt(t.r.s, 1);
+  heard("one put in between", 2);
+  pltools::moveTrack(t.r.s, 2, 0);
+  heard("moved to the top", 0);
+  pltools::moveTrack(t.r.s, 0, 5);
+  heard("moved down", 5);
+  trackmodes::insertTrackAt(t.r.s, 0);
+  trackmodes::insertTrackAt(t.r.s, 0);
+  heard("two put in at once", 7);
+  Song with = t.r.s;
+  trackmodes::deleteTracks(t.r.s, {0});
+  heard("one above deleted", 6);
+  Song without = t.r.s;
+  t.r.s = with;
+  heard("the deletion undone", 7);
+  t.r.s = without;
+  heard("and redone", 6);
+  pltools::moveTrack(t.r.s, 6, 3);
+  heard("moved up", 3);
+  with = t.r.s;
+  t.r.s = without;
+  heard("the move undone", 6);
+  t.r.s = with;
+  heard("the move redone", 3);
+  t.r.eng.backToArrangement();
+  t.r.run(from, static_cast<double>(at - 10));
+  expect(!t.r.eng.anyArrangementOverridden(), "Back to arrangement gives it back");
+}
+
 }  // namespace
+
+// K-684: an automation clip launched over the arrangement moves its parameter at every control block, whatever the buffer size.
+// (Long blocks looked at the arrangement's lanes alone, so a launched ramp went in steps as long as the buffer.)
+void testLaunchedAutomation() {
+  auto render = [](int block, bool lane) {
+    Two t(LaunchGrid::Bar);
+    AutomationClip a;
+    a.id = t.r.s.allocateId(), a.owner = t.ch0, a.index = static_cast<uint32_t>(ChannelParam::Volume);
+    a.points = {{0, 0.9f}, {kBar, 0.1f}};
+    t.r.s.automations.push_back(a);
+    Clip c;
+    c.id = t.r.s.allocateId(), c.kind = ClipKind::Automation, c.source = a.id, c.track = 2, c.start = 0, c.length = kBar;
+    t.r.s.tracks.resize(3);
+    if (lane) t.r.s.playlist.push_back(c);
+    t.r.start(kArea);
+    if (lane) t.r.eng.launchClip(c.id);
+    std::vector<float> out, L(static_cast<size_t>(block)), R(L);
+    while (out.size() < static_cast<size_t>(4 * kSr)) {
+      t.r.eng.process(L.data(), R.data(), block);
+      out.insert(out.end(), L.begin(), L.end());
+    }
+    out.resize(static_cast<size_t>(4 * kSr));
+    return out;
+  };
+  const std::vector<float> small = render(64, true);
+  expect(small != render(64, false), "a launched automation clip is heard");
+  for (int block : {256, 1024}) {
+    const std::vector<float> big = render(block, true);
+    size_t n = 0;
+    float most = 0;
+    for (size_t i = 0; i < big.size(); ++i) n += big[i] != small[i], most = std::max(most, std::fabs(big[i] - small[i]));
+    std::printf("# buffer %d: %zu samples differ, by up to %.6f\n", block, n, static_cast<double>(most));
+    expect(n == 0, ("a launched automation clip sounds the same in a buffer of " + std::to_string(block) + " as in one of 64").c_str());
+  }
+}
 
 int main() {
   gl::test::hermeticTestEnv();
@@ -299,5 +397,7 @@ int main() {
   testRepeat();
   testLegato();
   testJump();
+  testTracksMove();
+  testLaunchedAutomation();
   return finish();
 }

@@ -1,4 +1,11 @@
 #include "MidiSync.h"
+#include "Arrangements.h"
+#include "Automation.h"
+#include "HeldFeatures.h"
+#include "I18n.h"
+#include "ClampSafe.h"
+#include "Song.h"
+#include "Timecode.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
@@ -272,23 +279,60 @@ double mtcFrameRate(SyncOut s) {
 int mtcNominalFps(SyncOut s) { return s == SyncOut::Mtc24 ? 24 : s == SyncOut::Mtc25 ? 25 : 30; }
 int mtcRateCode(SyncOut s) { return s == SyncOut::Mtc24 ? 0 : s == SyncOut::Mtc25 ? 1 : s == SyncOut::Mtc2997Drop ? 2 : 3; }
 
+// K-94: the MTC modes as core/Timecode rates; the labels come from there (hours wrap at 24 for MTC).
+static tc::Rate mtcRate(SyncOut s) {
+  return s == SyncOut::Mtc24 ? tc::Rate{24, 1, false}
+       : s == SyncOut::Mtc25 ? tc::Rate{25, 1, false}
+       : s == SyncOut::Mtc2997Drop ? tc::Rate{30000, 1001, true}
+                                    : tc::Rate{30, 1, false};
+}
+
 Timecode mtcTimecode(SyncOut s, int64_t frame) {
-  if (frame < 0) frame = 0;
-  const int fps = mtcNominalFps(s);
-  if (s == SyncOut::Mtc2997Drop) {
-    // Drop-frame labels skip frame numbers 0 and 1 at the start of every
-    // minute except each tenth minute.
-    const int64_t per10 = 17982, perMin = 1798;
-    int64_t d = frame / per10, m = frame % per10;
-    frame += 18 * d + (m > 1 ? 2 * ((m - 2) / perMin) : 0);
-  }
+  const tc::Label l = tc::labelOf(mtcRate(s), frame);
   Timecode t;
-  t.f = static_cast<int>(frame % fps);
-  int64_t secs = frame / fps;
-  t.s = static_cast<int>(secs % 60);
-  t.m = static_cast<int>((secs / 60) % 60);
-  t.h = static_cast<int>((secs / 3600) % 24);
+  t.f = l.f;
+  t.s = l.s;
+  t.m = l.m;
+  t.h = static_cast<int>(l.h % 24);
   return t;
+}
+
+MtcSong mtcSong(const Song& s) {
+  MtcSong m;
+  if (!s.timecode.set || !held::video()) return m;
+  const tc::Rate& r = s.timecode.rate;
+  const int nominal = tc::nominalFps(r);
+  int div = 1;  // MTC knows 24, 25 and 30: a faster rate is sent at a whole part of itself
+  while (div < 5 && nominal / div > 30) ++div;
+  const int fps = nominal % div == 0 ? nominal / div : 0;
+  if (fps != 24 && fps != 25 && fps != 30) return m;
+  m.kind = fps == 24 ? SyncOut::Mtc24 : fps == 25 ? SyncOut::Mtc25 : r.drop ? SyncOut::Mtc2997Drop : SyncOut::Mtc30;
+  m.fps = tc::fps(r) / div;
+  m.startQuarter = s.timecode.startFrame * 4 / div;
+  if (const Tick zero = songZero(s); zero > 0) {
+    TempoMap map;
+    map.build(s);
+    m.zeroSec = map.secondsAt(static_cast<double>(zero));
+  }
+  return m;
+}
+
+double mtcSongSeconds(const MtcSong& song, SyncOut rate, double seconds) {
+  if (!song.on()) return seconds;
+  const double frames = seconds * mtcFrameRate(rate);
+  const double start = static_cast<double>(song.startQuarter) / 4.0;
+  double at = 0;  // seconds after the start timecode
+  double day = 0;
+  if (rate == song.kind) {
+    at = (frames - start) / song.fps, day = static_cast<double>(mtcFrameOf(rate, Timecode{23, 59, 59, mtcNominalFps(rate) - 1}) + 1) / song.fps;
+  } else {  // a master at another rate: from the same time of day
+    Timecode t = mtcTimecode(song.kind, song.startQuarter / 4);
+    t.f = t.f * mtcNominalFps(rate) / mtcNominalFps(song.kind);
+    at = (frames - static_cast<double>(mtcFrameOf(rate, t))) / mtcFrameRate(rate), day = 86400.0;
+  }
+  if (at < -day / 2) at += day;  // past midnight
+  else if (at > day / 2) at -= day;
+  return at + song.zeroSec;
 }
 
 void MidiClockOut::emit(int64_t at, uint8_t a, int size, uint8_t b, uint8_t c) {
@@ -338,7 +382,7 @@ void MidiClockOut::announce(double tick, double sec, int64_t at, bool fresh) {
 
 void MidiClockOut::quarterFrame(int64_t at, int64_t j) {
   const int piece = static_cast<int>(j % 8);
-  const Timecode t = mtcTimecode(mode_, (j - piece) / 4);
+  const Timecode t = mtcTimecode(kind(), (j - piece) / 4);
   int nib = 0;
   switch (piece) {
     case 0: nib = t.f & 0xF; break;
@@ -348,18 +392,20 @@ void MidiClockOut::quarterFrame(int64_t at, int64_t j) {
     case 4: nib = t.m & 0xF; break;
     case 5: nib = (t.m >> 4) & 0x3; break;
     case 6: nib = t.h & 0xF; break;
-    default: nib = ((t.h >> 4) & 0x1) | (mtcRateCode(mode_) << 1); break;
+    default: nib = ((t.h >> 4) & 0x1) | (mtcRateCode(kind()) << 1); break;
   }
   emit(at, 0xF1, 2, static_cast<uint8_t>((piece << 4) | nib));
 }
 
 void MidiClockOut::fullFrame(double sec, int64_t at) {
   if (!out) return;
-  const Timecode t = mtcTimecode(mode_, static_cast<int64_t>(std::floor(std::max(0.0, sec) * mtcFrameRate(mode_) + 1e-9)));
+  const int64_t frame = song_.on() ? std::max<int64_t>(0, static_cast<int64_t>(std::floor((sec - song_.zeroSec) * song_.fps * 4.0 + 1e-6)) + song_.startQuarter) / 4
+                                   : static_cast<int64_t>(std::floor(std::max(0.0, sec) * mtcFrameRate(mode_) + 1e-9));
+  const Timecode t = mtcTimecode(kind(), frame);
   MidiOutEvent e;
   e.sample = at;
   e.size = 10;
-  const uint8_t d[10] = {0xF0, 0x7F, 0x7F, 0x01, 0x01, static_cast<uint8_t>(t.h | (mtcRateCode(mode_) << 5)),
+  const uint8_t d[10] = {0xF0, 0x7F, 0x7F, 0x01, 0x01, static_cast<uint8_t>(t.h | (mtcRateCode(kind()) << 5)),
                          static_cast<uint8_t>(t.m), static_cast<uint8_t>(t.s), static_cast<uint8_t>(t.f), 0xF7};
   std::memcpy(e.data, d, 10);
   if (!out->push(e)) ++dropped_;
@@ -427,7 +473,7 @@ std::vector<MidiClockFollower::Cmd> MidiClockFollower::takeCommands() {
 // ---------------------------------------------------------------- receiving (MI-02)
 
 const char* syncSourceName(SyncSource s) {
-  static const char* n[] = {"Internal", "MIDI clock", "MIDI time code"};
+  static const char* n[] = {i18n::N_("Internal"), i18n::N_("MIDI clock"), i18n::N_("MIDI time code")};
   const int i = static_cast<int>(s);
   return i >= 0 && i < static_cast<int>(SyncSource::Count) ? n[i] : "?";
 }
@@ -442,11 +488,14 @@ SyncOut mtcRateFromCode(int code) {
 }
 
 int64_t mtcFrameOf(SyncOut rate, const Timecode& t) {
-  const int fps = mtcNominalFps(rate);
+  // K-94: the rate constants come from core/Timecode. Unlike tc::frameOf this accepts any label a master sends
+  // (a skipped drop-frame number or a field out of range counts on arithmetically, as before).
+  const tc::Rate r = mtcRate(rate);
+  const int64_t fps = tc::nominalFps(r), dropN = tc::dropPerMinute(r);
   int64_t f = ((static_cast<int64_t>(t.h) * 60 + t.m) * 60 + t.s) * fps + t.f;
-  if (rate == SyncOut::Mtc2997Drop) {  // two labels dropped every minute except each tenth
+  if (dropN > 0) {  // dropN labels dropped every minute except each tenth
     const int64_t minutes = static_cast<int64_t>(t.h) * 60 + t.m;
-    f -= 2 * (minutes - minutes / 10);
+    f -= dropN * (minutes - minutes / 10);
   }
   return std::max<int64_t>(0, f);
 }
@@ -513,7 +562,7 @@ bool MtcReceiver::locked(double now, double timeout) const { return assembled_ &
 double MtcReceiver::seconds(double now) const {
   if (!locked(now)) return anchorSec_;
   // Between quarter frames the position runs on in real time (a few frames at most).
-  return anchorSec_ + std::clamp(now - anchorTime_, 0.0, 4.0 / mtcFrameRate(rate_));
+  return anchorSec_ + gl::clampSafe(now - anchorTime_, 0.0, 4.0 / mtcFrameRate(rate_));
 }
 
 bool MtcReceiver::takeLocate(double& sec) {

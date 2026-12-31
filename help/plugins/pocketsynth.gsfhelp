@@ -1,0 +1,522 @@
+--- topic
+id: plugin[gl.pocketsynth]
+kind: window
+title: Pocket Synth
+summary: A small synth with saw-based waves, a 24 dB low-pass filter and built-in effects.
+keywords: [synth, compact, saw, filter]
+tags: [plugins, instruments]
+status: draft
+---
+It has ten saw-based wave types and plays in poly, mono or lead voice modes with slide. A filter envelope and an LFO shape the sound. Drive and crush, a tempo delay, chorus and a phaser are built in.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/voiceMode
+kind: pluginParam
+param: 0
+title: Voice mode
+summary: Poly plays chords; Mono and Lead play one note at a time.
+keywords: [poly, mono, lead, legato]
+tags: [plugins, instruments]
+status: draft
+---
+In Lead, overlapping notes glide without restarting the envelopes, and letting go of a note returns to one still held. The last choice is only reached with the control all the way up.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/transpose
+kind: pluginParam
+param: 1
+title: Transpose
+summary: Shifts every note up or down by up to 12 semitones.
+keywords: [transpose, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/slide
+kind: pluginParam
+param: 2
+title: Slide
+summary: How long the pitch takes to slide from the last note to the new one.
+keywords: [slide, glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the change is almost instant; at the top it takes about 70 ms. In Lead it only slides between overlapping notes.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/wheelTarget
+kind: pluginParam
+param: 3
+title: Wheel target
+summary: Whether the mod wheel opens the cutoff or deepens the LFO.
+keywords: [mod wheel, target]
+tags: [plugins, instruments]
+status: draft
+---
+Wheel > LFO is only reached with the control all the way up.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/wheelAmount
+kind: pluginParam
+param: 4
+title: Wheel amount
+summary: How far the mod wheel moves its target.
+keywords: [mod wheel, amount]
+tags: [plugins, instruments]
+status: draft
+---
+On the cutoff, up to 4 octaves.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/oscillatorKind
+kind: pluginParam
+param: 5
+title: Oscillator kind
+summary: Picks one of ten saw-based waves, from a plain saw to spread octaves.
+keywords: [oscillator, wave, saw, supersaw]
+tags: [plugins, instruments]
+status: draft
+---
+Osc mod shapes each kind differently: pulse width, the second saw's interval, or the spread. The last choice is only reached with the control all the way up.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/oscillatorMod
+kind: pluginParam
+param: 6
+title: Oscillator mod
+summary: Changes the chosen wave: its width, interval or spread.
+keywords: [oscillator, modulation, width, detune]
+tags: [plugins, instruments]
+status: draft
+---
+For the kinds with a second saw, it sets that saw's interval in semitones, up to an octave either way.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/noise
+kind: pluginParam
+param: 7
+title: Noise
+summary: Adds white noise to the oscillator.
+keywords: [noise]
+tags: [plugins, instruments]
+status: draft
+---
+The noise goes through the filter and the volume envelope.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/cutoff
+kind: pluginParam
+param: 8
+title: Cutoff
+summary: Where the 24 dB low-pass filter starts to cut, from about 16 Hz to 20 kHz.
+keywords: [cutoff, filter, low-pass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/peak
+kind: pluginParam
+param: 9
+title: Peak
+summary: How strongly the filter rings at the cutoff.
+keywords: [resonance, peak, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/keyTracking
+kind: pluginParam
+param: 10
+title: Key tracking
+summary: How far the cutoff follows the notes you play.
+keywords: [key tracking, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+At the top it rises an octave for every octave played.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/velocityToCutoff
+kind: pluginParam
+param: 11
+title: Velocity to cutoff
+summary: How far velocity opens or closes the cutoff.
+keywords: [velocity, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+Velocity always sets the volume too, whatever this is set to.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/filterAttack
+kind: pluginParam
+param: 12
+title: Filter attack
+summary: How long the filter envelope takes to rise.
+keywords: [filter, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+The read-out currently shows a longer time than the envelope takes. Times are shown for 44.1 kHz; at other sample rates they currently run shorter or longer.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/filterDecay
+kind: pluginParam
+param: 13
+title: Filter decay
+summary: How long the filter envelope takes to fall to its sustain.
+keywords: [filter, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+Times are shown for 44.1 kHz; at other sample rates they currently run shorter or longer.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/filterSustain
+kind: pluginParam
+param: 14
+title: Filter sustain
+summary: The level the filter envelope holds while a key is down.
+keywords: [filter, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/filterRelease
+kind: pluginParam
+param: 15
+title: Filter release
+summary: How long the filter envelope takes to fall after a key is let go.
+keywords: [filter, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 it falls at once. Times are shown for 44.1 kHz; at other sample rates they currently run shorter or longer.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/filterEnvAmount
+kind: pluginParam
+param: 16
+title: Filter env amount
+summary: How far the filter envelope moves the cutoff, up or down.
+keywords: [filter, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is none; below it the envelope sweeps the cutoff down.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/lfoShape
+kind: pluginParam
+param: 17
+title: LFO shape
+summary: The LFO's wave: sine, saw or square.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+The last choice is only reached with the control all the way up.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/lfoTarget
+kind: pluginParam
+param: 18
+title: LFO target
+summary: Whether the LFO moves the cutoff, the pitch or the oscillator mod.
+keywords: [lfo, target]
+tags: [plugins, instruments]
+status: draft
+---
+The last choice is only reached with the control all the way up.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/lfoRate
+kind: pluginParam
+param: 19
+title: LFO rate
+summary: How long one LFO cycle lasts, in beats, locked to the tempo.
+keywords: [lfo, rate, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+The fractions in the read-out are fractions of a beat. While the song plays, the LFO follows the song position. The longest rate is only reached with the control all the way up.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/lfoAmount
+kind: pluginParam
+param: 20
+title: LFO amount
+summary: How strongly the LFO moves its target; below the middle it is turned around.
+keywords: [lfo, amount, depth]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is none.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/ampAttack
+kind: pluginParam
+param: 21
+title: Amp attack
+summary: How long the volume takes to rise after a key is pressed.
+keywords: [volume, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+The read-out currently shows a longer time than the envelope takes. Times are shown for 44.1 kHz; at other sample rates they currently run shorter or longer.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/ampDecay
+kind: pluginParam
+param: 22
+title: Amp decay
+summary: How long the volume takes to fall to its sustain.
+keywords: [volume, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+Times are shown for 44.1 kHz; at other sample rates they currently run shorter or longer.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/ampSustain
+kind: pluginParam
+param: 23
+title: Amp sustain
+summary: The volume held while a key is down.
+keywords: [volume, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/ampRelease
+kind: pluginParam
+param: 24
+title: Amp release
+summary: How long the sound fades after a key is let go.
+keywords: [volume, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+At the top, about half a second. Times are shown for 44.1 kHz; at other sample rates they currently run shorter or longer.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/driveOn
+kind: pluginParam
+param: 25
+title: Drive on
+summary: Turns the drive and crush stage on.
+keywords: [drive, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/drive
+kind: pluginParam
+param: 26
+title: Drive
+summary: How hard the sound is driven into distortion.
+keywords: [drive, distortion]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 it passes unchanged. It needs drive on.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/decimate
+kind: pluginParam
+param: 27
+title: Decimate
+summary: Lowers the sample rate for a gritty, crushed sound.
+keywords: [crush, decimate, lo-fi]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Crush. It needs drive on.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/delayOn
+kind: pluginParam
+param: 28
+title: Delay on
+summary: Turns the tempo delay on.
+keywords: [delay, on]
+tags: [plugins, instruments]
+status: draft
+---
+The delay starts empty each time it is turned on.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/delayTime
+kind: pluginParam
+param: 29
+title: Delay time
+summary: The echo time: a quarter of a beat up to a whole beat.
+keywords: [delay, time, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+The fractions in the read-out are fractions of a beat. Echoes longer than 1.5 s are halved. A whole beat is only reached with the control all the way up.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/delayFeedback
+kind: pluginParam
+param: 30
+title: Delay feedback
+summary: How many echoes repeat.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+The delay is mono: both sides share one echo.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/delayTone
+kind: pluginParam
+param: 31
+title: Delay tone
+summary: How bright the echoes are; lower settings darken them.
+keywords: [delay, tone, damping]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Tone.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/delayMix
+kind: pluginParam
+param: 32
+title: Delay mix
+summary: How loud the echoes are, added to the dry sound.
+keywords: [delay, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/chorusOn
+kind: pluginParam
+param: 33
+title: Chorus on
+summary: Turns the chorus on.
+keywords: [chorus, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/chorusRate
+kind: pluginParam
+param: 34
+title: Chorus rate
+summary: How fast the chorus sweeps.
+keywords: [chorus, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/chorusDepth
+kind: pluginParam
+param: 35
+title: Chorus depth
+summary: How far the chorus sweeps.
+keywords: [chorus, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/chorusMix
+kind: pluginParam
+param: 36
+title: Chorus mix
+summary: How loud the chorus is, added to the dry sound.
+keywords: [chorus, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/phaserOn
+kind: pluginParam
+param: 37
+title: Phaser on
+summary: Turns the phaser on.
+keywords: [phaser, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/phaserRate
+kind: pluginParam
+param: 38
+title: Phaser rate
+summary: How long one phaser sweep lasts, in beats, locked to the tempo.
+keywords: [phaser, rate, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+It uses the same steps as the LFO rate.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/phaserWidth
+kind: pluginParam
+param: 39
+title: Phaser width
+summary: How far the phaser sweeps; left and right sweep opposite ways.
+keywords: [phaser, width, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/phaserFeedback
+kind: pluginParam
+param: 40
+title: Phaser feedback
+summary: How sharp and resonant the phaser sounds.
+keywords: [phaser, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/phaserMix
+kind: pluginParam
+param: 41
+title: Phaser mix
+summary: How loud the phaser is, added to the dry sound.
+keywords: [phaser, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketsynth]/params/phaserCenter
+kind: pluginParam
+param: 42
+title: Phaser center
+summary: The frequency the phaser sweeps around.
+keywords: [phaser, centre, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Centre.
+
+--- topic
+id: plugin[gl.pocketsynth]/params/level
+kind: pluginParam
+param: 43
+title: Level
+summary: The synth's output level, up to twice as loud.
+keywords: [level, volume, output]
+tags: [plugins, instruments]
+status: draft
+---

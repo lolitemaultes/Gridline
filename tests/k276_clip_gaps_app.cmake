@@ -8,8 +8,8 @@
 #   1. geometry: the gap between the drawn boxes (plgeom, in device pixels) is one value per run;
 #   2. pixels: a body row read across the gap and the rims beside it is the same for every pair (within 4 of
 #      1020 per pixel): no bar line in one gap and none in the next, no edge blurred by its own amount.
-# K-112b: -DLAYOUT=logic runs the same checks in the Tracks layout (its regions use the same helper).
-#   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> [-DLAYOUT=logic] -P k276_clip_gaps_app.cmake
+# K-112b: -DLAYOUT=<layout id> runs the same checks in that layout (Studio when not given).
+#   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> [-DLAYOUT=<layout id>] -P k276_clip_gaps_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")

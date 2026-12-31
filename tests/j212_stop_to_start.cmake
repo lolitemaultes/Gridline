@@ -20,6 +20,7 @@ set(script "5 toasts clear
 14 waitfor transport-playing 60
 15 waitfor transport-moved 60
 40 transport
+41 transport
 42 sdlat stop
 44 sdldown 0
 45 sdlup 0
@@ -82,10 +83,17 @@ set(marker "${seek}")
 if(marker EQUAL 0 OR NOT pos STREQUAL marker)
   message(FATAL_ERROR "FAIL: the set position did not take (pos ${pos} seek ${seek}). Output:\n${out}")
 endif()
+# Moved: the app reported the playhead past the set position, and it is not standing there now. Two frames are compared,
+# because the pattern loops: after exactly one lap one frame can report the set position again.
+if(NOT out MATCHES "waitfor transport-moved: reached")
+  message(FATAL_ERROR "FAIL: Play did not leave the set position (never reported as moved). Output:\n${out}")
+endif()
 state(40)
-# Moved, not "greater": on a slow machine the playhead can already have looped back past the start.
-if(NOT playing EQUAL 1 OR pos EQUAL marker)
-  message(FATAL_ERROR "FAIL: Play did not leave the set position (pos ${pos} playing ${playing}). Output:\n${out}")
+set(pos40 "${pos}")
+set(playing40 "${playing}")
+state(41)
+if(NOT (playing40 EQUAL 1 AND playing EQUAL 1) OR (pos40 EQUAL marker AND pos EQUAL marker))
+  message(FATAL_ERROR "FAIL: Play did not leave the set position (pos ${pos40}, ${pos} playing ${playing40}, ${playing}). Output:\n${out}")
 endif()
 want(47 "one click on Stop while playing: back to the set position" "${marker}" 0 "${marker}")
 want(53 "a second click on Stop: back to the beginning" 0 0 0)

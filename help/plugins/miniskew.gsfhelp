@@ -1,0 +1,43 @@
+--- topic
+id: plugin[gl.miniskew]
+kind: window
+title: Skew
+summary: Widens the sound by delaying one side by up to 40 ms.
+keywords: [stereo, width, delay, widen]
+tags: [plugins, effects]
+status: draft
+---
+Side picks whether the left or right side is delayed, and Balance turns one side down.
+
+--- topic
+id: plugin[gl.miniskew]/params/delay
+kind: pluginParam
+param: 0
+title: Delay
+summary: Delays one side by up to 40 ms for a wider sound.
+keywords: [delay, haas, width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniskew]/params/side
+kind: pluginParam
+param: 1
+title: Side
+summary: Which side is delayed: left or right.
+keywords: [side, channel]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniskew]/params/balance
+kind: pluginParam
+param: 2
+title: Balance
+summary: Turns the left or right side down.
+keywords: [balance, pan]
+tags: [plugins, effects]
+status: draft
+---

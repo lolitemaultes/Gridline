@@ -7,6 +7,7 @@
 #include "modulation.h"
 #include "modulation_dsp.h"
 #include "notescript_host.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation {
 
@@ -105,7 +106,7 @@ double NoteScriptFx::host(void* self, int fn, int site, const double* a, int arg
     case ns::HChord:
     case ns::HChordSize: {
       const auto& shapes = chordShapes();
-      const ChordShape& s = shapes[static_cast<size_t>(std::clamp(ip(0), 0, static_cast<int>(shapes.size()) - 1))];
+      const ChordShape& s = shapes[static_cast<size_t>(gl::clampSafe(ip(0), 0, static_cast<int>(shapes.size()) - 1))];
       if (fn == ns::HChordSize) return s.count;
       const int i = ip(1), c = std::max(1, s.count);
       const int o = static_cast<int>(std::floor(static_cast<double>(i) / c));
@@ -207,7 +208,7 @@ void NoteScriptFx::flushPending(const NoteFxContext& ctx, int64_t until, NoteBuf
   int k = 0;
   while (k < nPend_ && pend_[k].due < until) {
     NoteMsg m = pend_[k].msg;
-    m.offset = static_cast<int>(std::clamp<int64_t>(ctx.from + (pend_[k].due - clock_), ctx.from, ctx.end() - 1));
+    m.offset = static_cast<int>(gl::clampSafe<int64_t>(ctx.from + (pend_[k].due - clock_), ctx.from, ctx.end() - 1));
     if (!out.push(m)) overflow.store(1, std::memory_order_relaxed);
     ++k;
   }

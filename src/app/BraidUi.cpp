@@ -1,4 +1,11 @@
 // Gridline - K-405 Braid: the Device chain's graph view (option B, "Board"). See BraidUi.h.
+#include "core/BraidPlace.h"
+#include "core/A11y.h"
+#include "app/MixerMeters.h"
+#include "host/CrossFormat.h"
+#include "host/HostedPlugins.h"
+#include "PluginIcons.h"
+#include "OnOffPair.h"
 #include "BraidUi.h"
 #include <algorithm>
 #include <cmath>
@@ -22,15 +29,20 @@
 #include "../engine/Program.h"
 #include "../packs/modulation/braid.h"
 #include "../packs/modulation/junction.h"
+#include "A11yKeys.h"
+#include "A11yTree.h"
 #include "App.h"
 #include "DeviceViews.h"
 #include "HostedUi.h"
+#include "imgui_hooks/ImGuiItemHook.h"
+#include "Keys.h"
 #include "LayoutPresets.h"
 #include "PluginFavsUi.h"
 #include "PluginUI.h"
 #include "TrackerLook.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::braidui {
 namespace {
@@ -46,13 +58,12 @@ constexpr float kCardH0 = 60, kRowGap = 26;    // a card's height at rest, the g
 // A card's height and the grid row (Fit makes cards taller when the board has height to spare, up
 // to 1.6x; every card of a board shares them, so rows stay on one grid).
 float kCardH = kCardH0, kCellH = kCardH0 + kRowGap;
-constexpr float kSmallW = 92;                  // Notes / Out
+constexpr float kSmallW = 76;                  // Notes / Out
 constexpr float kHead = 22;                    // card header
-constexpr float kBarH = 30;                    // toolbar
-constexpr float kStatusH = 22;                 // status line
-constexpr float kColW = 272;                   // right column
-constexpr float kZoneTop = 26;                 // zone captions above the cards
-constexpr float kMargin = 22;
+constexpr float kPictureKept = 20;             // a closed card's picture keeps this height under a longer name, or is left out
+constexpr float kBarH = 34;                    // toolbar
+constexpr float kStatusH = 30;                 // status line
+constexpr float kColW = 264;                   // right column
 constexpr int kFrontPage = br::kFrontShown;    // knobs shown at once
 
 enum class Preview { Decay, Response, Transfer, Drive, Wave, Saw, Steps, Level };
@@ -68,7 +79,18 @@ struct View {
   int latency = 0;        // the track's latency (frames)
   bool aligned = true;
   std::string sel, open, openSeen;
-  bool showMod = false, showSc = false, panel = true;
+  std::map<ImGuiID, std::string> cardOf;  // the drawn cards' buttons: which card has the keyboard focus
+  std::string follow;                     // the card the keyboard focus came to: brought into view
+  ImGuiID keyFocus = 0;                   // the control the keyboard focus was brought into view for
+  float colH = 0;                         // the right column's content as last drawn; taller than the board: it scrolls
+  std::string refocus;                    // a card moved by a key: the focus goes with it
+  bool showMod = false, showSc = false, panel = false, hadKnobs = false;
+  int per = 1000, span = 1;
+  bool openNarrow = false;  // the opened card takes the whole line, its knobs under its picture
+  float openW = 0, openH = 0;
+  braidplace::Wrap wrap;    // the board as last drawn (the arrow keys move a card on it)
+  std::string show;         // a card to bring into view
+  int dragLine = -1;        // the line the pointer was on in the last frame of a drag
   float zoom = 1.0f, tall = 1.0f;
   ImVec2 pan{0, 0};
   bool fitAsk = true;
@@ -76,6 +98,10 @@ struct View {
   std::string drag;
   ImVec2 dragAt{0, 0};
   bool dragging = false;
+  std::string dragSay;  // what the drop would do, as shown at the outline (dev "state")
+  bool dragCan = false;
+  std::vector<std::pair<std::string, bool>> openButtons;  // the opened card's buttons as drawn: hint, all of it in sight (dev "cardbuttons")
+  std::string seamKey, seamWhy;  // K-509: the dragged card's seam answer, asked once per drag and side
   // Wire drag from an output port.
   std::string wireFrom;
   int wirePort = 0;
@@ -87,6 +113,7 @@ struct View {
   int addCable = -1;
   bool addLayer = false;
   bool addOpen = false;
+  ImVec2 addAt0{}, addAt1{};  // what the add list opens beside: its button, or the place of the click
   std::string paramFrom, paramTo;
   int paramFromPort = 0;
   bool paramOpen = false;
@@ -95,8 +122,12 @@ struct View {
   bool saveOpen = false;
   // Figures for the status line.
   int drawnEditors = 0, resting = 0;
+  std::string status;  // the bar's small text as last drawn (the dev report)
   std::map<std::string, uint64_t> restSeen;  // key -> rest counter seen last frame
   std::map<std::string, bool> restNow;
+  struct Plugin { std::string name, vendor, id; };  // (id: only when the song keeps no name)
+  std::map<std::string, Plugin> plugin;             // key -> an installed plugin's own name and maker, for its card when it is missing
+  uint64_t classes = 0;                             // the set of installed plugins `plugin` was read with
   std::map<std::string, std::string> previewOf;  // key -> what its card's preview drew (dev "state")
   double restAt = 0;
 };
@@ -107,8 +138,6 @@ View& view() {
 
 const char* settingKey() {
   switch (layoutui::active()) {
-    case layout::Preset::Live: return "ui.braid.clips";
-    case layout::Preset::Logic: return "ui.braid.smooth";
     case layout::Preset::Tracker: return "ui.braid.tracker";
     default: return "ui.braid.studio";
   }
@@ -120,34 +149,72 @@ const PluginInfo* infoOf(const std::string& t) { return t.empty() ? nullptr : fi
 std::string fit(ImFont* f, float fs, const std::string& s, float w) {
   if (f->CalcTextSizeA(fs, 1e9f, 0, s.c_str()).x <= w) return s;
   std::string t = s;
-  while (!t.empty() && f->CalcTextSizeA(fs, 1e9f, 0, (t + "\xE2\x80\xA6").c_str()).x > w) t.pop_back();
+  while (!t.empty() && f->CalcTextSizeA(fs, 1e9f, 0, (t + "\xE2\x80\xA6").c_str()).x > w) i18n::dropLastChar(t);
   return t + "\xE2\x80\xA6";
 }
 
+// The name of a card as shown: the two ends of the chain in the user's language, a device by its own name.
+std::string nameOf(const br::Dev& d) {
+  return d.kind == br::DevKind::Notes || d.kind == br::DevKind::Out ? std::string(i18n::tr(d.name.c_str())) : d.name;
+}
+// A closed card's name: on one line, or broken between words into as many as the card has room for (the picture gives way
+// to them). Only a word wider than the card is shortened, or the last line of a name longer than the whole card.
+struct CardName {
+  std::vector<std::string> lines;
+  bool cut = false;  // shortened: the hint has it whole
+};
+CardName cardName(ImFont* f, float fs, const std::string& s, float w, int most) {
+  CardName n;
+  auto wide = [&](const std::string& t) { return f->CalcTextSizeA(fs, 1e9f, 0, t.c_str()).x > w; };
+  std::string rest = s;
+  while (!rest.empty()) {
+    size_t at = rest.size();
+    const bool last = static_cast<int>(n.lines.size()) + 1 >= most;
+    while (!last && at > 0 && wide(rest.substr(0, at))) {
+      const size_t sp = rest.rfind(' ', at - 1);
+      if (sp == std::string::npos || sp == 0) break;
+      at = sp;
+    }
+    const std::string line = rest.substr(0, at);
+    n.lines.push_back(fit(f, fs, line, w));
+    n.cut |= n.lines.back() != line;
+    rest = at < rest.size() ? rest.substr(at + 1) : std::string();
+  }
+  if (n.lines.empty()) n.lines.emplace_back();
+  return n;
+}
+
 // The plugin a card stands for (nullptr for Notes / Out).
-const PluginState* stateOf(const Song& s, const br::Board& b, const br::Dev& d, PluginState* scratch) {
+const PluginState* hostOf(const Song& s, const br::Board& b, const br::Dev& d) {  // (for a device in a Junction: the Junction)
   if (d.kind == br::DevKind::Notes || d.kind == br::DevKind::Out) return nullptr;
-  const PluginState* host = nullptr;
   if (d.track) {
     const MixerTrack* t = s.mixerTrack(b.track);
     if (!t || d.slot < 0 || d.slot >= static_cast<int>(t->slots.size())) return nullptr;
-    host = &t->slots[static_cast<size_t>(d.slot)].plugin;
-  } else {
-    const Channel* c = s.channel(b.channel);
-    if (!c) return nullptr;
-    host = &c->plugin;
+    return &t->slots[static_cast<size_t>(d.slot)].plugin;
   }
-  if (!d.island()) return host;
-  const md::JGraph g = md::junctionOf(*host);
-  const md::JNode* n = g.node(d.node);
-  if (!n) return nullptr;
-  *scratch = n->plugin;
-  return scratch;
+  const Channel* c = s.channel(b.channel);
+  return c ? &c->plugin : nullptr;
 }
 PluginTarget targetOf(const br::Board& b, const br::Dev& d) {
   PluginTarget t{d.track ? b.track : b.channel, d.track ? d.slot : -1};
   t.node = d.node;
   return t;
+}
+// (K-688: not a copy; a device in a Junction as last read for the open song, so asking in every frame costs nothing)
+const PluginState* stateOf(App& a, const br::Board& b, const br::Dev& d) {
+  const PluginState* host = hostOf(a.doc.song(), b, d);
+  return host && d.island() ? targetOf(b, d).state(a.doc) : host;
+}
+// Every control of a device, in its window: an installed plugin's own window, a Junction's editor,
+// else the effect editor (track slots) or the channel's settings (the instrument). The open card's
+// second button and the card menu's "All settings" (K-491) both do this.
+const char* allSettingsLabel(const br::Dev& d) {
+  return isHostedType(d.type) ? i18n::N_("Show its window") : d.island() ? i18n::N_("Open its Junction") : i18n::N_("All settings");
+}
+void openAllSettings(App& a, const br::Board& b, const br::Dev& d) {
+  if (isHostedType(d.type)) openHostedEditor(a, targetOf(b, d));
+  else if (d.track) a.fxEditor = {b.track, d.slot}, a.focusWindow = "###fxeditor";
+  else a.settingsChannel = b.channel, a.focusWindow = "###channelsettings";
 }
 
 int nOutputs(const br::Dev& d, const br::Board& b, int idx) {
@@ -168,10 +235,33 @@ void refresh(App& a, View& v, ObjectId ch, ObjectId tr) {
     v.fitAsk = true;
     v.frontPage = 0;
   }
-  if (v.ch == ch && v.tr == tr && v.rev == a.doc.revision()) return;
-  v.ch = ch, v.tr = tr, v.rev = a.doc.revision();
+  if (v.ch == ch && v.tr == tr && v.rev == a.doc.revision() && v.classes == host::hostedClassesGeneration()) return;
+  v.ch = ch, v.tr = tr, v.rev = a.doc.revision(), v.classes = host::hostedClassesGeneration();
   const Song& s = a.doc.song();
   v.b = br::derive(s, ch, tr);
+  // Installed plugins' own names and makers, once per change. One this computer does not have goes by the name the song
+  // keeps, not by its id or its channel.
+  v.plugin.clear();
+  const PluginState* read = nullptr;  // (a Junction is read once for all its devices)
+  md::JGraph inside;
+  for (br::Dev& d : v.b.devs) {
+    if (!isHostedType(d.type)) continue;
+    const PluginState* ps = hostOf(s, v.b, d);
+    if (ps && d.island()) {
+      if (read != ps) inside = md::junctionOf(*ps), read = ps;
+      const md::JNode* n = inside.node(d.node);
+      ps = n ? &n->plugin : nullptr;
+    }
+    if (!ps) continue;
+    View::Plugin& p = v.plugin[d.key];
+    const host::ident::Identity id = host::xformat::savedIdentity(*ps);
+    p.name = host::xformat::storedName(*ps), p.vendor = id.vendor;
+    if (id.name.empty()) p.id = d.type;
+    if (infoOf(d.type) || (d.island() && d.name != d.type)) continue;  // (a device in a Junction keeps the name it was given)
+    d.name = !p.name.empty() ? p.name : std::string(i18n::tr("Unknown plugin"));
+  }
+  const bool knobs = !br::frontKnobs(s, ch, tr).empty();
+  if (knobs != v.hadKnobs) v.panel = v.hadKnobs = knobs, v.fitAsk = true;
   v.outs.assign(v.b.devs.size(), 1);
   for (size_t i = 0; i < v.b.devs.size(); ++i) v.outs[i] = nOutputs(v.b.devs[i], v.b, static_cast<int>(i));
   if (!v.sel.empty() && v.b.find(v.sel) < 0) v.sel.clear();
@@ -189,28 +279,67 @@ void refresh(App& a, View& v, ObjectId ch, ObjectId tr) {
 
 // ------------------------------------------------------------------ geometry
 struct Geo {
-  ImVec2 o;    // board origin (cell 0,0)
   float z = 1;
-  int openCol = -1, openRow = -1;
+  braidplace::Wrap w;
 };
+constexpr float kOpenW = 474, kOpenH = 174, kBandGap = 22;  // an opened card side by side; the gap between two lines
+constexpr float kCableSide = 22;  // from the cards to the edges when cables run beside them
+constexpr float kOpenPicH = 100, kOpenRowH = 64, kOpenCellMin = 72;  // stacked: its picture, a row of knobs, the least width of one
 float cardW(const br::Dev& d, float z) { return (d.kind == br::DevKind::Notes || d.kind == br::DevKind::Out ? kSmallW : kCardW) * z; }
 bool isOpen(const View& v, const br::Dev& d) { return !v.open.empty() && v.open == d.key; }
 ImRect cardRect(const View& v, const Geo& g, const br::Dev& d) {
-  int col = d.col, row = d.row;
-  if (g.openCol >= 0 && !isOpen(v, d)) {  // the board makes room for an open card
-    if (col > g.openCol) ++col;
-    else if (col == g.openCol && row > g.openRow) ++row;
-  }
-  const ImVec2 p(g.o.x + static_cast<float>(col) * kCellW * g.z, g.o.y + static_cast<float>(row) * kCellH * g.z);
-  if (isOpen(v, d)) return ImRect(p, ImVec2(p.x + (kCellW + kCardW) * g.z, p.y + (kCellH + kCardH) * g.z));
+  const int place = g.w.placeOf(d.col);
+  ImVec2 p(g.w.x(place), g.w.y(place, d.row));
+  if (isOpen(v, d)) return ImRect(p, ImVec2(p.x + v.openW, p.y + v.openH));
   return ImRect(p, ImVec2(p.x + cardW(d, g.z), p.y + kCardH * g.z));
+}
+// The columns a moved card may take: after Notes, up to the place after the last other device (before Out).
+void range(const br::Board& b, const std::string& key, int& lo, int& hi) {
+  lo = 0, hi = 0;
+  for (const br::Dev& o : b.devs) {
+    if (o.kind == br::DevKind::Notes) lo = std::max(lo, o.col + 1);
+    else if (o.kind != br::DevKind::Out && o.key != key) hi = std::max(hi, o.col + 1);
+  }
+  hi = std::max(lo, hi);
+}
+braidplace::Place landing(const View& v, const Geo& g, const br::Dev& d, ImVec2 mouse) {
+  int lo = 0, hi = 0;
+  range(v.b, d.key, lo, hi);
+  return braidplace::placeAt(g.w, mouse.x, mouse.y, lo, hi, v.b.cols - 1, v.dragLine);
+}
+// The user's question of 12-22: a plain track effect dropped on another one's place takes that place in the
+// row, so the sound's order changes too. false: such a drop is refused like any other on a taken place.
+constexpr bool kDropReorders = true;
+// The effect whose place a drop at (col, row) would take: its slot, or the last effect's for the place of
+// Out; -1: the drop does not change the order.
+int orderSlot(const br::Board& b, const br::Dev& d, int col, int row) {
+  if (!kDropReorders || !d.track || d.island() || d.slot < 0 || br::crossesSeam(b, d.key, col)) return -1;
+  int last = -1;
+  for (const br::Dev& o : b.devs)
+    if (o.track && !o.island() && o.slot >= 0) last = std::max(last, o.slot);
+  for (const br::Dev& o : b.devs) {
+    if (o.key == d.key || o.col != col || o.row != row) continue;
+    const int to = o.kind == br::DevKind::Out ? last : o.track && !o.island() ? o.slot : -1;
+    return to == d.slot ? -1 : to;
+  }
+  return -1;
+}
+// "Reverb goes after Tracer": where a move to the slot `to` puts the device, on the board and for a screen reader.
+std::string orderText(const br::Board& b, const br::Dev& d, int to) {
+  const br::Dev* before = nullptr;
+  for (const br::Dev& o : b.devs)
+    if (o.track && !o.island() && o.slot >= 0 && o.key != d.key && (to > d.slot ? o.slot <= to : o.slot < to) && (!before || o.slot > before->slot)) before = &o;
+  char t[256];
+  if (before) std::snprintf(t, sizeof t, i18n::tr("%s goes after %s"), nameOf(d).c_str(), nameOf(*before).c_str());
+  else std::snprintf(t, sizeof t, i18n::tr("%s goes first"), nameOf(d).c_str());
+  return t;
 }
 ImVec2 inPort(const ImRect& r, int port, float z) {
   if (port == 1) return ImVec2(r.Min.x, r.Max.y - 9 * z);  // sidechain: low on the left edge
-  return ImVec2(r.Min.x, r.Min.y + (kHead + (kCardH - kHead) * 0.5f) * z);
+  return ImVec2(r.Min.x, std::round(r.Min.y + (kHead + (kCardH - kHead) * 0.5f) * z));
 }
 ImVec2 outPort(const ImRect& r, int port, int n, float z) {
-  if (n <= 1) return ImVec2(r.Max.x, r.Min.y + (kHead + (kCardH - kHead) * 0.5f) * z);
+  if (n <= 1) return ImVec2(r.Max.x, std::round(r.Min.y + (kHead + (kCardH - kHead) * 0.5f) * z));
   const float top = r.Min.y + kHead * z, h = r.Max.y - top;
   return ImVec2(r.Max.x, top + h * static_cast<float>(port + 1) / static_cast<float>(n + 1));
 }
@@ -229,7 +358,20 @@ int route(ImVec2 p, ImVec2 q, float gap, float below, ImVec2* pts) {
 }
 void polyline(ImDrawList* dl, const ImVec2* pts, int n, ImU32 col, float th, bool dashed) {
   if (!dashed) {
-    dl->AddPolyline(pts, n, col, 0, th);
+    if (n == 4 && std::abs(pts[0].y - pts[3].y) < 0.6f) dl->AddLine(pts[0], pts[3], col, th);
+    else {
+      dl->PathLineTo(pts[0]);
+      for (int k = 1; k + 1 < n; ++k) {
+        const ImVec2 a = pts[k - 1], b = pts[k], c = pts[k + 1];
+        const float la = std::hypot(b.x - a.x, b.y - a.y), lc = std::hypot(c.x - b.x, c.y - b.y);
+        if (la < 0.5f || lc < 0.5f) continue;
+        const float q = std::min({5.0f, la * 0.5f, lc * 0.5f});
+        dl->PathLineTo(ImVec2(b.x + (a.x - b.x) * q / la, b.y + (a.y - b.y) * q / la));
+        dl->PathBezierQuadraticCurveTo(b, ImVec2(b.x + (c.x - b.x) * q / lc, b.y + (c.y - b.y) * q / lc));
+      }
+      dl->PathLineTo(pts[n - 1]);
+      dl->PathStroke(col, 0, th);
+    }
     return;
   }
   const float on = 5, off = 4;
@@ -261,7 +403,7 @@ float distToPolyline(ImVec2 m, const ImVec2* pts, int n) {
 
 // ------------------------------------------------------------------ colours
 struct Look {
-  ImU32 board, zoneText, seam, card, cardHov, cardLine, cardSel, head, text, dim, faint, well, cable, cableLit, mod, side, led, ledOff;
+  ImU32 board, zoneText, seam, card, cardHov, cardLine, cardSel, head, text, dim, faint, well, cable, cableLit, mod, side;
   float radius;
 };
 Look look() {
@@ -269,7 +411,7 @@ Look look() {
   Look k;
   const bool tr = trackerLook();
   k.board = theme::mix(P.surface900, P.surface950, 0.35f);
-  k.zoneText = P.textFaint;
+  k.zoneText = P.textDim;
   k.seam = theme::withAlpha(P.textFaint, 0.55f);
   k.card = theme::mix(P.surface800, P.surface700, 0.55f);
   k.cardHov = theme::mix(P.surface700, P.surface600, 0.35f);
@@ -282,25 +424,15 @@ Look look() {
   k.cableLit = P.hot;
   k.mod = theme::litRole(theme::role::kGraph);
   k.side = theme::litRole(theme::role::kMute);
-  k.led = P.hot;
-  k.ledOff = theme::mix(P.surface600, P.textFaint, 0.3f);
-  k.radius = tr ? 0.0f : 5.0f;  // the Tracker's square, bevelled boxes
+  k.radius = tr ? 0.0f : 4.0f;  // the Tracker's square, bevelled boxes
   return k;
-}
-ImU32 ledFor(const br::Dev& d, const Look& k) {
-  if (d.mode != md::JMode::On) return k.ledOff;
-  switch (d.kind) {
-    case br::DevKind::Instrument: return theme::litRole(theme::role::kPlay);
-    case br::DevKind::Modulator: return theme::litRole(theme::role::kGraph);
-    case br::DevKind::NoteFx: return theme::litRole(theme::role::kStamp);
-    default: return k.led;
-  }
 }
 
 // ------------------------------------------------------------------ edits (with their messages)
 // The model's refusals (packs/modulation/braid_model_dsp.cpp), listed here so the translation
 // template picks them up; says() shows them translated.
 [[maybe_unused]] constexpr const char* kWhys[] = {
+    i18n::N_("A modulator stays on its own side: wire it to a device there."),
     i18n::N_("A routed device can't go into a branch."),
     i18n::N_("Add knobs to the Front panel first."),
     i18n::N_("An automated device can't go into a branch: remove its automation first."),
@@ -308,9 +440,11 @@ ImU32 ledFor(const br::Dev& d, const Look& k) {
     i18n::N_("An automated or routed device can't go into a branch: remove its automation first."),
     i18n::N_("Cables cross between the channel and its mixer track only at the track's input."),
     i18n::N_("Cables run from outputs to inputs."),
+    i18n::N_("Instruments stay on the channel side."),
     i18n::N_("It branches: it stays one Junction."),
-    i18n::N_("It is automated or routed: remove it in Row view."),
+    i18n::N_("It has a sidechain or extra output cable: remove that cable first."),
     i18n::N_("It is on the Front panel already."),
+    i18n::N_("It is wired to a modulator: remove that cable first."),
     i18n::N_("Layers belong to a channel."),
     i18n::N_("No channel here."),
     i18n::N_("No channel."),
@@ -324,19 +458,23 @@ ImU32 ledFor(const br::Dev& d, const Look& k) {
     i18n::N_("Note effects go before the instrument."),
     i18n::N_("Notes stay on the channel side."),
     i18n::N_("Nothing to wrap."),
+    i18n::N_("Other channels share this mixer track: give this channel its own track first."),
     i18n::N_("Pick a channel modulator and a track device."),
     i18n::N_("Pick a device first."),
     i18n::N_("Pick an instrument to layer."),
     i18n::N_("Pick two different devices."),
     i18n::N_("Split an effect."),
     i18n::N_("That cable is part of the plain row."),
+    i18n::N_("That card can't be moved there."),
     i18n::N_("That card can't be removed."),
     i18n::N_("That card has no bypass."),
     i18n::N_("That device has no such parameter."),
     i18n::N_("That device is automated or routed: it can't join a branch."),
     i18n::N_("That device is automated or routed: it stays in the plain row."),
     i18n::N_("That device is gone."),
+    i18n::N_("That device's knobs are automated: it stays where it is."),
     i18n::N_("That modulator is gone."),
+    i18n::N_("That place is taken."),
     i18n::N_("The Band Splitter is missing."),
     i18n::N_("The chain is full."),
     i18n::N_("The channel always feeds its mixer track."),
@@ -387,14 +525,35 @@ void doAdd(App& a, View& v, const std::string& type) {
   afterEdit(v, r);
   v.addLayer = false, v.addCable = -1;
 }
-void doRemove(App& a, View& v, const std::string& key) {
-  const br::Result r = br::removeDevice(a.doc, v.b, key);
+void removeNow(App& a, View& v, const br::Board& b, const std::string& key) {
+  const br::Result r = br::removeDevice(a.doc, b, key);
   says(a, r);
   if (r.ok) {
     if (v.sel == key) v.sel.clear();
     if (v.open == key) v.open.clear();
   }
   v.rev = ~0ull;
+}
+// K-491: every device goes from the board itself. Automation or MIDI controller links the user made
+// elsewhere stay in the song: ask first, right here (Remove / Keep it).
+// The model's questions, listed for the translation template.
+[[maybe_unused]] constexpr const char* kRemoveAsks[] = {
+    i18n::N_("This device has automation and MIDI controller links. They stay in the song and drive nothing."),
+    i18n::N_("This device has automation. It stays in the song and drives nothing."),
+    i18n::N_("This device has MIDI controller links. They stay in the song and drive nothing."),
+};
+void doRemove(App& a, View& v, const std::string& key) {
+  const std::string ask = br::removeLeaves(a.doc.song(), v.b, key);
+  if (ask.empty()) {
+    removeNow(a, v, v.b, key);
+    return;
+  }
+  const ObjectId ch = v.ch, tr = v.tr;
+  a.notifyAction(i18n::tr(ask.c_str()), {{i18n::N_("Remove it"), [&a, ch, tr, key] {
+                                            View& w = view();
+                                            removeNow(a, w, br::derive(a.doc.song(), ch, tr), key);
+                                          }},
+                                         {i18n::N_("Keep it"), [] {}}});
 }
 void doBypass(App& a, View& v, const std::string& key, md::JMode want) {
   const int i = v.b.find(key);
@@ -464,118 +623,75 @@ void loadPreset(App& a, const std::string& name) {
 }
 
 // ------------------------------------------------------------------ small widgets
-bool barButton(App& a, ImDrawList* dl, const char* id, const char* label, ImVec2 p, float w, float h, bool lit, const char* hint, const char* count = nullptr) {
+// K-491 (dev "braid bars"): how each bar button was drawn last: lit (the toggle-on edge and underline),
+// and its label's contrast on its face.
+struct BarSeen {
+  std::string label;
+  bool lit;
+  float contrast;
+  bool glyphs;  // its font has every character of the label (K-631: the menu button showed a "?")
+};
+std::vector<BarSeen>& barsSeen() {
+  static std::vector<BarSeen> v;
+  return v;
+}
+bool hasGlyphs(ImFont* f, const char* text) {
+  for (const char* c = text; *c;) {
+    unsigned int cp = 0;
+    c += std::max(1, ImTextCharFromUtf8(&cp, c, nullptr));
+    if (!f->IsGlyphInFont(static_cast<ImWchar>(cp))) return false;
+  }
+  return true;
+}
+void noteBar(const char* label, bool lit, ImU32 text, ImU32 face, ImFont* font) {
+  for (BarSeen& b : barsSeen())
+    if (b.label == label) {
+      b.lit = lit, b.contrast = theme::contrastRatio(text, face), b.glyphs = hasGlyphs(font, i18n::tr(label));
+      return;
+    }
+  barsSeen().push_back({label, lit, theme::contrastRatio(text, face), hasGlyphs(font, i18n::tr(label))});
+}
+// K-491: what a bar button is. An Action never looks on; a toggle shows On / Off (off is a plain face with
+// its label at full strength, not a disabled look); the Primary is the bar's main action (+ Add): its own
+// calm face, never the toggle-on edge. The faces and label colours come from theme::buttonLook.
+enum class Btn { Action, Off, On, Primary };
+bool barButton(App& a, ImDrawList* dl, const char* id, const char* label, ImVec2 p, float w, float h, Btn kind, const char* hint, const char* count = nullptr) {
   const auto& P = pal();
-  if (trackerLook()) {  // the Tracker's bevel buttons (a count after the label, in its mono face)
+  const bool lit = kind == Btn::On;
+  if (trackerLook()) {  // the Tracker's bevel buttons (a count after the label, in its mono face): only a toggle lights
     std::string text = i18n::tr(label);
     if (count) text += std::string("  ") + count;
     const bool hit = trackerview::bevelButton(a, id, text.c_str(), p, ImVec2(p.x + w, p.y + h), lit, hint);
+    if (label[0]) noteBar(label, lit, lit ? theme::readableOn(theme::contrastText(P.hot), P.hot) : P.text, lit ? P.hot : P.surface800, trackerview::monoFont(a));
     return hit;
   }
   ImGui::SetCursorScreenPos(p);
   const bool hit = ImGui::InvisibleButton(id, ImVec2(w, h));
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-  const float rad = trackerLook() ? 0.0f : theme::kRadius;
+  const theme::ButtonKind bk = kind == Btn::Primary ? theme::ButtonKind::Primary : kind == Btn::Action ? theme::ButtonKind::Action : theme::ButtonKind::Toggle;
+  const theme::ButtonLook lk = theme::buttonLook(P, bk, lit, hov, act);
+  const float rad = theme::radius();
   const ImVec2 q(p.x + w, p.y + h);
-  dl->AddRectFilled(p, q, act ? P.surface600 : hov ? theme::mix(P.surface700, P.surface600, 0.5f) : P.surface700, rad);
-  dl->AddRect(p, q, lit ? P.hot : hov ? P.lineStrong : P.line, rad, 0, lit ? 1.2f : 1.0f);
+  dl->AddRectFilled(p, q, lk.face, rad);
+  dl->AddRect(p, q, lk.edge, rad, 0, lk.edgeW);
   const float fs = theme::kFontLabel + 1;
   const char* tr = i18n::tr(label);
   if (count) {
-    dl->AddCircleFilled(ImVec2(p.x + 10, p.y + h * 0.5f), 3, lit ? P.hot : P.textFaint);
-    dl->AddText(a.fontRegular, fs, ImVec2(p.x + 18, theme::textTop(a.fontRegular, fs, p.y, h)), lit ? P.text : P.textDim, tr);
+    dl->AddCircleFilled(ImVec2(p.x + 10, p.y + h * 0.5f), 3, lit ? P.hot : theme::readableOn(P.textFaint, lk.face, 3.0f));
+    dl->AddText(a.fontRegular, fs, ImVec2(p.x + 18, theme::textTop(a.fontRegular, fs, p.y, h)), lk.text, tr);
     const float cw = a.fontMono->CalcTextSizeA(fs - 1, 1e9f, 0, count).x;
-    dl->AddText(a.fontMono, fs - 1, ImVec2(q.x - 8 - cw, theme::textTop(a.fontMono, fs - 1, p.y, h)), P.textFaint, count);
+    dl->AddText(a.fontMono, fs - 1, ImVec2(q.x - 8 - cw, theme::textTop(a.fontMono, fs - 1, p.y, h)), theme::readableOn(P.textDim, lk.face), count);
   } else {
     const float tw = std::min(a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, tr).x, std::max(1.0f, w - 8));  // (cut with an ellipsis when narrower)
     theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(std::round(p.x + (w - tw) * 0.5f), theme::textTop(a.fontRegular, fs, p.y, h)), std::max(1.0f, w - 8),
-                        lit ? P.text : P.textDim, tr);
+                        lk.text, tr);
   }
-  if (lit) dl->AddLine(ImVec2(p.x + 8, q.y - 2), ImVec2(q.x - 8, q.y - 2), P.hot, 2.0f);
+  if (lk.underline) dl->AddLine(ImVec2(p.x + 8, q.y - 2), ImVec2(q.x - 8, q.y - 2), lk.edge, 2.0f);
+  if (label[0]) noteBar(label, lk.underline, lk.text, lk.face, a.fontRegular);
   if (hint) ui::Hint(hint);
   return hit;
 }
 float labelW(App& a, const char* label, float pad) { return a.fontRegular->CalcTextSizeA(theme::kFontLabel + 1, 1e9f, 0, i18n::tr(label)).x + pad; }
-
-// An open card's button: its name when `named`, else its icon alone with the name (and what it does) as its
-// tooltip. (dev "braid cardbuttons": what the last open card drew)
-struct CardButtonSeen {
-  std::string label;
-  bool named;
-  float w, need;
-};
-std::vector<CardButtonSeen>& cardButtonsSeen() {
-  static std::vector<CardButtonSeen> v;
-  return v;
-}
-bool cardButton(App& a, ImDrawList* dl, const char* id, const char* label, ui::Icon icon, bool named, ImVec2 p, float w, float h, const char* hint) {
-  cardButtonsSeen().push_back({i18n::tr(label), named, w, labelW(a, label, 16)});
-  if (named) return barButton(a, dl, id, label, p, w, h, false, hint);
-  const bool hit = barButton(a, dl, id, "", p, w, h, false, hint);
-  const bool hov = ImGui::IsItemHovered();
-  ui::drawIconBox(dl, icon, ImVec2(std::round(p.x + w * 0.5f), std::round(p.y + h * 0.5f)), std::min(h - 6.0f, 16.0f), hov ? pal().text : pal().textDim);
-  const std::string tip = std::string(i18n::tr(label)) + ": " + i18n::tr(hint);
-  ui::Tooltip(tip.c_str());
-  return hit;
-}
-
-// A knob over a parameter id (Front panel): the parameter's own drag, menu and automation.
-ImDrawList* dl0(App&) { return ImGui::GetWindowDrawList(); }
-void pidKnob(App& a, ParamId pid, const std::string& name, ImVec2 c, float r, float cellW, uint64_t id) {
-  const Song& s = a.doc.song();
-  auto d = describeParam(s, pid);
-  auto cur = getParam(s, pid);
-  if (!d || !cur) return;
-  double val = *cur;
-  const auto& P = pal();
-  if (trackerLook()) {  // the Tracker's value bar: the name above, a sunken bar filled to the value, the value in it
-    ImFont* mono = trackerview::monoFont(a);
-    const float fs = theme::kFontLabel, bw = cellW - 10, bh = 16;
-    const ImVec2 b0(std::round(c.x - bw * 0.5f), std::round(c.y - 2)), b1(b0.x + bw, b0.y + bh);
-    const std::string label = fit(a.fontRegular, fs, name.empty() ? d->name : name, bw);
-    dl0(a)->AddText(a.fontRegular, fs, ImVec2(b0.x, b0.y - fs - 4), P.textDim, label.c_str());
-    ImGui::PushID(static_cast<int>(id & 0x7fffffff));
-    ImGui::SetCursorScreenPos(b0);
-    ImGui::InvisibleButton((name + "##fk").c_str(), ImVec2(bw, bh));
-    pui::dragParamItem(a, pid, *d, val, bw, true);
-    ImGui::PopID();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    trackerview::bevelBox(dl, b0, b1, true);
-    const float t = static_cast<float>(d->toNormalized(val));
-    const bool bip = d->min < 0 && d->max > 0;
-    const float from = bip ? (b0.x + b1.x) * 0.5f : b0.x + 2, to = b0.x + 2 + (bw - 4) * t;
-    dl->AddRectFilled(ImVec2(std::min(from, to), b0.y + 3), ImVec2(std::max(from, to), b1.y - 3), trackerview::valueInk());
-    const std::string vs = d->format(val);
-    const float vw = mono->CalcTextSizeA(fs, 1e9f, 0, vs.c_str()).x;
-    dl->AddText(mono, fs, ImVec2(std::round(c.x - vw * 0.5f), theme::textTop(mono, fs, b0.y, bh)), P.text, vs.c_str());
-    return;
-  }
-  ImGui::PushID(static_cast<int>(id & 0x7fffffff));
-  ImGui::SetCursorScreenPos(ImVec2(c.x - r, c.y - r));
-  ImGui::InvisibleButton((name + "##fk").c_str(), ImVec2(r * 2, r * 2));
-  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-  pui::dragParamItem(a, pid, *d, val, 160.0f, false);
-  ImGui::PopID();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float a0 = 0.75f * IM_PI, a1 = 2.25f * IM_PI;
-  const float t = static_cast<float>(d->toNormalized(val));
-  dl->PathArcTo(c, r - 2, a0, a1, 32);
-  dl->PathStroke(theme::mix(P.surface600, P.surface950, 0.3f), 0, 3.0f);
-  const bool bip = d->min < 0 && d->max > 0;
-  const float from = bip ? (a0 + a1) * 0.5f : a0, to = a0 + (a1 - a0) * t;
-  dl->PathArcTo(c, r - 2, std::min(from, to), std::max(from, to), 32);
-  dl->PathStroke(P.hot, 0, 3.0f);
-  dl->AddCircleFilled(c, r - 6, hov || act ? theme::mix(P.surface600, P.text, 0.08f) : P.surface600, 24);
-  const float ang = a0 + (a1 - a0) * t;
-  dl->AddLine(ImVec2(c.x + std::cos(ang) * (r - 12), c.y + std::sin(ang) * (r - 12)), ImVec2(c.x + std::cos(ang) * (r - 7), c.y + std::sin(ang) * (r - 7)), P.text, 2.0f);
-  const float fs = theme::kFontLabel;
-  const std::string label = fit(a.fontRegular, fs, name.empty() ? d->name : name, cellW - 4);
-  const float lw = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, label.c_str()).x;
-  dl->AddText(a.fontRegular, fs, ImVec2(std::round(c.x - lw * 0.5f), c.y + r + 3), P.textDim, label.c_str());
-  const std::string vs = d->format(val);
-  const float vw = a.fontMono->CalcTextSizeA(fs, 1e9f, 0, vs.c_str()).x;
-  dl->AddText(a.fontMono, fs, ImVec2(std::round(c.x - vw * 0.5f), c.y + r + 3 + fs + 2), act ? P.text : P.textDim, vs.c_str());
-}
 
 // A knob over a parameter of a device inside a Junction (no parameter id of its own): drag, wheel,
 // double click resets; right click: Add to Front panel, Reset. One undo step per drag.
@@ -587,7 +703,7 @@ void nodeKnob(App& a, View& v, const br::Dev& dv, const PluginState& st, int k, 
   ImGuiIO& io = ImGui::GetIO();
   ImGui::PushID(dv.key.c_str());
   ImGui::PushID(k);
-  // cleanup-079: in the Tracker the knob is the Tracker's value bar (as pidKnob draws it): the name above, a
+  // cleanup-079: in the Tracker the knob is the Tracker's value bar (as on the Front panel): the name above, a
   // sunken bar filled to the value, the value in it; the other layouts keep the round knob.
   const bool tr = trackerLook();
   const float bw = cellW - 10, bh = 16;
@@ -673,12 +789,15 @@ std::vector<int> mainParams(App& a, const br::Board& b, const br::Dev& d, const 
   }
   const PluginInfo* info = infoOf(st.type);
   if (!info) return out;
-  for (size_t k = 0; k < info->params.size() && out.size() < 4; ++k) {
+  for (size_t k = 0; k < info->params.size() && out.size() < 8; ++k) {
     const std::string& n = info->params[k].name;
-    if (n.empty() || n.find("(ref.)") != std::string::npos || n.find("Version") != std::string::npos || n.find("Reserved") != std::string::npos) continue;
+    if (info->params[k].kind != ParamKind::Continuous || n.find("legacy") != std::string::npos) continue;
+    if (!info->params[k].listed() || n.empty() || n.find("(ref.)") != std::string::npos || n.find("Version") != std::string::npos ||
+        n.find("Reserved") != std::string::npos)
+      continue;
     if (std::find(out.begin(), out.end(), static_cast<int>(k)) == out.end()) out.push_back(static_cast<int>(k));
   }
-  if (out.size() > 4) out.resize(4);
+  if (out.size() > 8) out.resize(8);
   return out;
 }
 
@@ -723,90 +842,49 @@ void readRest(App& a, View& v) {
 }
 
 // ------------------------------------------------------------------ the toolbar
+// Opens the add list beside b0..b1; without a button (a menu, the board) beside the pointer.
+void openAdd(View& v, std::string after, int cable, bool layer, ImVec2 b0, ImVec2 b1) {
+  v.addAfter = std::move(after), v.addCable = cable, v.addLayer = layer;
+  v.addAt0 = b0, v.addAt1 = b1, v.addOpen = true;
+}
+void openAdd(View& v, std::string after, int cable, bool layer) { openAdd(v, std::move(after), cable, layer, ImGui::GetMousePos(), ImGui::GetMousePos()); }
+theme::FaceLook flat(bool on, bool hov, bool act) {
+  theme::FaceLook l = theme::switchLook(pal(), on, hov, act);
+  if (!on) l.edge = pal().dark ? l.edge : theme::readableOnEach(pal().lineStrong, {pal().surface900, pal().surface800}, 3.0f);
+  return l;
+}
+constexpr float kBtn = 22.0f;
 void toolbar(App& a, View& v, ImDrawList* dl, ImVec2 p0, float w) {
   const auto& P = pal();
   const Song& s = a.doc.song();
-  if (trackerLook()) {
-    trackerview::bevelBox(dl, p0, ImVec2(p0.x + w, p0.y + kBarH));
-  } else {
-    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + kBarH), theme::mix(P.surface800, P.surface900, 0.45f));
-    dl->AddLine(ImVec2(p0.x, p0.y + kBarH - 1), ImVec2(p0.x + w, p0.y + kBarH - 1), P.line);
-  }
-  const float bh = 22, by = std::round(p0.y + (kBarH - bh) * 0.5f);
-  float x = p0.x + 8;
-  x += drawSwitch(a, dl, ImVec2(x, by), bh) + 12;
-  // Channel -> track.
+  dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + kBarH), theme::mix(P.surface800, P.surface900, 0.45f));
+  dl->AddLine(ImVec2(p0.x, p0.y + kBarH - 1), ImVec2(p0.x + w, p0.y + kBarH - 1), P.line);
+  const float cy = p0.y + kBarH * 0.5f, by = std::round(cy - kBtn * 0.5f), fl = theme::kFontLabel, fs = theme::kFontCaption;
   const Channel* c = s.channel(v.ch);
   const int ti = s.mixerIndex(v.tr);
   const std::string chName = c ? (c->name.empty() ? std::string(i18n::tr("Channel")) : c->name) : std::string();
   const std::string trName = ti == 0 ? std::string(i18n::tr("Master")) : ti > 0 ? mixerTrackName(s, static_cast<size_t>(ti)) : std::string();
-  // Right side, right to left.
-  float rx = p0.x + w - 8;
-  auto right = [&](const char* id, const char* label, float bw, bool lit, const char* hint) {
-    rx -= bw;
-    const bool hit = barButton(a, dl, id, label, ImVec2(rx, by), bw, bh, lit, hint);
-    rx -= 6;
-    return hit;
-  };
-  if (right("##brd_menu", "\xE2\x89\xA1", 30, false, i18n::N_("Braid presets and more"))) ImGui::OpenPopup("##brdmenu");
-  if (right("Fit##brd", i18n::N_("Fit"), labelW(a, i18n::N_("Fit"), 24), false, i18n::N_("Zoom to show the whole board (F)"))) v.fitAsk = true;
-  if (right("Tidy##brd", i18n::N_("Tidy"), labelW(a, i18n::N_("Tidy"), 24), false, i18n::N_("Lay the board out left to right by signal order"))) {
-    br::tidy(a.doc, v.b);
-    v.rev = ~0ull;
-    v.fitAsk = true;
-  }
-  if (right("+ Add##brd", i18n::N_("+ Add"), labelW(a, i18n::N_("+ Add"), 26), true, i18n::N_("Add a device (or double-click the board)"))) {
-    v.addAfter = v.sel;
-    v.addCable = -1;
-    v.addLayer = false;
-    v.addOpen = true;
-  }
-  if (w >= 820 && right("Panel##brd", i18n::N_("Panel"), labelW(a, i18n::N_("Panel"), 24), v.panel, i18n::N_("Show or hide the right column (Front panel, this braid, connections)"))) v.panel = !v.panel;
-  // Show filters.
-  int nAudio = 0, nMod = 0, nSide = 0;
-  for (const br::Cable& cb : v.b.cables) {
-    if (cb.kind == md::JKind::Param) ++nMod;
-    else if (cb.toPort == 1) ++nSide;
-    else if (cb.kind == md::JKind::Audio) ++nAudio;
-  }
-  nSide += static_cast<int>(v.b.sidechainFrom.size());
-  const float fw = 116;
-  const float showX = rx - 3 * (fw + 6) - 44;
-  if (showX > x + 140) {
-    float sx = showX;
-    dl->AddText(a.fontMono, theme::kFontLabel - 1, ImVec2(sx, theme::textTop(a.fontMono, theme::kFontLabel - 1, by, bh)), P.textFaint, i18n::tr("SHOW"));
-    sx += 40;
-    char n1[16], n2[16], n3[16];
-    std::snprintf(n1, sizeof n1, "%d", nAudio), std::snprintf(n2, sizeof n2, "%d", nMod), std::snprintf(n3, sizeof n3, "%d", nSide);
-    barButton(a, dl, "Audio##brdshow", i18n::N_("Audio"), ImVec2(sx, by), fw, bh, true, i18n::N_("Audio cables are always shown"), n1);
-    sx += fw + 6;
-    if (barButton(a, dl, "Modulation##brdshow", i18n::N_("Modulation"), ImVec2(sx, by), fw, bh, v.showMod, i18n::N_("Show every modulation cable (else only the picked device's)"), n2)) v.showMod = !v.showMod;
-    sx += fw + 6;
-    if (barButton(a, dl, "Sidechain##brdshow", i18n::N_("Sidechain"), ImVec2(sx, by), fw, bh, v.showSc, i18n::N_("Show every sidechain cable (else only the picked device's)"), n3)) v.showSc = !v.showSc;
-    rx = showX - 8;
-  }
-  // The names, in what room is left.
-  const float room = rx - x;
-  if (room > 40) {
-    float nx = x;
-    if (!chName.empty()) {
-      dl->AddCircleFilled(ImVec2(nx + 4, by + bh * 0.5f), 4, theme::litRole(theme::role::kGraph));
-      nx += 13;
-      const std::string n = fit(a.fontBold, theme::kFontCaption + 1, chName, room * 0.55f);
-      dl->AddText(a.fontBold, theme::kFontCaption + 1, ImVec2(nx, theme::textTop(a.fontBold, theme::kFontCaption + 1, by, bh)), P.text, n.c_str());
-      nx += a.fontBold->CalcTextSizeA(theme::kFontCaption + 1, 1e9f, 0, n.c_str()).x + 8;
-    }
-    if (!trName.empty() && rx - nx > 50) {
-      const std::string t = fit(a.fontRegular, theme::kFontLabel + 1, std::string(chName.empty() ? "" : "\xE2\x86\x92  ") + trName, rx - nx - 4);
-      dl->AddText(a.fontRegular, theme::kFontLabel + 1, ImVec2(nx, theme::textTop(a.fontRegular, theme::kFontLabel + 1, by, bh)), P.textDim, t.c_str());
-    }
-  }
-  // The menu.
+  float rx = p0.x + w - 8 - kBtn;
+  ImGui::SetCursorScreenPos(ImVec2(rx, by));
+  if (ui::IconButton("##brd_menu", ui::Icon::More, false, kBtn, "Braid menu")) ImGui::OpenPopup("##brdmenu");
+  imhook::noteDevLabel("Braid menu", ImVec2(rx, by), ImVec2(rx + kBtn, by + kBtn));
+  ImGui::SetNextWindowPos(ImVec2(rx + kBtn, by + kBtn + 4.0f), ImGuiCond_Appearing, ImVec2(1, 0));
   if (ImGui::BeginPopup("##brdmenu")) {
-    if (ImGui::MenuItem(i18n::tr("Save as Braid preset..."))) {
-      std::snprintf(v.presetName, sizeof v.presetName, "%s", chName.empty() ? "Braid" : chName.c_str());
-      v.saveOpen = true;
+    if (ImGui::MenuItem(i18n::tr("Arrange the cards"))) { br::tidy(a.doc, v.b); v.rev = ~0ull; v.fitAsk = true; }
+    if (ImGui::MenuItem(i18n::tr("Show the whole board"), "F")) v.fitAsk = true;
+    ImGui::Separator();
+    if (ImGui::MenuItem(i18n::tr("Front panel"), nullptr, v.panel)) v.panel = !v.panel, v.fitAsk = true;
+    if (ImGui::MenuItem(i18n::tr("All modulation cables"), nullptr, v.showMod)) v.showMod = !v.showMod;
+    if (ImGui::MenuItem(i18n::tr("All sidechain cables"), nullptr, v.showSc)) v.showSc = !v.showSc;
+    ImGui::Separator();
+    if (!v.b.alsoFedBy.empty() && v.ch != kNoId) {
+      if (ImGui::MenuItem(i18n::tr("Give this channel its own mixer track"))) {
+        if (br::ownTrack(a.doc, v.ch) == kNoId) a.notify(i18n::tr("There is no room for another mixer track."), true);
+        v.rev = ~0ull;
+      }
+      ImGui::Separator();
     }
+    if (ImGui::MenuItem(i18n::tr("Save as Braid preset..."))) v.saveOpen = true;
     if (ImGui::BeginMenu(i18n::tr("Load Braid preset"))) {
       const std::vector<std::string> names = presetNames(a);
       if (names.empty()) ImGui::TextDisabled("%s", i18n::tr("No Braid presets yet"));
@@ -814,18 +892,59 @@ void toolbar(App& a, View& v, ImDrawList* dl, ImVec2 p0, float w) {
         if (ImGui::MenuItem(n.c_str())) loadPreset(a, n);
       ImGui::EndMenu();
     }
-    ImGui::Separator();
-    if (!v.b.alsoFedBy.empty() && v.ch != kNoId && ImGui::MenuItem(i18n::tr("Give this channel its own mixer track"))) {
-      const ObjectId own = br::ownTrack(a.doc, v.ch);
-      if (own == kNoId) a.notify(i18n::tr("There is no room for another mixer track."), true);
-      v.rev = ~0ull;
-    }
-    if (ImGui::MenuItem(i18n::tr("Tidy the board"))) {
-      br::tidy(a.doc, v.b);
-      v.rev = ~0ull;
-    }
     ImGui::EndPopup();
   }
+  const bool words = w >= 400.0f;
+  const char* t = i18n::tr("Add effect");
+  const float bw = words ? std::ceil(a.fontRegular->CalcTextSizeA(fl, 1e9f, 0, t).x) + 34.0f : kBtn;
+  rx -= bw + 4.0f;
+  ImGui::SetCursorScreenPos(ImVec2(rx, by));
+  if (ImGui::InvisibleButton("Add effect##brd", ImVec2(bw, kBtn))) openAdd(v, v.sel, -1, false, ImVec2(rx, by), ImVec2(rx + bw, by + kBtn));
+  ui::Hint("Add an effect to this chain");
+  const theme::FaceLook lk = flat(false, ImGui::IsItemHovered(), ImGui::IsItemActive());
+  dl->AddRectFilled(ImVec2(rx, by), ImVec2(rx + bw, by + kBtn), lk.face, theme::radiusSm());
+  dl->AddRect(ImVec2(rx, by), ImVec2(rx + bw, by + kBtn), lk.edge, theme::radiusSm());
+  ui::drawIcon(dl, ui::Icon::Plus, ImVec2(rx + (words ? 14.0f : kBtn * 0.5f), cy), 11.0f, lk.text);
+  if (words) dl->AddText(a.fontRegular, fl, ImVec2(rx + 25.0f, theme::textTop(a.fontRegular, fl, by, kBtn)), lk.text, t);
+  noteBar("Add effect", false, lk.text, lk.face, a.fontRegular);
+  // Cable kinds: a switch each, only when the chain has such cables.
+  int nMod = 0, nSide = static_cast<int>(v.b.sidechainFrom.size());
+  for (const br::Cable& cb : v.b.cables) nMod += cb.kind == md::JKind::Param, nSide += cb.kind != md::JKind::Param && cb.toPort == 1;
+  auto tog = [&](const char* id, const char* label, bool& on, const char* hint) {
+    const std::string text = i18n::tr(label);
+    const float tw = std::ceil(a.fontRegular->CalcTextSizeA(fl, 1e9f, 0, text.c_str()).x) + 20.0f;
+    if (rx - tw - 4 < p0.x + 300) return;
+    rx -= tw + 4;
+    ImGui::SetCursorScreenPos(ImVec2(rx, by));
+    if (ImGui::InvisibleButton(id, ImVec2(tw, kBtn))) on = !on, v.fitAsk = true;
+    const theme::FaceLook l2 = flat(on, ImGui::IsItemHovered(), ImGui::IsItemActive());
+    dl->AddRectFilled(ImVec2(rx, by), ImVec2(rx + tw, by + kBtn), l2.face, theme::radiusSm());
+    dl->AddRect(ImVec2(rx, by), ImVec2(rx + tw, by + kBtn), l2.edge, theme::radiusSm());
+    dl->AddText(a.fontRegular, fl, ImVec2(rx + 10, theme::textTop(a.fontRegular, fl, by, kBtn)), l2.text, text.c_str());
+    noteBar(label, on, l2.text, l2.face, a.fontRegular);
+    ui::Hint(hint);
+  };
+  tog("Front panel##brd", "Front panel", v.panel, "Show or hide the knobs you picked for this chain");
+  if (nSide) tog("Sidechain##brd", "Sidechain", v.showSc, "Show every sidechain cable");
+  if (nMod) tog("Modulation##brd", "Modulation", v.showMod, "Show every modulation cable");
+  float lx = p0.x + 8.0f;
+  if (rx - lx > switchWidth() + 50.0f) lx += drawSwitch(a, dl, ImVec2(lx, by), kBtn) + 12.0f;
+  dl->AddRectFilled(ImVec2(lx, cy - 7.0f), ImVec2(lx + 3.0f, cy + 7.0f), c ? theme::rgb(c->color) : P.textDim, 1.5f);
+  lx += 9.0f;
+  std::string name = trName, sub;
+  if (c) {
+    if (!name.empty() && name != chName) sub = std::string(i18n::tr("to")) + " " + name + "  \xC2\xB7  ";
+    name = chName;
+  }
+  const float nameW = a.fontBold->CalcTextSizeA(fs, 1e9f, 0, name.c_str()).x;
+  dl->AddText(a.fontBold, fs, ImVec2(lx, theme::textTop(a.fontBold, fs, p0.y, kBarH)), P.text, fit(a.fontBold, fs, name, std::max(16.0f, rx - lx - 8.0f)).c_str());
+  lx += nameW + 10.0f;
+  long fxn = 0;
+  for (const br::Dev& d : v.b.devs) fxn += d.kind == br::DevKind::Effect;
+  sub += fxn == 0 ? std::string(i18n::tr("no effects")) : i18n::plural(fxn, "%d effect", "%d effects");
+  v.status = sub;
+  if (a.fontRegular->CalcTextSizeA(fl, 1e9f, 0, sub.c_str()).x <= rx - lx - 10.0f)
+    dl->AddText(a.fontRegular, fl, ImVec2(lx, theme::textTop(a.fontRegular, fl, p0.y, kBarH)), P.textDim, sub.c_str());
 }
 
 // ------------------------------------------------------------------ the picker
@@ -834,48 +953,19 @@ void picker(App& a, View& v) {
     ImGui::OpenPopup("##braidadd");
     v.addOpen = false;
   }
-  ImGui::SetNextWindowSizeConstraints(ImVec2(240, 120), ImVec2(300, 420));
-  if (!ImGui::BeginPopup("##braidadd")) return;
+  if (!favui::beginRowPopup("##braidadd", v.addLayer ? PluginKind::Generator : PluginKind::Effect, v.addAt0, v.addAt1)) return;
   auto pick = [&](const std::string& type) {
     doAdd(a, v, type);
     ImGui::CloseCurrentPopup();
   };
-  ImGui::BeginChild("##braidaddlist", ImVec2(260, 380));
   const bool layer = v.addLayer;
   const PluginKind kind = layer ? PluginKind::Generator : PluginKind::Effect;
-  if (!favui::searchField(kind, pick, "")) {
-    const auto favs = favui::favouritesOfKind(kind);
-    if (!favs.empty()) {
-      ui::Label(i18n::tr("Favourites"));
-      ImGui::PushID("favs");
-      for (const PluginInfo* p : favs)
-        if (favui::pickerRow(*p, false)) pick(p->type);
-      ImGui::PopID();
-      ImGui::Spacing();
-    }
-    for (const CatalogGroup& g : catalogGroups(kind)) {
-      ui::Label(g.category.c_str());
-      ImGui::PushID(g.category.c_str());
-      for (const PluginInfo* p : g.items)
-        if (favui::pickerRow(*p, false)) pick(p->type);
-      ImGui::PopID();
-      ImGui::Spacing();
-    }
-    const auto inst = favui::installedOfKind(kind);
-    if (!inst.empty()) {
-      ui::Label(i18n::tr("Installed"));
-      ImGui::PushID("inst");
-      for (const PluginInfo* p : inst)
-        if (favui::pickerRow(*p, false)) pick(p->type);
-      ImGui::PopID();
-    }
+  if (favui::addList(kind, pick)) {
     if (!layer && v.ch != kNoId) {
-      ImGui::Spacing();
       if (ui::TextButton(i18n::tr("Add an instrument as a layer..."), false, 240, "Layers: the same notes play another instrument too")) v.addLayer = true;
     }
   }
-  ImGui::EndChild();
-  ImGui::EndPopup();
+  favui::endRowPopup();
 }
 
 // The parameter list for a modulation cable's target.
@@ -886,8 +976,7 @@ void paramPicker(App& a, View& v) {
   }
   if (!ImGui::BeginPopup("##braidparam")) return;
   const int ti = v.b.find(v.paramTo);
-  PluginState scratch;
-  const PluginState* st = ti >= 0 ? stateOf(a.doc.song(), v.b, v.b.devs[static_cast<size_t>(ti)], &scratch) : nullptr;
+  const PluginState* st = ti >= 0 ? stateOf(a, v.b, v.b.devs[static_cast<size_t>(ti)]) : nullptr;
   const PluginInfo* info = st ? infoOf(st->type) : nullptr;
   if (!info) {
     ImGui::CloseCurrentPopup();
@@ -899,7 +988,7 @@ void paramPicker(App& a, View& v) {
   ImGui::BeginChild("##brdparamlist", ImVec2(240, std::min(320.0f, 22.0f * static_cast<float>(info->params.size()) + 8)));
   for (size_t k = 0; k < info->params.size(); ++k) {
     const std::string& n = info->params[k].name;
-    if (n.empty() || n.find("(ref.)") != std::string::npos) continue;
+    if (!info->params[k].listed() || n.empty() || n.find("(ref.)") != std::string::npos) continue;  // K-535: hidden slots
     ImGui::PushID(static_cast<int>(k));
     if (ImGui::Selectable(n.c_str())) {
       doConnect(a, v, v.paramFrom, v.paramFromPort, v.paramTo, static_cast<int>(k), md::JKind::Param);
@@ -921,11 +1010,12 @@ void cardMenu(App& a, View& v) {
     return;
   }
   const br::Dev d = v.b.devs[static_cast<size_t>(i)];
-  ImGui::TextDisabled("%s", d.name.c_str());
+  ImGui::TextDisabled("%s", nameOf(d).c_str());
   ImGui::Separator();
   const bool device = d.kind != br::DevKind::Notes && d.kind != br::DevKind::Out;
   if (device && ImGui::MenuItem(isOpen(v, d) ? i18n::tr("Close on the board") : i18n::tr("Open on the board"), "Space")) v.open = isOpen(v, d) ? "" : d.key;
-  if (device && isHostedType(d.type) && ImGui::MenuItem(i18n::tr("Show its window"))) openHostedEditor(a, targetOf(v.b, d));
+  // K-491: every control of the device in one step, named as the open card's button names it.
+  if (device && ImGui::MenuItem(i18n::tr(allSettingsLabel(d)))) openAllSettings(a, v.b, d);
   if (device && (d.track || d.island()) && d.kind != br::DevKind::Instrument && ImGui::MenuItem(i18n::tr("Bypass"), "B", d.mode == md::JMode::Bypass))
     doBypass(a, v, d.key, md::JMode::Bypass);
   if (device && d.island() && ImGui::MenuItem(i18n::tr("Mute"), "M", d.mode == md::JMode::Mute)) doBypass(a, v, d.key, md::JMode::Mute);
@@ -937,7 +1027,7 @@ void cardMenu(App& a, View& v) {
       ImGui::EndMenu();
     }
     float mix = d.mix;
-    ImGui::SetNextItemWidth(160);
+    ImGui::SetNextItemWidth(218);  // K-570 g: the track keeps its old length beside the number
     if (ImGui::SliderFloat(i18n::tr("Mix"), &mix, 0.0f, 1.0f, "%.2f")) {
       const br::Result r = br::setMix(a.doc, v.b, d.key, mix, 0x4D495842ull ^ std::hash<std::string>{}(d.key));
       says(a, r);
@@ -946,15 +1036,10 @@ void cardMenu(App& a, View& v) {
     if (ImGui::IsItemDeactivatedAfterEdit()) a.doc.endGesture();
   }
   if (v.ch != kNoId && (d.kind == br::DevKind::Instrument || d.kind == br::DevKind::Notes) && ImGui::MenuItem(i18n::tr("Add a layer..."))) {
-    v.addLayer = true;
-    v.addOpen = true;
+    openAdd(v, v.addAfter, v.addCable, true);
   }
   if (device && ImGui::MenuItem(i18n::tr("Add a device after it..."))) {
-    v.addAfter = d.key, v.addCable = -1, v.addLayer = false, v.addOpen = true;
-  }
-  if (device && d.island() && ImGui::MenuItem(i18n::tr("Open its Junction"))) {
-    if (d.track) a.fxEditor = {v.b.track, d.slot}, a.focusWindow = "###fxeditor";
-    else a.settingsChannel = v.b.channel, a.focusWindow = "###channelsettings";
+    openAdd(v, d.key, -1, false);
   }
   if (device && (d.island() || d.track) && ImGui::MenuItem(i18n::tr("Remove"), "Del")) doRemove(a, v, d.key);
   ImGui::EndPopup();
@@ -969,7 +1054,7 @@ void cableMenu(App& a, View& v) {
   }
   const br::Cable c = v.b.cables[static_cast<size_t>(v.menuCable)];
   if (c.kind != md::JKind::Param && ImGui::MenuItem(i18n::tr("Insert a device here..."))) {
-    v.addAfter.clear(), v.addCable = v.menuCable, v.addLayer = false, v.addOpen = true;
+    openAdd(v, {}, v.menuCable, false);
   }
   if (ImGui::MenuItem(i18n::tr("Remove this cable"))) {
     const br::Result r = br::disconnect(a.doc, v.b, v.menuCable);
@@ -979,69 +1064,72 @@ void cableMenu(App& a, View& v) {
   ImGui::EndPopup();
 }
 
+int openKnobColumns(float w) { return std::clamp(static_cast<int>(w / kOpenCellMin), 2, 4); }
+// The height an opened card needs when its knobs stand under its picture, `w` wide.
+float openStackedH(App& a, const View& v, float w) {
+  const int i = v.b.find(v.open);
+  if (i < 0) return kOpenH;
+  const br::Dev& d = v.b.devs[static_cast<size_t>(i)];
+  const PluginState* st = stateOf(a, v.b, d);
+  const bool hosted = isHostedType(d.type);
+  const int n = st && !hosted ? std::min(8, static_cast<int>(mainParams(a, v.b, d, *st).size())) : 0, across = openKnobColumns(w - 16);
+  const float picture = !hosted && devview::width(a, targetOf(v.b, d)) > 0 ? kOpenPicH + 8 : 0;
+  return 38 + picture + static_cast<float>((n + across - 1) / across) * kOpenRowH + 8;
+}
 // The body of an open card: its picture, main knobs, and its buttons.
-void openBody(App& a, View& v, const br::Dev& d, const ImRect& r, float z) {
+void openBody(App& a, View& v, const br::Dev& d, const ImRect& r, float) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  PluginState scratch;
-  const PluginState* st = stateOf(a.doc.song(), v.b, d, &scratch);
+  const PluginState* st = stateOf(a, v.b, d);
   if (!st) return;
   ++v.drawnEditors;
-  const float pad = 10 * z;
-  const ImVec2 b0(r.Min.x + pad, r.Min.y + kHead * z + 6 * z), b1(r.Max.x - pad, r.Max.y - pad);
   const PluginTarget t = targetOf(v.b, d);
-  const bool hosted = isHostedType(d.type);
-  // The picture (plain built-ins with a compact view).
-  float px = b0.x;
-  const float pic = !d.island() && !hosted ? devview::width(a, t) : 0;
-  // (c080-hype-bugs: zoomed far out the picture stays, smaller, while there is room for one: the card kept
-  // only its two buttons, an empty box)
-  const float bh = std::max(22 * z, 18.0f);  // (the buttons' text keeps its size too)
-  // (the picture ends above the button row, which spans the card's whole width under it)
-  if (const float side = std::min(b1.y - b0.y - bh - 8 * z, std::max(80.0f * z, (b1.x - b0.x) * 0.42f)); pic > 0 && side >= 24.0f) {
-    devview::draw(a, t, b0, ImVec2(b0.x + side, b0.y + side));
-    px = b0.x + side + 10 * z;
+  const float cy = r.Min.y + 15;
+  const float nameW = r.Max.x - 56 - (r.Min.x + 75);
+  auto btn = [&](const char* id, ui::Icon ic, float x, const char* hint) {
+    const ImVec2 p(x, std::round(cy - 11)), q(p.x + kBtn, p.y + kBtn);
+    ImGui::SetCursorScreenPos(p);
+    const bool hit = ui::IconButton(id, ic, false, kBtn, hint);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, d.name + ": " + i18n::tr(hint));
+    imhook::noteDevLabel(hint, p, q);
+    const ImRect& c = ImGui::GetCurrentWindow()->ClipRect;
+    v.openButtons.push_back({hint, r.Contains(ImRect(p, q)) && c.Contains(ImRect(p, q))});
+    return hit;
+  };
+  v.openButtons.clear();
+  dl->AddRectFilled(ImVec2(r.Min.x + 1, r.Min.y + 1), ImVec2(r.Max.x - 1, r.Min.y + 30), P.surface700, 3, ImDrawFlags_RoundCornersTop);
+  if (btn("##brdclose", ui::Icon::ChevronDown, r.Min.x + 4, "Close this card")) v.open.clear();
+  const ImVec2 q(r.Min.x + 28, std::round(cy - 9));
+  ui::powerFace(dl, q, ImVec2(q.x + 18, q.y + 18), d.mode == md::JMode::On, false, false, "braid::power");
+  ui::drawPluginIcon(dl, d.type, ImVec2(r.Min.x + 61, cy), 16, ui::PluginIconSurface::Menu);
+  dl->AddText(a.fontBold, theme::kFontCaption, ImVec2(r.Min.x + 75, theme::textTop(a.fontBold, theme::kFontCaption, r.Min.y, 30)), P.text, fit(a.fontBold, theme::kFontCaption, d.name, nameW).c_str());
+  if (btn("##brdmore", ui::Icon::More, r.Max.x - 26, "Device menu")) v.menuKey = d.key, ImGui::OpenPopup("##brdcard");
+  if (btn("##brdwin", ui::Icon::WindowPopout, r.Max.x - 48, "Every control of the device, in its window")) openAllSettings(a, v.b, d);
+  const ImVec2 b0(r.Min.x + 8, r.Min.y + 38), b1(r.Max.x - 8, r.Max.y - 8);
+  float px = b0.x, py = b0.y;
+  const ImVec2 pic = v.openNarrow ? ImVec2(b1.x - b0.x, kOpenPicH) : ImVec2(b1.y - b0.y, b1.y - b0.y);
+  if (!isHostedType(d.type) && devview::width(a, t) > 0) {
+    if (d.island()) ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+    ImGui::PushClipRect(b0, ImVec2(b0.x + pic.x, b0.y + pic.y), true);
+    devview::draw(a, t, b0, ImVec2(b0.x + pic.x, b0.y + pic.y));
+    if (d.island()) ImGui::PopItemFlag();
+    ImGui::PopClipRect();
+    if (v.openNarrow) py = b0.y + pic.y + 8;
+    else px = b0.x + pic.x + 8;
   }
-  // Knobs.
-  const std::vector<int> ks = hosted ? std::vector<int>{} : mainParams(a, v.b, d, *st);
-  // c080-hype-bugs: the knobs' names and values are drawn at the interface's text size whatever the board's
-  // zoom (and the built-ins' knob too), so the cells never shrink below what those need: before, at zoom
-  // 0.8 (or a Fit that made the cards tall, the knobs in one column) a knob's name ran into the knob below.
-  // Knobs with no room left (zoomed far out) are left out: the card keeps its picture and its buttons.
-  const float rad = 14 * z;
-  const float cell = std::max(84 * z, 64.0f);  // room for a two-word name under each knob
-  const float knobH = d.island() ? 2 * rad + 4 * z + 2 * theme::kFontLabel + 6 : pui::knobCellHeight(pui::KnobSmall);
-  // The knobs on a grid of whole cells beside the picture: a second row when one does not hold them.
-  const int perRow = static_cast<int>((b1.x - px) / cell);
-  const float rowH = std::max(2 * rad + 40 * z, knobH + 8), bottom = b1.y - bh - 6 * z;
-  for (size_t i = 0; i < ks.size() && perRow > 0; ++i) {
-    const int col = static_cast<int>(i) % perRow, row = static_cast<int>(i) / perRow;
-    const float kx = px + static_cast<float>(col) * cell, ky = b0.y + static_cast<float>(row) * rowH;
-    if (ky + knobH > bottom) break;
-    const int k = ks[i];
-    const ImVec2 c(kx + cell * 0.5f, ky + rad + 4 * z);
-    // cleanup-079: the Tracker's value bars in the Tracker (a built-in's too), the round knobs elsewhere
-    if (d.island()) nodeKnob(a, v, d, *st, k, c, rad, cell);
-    else if (trackerLook()) pidKnob(a, t.pid(k), "", c, rad, cell, t.key() * 131 + static_cast<uint64_t>(k));
-    else pui::knobAt(a, t, k, ImVec2(kx, ky), nullptr, pui::KnobSmall, cell);
-  }
-  if (hosted) {
-    const char* msg = i18n::tr("Its own interface opens in its window.");
-    dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(b0.x, b0.y + 4), P.textDim, msg);
-  }
-  // Buttons on one row along the bottom, across the card's whole width (under the picture): their names
-  // when both fit at the interface's text size, else their icons, the name in the tooltip (zoomed out).
-  const float gap = 8 * z, bw = std::floor((b1.x - b0.x - gap) * 0.5f);
-  const ImVec2 row(b0.x, b1.y - bh);
-  const char* more = hosted ? i18n::N_("Show its window") : d.island() ? i18n::N_("Open its Junction") : i18n::N_("All settings");
-  const bool named = std::max(labelW(a, "Collapse", 16), labelW(a, more, 16)) <= bw;
-  if (cardButton(a, dl, "Collapse##brdopen", i18n::N_("Collapse"), ui::Icon::ChevronUp, named, row, bw, bh, i18n::N_("Close the device on the board (Space)")))
-    v.open.clear();
-  if (cardButton(a, dl, "More##brdopen", more, ui::Icon::WindowPopout, named, ImVec2(b1.x - bw, row.y), bw, bh,
-                 i18n::N_("Every control of the device, in its window"))) {
-    if (hosted) openHostedEditor(a, t);
-    else if (d.track) a.fxEditor = {v.b.track, d.slot}, a.focusWindow = "###fxeditor";
-    else a.settingsChannel = v.b.channel, a.focusWindow = "###channelsettings";
+  const std::vector<int> ks = isHostedType(d.type) ? std::vector<int>{} : mainParams(a, v.b, d, *st);
+  const PluginInfo* info = infoOf(st->type);
+  const int across = v.openNarrow ? openKnobColumns(b1.x - b0.x) : 4;
+  const float cell = std::floor((b1.x - px) / static_cast<float>(across));
+  const pui::CardLook look;
+  for (size_t i = 0; i < ks.size() && i < 8; ++i) {
+    const float kx = px + static_cast<float>(static_cast<int>(i) % across) * cell, ky = py + static_cast<float>(static_cast<int>(i) / across) * kOpenRowH + 2;
+    if (d.island()) nodeKnob(a, v, d, *st, ks[i], ImVec2(kx + cell * 0.5f, ky + 14), 12, cell);
+    else {
+      std::string label = info->params[static_cast<size_t>(ks[i])].name;
+      if (const size_t par = label.find(" ("); par != std::string::npos && par > 0) label.resize(par);
+      pui::knobAt(a, t, ks[i], ImVec2(kx, ky), fit(a.fontRegular, theme::kFontCaption, label, cell - 6).c_str(), pui::KnobSmall, cell);
+    }
   }
 }
 
@@ -1051,7 +1139,7 @@ void drawCard(App& a, View& v, const Look& k, ImDrawList* dl, const br::Dev& d, 
   const bool open = isOpen(v, d);
   const float alpha = dim ? 0.45f : 1.0f;
   const float rad = k.radius * z;
-  ImU32 fill = hovered || selected ? k.cardHov : k.card;
+  ImU32 fill = !open && hovered && !selected ? k.cardHov : k.card;
   if (d.mode == md::JMode::Bypass || d.mode == md::JMode::Mute) fill = theme::mix(fill, k.board, 0.4f);
   if (trackerLook()) {  // the Tracker's raised bevel box; picked: the hot edge inside it
     trackerview::bevelBox(dl, r.Min, r.Max);
@@ -1062,31 +1150,67 @@ void drawCard(App& a, View& v, const Look& k, ImDrawList* dl, const br::Dev& d, 
     dl->AddRectFilled(r.Min, r.Max, theme::withAlpha(fill, alpha), rad);
     dl->AddRect(r.Min, r.Max, theme::withAlpha(selected || open ? k.cardSel : k.cardLine, alpha), rad, 0, selected || open ? 1.5f : 1.0f);
   }
-  // Header: lamp, name, a quiet note on the right.
-  const float fs = (theme::kFontCaption + 1) * std::clamp(z, 0.75f, 1.25f);
-  float x = r.Min.x + 10 * z;
-  const float hy = r.Min.y, hh = kHead * z;
-  if (d.kind != br::DevKind::Notes && d.kind != br::DevKind::Out) {
-    dl->AddCircleFilled(ImVec2(x + 3 * z, hy + hh * 0.5f + 1), 3.5f * z, theme::withAlpha(ledFor(d, k), alpha));
-    x += 12 * z;
-  }
-  std::string note;
-  if (restingNow(v, d)) note = i18n::tr("rests");
-  else if (d.mode == md::JMode::Bypass) note = i18n::tr("bypass");
-  else if (d.mode == md::JMode::Mute) note = i18n::tr("muted");
-  else if (d.mix < 0.999f && d.kind == br::DevKind::Effect) note = std::to_string(static_cast<int>(std::lround(d.mix * 100))) + "%";
-  float nw = 0;
-  if (!note.empty() && r.GetWidth() > 110 * z) {
-    nw = a.fontMono->CalcTextSizeA(theme::kFontLabel - 1, 1e9f, 0, note.c_str()).x;
-    dl->AddText(a.fontMono, theme::kFontLabel - 1, ImVec2(r.Max.x - 8 * z - nw, theme::textTop(a.fontMono, theme::kFontLabel - 1, hy + 1, hh)),
-                theme::withAlpha(k.faint, alpha), note.c_str());
-  }
-  const std::string name = fit(a.fontBold, fs, d.name, r.Max.x - x - nw - 14 * z);
-  const bool small = d.kind == br::DevKind::Notes || d.kind == br::DevKind::Out;
-  const float nx = small ? std::round(r.Min.x + (r.GetWidth() - a.fontBold->CalcTextSizeA(fs, 1e9f, 0, name.c_str()).x) * 0.5f) : x;
-  dl->AddText(a.fontBold, fs, ImVec2(nx, theme::textTop(a.fontBold, fs, hy + 1, hh)), theme::withAlpha(d.mode == md::JMode::On ? k.text : k.dim, alpha),
-              name.c_str());
   if (open) return;
+  // Header: icon, name, a word on the right only when it is off.
+  const float fs = std::max(theme::kFontLabel, theme::kFontCaption * z), fl = theme::kFontLabel;
+  const float hy = r.Min.y;
+  float hh = kHead * z;
+  const bool ends = d.kind == br::DevKind::Notes || d.kind == br::DevKind::Out;
+  if (ends) {
+    const float cx = std::round((r.Min.x + r.Max.x) * 0.5f);
+    const std::string nm = fit(a.fontRegular, fl, nameOf(d), r.GetWidth() - 8);
+    dl->AddText(a.fontRegular, fl, ImVec2(std::round(cx - a.fontRegular->CalcTextSizeA(fl, 1e9f, 0, nm.c_str()).x * 0.5f), theme::textTop(a.fontRegular, fl, hy + 1, hh)), k.dim, nm.c_str());
+    const float my = (hy + hh + r.Max.y) * 0.5f;
+    if (d.kind == br::DevKind::Out) {
+const mixmeters::Reading m = v.tr != kNoId ? mixmeters::get(a, v.tr) : mixmeters::Reading{};
+      ImGui::SetCursorScreenPos(ImVec2(cx - 6, hy + hh + 4));
+      ui::Meter(ImGui::GetID("##brdlevel"), m.peakL, m.peakR, ImVec2(12, r.Max.y - 8 - (hy + hh + 4)));
+    } else ui::drawIcon(dl, v.ch != kNoId ? ui::Icon::Keyboard : ui::Icon::InputJack, ImVec2(cx, my), 20 * z, k.dim);
+    return;
+  }
+  // (not known here: missing, without asking for its instance, which reads the whole Junction it is in)
+  const bool lost = isHostedType(d.type) && (!infoOf(d.type) || (!hostedInstanceFor(a, targetOf(v.b, d)) && !hostedLoading(a, targetOf(v.b, d))));
+  float x = r.Min.x + 7 * z;
+  if (lost) ui::drawIcon(dl, ui::Icon::Plug, ImVec2(std::round(x + 7), std::round(hy + hh * 0.5f + 1)), 13, k.dim);
+  else ui::drawPluginIcon(dl, d.type, ImVec2(std::round(x + 7), std::round(hy + hh * 0.5f + 1)), 14, ui::PluginIconSurface::Menu);
+  x += 20;
+  std::string note = d.mode == md::JMode::Bypass ? i18n::tr("off") : d.mode == md::JMode::Mute ? i18n::tr("muted") : "";
+  if (note.empty() && d.mix < 0.999f && d.kind == br::DevKind::Effect) note = std::to_string(static_cast<int>(std::lround(d.mix * 100))) + " %";
+  const float nw = note.empty() ? 0 : a.fontRegular->CalcTextSizeA(fl, 1e9f, 0, note.c_str()).x + 6;
+  if (nw > 0) dl->AddText(a.fontRegular, fl, ImVec2(r.Max.x - 2 - nw, theme::textTop(a.fontRegular, fl, hy + 1, hh)), k.dim, note.c_str());
+  const std::string& shown = d.name;
+  const ImU32 nameInk = d.mode == md::JMode::On ? k.text : k.dim;
+  const float line2 = fs + 2.0f;
+  const CardName nm = cardName(a.fontBold, fs, shown, r.Max.x - x - nw - 6, 1 + std::max(0, static_cast<int>((r.GetHeight() - hh - 3.0f) / line2)));
+  for (size_t q = 0; q < nm.lines.size(); ++q)
+    dl->AddText(a.fontBold, fs, ImVec2(x, theme::textTop(a.fontBold, fs, hy + 1, hh) + line2 * static_cast<float>(q)), nameInk, nm.lines[q].c_str());
+  const float nameH = line2 * static_cast<float>(nm.lines.size() - 1);
+  const auto known = lost ? v.plugin.find(d.key) : v.plugin.end();
+  if (hovered && lost) a.setHint(shown + ": " + i18n::tr("Not on this computer") + (known != v.plugin.end() && !known->second.id.empty() ? "  (" + known->second.id + ")" : std::string()));  // (the words below may have no room)
+  else if (hovered && nm.cut) a.setHint(shown);
+  // A longer name leaves the picture out when too little of it would stay.
+  if (!lost && nameH > 0 && r.GetHeight() - hh - nameH - 9 * z < kPictureKept) {
+    v.previewOf[d.key] = "none";
+    return;
+  }
+  hh += nameH;
+  if (lost) {
+    float y = hy + hh + 4;
+    bool room = true;  // (a line with no room is left out with all below it: the plug and the hint say it)
+    auto line = [&](const std::string& t, ImU32 ink) {
+      if (t.empty() || !room) return;
+      room = !(y + fl + 3 > r.Max.y || a.fontRegular->CalcTextSizeA(fl, 1e9f, 0, t.c_str()).x > r.GetWidth() - 16);
+      if (!room) return;
+      dl->AddText(a.fontRegular, fl, ImVec2(r.Min.x + 8, y), ink, t.c_str());
+      y += fl + 5;
+    };
+    line(i18n::tr("Not on this computer"), k.dim);
+    if (known != v.plugin.end()) {
+      if (known->second.name != shown) line(known->second.name, k.text);
+      line(known->second.vendor, k.dim);
+    }
+    return;
+  }
   // Preview well.
   const ImVec2 w0(r.Min.x + 8 * z, hy + hh + 2 * z), w1(r.Max.x - 8 * z, r.Max.y - 7 * z);
   if (w1.y - w0.y < 8) return;
@@ -1118,11 +1242,9 @@ void drawCard(App& a, View& v, const Look& k, ImDrawList* dl, const br::Dev& d, 
   // A plain built-in with a compact view draws it (no input: the card takes the clicks), at any
   // zoom and whether picked or not: each card always shows its own device.
   const PluginTarget t = targetOf(v.b, d);
-  if (!d.island() && !isHostedType(d.type) && devview::width(a, t) > 0 && w1.x - w0.x > 24) {
-    ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
-    devview::draw(a, t, ImVec2(w0.x + 1, w0.y + 1), ImVec2(w1.x - 1, w1.y - 1));
-    ImGui::PopItemFlag();
-    if (dim) dl->AddRectFilled(w0, w1, theme::withAlpha(k.board, 0.55f));
+  if (!isHostedType(d.type) && devview::width(a, t) > 0 && w1.x - w0.x > 24) {
+    devview::drawStill(a, t, ImVec2(w0.x + 1, w0.y + 1), ImVec2(w1.x - 1, w1.y - 1));
+    if (d.mode != md::JMode::On) dl->AddRectFilled(w0, w1, theme::withAlpha(k.card, 0.6f));
     v.previewOf[d.key] = "view";
     return;
   }
@@ -1192,7 +1314,7 @@ void drawPreview(ImDrawList* dl, Preview k, ImVec2 w0, ImVec2 w1, ImU32 ink, flo
 // ------------------------------------------------------------------ the right column
 void panelTitle(App& a, ImDrawList* dl, ImVec2 p, const char* text) {
   if (trackerLook()) trackerview::boxTitle(a, ImVec2(p.x - 2, p.y - 2), text);
-  else dl->AddText(a.fontBold, theme::kFontCaption + 1, p, pal().text, text);
+  else dl->AddText(a.fontBold, theme::kFontCaption, p, pal().text, text);
 }
 void panelBox(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* title) {
   const auto& P = pal();
@@ -1205,38 +1327,54 @@ void panelBox(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* title) {
   if (title) panelTitle(a, dl, ImVec2(p0.x + 12, p0.y + 9), title);
 }
 
+// The width of the column's panels: 8 px to the column's edge, or to its scroll bar.
+float columnW(bool scrolls) { return kColW - 8 - (scrolls ? ImGui::GetStyle().ScrollbarSize : 0.0f); }
+
 void frontPanel(App& a, View& v, ImDrawList* dl, ImVec2 p0, float w, float& y) {
   const auto& P = pal();
   const std::vector<br::ShownKnob> ks = br::frontKnobs(a.doc.song(), v.ch, v.tr);
-  const float h = 214;
+  const int nk = std::min(kFrontPage, static_cast<int>(ks.size()) - v.frontPage * kFrontPage);
+  // Three knobs in a row, two when a name needs the room (measured with the scroll bar there, so the bar changes nothing).
+  const float third = (columnW(true) - 24) / 3.0f - 6;
+  int cols = 3;
+  for (const br::ShownKnob& s : ks)
+    if (a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, s.name.c_str()).x > third) cols = 2;
+  const float h = ks.empty() ? 84.0f : 40.0f + static_cast<float>((std::max(nk, 1) + cols - 1) / cols) * 70.0f + 36.0f;
   const ImVec2 q(p0.x + w, y + h);
   panelBox(a, dl, ImVec2(p0.x, y), q, i18n::tr("Front panel"));
   char cnt[32];
-  std::snprintf(cnt, sizeof cnt, "%zu of %d", ks.size(), br::kFrontMax);
+  std::snprintf(cnt, sizeof cnt, i18n::tr("%zu of %d"), ks.size(), br::kFrontMax);
   const float cw = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, cnt).x;
-  dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(q.x - 12 - cw, y + 11), P.textFaint, cnt);
+  if (static_cast<int>(ks.size()) > kFrontPage) dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(q.x - 12 - cw, y + 11), P.textDim, cnt);
   const int pages = std::max(1, (static_cast<int>(ks.size()) + kFrontPage - 1) / kFrontPage);
-  v.frontPage = std::clamp(v.frontPage, 0, pages - 1);
+  v.frontPage = gl::clampSafe(v.frontPage, 0, pages - 1);
   if (pages > 1) {
-    if (barButton(a, dl, "<##brdfp", "<", ImVec2(q.x - cw - 72, y + 6), 22, 20, false, i18n::N_("Earlier knobs"))) v.frontPage = std::max(0, v.frontPage - 1);
-    if (barButton(a, dl, ">##brdfp", ">", ImVec2(q.x - cw - 46, y + 6), 22, 20, false, i18n::N_("More knobs"))) v.frontPage = std::min(pages - 1, v.frontPage + 1);
+    const float bx = q.x - 12 - cw - 8 - 22, by = y + 5;  // 22 px faces, 8 px between them
+    const bool prev = barButton(a, dl, "Earlier knobs##brdfp", "", ImVec2(bx - 30, by), 22, 22, Btn::Action, i18n::N_("Earlier knobs"));
+    const bool next = barButton(a, dl, "More knobs##brdfp", "", ImVec2(bx, by), 22, 22, Btn::Action, i18n::N_("More knobs"));
+    ui::drawIconBox(dl, ui::Icon::ChevronLeft, ImVec2(bx - 19, by + 11), 12, v.frontPage > 0 ? P.text : P.textFaint);
+    ui::drawIconBox(dl, ui::Icon::Chevron, ImVec2(bx + 11, by + 11), 12, v.frontPage < pages - 1 ? P.text : P.textFaint);
+    v.frontPage = gl::clampSafe(v.frontPage + (next ? 1 : 0) - (prev ? 1 : 0), 0, pages - 1);
   }
-  const float cell = (w - 24) / 3.0f, r = 17;
+  const float cell = (w - 24) / static_cast<float>(cols);
+  const pui::CardLook look;  // the name, then its value, as on the cards
   if (ks.empty()) {
-    const char* m1 = i18n::tr("Right-click a knob: Add to Front panel");
-    dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(p0.x + 12, y + 80), P.textFaint, m1);
+    const char* m1 = i18n::tr("Knobs you want at hand. Right-click any knob and choose \"Add to Front panel\".");
+    dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(p0.x + 12, y + 34), P.textDim, m1, nullptr, w - 24);
   }
   for (int i = 0; i < kFrontPage; ++i) {
     const int idx = v.frontPage * kFrontPage + i;
-    const ImVec2 c(p0.x + 12 + cell * (static_cast<float>(i % 3) + 0.5f), y + 52 + static_cast<float>(i / 3) * 74);
+    const ImVec2 c(p0.x + 12 + cell * (static_cast<float>(i % cols) + 0.5f), y + 52 + static_cast<float>(i / cols) * 70);
     if (idx >= static_cast<int>(ks.size())) {  // a free place: a faint ring, calm (filled from any knob's menu)
-      if (!ks.empty() && trackerLook())
+      if (!ks.empty() && trackerLook() && i / cols <= (nk - 1) / cols)
         dl->AddRect(ImVec2(std::round(c.x - (cell - 10) * 0.5f), std::round(c.y - 2)), ImVec2(std::round(c.x + (cell - 10) * 0.5f), std::round(c.y + 14)),
                     theme::withAlpha(P.textFaint, 0.3f));
-      else if (!ks.empty()) dl->AddCircle(c, r - 2, theme::withAlpha(P.textFaint, 0.35f), 28, 1.0f);
       continue;
     }
-    pidKnob(a, ks[static_cast<size_t>(idx)].pid, ks[static_cast<size_t>(idx)].name, c, r, cell, 0x464B0000ull + static_cast<uint64_t>(idx));
+    ImGui::PushID(idx);
+    ImGui::SetCursorScreenPos(ImVec2(c.x - cell * 0.5f, c.y - 12));
+    pui::knobPid(a, ks[static_cast<size_t>(idx)].pid, fit(a.fontRegular, theme::kFontCaption, ks[static_cast<size_t>(idx)].name, cell - 6).c_str(), ui::kKnobMinRadius, cell);
+    ImGui::PopID();
   }
   // Snapshots.
   const std::vector<std::string> snaps = br::snapshotNames(a.doc.song(), v.ch, v.tr);
@@ -1244,87 +1382,139 @@ void frontPanel(App& a, View& v, ImDrawList* dl, ImVec2 p0, float w, float& y) {
   float sx = p0.x + 12;
   for (size_t i = 0; i < snaps.size() && i < 2; ++i) {
     ImGui::PushID(static_cast<int>(i));
-    if (barButton(a, dl, (snaps[i] + "##brdsnap").c_str(), snaps[i].c_str(), ImVec2(sx, sy), sw, 24, false, i18n::N_("Recall these Front panel values"))) {
+    if (barButton(a, dl, (snaps[i] + "##brdsnap").c_str(), snaps[i].c_str(), ImVec2(sx, sy), sw, 24, Btn::Action, i18n::N_("Recall these Front panel values"))) {
       const br::Result rr = br::recallSnapshot(a.doc, v.ch, v.tr, static_cast<int>(i));
       says(a, rr);
     }
     ImGui::PopID();
     sx += sw + 6;
   }
-  if (!ks.empty() && barButton(a, dl, "+ Store##brdsnap", i18n::N_("+ Store"), ImVec2(sx, sy), sw, 24, false, i18n::N_("Store the Front panel's values as a snapshot"))) {
+  if (!ks.empty() && barButton(a, dl, "+ Store##brdsnap", "", ImVec2(sx, sy), sw, 24, Btn::Action, i18n::N_("Store the Front panel's values as a snapshot"))) {
     char nm[24];
     std::snprintf(nm, sizeof nm, "%s %zu", i18n::tr("Snap"), snaps.size() + 1);
     const br::Result rr = br::storeSnapshot(a.doc, v.ch, v.tr, snaps.empty() ? i18n::tr("Dry") : snaps.size() == 1 ? i18n::tr("Wide") : nm);
     says(a, rr);
   }
-  y += h + 10;
+  if (!ks.empty()) {  // the plus and the word as one group in the button's middle
+    const float fs = theme::kFontLabel + 1, room = sw - 8 - 16;
+    const std::string word = fit(a.fontRegular, fs, i18n::tr("Store"), room);
+    const float ww = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, word.c_str()).x, x0 = std::round(sx + (sw - 16 - ww) * 0.5f);
+    ui::drawIconBox(dl, ui::Icon::Plus, ImVec2(x0 + 6, sy + 12), 12, P.text);
+    dl->AddText(a.fontRegular, fs, ImVec2(x0 + 16, theme::textTop(a.fontRegular, fs, sy, 24)), P.text, word.c_str());
+  }
+  y += h + 8;
 }
 
-void figures(App& a, View& v, ImDrawList* dl, ImVec2 p0, float w, float& y, float bottom) {
+void figures(App& a, View& v, ImDrawList* dl, ImVec2 p0, float w, float& y) {
   const auto& P = pal();
-  const float h = std::min(150.0f, bottom - y);
-  if (h < 60) return;
+  const int si = v.b.find(v.sel);
+  if (si < 0) return;
+  int nc = 0;
+  for (const br::Cable& c : v.b.cables) nc += c.from == si || c.to == si;
+  const float h = 40.0f + 24.0f * static_cast<float>(std::max(nc, 1));
   const ImVec2 q(p0.x + w, y + h);
   panelBox(a, dl, ImVec2(p0.x, y), q, nullptr);
-  const int si = v.b.find(v.sel);
-  if (si >= 0 && v.b.devs[static_cast<size_t>(si)].kind != br::DevKind::Notes && v.b.devs[static_cast<size_t>(si)].kind != br::DevKind::Out) {
-    // The picked device's connections.
-    const br::Dev& d = v.b.devs[static_cast<size_t>(si)];
-    panelTitle(a, dl, ImVec2(p0.x + 12, y + 9), fit(a.fontBold, theme::kFontCaption + 1, d.name, w - 24).c_str());
-    float ry = y + 32;
-    int shown = 0;
-    for (size_t ci = 0; ci < v.b.cables.size() && ry + 20 < q.y; ++ci) {
-      const br::Cable& c = v.b.cables[ci];
-      if (c.from != si && c.to != si) continue;
-      const br::Dev& o = v.b.devs[static_cast<size_t>(c.from == si ? c.to : c.from)];
-      std::string line = std::string(c.from == si ? "\xE2\x86\x92 " : "\xE2\x86\x90 ") + o.name;
-      if (c.kind == md::JKind::Param) line += std::string("  \xC2\xB7  ") + i18n::tr("modulation");
-      else if (c.toPort == 1) line += std::string("  \xC2\xB7  ") + i18n::tr("sidechain");
-      dl->AddText(a.fontRegular, theme::kFontLabel + 1, ImVec2(p0.x + 12, ry + 2), P.textDim, fit(a.fontRegular, theme::kFontLabel + 1, line, w - 56).c_str());
-      ImGui::PushID(static_cast<int>(ci));
-      if (barButton(a, dl, "x##brdcon", "\xC3\x97", ImVec2(q.x - 34, ry), 22, 20, false, i18n::N_("Remove this cable"))) {
-        const br::Result r = br::disconnect(a.doc, v.b, static_cast<int>(ci));
-        says(a, r);
-        v.rev = ~0ull;
-      }
-      ImGui::PopID();
-      ry += 24;
-      ++shown;
+  // The picked device's connections.
+  const br::Dev& d = v.b.devs[static_cast<size_t>(si)];
+  panelTitle(a, dl, ImVec2(p0.x + 12, y + 9), fit(a.fontBold, theme::kFontCaption, std::string(i18n::tr("Cables of")) + " " + nameOf(d), w - 24).c_str());
+  float ry = y + 32;
+  int shown = 0;
+  for (size_t ci = 0; ci < v.b.cables.size() && ry + 20 < q.y; ++ci) {
+    const br::Cable& c = v.b.cables[ci];
+    if (c.from != si && c.to != si) continue;
+    const br::Dev& o = v.b.devs[static_cast<size_t>(c.from == si ? c.to : c.from)];
+    std::string line = std::string(i18n::tr(c.from == si ? "To" : "From")) + "  " + nameOf(o);
+    if (c.kind == md::JKind::Param) line += std::string("  \xC2\xB7  ") + i18n::tr("modulation");
+    else if (c.toPort == 1) line += std::string("  \xC2\xB7  ") + i18n::tr("sidechain");
+    dl->AddText(a.fontRegular, theme::kFontLabel + 1, ImVec2(p0.x + 12, theme::textTop(a.fontRegular, theme::kFontLabel + 1, ry - 1, 22)), P.textDim, fit(a.fontRegular, theme::kFontLabel + 1, line, w - 56).c_str());
+    ImGui::PushID(static_cast<int>(ci));
+    if ((ImGui::SetCursorScreenPos(ImVec2(q.x - 30, ry - 1)), ui::IconButton("##brdcon", ui::Icon::Close, false, 22, "Remove this cable"))) {
+      const br::Result r = br::disconnect(a.doc, v.b, static_cast<int>(ci));
+      says(a, r);
+      v.rev = ~0ull;
     }
-    if (!shown) dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(p0.x + 12, ry), P.textFaint, i18n::tr("No cables"));
-  } else {
-    panelTitle(a, dl, ImVec2(p0.x + 12, y + 9), i18n::tr("This braid"));
-    int devices = 0;
-    for (const br::Dev& d : v.b.devs) devices += d.kind != br::DevKind::Notes && d.kind != br::DevKind::Out ? 1 : 0;
-    char l1[48], l2[48], l3[48];
-    std::snprintf(l1, sizeof l1, "%d, %d %s", devices, v.resting, i18n::tr("resting"));
-    std::snprintf(l2, sizeof l2, "%.1f ms, %s", static_cast<double>(v.latency) * 1000.0 / 44100.0, i18n::tr("aligned"));
-    std::snprintf(l3, sizeof l3, "%d %s, %d %s", v.b.plain, i18n::tr("plain"), v.b.islands, v.b.islands == 1 ? i18n::tr("Junction") : i18n::tr("Junctions"));
-    const char* names[3] = {i18n::tr("Devices"), i18n::tr("Latency"), i18n::tr("In Row view")};
-    const char* vals[3] = {l1, l2, l3};
-    for (int r = 0; r < 3; ++r) {
-      const float ry = y + 34 + static_cast<float>(r) * 24;
-      if (ry + 18 > q.y) break;
-      dl->AddText(a.fontRegular, theme::kFontLabel + 1, ImVec2(p0.x + 12, ry), P.textDim, names[r]);
-      const float vw = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, vals[r]).x;
-      dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(q.x - 12 - vw, ry + 1), P.text, vals[r]);
-    }
-    if (!v.b.alsoFedBy.empty() && y + 34 + 3 * 24 + 18 < q.y) {
-      std::string fed = i18n::tr("Also fed by:");
-      for (ObjectId id : v.b.alsoFedBy)
-        if (const Channel* c = a.doc.song().channel(id)) fed += " " + c->name;
-      dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(p0.x + 12, y + 34 + 3 * 24), P.textFaint, fit(a.fontRegular, theme::kFontLabel, fed, w - 24).c_str());
+    ImGui::PopID();
+    ry += 24;
+    ++shown;
+  }
+  if (!shown) dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(p0.x + 12, ry), P.textFaint, i18n::tr("No cables"));
+  y += h + 8;
+}
+
+// The column beside the board: the Front panel, then the picked device's cables. Taller than the board, it scrolls by itself
+// with a bar at its edge, 8 px from the panels; the board, the bar above and the status line stay where they are.
+void rightColumn(App& a, View& v, ImVec2 p0, float h) {
+  const bool scrolls = v.colH > h + 0.5f;
+  ImGui::SetCursorScreenPos(p0);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, look().board);
+  ImGui::BeginChild("##braidcolumn", ImVec2(kColW, h), ImGuiChildFlags_None, scrolls ? ImGuiWindowFlags_AlwaysVerticalScrollbar : ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+  ImGui::PopStyleColor();
+  ImGui::PopStyleVar();
+  const float w = columnW(scrolls);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 at = ImGui::GetCursorScreenPos();  // (moves with the scroll)
+  float y = at.y + 8;
+  frontPanel(a, v, dl, at, w, y);
+  figures(a, v, dl, at, w, y);
+  v.colH = y - at.y;
+  ImGui::SetCursorScreenPos(at);
+  ImGui::Dummy(ImVec2(w, v.colH));
+  ImGui::EndChild();
+}
+
+// ------------------------------------------------------------------ moving a card
+// Puts a card on a place (dropped there, or moved with the arrow keys), and says where it is now.
+// The effect goes to another one's place in the row: one undo step with its automation and knobs.
+void reorder(App& a, View& v, const br::Dev& d, int to) {
+  const int from = d.slot;
+  const std::string said = orderText(v.b, d, to);
+  a.doc.beginGroup("move effect");
+  const bool ok = a.doc.moveSlot(v.tr, from, to);
+  const std::string key = "s" + std::to_string(to);
+  if (ok) {  // it stands in the row again: a place given by hand is over
+    br::Record r = br::trackRecord(a.doc.song(), v.tr);
+    if (r.pos.erase(key)) {
+      const std::string t = br::serializeRecord(r);
+      a.doc.editMixerTrack(v.tr, "move effect", [&](MixerTrack& m) { m.braid = t; });
     }
   }
-  y += h + 10;
+  a.doc.endGroup();
+  if (!ok) return;
+  if (v.open == d.key) v.open = key;
+  else v.open.clear();
+  v.sel = v.show = key;
+  v.rev = ~0ull;
+  a11y::announcer().push(said, a.now);
+}
+void moveTo(App& a, View& v, const br::Dev& d, const braidplace::Place& l) {
+  if (l.col == d.col && l.row == d.row) return;
+  if (const int to = orderSlot(v.b, d, l.col, l.row); to >= 0) {
+    reorder(a, v, d, to);
+    return;
+  }
+  // K-509: across the seam the device moves to that zone (or the card stays, saying why).
+  const br::Result r = br::dropCard(a.doc, v.b, d.key, l.col, l.row);
+  says(a, r);
+  afterEdit(v, r);
+  if (!r.ok) return;
+  v.show = r.key;
+  char at[96];
+  std::snprintf(at, sizeof at, i18n::tr("line %d, place %d"), l.line + 1, l.place % std::max(1, v.wrap.per) + 1);
+  a11y::announcer().push(nameOf(d) + ", " + at, a.now);
 }
 
 // ------------------------------------------------------------------ keys
 void keys(App& a, View& v, bool boardHovered) {
   if (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive()) return;
   if (!boardHovered && !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return;
+  // With the focus on the keyboard, the keys are the focused card's: it is the chosen one. On anything else (a button, a
+  // knob of the open card, another pane) no key may touch a card.
+  const bool byKeys = a11ykeys::controlFocus();
+  const auto on = byKeys ? v.cardOf.find(a11ykeys::focusedItem()) : v.cardOf.end();
+  if (on != v.cardOf.end() && v.sel != on->second) v.sel = v.follow = on->second;
   const int i = v.b.find(v.sel);
-  const bool device = i >= 0 && v.b.devs[static_cast<size_t>(i)].kind != br::DevKind::Notes && v.b.devs[static_cast<size_t>(i)].kind != br::DevKind::Out;
+  const bool device = (!byKeys || on != v.cardOf.end()) && i >= 0 && v.b.devs[static_cast<size_t>(i)].kind != br::DevKind::Notes && v.b.devs[static_cast<size_t>(i)].kind != br::DevKind::Out;
   if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
     if (!v.open.empty()) v.open.clear();
     else v.sel.clear();
@@ -1332,10 +1522,28 @@ void keys(App& a, View& v, bool boardHovered) {
   if (ImGui::IsKeyPressed(ImGuiKey_F, false)) v.fitAsk = true;
   if (!device) return;
   const std::string key = v.sel;
-  if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) v.open = v.open == key ? "" : key;
+  if (ImGui::GetIO().KeyAlt) {  // Alt + arrows: the card one place on, as a drag does
+    const int dx = (ImGui::IsKeyPressed(ImGuiKey_RightArrow) ? 1 : 0) - (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) ? 1 : 0);
+    const int dy = (ImGui::IsKeyPressed(ImGuiKey_DownArrow) ? 1 : 0) - (ImGui::IsKeyPressed(ImGuiKey_UpArrow) ? 1 : 0);
+    if (dx || dy) {
+      const br::Dev d = v.b.devs[static_cast<size_t>(i)];
+      int lo = 0, hi = 0;
+      range(v.b, key, lo, hi);
+      moveTo(a, v, d, braidplace::step(v.wrap, d.col, d.row, dx, dy, lo, hi, v.b.cols - 1));
+      if (byKeys) v.refocus = v.sel;
+    }
+    return;
+  }
+  if (!byKeys && ImGui::IsKeyPressed(ImGuiKey_Space, false)) v.open = v.open == key ? "" : key;
   if (ImGui::IsKeyPressed(ImGuiKey_B, false)) doBypass(a, v, key, md::JMode::Bypass);
   if (ImGui::IsKeyPressed(ImGuiKey_M, false)) doBypass(a, v, key, md::JMode::Mute);
-  if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) doRemove(a, v, key);
+  if (byKeys && v.sel != key) v.refocus = v.sel;  // (a muted device gets a junction round it, and another key: the focus stays on its card)
+  if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
+    const size_t at = static_cast<size_t>(i);
+    const std::string next = at + 1 < v.b.devs.size() ? v.b.devs[at + 1].key : at > 0 ? v.b.devs[at - 1].key : std::string();
+    doRemove(a, v, key);
+    if (byKeys && v.sel != key) v.refocus = next;  // removed (not asked first): the focus stays on the board
+  }
 }
 
 // ------------------------------------------------------------------ the board
@@ -1352,28 +1560,111 @@ void board(App& a, View& v, ImVec2 p0, ImVec2 size) {
   ImGuiIO& io = ImGui::GetIO();
   const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
   // Fit: the whole board in view (zoom 0.6 .. 1.25); a card opening or closing makes room again.
-  if (v.open != v.openSeen) v.openSeen = v.open, v.fitAsk = true;
+  static ImVec2 seenSize{0, 0};
+  static int seenCols = 0, seenRows = 0;
+  if (seenSize.x != size.x || seenSize.y != size.y || seenCols != v.b.cols || seenRows != v.b.rows) seenSize = size, seenCols = v.b.cols, seenRows = v.b.rows, v.fitAsk = true;
+  if (v.open != v.openSeen) v.openSeen = v.open, v.show = v.open, v.fitAsk = true;
   if (v.fitAsk) {
-    const float bw = static_cast<float>(v.b.cols + (v.open.empty() ? 0 : 1)) * kCellW + kMargin * 2;
-    const int rows = v.b.rows + (v.open.empty() ? 0 : 1);
     kCardH = kCardH0, kCellH = kCardH0 + kRowGap;
-    const float bh = static_cast<float>(rows) * kCellH + kMargin * 2 + kZoneTop;
-    v.zoom = std::clamp(std::min(size.x / bw, size.y / (bh - static_cast<float>(rows) * (kCardH - kCardH0))), 0.6f, 1.25f);
-    v.zoom = std::floor(v.zoom * 20.0f) / 20.0f;
-    // Height to spare (a wide, short chain): taller cards with bigger previews, on the same grid.
-    const float roomRow = ((size.y / v.zoom - kMargin * 2 - kZoneTop) / static_cast<float>(rows) - kRowGap);
-    v.tall = std::clamp(std::floor(roomRow / kCardH0 * 10.0f) / 10.0f, 1.0f, 1.6f);
-    kCardH = std::round(kCardH0 * v.tall), kCellH = kCardH + kRowGap;
-    const float usedW = bw * v.zoom, usedH = bh * v.zoom;
-    v.pan = ImVec2(std::max(0.0f, std::round((size.x - usedW) * 0.5f)), std::max(0.0f, std::round((size.y - usedH) * 0.5f)));
+    bool done = false;
+    // An opened card stands side by side from its full width on (and goes back to it 16 px later), else on a whole line.
+    // Wrapped, a cable runs down beside the cards: it needs its own 8 px to both edges.
+    const float usable = size.x - 2 * kCableSide;
+    float lineW = size.x - 24;
+    v.openNarrow = !v.open.empty() && usable < kOpenW + (v.openNarrow ? 16.0f : 0.0f);
+    v.openH = v.open.empty() ? 0 : v.openNarrow ? openStackedH(a, v, usable) : kOpenH;
+    braidplace::Wrap w;
+    w.rows = std::max(1, v.b.rows);
+    if (const int oi = v.b.find(v.open); oi >= 0) w.openCol = v.b.devs[static_cast<size_t>(oi)].col;
+    auto plan = [&](float z, int bands) {
+      v.per = std::max(1, static_cast<int>((lineW / z + 28.0f) / kCellW));
+      v.span = v.open.empty() ? 1 : v.openNarrow ? v.per : std::min(v.per, static_cast<int>(std::ceil((kOpenW / z + 28.0f) / kCellW)));
+      v.per = std::min(v.per, std::max(1, v.b.cols + v.span - 1));
+      w.per = v.per, w.span = v.span;
+      return w.lineOf(w.placeOf(std::max(0, v.b.cols - 1))) + 1 == bands;
+    };
+    const int rows = std::max(1, v.b.rows);
+    float used = 0, under = 0;  // `under`: room for a cable that goes back below the cards
+    for (const br::Cable& c : v.b.cables)
+      if (c.from >= 0 && c.to >= 0 && c.kind == md::JKind::Audio) {
+        const br::Dev &f = v.b.devs[static_cast<size_t>(c.from)], &t = v.b.devs[static_cast<size_t>(c.to)];
+        if (t.col <= f.col && t.row <= f.row) under = 18;
+      }
+    for (int bands = 1; bands <= 40 && !done; ++bands) {
+      lineW = bands > 1 ? usable : size.x - 24;
+      for (float z = 1.0f; z >= 0.79f && !done; z -= 0.05f) {
+        if (!plan(z, bands)) continue;
+        const float openH = v.open.empty() ? 0 : std::max(0.0f, v.openH / z - kCardH0);
+        used = static_cast<float>(bands * rows) * kCellH + static_cast<float>(bands - 1) * kBandGap - kRowGap + openH + under;
+        const float room = size.y / z - 28 - 12;
+        if (used > room && z > 0.81f) continue;
+        v.zoom = z, done = true;
+        v.tall = gl::clampSafe(std::floor(((room - used) / static_cast<float>(bands * rows) + kCardH0) / kCardH0 * 10.0f) / 10.0f, 1.0f, v.open.empty() ? 1.6f : 1.2f);
+        used += static_cast<float>(bands * rows) * (std::round(kCardH0 * v.tall) - kCardH0);
+      }
+    }
+    const bool oneLine = w.lineOf(w.placeOf(std::max(0, v.b.cols - 1))) == 0;  // then Out, a small card, is the right end
+    const float usedW = (static_cast<float>(v.per) * kCellW - 28 - (oneLine ? kCardW - kSmallW : 0.0f)) * v.zoom;
+    const float topPad = 28;
+    v.openW = v.openNarrow ? usable : std::max(kOpenW, std::floor((static_cast<float>(v.span) * kCellW - 28.0f) * v.zoom));
+    v.pan = ImVec2(v.openNarrow ? kCableSide : std::max(12.0f, std::round((size.x - usedW) * 0.5f)), std::max(topPad, std::round((size.y - used * v.zoom + topPad) * 0.5f)));
     v.fitAsk = false;
   }
   kCardH = std::round(kCardH0 * v.tall), kCellH = kCardH + kRowGap;
   const float z = v.zoom;
   Geo g;
   g.z = z;
-  g.o = ImVec2(std::round(c0.x + v.pan.x + kMargin * z), std::round(c0.y + v.pan.y + (kZoneTop + kMargin * 0.5f) * z));
-  if (const int oi = v.b.find(v.open); oi >= 0) g.openCol = v.b.devs[static_cast<size_t>(oi)].col, g.openRow = v.b.devs[static_cast<size_t>(oi)].row;
+  g.w.z = z, g.w.cellW = kCellW, g.w.cardW = kCardW, g.w.cellH = kCellH, g.w.cardH = kCardH, g.w.lineGap = kBandGap;
+  g.w.per = std::max(1, v.per), g.w.rows = std::max(1, v.b.rows);
+  if (const int oi = v.b.find(v.open); oi >= 0)
+    g.w.openCol = v.b.devs[static_cast<size_t>(oi)].col, g.w.openRow = v.b.devs[static_cast<size_t>(oi)].row, g.w.span = v.span, g.w.openH = v.openH;
+  auto place = [&] { g.w.ox = std::round(c0.x + v.pan.x), g.w.oy = std::round(c0.y + v.pan.y); };
+  place();
+  if (!v.follow.empty()) {  // (with the next card's edge, so Tab goes on to that card)
+    if (const int fi = v.b.find(v.follow); fi >= 0) {
+      const ImRect r = cardRect(v, g, v.b.devs[static_cast<size_t>(fi)]);
+      auto into = [](float r0, float r1, float v0, float v1) {
+        const float air = std::clamp(((v1 - v0) - (r1 - r0)) * 0.5f, 0.0f, 48.0f);
+        return r0 - air < v0 ? v0 - (r0 - air) : r1 + air > v1 ? v1 - (r1 + air) : 0.0f;
+      };
+      v.pan.x += into(r.Min.x, r.Max.x, c0.x, c1.x);
+      v.pan.y += into(r.Min.y, r.Max.y, c0.y, c1.y);
+      place();
+    }
+    v.follow.clear();
+  }
+  // The keyboard focus came to a control of the open card, which can be taller than the board: that control into view.
+  if (const ImGuiID focused = a11ykeys::controlFocus() ? a11ykeys::focusedItem() : 0; focused != v.keyFocus) {
+    ImVec2 mn, mx;
+    ImGuiID in = 0;
+    if (!focused || v.cardOf.count(focused)) v.keyFocus = focused;
+    else if (a11ykeys::focusedRect(&mn, &mx, &in)) {
+      v.keyFocus = focused;
+      if (in == ImGui::GetCurrentWindow()->ID) {
+        if (mx.y > c1.y - 8) v.pan.y -= mx.y - (c1.y - 8);
+        else if (mn.y < c0.y + 8) v.pan.y += c0.y + 8 - mn.y;
+        place();
+      }
+    }
+  }
+  // A card just opened or moved comes into view; near the edge a dragged card scrolls the board.
+  if (!v.show.empty()) {
+    if (const int si = v.b.find(v.show); si >= 0) {
+      const ImRect sr = cardRect(v, g, v.b.devs[static_cast<size_t>(si)]);
+      const float air = sr.GetHeight() + 28 + 12 > size.y ? 8.0f : 28.0f;  // no room for the line above it: the card at the top edge
+      if (sr.Max.y > c1.y - 12) v.pan.y -= sr.Max.y - (c1.y - 12);
+      if (const float top = sr.Min.y - std::max(0.0f, sr.Max.y - (c1.y - 12)); top < c0.y + air) v.pan.y += c0.y + air - top;
+      v.show.clear();
+      place();
+    }
+  }
+  if (v.dragging) {
+    const float last = g.w.lineBottom(g.w.lineOf(g.w.placeOf(std::max(0, v.b.cols - 1)))), by = 400.0f * io.DeltaTime;
+    if (io.MousePos.y > c1.y - 24 && last > c1.y - 12) v.pan.y -= std::min(by, last - (c1.y - 12));
+    if (io.MousePos.y < c0.y + 24 && g.w.oy < c0.y + 28) v.pan.y += std::min(by, c0.y + 28 - g.w.oy);
+    place();
+  }
+  v.wrap = g.w;
   // Pan with the middle button or Space-less drag on empty board; wheel zooms with Ctrl, scrolls otherwise.
   if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) v.pan = ImVec2(v.pan.x + io.MouseDelta.x, v.pan.y + io.MouseDelta.y);
   if (hovered && io.MouseWheel != 0 && !ImGui::IsAnyItemHovered()) {
@@ -1393,20 +1684,18 @@ void board(App& a, View& v, ImVec2 p0, ImVec2 size) {
   for (size_t i = 0; i < v.b.devs.size(); ++i) rects[i] = cardRect(v, g, v.b.devs[i]);
   const Song& s = a.doc.song();
   const Channel* ch = s.channel(v.ch);
-  const float capY = c0.y + v.pan.y + 8;
-  const float capFs = theme::kFontLabel - 1;
-  if (ch) {
-    const std::string cap = std::string(i18n::tr("CHANNEL")) + "  \xC2\xB7  " + ch->name;
-    dl->AddText(a.fontMono, capFs, ImVec2(g.o.x, capY), k.zoneText, cap.c_str());
-  }
+  const float capY = g.w.oy - 20;
+  const float capFs = theme::kFontLabel;
+  if (ch) dl->AddText(a.fontRegular, capFs, ImVec2(g.w.ox, capY), k.zoneText, i18n::tr("Channel"));
   if (v.tr != kNoId && v.b.seamCol > 0 && ch) {
-    int seamCol = v.b.seamCol;
-    if (g.openCol >= 0 && seamCol > g.openCol) ++seamCol;
-    const float sx = std::round(g.o.x + (static_cast<float>(seamCol) * kCellW - (kCellW - kCardW) * 0.5f) * z);
-    for (float y = capY; y < c1.y - 4; y += 8) dl->AddLine(ImVec2(sx, y), ImVec2(sx, std::min(y + 4, c1.y)), k.seam);
+    const int seam = g.w.placeOf(v.b.seamCol), band = g.w.lineOf(seam), col = seam % g.w.per;
+    const float top = g.w.lineTop(band);
+    const float sx = std::round(g.w.ox + (static_cast<float>(col) * kCellW - (kCellW - kCardW) * 0.5f) * z);
+    const float end = g.w.lineTop(band) + (static_cast<float>(g.w.rows) * kCellH - kRowGap) * z + 6;
+    if (col > 0) for (float y = top - 18; y < end; y += 7) dl->AddLine(ImVec2(sx, y), ImVec2(sx, std::min(y + 3, end)), k.seam);
     const int ti = s.mixerIndex(v.tr);
-    std::string cap = std::string(i18n::tr("MIXER TRACK")) + "  \xC2\xB7  " + (ti == 0 ? std::string(i18n::tr("Master")) : mixerTrackName(s, static_cast<size_t>(ti)));
-    dl->AddText(a.fontMono, capFs, ImVec2(sx + 12, capY), k.zoneText, cap.c_str());
+    const std::string cap = std::string(i18n::tr("Mixer track")) + "  \xC2\xB7  " + (ti == 0 ? std::string(i18n::tr("Master")) : mixerTrackName(s, static_cast<size_t>(ti)));
+    dl->AddText(a.fontRegular, capFs, ImVec2(g.w.ox + static_cast<float>(col) * kCellW * z, top - 20), k.zoneText, cap.c_str());
   }
   if (!v.b.alsoFedBy.empty()) {
     std::string fed = i18n::tr("ALSO FED BY:");
@@ -1447,7 +1736,7 @@ void board(App& a, View& v, ImVec2 p0, ImVec2 size) {
       pts[0] = p, pts[1] = ImVec2(p.x + gap * 0.35f, p.y), pts[2] = ImVec2(p.x + gap * 0.35f, my), pts[3] = ImVec2(q.x, my), pts[4] = q;
       n = 5;
     } else {
-      n = route(p, q, gap, boardBottom + 14 * z, pts);
+      n = route(p, q, gap * 0.9f, q.x < p.x && q.y > p.y + kCardH * z ? std::round(b0.Min.y - (v.b.devs[static_cast<size_t>(c.to)].row > 0 ? kRowGap * 0.5f : 32.0f) * z) : boardBottom + 14 * z, pts);
       // A forward cable that would run through cards (a dry lane or a parallel path skipping
       // devices) goes round under them instead of hiding behind them.
       if (n == 4) {
@@ -1476,10 +1765,11 @@ void board(App& a, View& v, ImVec2 p0, ImVec2 size) {
     const bool mod = c.kind == md::JKind::Param, side = c.kind == md::JKind::Audio && c.toPort == 1;
     ImU32 col = mod ? k.mod : side ? k.side : c.kind == md::JKind::Notes ? theme::mix(k.cable, theme::litRole(theme::role::kPlay), 0.35f) : k.cable;
     if (mine && !mod && !side) col = k.cableLit;
-    if (si >= 0 && !mine) col = theme::withAlpha(col, 0.35f);
+    if (si >= 0 && !mine) col = theme::withAlpha(col, 0.6f);
     const bool hot = ci == hoverCable;
     polyline(dl, pts.data(), static_cast<int>(pts.size()), hot ? theme::mix(col, pal().text, 0.4f) : col, (hot ? 2.2f : mine ? 1.8f : 1.3f) * std::max(0.8f, z),
              mod || side || c.feedback);
+    if (!mod) for (const ImVec2& e : {pts.front(), pts.back()}) dl->AddCircleFilled(e, 2.5f, col);
   }
   // Sidechain sources (other tracks): a quiet pill under the first card that reads it.
   if (!v.b.sidechainFrom.empty()) {
@@ -1493,7 +1783,7 @@ void board(App& a, View& v, ImVec2 p0, ImVec2 size) {
       std::string t = std::string("\xE2\x86\x91 ") + i18n::tr("Sidechain:");
       for (const std::string& n : v.b.sidechainFrom) t += " " + n;
       const ImRect& r = rects[static_cast<size_t>(at)];
-      const float fs = theme::kFontLabel - 1, tw = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, t.c_str()).x;
+      const float fs = theme::kFontLabel, tw = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, t.c_str()).x;
       const ImVec2 q0(std::round((r.Min.x + r.Max.x - tw) * 0.5f - 8), r.Max.y + 7 * z), q1(q0.x + tw + 16, q0.y + 18);
       dl->AddRectFilled(q0, q1, theme::withAlpha(k.board, 1.0f), 9);
       dl->AddRect(q0, q1, theme::withAlpha(k.side, 0.6f), 9);
@@ -1502,19 +1792,23 @@ void board(App& a, View& v, ImVec2 p0, ImVec2 size) {
   }
   // Cards: an invisible button each (labelled by the device's name for tests and screen readers).
   v.drawnEditors = 0;
-  cardButtonsSeen().clear();
+  v.cardOf.clear();
+  if (!a11ykeys::controlFocus() || v.b.find(v.refocus) < 0) v.refocus.clear();
+  std::string dropped;
+  braidplace::Place droppedAt;
+  if (!v.drag.empty() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) v.drag.clear(), v.dragging = false, v.dragLine = -1;  // Esc: it stays where it was
   for (size_t i = 0; i < v.b.devs.size(); ++i) {
     const br::Dev& d = v.b.devs[i];
     const ImRect& r = rects[i];
     if (r.Max.x < c0.x || r.Min.x > c1.x || r.Max.y < c0.y || r.Min.y > c1.y) continue;  // only cards in view are drawn
-    const bool dim = si >= 0 && static_cast<int>(i) != si && [&] {
+    const bool dim = false && si >= 0 && static_cast<int>(i) != si && [&] {
       for (const br::Cable& c : v.b.cables)
         if ((c.from == si && c.to == static_cast<int>(i)) || (c.to == si && c.from == static_cast<int>(i))) return false;
       return true;
     }();
     // Output ports: drag from one to wire (shown on hover or select only: calm at rest). Their
     // buttons go first, so the card under them does not take the pointer.
-    const bool showPorts = (hovered && ImRect(r.Min, ImVec2(r.Max.x + 8, r.Max.y)).Contains(m)) || v.sel == d.key || !v.wireFrom.empty();
+    const bool showPorts = (hovered && ImRect(r.Min, ImVec2(r.Max.x + 8, r.Max.y)).Contains(m)) || (v.sel == d.key && !a11ykeys::controlFocus()) || !v.wireFrom.empty();
     if (d.kind != br::DevKind::Out && showPorts) {
       const int n = v.outs[i];
       const float hit = std::max(12.0f, 14.0f * z);
@@ -1532,24 +1826,27 @@ void board(App& a, View& v, ImVec2 p0, ImVec2 size) {
     }
     ImGui::PushID(d.key.c_str());
     ImGui::SetCursorScreenPos(r.Min);
-    ImGui::InvisibleButton((d.name + "##brdcard").c_str(), ImVec2(r.GetWidth(), isOpen(v, d) ? kHead * z : r.GetHeight()));
+    a11ykeys::part(static_cast<int>(i) + 1, true);
+    const bool pressed = ImGui::InvisibleButton((nameOf(d) + "###brdcard").c_str(), ImVec2(r.GetWidth(), isOpen(v, d) ? kHead * z : r.GetHeight()));
+    v.cardOf[ImGui::GetItemID()] = d.key;
+    if (!v.refocus.empty() && v.refocus == d.key && v.rev != ~0ull) {
+      a11ykeys::focusRemote(ImGui::GetItemID(), ImGui::GetCurrentWindow()->ID, ImGui::GetCurrentWindow()->RootWindow->ID, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+      v.refocus.clear();
+    }
+    // Space or Enter on the focused card opens and closes it (keys() has its Space for a card picked with the mouse)
+    if (pressed && a11ykeys::controlFocus() && d.kind != br::DevKind::Notes && d.kind != br::DevKind::Out) v.open = isOpen(v, d) ? "" : d.key;
     const bool cardHov = ImGui::IsItemHovered();
     if (ImGui::IsItemActivated()) {
       v.sel = d.key;
-      v.drag = d.key, v.dragAt = io.MousePos, v.dragging = false;
+      if (!a11ykeys::controlFocus()) v.drag = d.key, v.dragAt = io.MousePos, v.dragging = false;  // (a press by key drags nothing)
     }
     if (ImGui::IsItemActive() && v.drag == d.key && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 6.0f)) v.dragging = true;
     if (ImGui::IsItemDeactivated() && v.drag == d.key) {
       if (v.dragging) {
-        const float dx = io.MousePos.x - v.dragAt.x, dy = io.MousePos.y - v.dragAt.y;
-        const int col = std::max(0, d.col + static_cast<int>(std::lround(dx / (kCellW * z))));
-        const int row = std::max(0, d.row + static_cast<int>(std::lround(dy / (kCellH * z))));
-        if (col != d.col || row != d.row) {
-          br::placeCard(a.doc, v.b, d.key, col, row);
-          v.rev = ~0ull;
-        }
+        dropped = d.key;
+        droppedAt = landing(v, g, d, io.MousePos);
       }
-      v.drag.clear(), v.dragging = false;
+      v.drag.clear(), v.dragging = false, v.dragLine = -1;
     }
     if (cardHov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && d.kind != br::DevKind::Notes && d.kind != br::DevKind::Out) v.open = isOpen(v, d) ? "" : d.key;
     ImGui::PopID();
@@ -1564,6 +1861,7 @@ void board(App& a, View& v, ImVec2 p0, ImVec2 size) {
       openBody(a, v, d, r, z);
       ImGui::PopID();
     }
+    a11ykeys::part(0);
     // Output ports (drawn over the card; their buttons came first so they take the pointer).
     if (d.kind != br::DevKind::Out && showPorts) {
       const int n = v.outs[i];
@@ -1598,22 +1896,55 @@ void board(App& a, View& v, ImVec2 p0, ImVec2 size) {
       v.wireFrom.clear();
     }
   }
-  // A card being moved: its outline at the cell it would land in.
+  // A card being moved: its outline at the cell it would land in. Across the seam it says what the
+  // drop does: the device moves to that zone, or (dim) why it can't and the card goes back.
   if (v.dragging) {
     const int di = v.b.find(v.drag);
     if (di >= 0) {
       const br::Dev& d = v.b.devs[static_cast<size_t>(di)];
-      const int col = std::max(0, d.col + static_cast<int>(std::lround((io.MousePos.x - v.dragAt.x) / (kCellW * z))));
-      const int row = std::max(0, d.row + static_cast<int>(std::lround((io.MousePos.y - v.dragAt.y) / (kCellH * z))));
-      const ImVec2 p(g.o.x + static_cast<float>(col) * kCellW * z, g.o.y + static_cast<float>(row) * kCellH * z);
-      dl->AddRect(p, ImVec2(p.x + cardW(d, z), p.y + kCardH * z), k.cableLit, k.radius * z, 0, 1.5f);
+      const braidplace::Place l = landing(v, g, d, io.MousePos);
+      v.dragLine = l.turn ? l.line : g.w.lineOf(l.place);
+      const int at = l.turn ? l.line * g.w.per + g.w.per - 1 : l.place;
+      ImVec2 p(g.w.x(at), g.w.y(at, l.row)), q(p.x + cardW(d, z), p.y + kCardH * z);
+      for (size_t j = 0; j < v.b.devs.size(); ++j)  // on another card: that card's own outline
+        if (static_cast<int>(j) != di && v.b.devs[j].col == l.col && v.b.devs[j].row == l.row && !l.turn) p = rects[j].Min, q = rects[j].Max;
+      std::string say;
+      bool can = true;
+      if (br::crossesSeam(v.b, d.key, l.col)) {
+        if (v.seamKey != d.key + (d.track ? "<" : ">")) {  // asked once per drag and side
+          v.seamKey = d.key + (d.track ? "<" : ">");
+          v.seamWhy = br::seamRefusal(s, v.b, d.key);
+        }
+        can = v.seamWhy.empty();
+        say = can ? i18n::tr(d.track ? "Move to the channel" : "Move to the mixer track") : i18n::tr(v.seamWhy.c_str());
+      } else if (br::placeTaken(v.b, d.key, l.col, l.row)) {  // K-631: never one card on another: it takes that place, or goes back
+        const int to = orderSlot(v.b, d, l.col, l.row);
+        can = to >= 0;
+        say = can ? orderText(v.b, d, to) : i18n::tr(br::kWhyPlaceTaken);
+      }
+      v.dragSay = say, v.dragCan = can;
+      const ImU32 mark = can ? k.cableLit : k.faint;
+      if (l.turn) dl->AddLine(ImVec2(q.x + 6, p.y), ImVec2(q.x + 6, q.y), mark, 2.0f);  // the next line's first place, where the pointer is
+      else dl->AddRect(p, q, mark, k.radius * z, 0, 1.5f);
+      if (!say.empty()) {
+        const float fs = theme::kFontLabel, wrap = std::max(q.x - p.x, 220.0f * z);
+        const ImVec2 at(p.x, q.y + 4 * z), ts = a.fontRegular->CalcTextSizeA(fs, 1e9f, wrap, say.c_str());
+        dl->AddRectFilled(ImVec2(at.x - 4, at.y - 1), ImVec2(at.x + ts.x + 4, at.y + ts.y + 2), k.board, 3);  // no cable through the words
+        dl->AddText(a.fontRegular, fs, at, can ? k.text : k.dim, say.c_str(), nullptr, wrap);
+      }
     }
+  } else {
+    v.seamKey.clear();
+  }
+  if (const int di = v.b.find(dropped); di >= 0) {
+    const br::Dev d = v.b.devs[static_cast<size_t>(di)];
+    moveTo(a, v, d, droppedAt);
   }
   // Empty board: click clears the pick, double click adds, right click on a cable opens its menu.
   if (hovered && hoverCard < 0 && !ImGui::IsAnyItemHovered()) {
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && hoverCable < 0) v.sel.clear();
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-      v.addAfter = v.sel, v.addCable = hoverCable, v.addLayer = false, v.addOpen = true;
+      openAdd(v, v.sel, hoverCable, false);
     }
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && hoverCable >= 0) {
       v.menuCable = hoverCable;
@@ -1650,13 +1981,17 @@ void setEnabled(App& a, bool on) {
   view().fitAsk = true;
 }
 
-float switchWidth() { return 112; }
-float drawSwitch(App& a, ImDrawList* dl, ImVec2 p, float h) {
-  const bool on = enabled(a);
-  const float w = switchWidth() * 0.5f - 2;
-  if (barButton(a, dl, "Row##brdsw", i18n::N_("Row"), p, w, h, !on, i18n::N_("Row view: the devices side by side, as the mixer track holds them"))) setEnabled(a, false);
-  if (barButton(a, dl, "Braid##brdsw", i18n::N_("Braid"), ImVec2(p.x + w + 4, p.y), w, h, on, i18n::N_("Braid view: the same chain as a board of cards and cables")))
-    setEnabled(a, true);
+float switchWidth() { return 2 * 52 + 4; }
+float drawSwitch(App& a, ImDrawList*, ImVec2 p, float h) {
+  static const char* const kNames[] = {C_("braid view", "Row"), i18n::N_("Braid")};
+  static const char* const kHints[] = {i18n::N_("Row view: the devices side by side, as the mixer track holds them"),
+                                       i18n::N_("Braid view: the same chain as a board of cards and cables")};
+  int at = enabled(a) ? 1 : 0;
+  ImGui::SetCursorScreenPos(p);
+  ImGui::PushFont(a.fontRegular, theme::kFontCaption);
+  if (ui::Segmented("##brdsw", kNames, 2, &at, 52, h, kHints)) setEnabled(a, at == 1);
+  for (int i = 0; i < 2; ++i) imhook::noteDevLabel(i18n::tr(kNames[i]), ImVec2(p.x + 2 + 52.0f * static_cast<float>(i), p.y + 2), ImVec2(p.x + 54 + 52.0f * static_cast<float>(i), p.y + h - 2));
+  ImGui::PopFont();
   return switchWidth();
 }
 
@@ -1668,16 +2003,13 @@ void draw(App& a, ObjectId channel, ObjectId track) {
   const ImVec2 p0 = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
   const float w = std::max(200.0f, std::floor(av.x)), h = std::max(160.0f, std::floor(av.y));
   toolbar(a, v, dl, p0, w);
-  const bool col = v.panel && w >= 820;
-  const float boardW = col ? w - kColW - 10 : w;
+  const bool col = v.panel && w >= 640;
+  const float boardW = col ? w - kColW : w;
   const ImVec2 bp(p0.x, p0.y + kBarH);
   const float bodyH = h - kBarH - kStatusH;
   board(a, v, bp, ImVec2(boardW, bodyH));
   if (col) {
-    const ImVec2 cp(p0.x + boardW + 10, bp.y + 8);
-    float y = cp.y;
-    frontPanel(a, v, dl, cp, kColW - 8, y);
-    figures(a, v, dl, cp, kColW - 8, y, bp.y + bodyH - 8);
+    rightColumn(a, v, ImVec2(p0.x + boardW, bp.y), bodyH);
   }
   // Status line.
   const auto& P = pal();
@@ -1688,24 +2020,36 @@ void draw(App& a, ObjectId channel, ObjectId track) {
     dl->AddRectFilled(ImVec2(p0.x, sy), ImVec2(p0.x + w, sy + kStatusH), theme::mix(P.surface800, P.surface900, 0.45f));
     dl->AddLine(ImVec2(p0.x, sy), ImVec2(p0.x + w, sy), P.line);
   }
-  int devices = 0;
-  for (const br::Dev& d : v.b.devs) devices += d.kind != br::DevKind::Notes && d.kind != br::DevKind::Out ? 1 : 0;
-  char left[200], right[96];
-  const Channel* c = a.doc.song().channel(v.ch);
-  const int si = v.b.find(v.open);
-  if (si >= 0)
-    std::snprintf(left, sizeof left, "%s %s  \xC2\xB7  %s", v.b.devs[static_cast<size_t>(si)].name.c_str(), i18n::tr("opened on the board: its own controls"),
-                  i18n::tr("Space: close"));
-  else
-    std::snprintf(left, sizeof left, "%s  \xC2\xB7  %d %s  \xC2\xB7  %s %.1f ms  \xC2\xB7  %s  \xC2\xB7  %s  \xC2\xB7  %s", c ? c->name.c_str() : "", devices,
-                  i18n::tr("devices"), i18n::tr("latency"), static_cast<double>(v.latency) * 1000.0 / 44100.0, i18n::tr("double-click: add"), i18n::tr("F: fit"),
-                  i18n::tr("Space: open"));
-  std::snprintf(right, sizeof right, "%d %s  \xC2\xB7  %d %s", v.resting, i18n::tr("resting"), v.drawnEditors, v.drawnEditors == 1 ? i18n::tr("editor drawn") : i18n::tr("editors drawn"));
   const float fs = theme::kFontLabel;
-  const float rw = a.fontMono->CalcTextSizeA(fs, 1e9f, 0, right).x;
-  ImFont* sf = trackerLook() ? trackerview::monoFont(a) : a.fontRegular;
-  dl->AddText(sf, fs, ImVec2(p0.x + 10, theme::textTop(sf, fs, sy, kStatusH)), P.textDim, fit(sf, fs, left, w - rw - 40).c_str());
-  dl->AddText(a.fontMono, fs, ImVec2(p0.x + w - 10 - rw, theme::textTop(a.fontMono, fs, sy, kStatusH)), P.textFaint, right);
+  const int si = v.b.find(v.sel);
+  std::string left = i18n::tr("Double-click the board to add a device. Drag from the right edge of a card to wire it.");
+  if (!v.b.alsoFedBy.empty()) {
+    left = i18n::tr("This mixer track also gets:");
+    for (ObjectId id : v.b.alsoFedBy) if (const Channel* c = a.doc.song().channel(id)) left += " " + c->name;
+  } else if (si >= 0) {
+    const br::Dev& sd = v.b.devs[static_cast<size_t>(si)];
+    left = nameOf(sd);
+    if (sd.kind != br::DevKind::Notes && sd.kind != br::DevKind::Out)  // (the two ends have nothing to open or remove)
+      left += std::string(":  ") + i18n::tr(v.open.empty() ? "Space opens it, B turns it off, Del removes it" : "Space closes it");
+  }
+  float sx = p0.x + w - 8;
+  const float fw = labelW(a, "Fit", 20);
+  sx -= fw;
+  if (barButton(a, dl, "Fit##brd", i18n::N_("Fit"), ImVec2(sx, sy + 4), fw, 22, Btn::Action, i18n::N_("Show the whole board (F)"))) v.fitAsk = true;
+  char buf[64];
+  std::snprintf(buf, sizeof buf, "%d %%", static_cast<int>(std::lround(v.zoom * 100)));
+  auto rtext = [&](const char* t) {
+    sx -= a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, t).x + 10;
+    dl->AddText(a.fontRegular, fs, ImVec2(std::round(sx), theme::textTop(a.fontRegular, fs, sy, kStatusH)), P.textDim, t);
+  };
+  rtext(buf);
+  if (v.latency > 0) {
+    std::snprintf(buf, sizeof buf, "%s %.1f ms", i18n::tr("Delay"), static_cast<double>(v.latency) * 1000.0 / 44100.0);
+    sx -= 8;
+    rtext(buf);
+  }
+  if (a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, left.c_str()).x <= sx - p0.x - 24)
+    dl->AddText(a.fontRegular, fs, ImVec2(p0.x + 10, theme::textTop(a.fontRegular, fs, sy, kStatusH)), P.textDim, left.c_str());
   picker(a, v);
   paramPicker(a, v);
   if (v.saveOpen) {
@@ -1761,7 +2105,7 @@ bool frontPanelMenuItem(App& a, const ParamId& pid) {
     if (pid.index < kSlotBase) return false;
     const uint32_t rel = pid.index - kSlotBase;
     const int slot = static_cast<int>(rel / kSlotStride), k = static_cast<int>(rel % kSlotStride);
-    if (k >= static_cast<int>(kSlotEnable) || slot >= kEffectSlots) return false;
+    if (k >= static_cast<int>(kSlotEnable) || slot >= kMaxEffectSlots) return false;
     key = "s" + std::to_string(slot), param = k, tr = pid.owner;
     const std::vector<ObjectId> users = br::trackUsers(s, tr);
     ch = std::find(users.begin(), users.end(), a.selChannel) != users.end() ? a.selChannel : users.empty() ? kNoId : users.front();
@@ -1803,14 +2147,27 @@ bool devCommand(App& a, const std::vector<std::string>& args) {
   } else if (cmd == "on" || cmd == "off") {
     setEnabled(a, cmd == "on");
   } else if (cmd == "state") {
-    std::printf("braid: state view=%s channel=%u track=%u devices=%zu cables=%zu islands=%d plain=%d sel=%s open=%s zoom=%.2f tall=%.1f front=%zu resting=%d editors=%d hist=%zu last=\"%s\"\n",
+    std::printf("braid: state view=%s channel=%u track=%u devices=%zu cables=%zu islands=%d plain=%d sel=%s open=%s zoom=%.2f tall=%.1f front=%zu resting=%d editors=%d fx=%d:%d hist=%zu last=\"%s\" status=\"%s\"\n",
                 enabled(a) ? "braid" : "row", static_cast<unsigned>(v.ch), static_cast<unsigned>(v.tr), b.devs.size(), b.cables.size(), b.islands, b.plain,
-                v.sel.c_str(), v.open.c_str(), static_cast<double>(v.zoom), static_cast<double>(v.tall), br::frontKnobs(a.doc.song(), v.ch, v.tr).size(), v.resting, v.drawnEditors, a.doc.history().position(),
-                a.doc.history().position() > 0 ? a.doc.history().labelAt(a.doc.history().position() - 1).c_str() : "");
+                v.sel.c_str(), v.open.c_str(), static_cast<double>(v.zoom), static_cast<double>(v.tall), br::frontKnobs(a.doc.song(), v.ch, v.tr).size(), v.resting, v.drawnEditors,
+                a.fxEditor.first == v.tr ? 1 : 0, a.fxEditor.second, a.doc.history().position(),
+                a.doc.history().position() > 0 ? a.doc.history().labelAt(a.doc.history().position() - 1).c_str() : "", v.status.c_str());
+    if (v.dragging) std::printf("braid: drag can=%d \"%s\"\n", v.dragCan ? 1 : 0, v.dragSay.c_str());
     for (const br::Dev& d : b.devs) {
       auto pv = v.previewOf.find(d.key);
       std::printf("braid: dev %s %s col=%d row=%d mode=%d preview=%s\n", d.key.c_str(), d.name.c_str(), d.col, d.row, static_cast<int>(d.mode),
                   pv == v.previewOf.end() ? "-" : pv->second.c_str());
+    }
+  } else if (cmd == "mains") {  // K-535: mains <key>: the knobs a card shows when open (its main parameters), in order
+    for (const br::Dev& d : b.devs) {
+      if (d.key != arg(2)) continue;
+      const PluginState* st = stateOf(a, b, d);
+      const PluginInfo* info = st ? infoOf(st->type) : nullptr;
+      std::printf("braid: mains %s", d.key.c_str());
+      if (st && info)
+        for (int k : mainParams(a, b, d, *st))
+          std::printf(" %d=\"%s\"", k, k >= 0 && k < static_cast<int>(info->params.size()) ? info->params[static_cast<size_t>(k)].name.c_str() : "?");
+      std::printf("\n");
     }
   } else if (cmd == "select") {
     v.sel = arg(2);
@@ -1843,6 +2200,11 @@ bool devCommand(App& a, const std::vector<std::string>& args) {
   } else if (cmd == "bypass") {
     const int i = b.find(arg(2));
     res(br::setMode(a.doc, b, arg(2), i >= 0 && b.devs[static_cast<size_t>(i)].mode == md::JMode::On ? md::JMode::Bypass : md::JMode::On));
+  } else if (cmd == "drop") {  // K-509: a card dropped at a board cell (as the pointer's drag does)
+    res(br::dropCard(a.doc, b, arg(2), std::atoi(arg(3).c_str()), std::atoi(arg(4).c_str())));
+  } else if (cmd == "seam") {  // the seam's column and the board's zones as drawn
+    std::printf("braid: seam col=%d\n", b.seamCol);
+    for (const br::Dev& d : b.devs) std::printf("braid: zone %s %s col=%d\n", d.key.c_str(), d.track ? "track" : "channel", d.col);
   } else if (cmd == "remove") {
     res(br::removeDevice(a.doc, b, arg(2)));
   } else if (cmd == "show") {
@@ -1852,11 +2214,13 @@ bool devCommand(App& a, const std::vector<std::string>& args) {
     savePreset(a, arg(2));
   } else if (cmd == "load") {
     loadPreset(a, arg(2));
-  } else if (cmd == "cardbuttons") {  // the open card's buttons as last drawn: named or icon, their width, the width a name needs
-    std::printf("braid: cardbuttons %zu\n", cardButtonsSeen().size());
-    for (const CardButtonSeen& c : cardButtonsSeen())
-      std::printf("braid: cardbutton \"%s\" %s w=%.1f need=%.1f%s\n", c.label.c_str(), c.named ? "named" : "icon", static_cast<double>(c.w),
-                  static_cast<double>(c.need), c.named && c.need > c.w + 0.5f ? " cut" : "");
+  } else if (cmd == "bars") {  // K-491: the bar buttons as last drawn: lit or not, and their label's contrast
+    for (const BarSeen& b : barsSeen())
+      std::printf("braid: bar \"%s\" lit=%d contrast=%.2f%s\n", b.label.c_str(), b.lit ? 1 : 0, static_cast<double>(b.contrast), b.glyphs ? "" : " noglyph");
+  } else if (cmd == "cardbuttons") {
+    std::printf("braid: cardbuttons %zu\n", v.open.empty() ? size_t{0} : v.openButtons.size());
+    if (!v.open.empty())
+      for (const auto& [hint, seen] : v.openButtons) std::printf("braid: cardbutton \"%s\"%s\n", hint.c_str(), seen ? "" : " cut");
   } else if (cmd == "zoom") {
     v.zoom = std::clamp(static_cast<float>(std::atof(arg(2).c_str())), 0.5f, 1.6f);  // and the board from its top left
     v.pan = ImVec2(0, 0);

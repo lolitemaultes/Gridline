@@ -1,5 +1,9 @@
 // Gridline - K-100: the Pads window as a live performance view (design A). See PadsView.h.
+#include "../core/ClipLock.h"
 #include "PadsView.h"
+#include "SessionRecord.h"
+#include "ClipLockUi.h"
+#include "../packs/edison/edison.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -25,19 +29,30 @@
 #include "App.h"
 #include "AudioRecordUi.h"
 #include "LayoutPresets.h"
-#include "LiveLook.h"
+#include "ClipGridView.h"
+#include "DevSignal.h"
+#include "TransportShared.h"
 #include "MidiUi.h"
 #include "PixelGrid.h"
 #include "PluginUI.h"
+#include "ButtonFace.h"
 #include "Theme.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::padsview {
 
 using theme::pal;
 
 namespace {
+
+// K-545b: a crossfader curve's name as shown (perform::xfadeCurveName is the English name, in core/Perform.cpp,
+// which the extractor does not read): "Smooth" with its sense.
+const char* curveText(int curve) {
+  const char* n = perform::xfadeCurveName(curve);
+  return i18n::tr(std::strcmp(n, "Smooth") == 0 ? C_("curve shape", "Smooth") : n);
+}
 
 // ------------------------------------------------------------------ state (the person's own) ----
 
@@ -50,16 +65,36 @@ struct LayerRec {
   bool on = false;
   bool audio = false;
   ObjectId clip = kNoId;
+  ObjectId into = kNoId;    // K-581: over a locked clip: the clip its passes go into (made by the first one)
+  bool launchInto = false;  // it starts with the loop's next round
   int track = -1;
   Tick len = 0;
   long pass = -1;           // passes heard since the record started (counts the loop wrapping round)
-  double lastContent = 0;   // where in the clip the last frame was (a wrap = a new pass)
+  double lastContent = 0;   // where in the clip the last look was, and the audio played by then (countPasses)
+  double lastSample = 0;
   bool started = false;     // the clip played under the record at least once
   std::map<ObjectId, std::vector<Note>> notes;               // this pass's notes (clip ticks)
   std::map<std::pair<ObjectId, int>, std::pair<double, int>> held;  // (channel, pitch): start, velocity
   bool takePending = false;  // audio: the Session audio record ran for this layer
   double punchFrom = 0;
 } gRec;
+
+// The clip the passes land in: the one recorded over, or on a locked track the first pass's clip (kNoId: not made yet).
+ObjectId recTarget(const Song& s) {
+  if (!cliplock::locked(s, gRec.clip)) return gRec.clip;
+  return s.clip(gRec.into) && !cliplock::locked(s, gRec.into) ? gRec.into : kNoId;
+}
+// Recording over a locked clip, and no pass has made its own clip yet.
+bool recElsewhere(const Song& s, ObjectId clip) { return gRec.on && clip == gRec.clip && recTarget(s) == kNoId; }
+// Track and scene the pass being recorded goes to (-1: none).
+std::pair<int, int> recPlace(const Song& s) {
+  const Clip* c = gRec.on ? s.clip(gRec.clip) : nullptr;
+  if (!c) return {-1, -1};
+  if (const Clip* in = s.clip(recTarget(s))) return {in->track, trackmodes::sceneOf(s, in->start)};
+  return {cliplock::freeTrack(s, c->track, c->start, c->start + std::max<Tick>(1, s.clipLength(*c))), trackmodes::sceneOf(s, c->start)};
+}
+std::pair<int, int> gRecMark = {-1, -1};  // where the grid last drew the record mark
+bool recOf(ObjectId clip) { return gRec.on && clip != kNoId && (clip == gRec.clip || clip == gRec.into); }
 
 ObjectId gHeld = kNoId;  // a pressed pad (Gate pads stop on release)
 ObjectId gHover = kNoId;
@@ -228,10 +263,8 @@ bool button(App& a, const char* id, const char* label, ImVec2 p0, ImVec2 p1, boo
   const bool click = ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
   ImGui::EndDisabled();
   const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled), held = ImGui::IsItemActive();
-  ImU32 face = held ? P.surface600 : hov && enabled ? theme::mix(P.surface700, P.surface600, 0.6f) : P.surface700;
-  if (on && !lamp) face = theme::mix(face, P.hot, 0.22f);
-  dl->AddRectFilled(p0, p1, face, theme::kRadius);
-  dl->AddRect(p0, p1, on && !lamp ? theme::withAlpha(P.hot, 0.8f) : P.line, theme::kRadius);
+  // K-628: the shared button face
+  const theme::FaceLook look = ui::face::button(dl, p0, p1, theme::radius(), on && !lamp, hov, held, !enabled, 0, "pads.button");
   float tx = p0.x + theme::kS2;
   const float fs = ImGui::GetFontSize();
   if (lamp) {
@@ -241,8 +274,7 @@ bool button(App& a, const char* id, const char* label, ImVec2 p0, ImVec2 p1, boo
   }
   const float tw = a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, label).x;
   if (!lamp) tx = std::round(std::max(tx, (p0.x + p1.x - tw) * 0.5f));
-  const ImU32 ink = !enabled ? P.textFaint : on && !lamp ? P.hot : P.text;
-  theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(tx, std::round((p0.y + p1.y - fs) * 0.5f)), p1.x - tx - 4, ink, label);
+  theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(tx, std::round((p0.y + p1.y - fs) * 0.5f)), p1.x - tx - 4, look.text, label);
   if (hint) ui::Hint(hint);
   return click && enabled;
 }
@@ -273,8 +305,8 @@ void xfadeFace(ImDrawList* dl, ImVec2 p, ImVec2 size, float norm, float /*defNor
   dl->AddLine(ImVec2(mid, cy - 6), ImVec2(mid, cy + 6), P.textFaint);
   const float cx = std::round(x0 + (x1 - x0) * std::clamp(norm, 0.0f, 1.0f));
   const ImU32 cap = act ? P.hot : hov ? P.text : P.textDim;
-  dl->AddRectFilled(ImVec2(cx - 7, cy - 8), ImVec2(cx + 7, cy + 8), theme::mix(P.surface600, cap, 0.35f), theme::kRadiusSm);
-  dl->AddRect(ImVec2(cx - 7, cy - 8), ImVec2(cx + 7, cy + 8), cap, theme::kRadiusSm);
+  dl->AddRectFilled(ImVec2(cx - 7, cy - 8), ImVec2(cx + 7, cy + 8), theme::mix(P.surface600, cap, 0.35f), theme::radiusSm());
+  dl->AddRect(ImVec2(cx - 7, cy - 8), ImVec2(cx + 7, cy + 8), cap, theme::radiusSm());
 }
 
 // ------------------------------------------------------------------ the rail ----
@@ -330,7 +362,7 @@ float drawRail(App& a, ImVec2 p, float w, const char* title, float bottom) {
     const int curve = std::clamp<int>(s.perform.xfadeCurve, 0, perform::kXfadeCurves - 1);
     const float hy = y;
     y = heading(a, dl, ImVec2(p.x, y), w, i18n::tr("Crossfader"));
-    const char* cn = i18n::tr(perform::xfadeCurveName(curve));
+    const char* cn = curveText(curve);
     const float cw = labelW(a, cn);
     ImGui::SetCursorScreenPos(ImVec2(p.x + w - cw - 4, hy - 2));
     if (ImGui::InvisibleButton("##xfcurve", ImVec2(cw + 4, fs + 4))) ImGui::OpenPopup("##xfcurvepop");
@@ -340,7 +372,7 @@ float drawRail(App& a, ImVec2 p, float w, const char* title, float bottom) {
     targetItem("pads.xfcurve");
     if (ImGui::BeginPopup("##xfcurvepop")) {
       for (int c = 0; c < perform::kXfadeCurves; ++c)
-        if (ImGui::MenuItem(i18n::tr(perform::xfadeCurveName(c)), nullptr, c == curve)) perform::setXfadeCurve(a.doc, c);
+        if (ImGui::MenuItem(curveText(c), nullptr, c == curve)) perform::setXfadeCurve(a.doc, c);
       ImGui::EndPopup();
     }
     const float ah = fs + 4;
@@ -412,7 +444,7 @@ float drawRail(App& a, ImVec2 p, float w, const char* title, float bottom) {
       ui::ParamKnob("##pm", perform::macroParam(k), r, nullptr);
       targetItem("pads.macro." + std::to_string(k));
       const size_t nl = perform::macroLinks(s, k).size();
-      const std::string hint = nm + ": " + (nl ? std::to_string(nl) + " " + (nl == 1 ? i18n::tr("control") : i18n::tr("controls")) : std::string(i18n::tr("drives nothing yet"))) +
+      const std::string hint = nm + ": " + (nl ? i18n::plural(static_cast<long>(nl), "%d control", "%d controls") : std::string(i18n::tr("drives nothing yet"))) +
                                ". " + i18n::tr("Right-click any knob in Gridline, Link to macro, to add one");
       ui::Hint(hint);
       ImGui::EndGroup();
@@ -439,6 +471,10 @@ void layerSection(App& a, ImDrawList* dl, ImVec2 p, float w, float& y, float bot
   if (c) {
     const int t = c->track;
     right = (t >= 0 ? playlistTrackName(s, static_cast<size_t>(t)) : std::string()) + " \xC2\xB7 " + clipName(s, *c);
+    if (recElsewhere(s, cid)) {  // K-581: the track the first pass will go to
+      const int to = recPlace(s).first;
+      right = to >= 0 ? playlistTrackName(s, static_cast<size_t>(to)) : std::string();
+    }
   }
   const float hy = y;
   y = heading(a, dl, ImVec2(p.x, y), w, i18n::tr("Loop layers"));
@@ -456,7 +492,7 @@ void layerSection(App& a, ImDrawList* dl, ImVec2 p, float w, float& y, float bot
   }
   if (!c) {
     const float y1 = std::max(y + 3 * fs + 2 * theme::kS4, bottom);
-    dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + w, y1), P.dark ? theme::mix(P.surface900, P.ink, 0.15f) : P.surface900, theme::kRadius);
+    dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + w, y1), P.dark ? theme::mix(P.surface900, P.ink, 0.15f) : P.surface900, theme::radius());
     const char* l1 = i18n::tr("Select a clip of the grid");
     const char* l2 = i18n::tr("Its loop layers show here: record passes over it while it plays");
     const float tw = std::min(w - 24, labelW(a, l1));
@@ -467,10 +503,11 @@ void layerSection(App& a, ImDrawList* dl, ImVec2 p, float w, float& y, float bot
     y = y1;
     return;
   }
-  const bool recHere = gRec.on && gRec.clip == cid;
+  const bool recHere = recOf(cid);
   const float rowH = std::round(fs + 10);
   // Record (or stop) a layer, Undo layer / Clear, Merge: two rows of two equal buttons.
-  const bool full = perform::layersFull(*c);
+  const bool elsewhere = recElsewhere(s, cid);  // K-581: its own layers are not what is recorded
+  const bool full = !elsewhere && perform::layersFull(*c);
   const float gap = theme::kS1, bh = std::round(fs + 12);
   const float bw = std::floor((w - gap) / 2), y2 = y + bh + gap;
   const char* recLabel = recHere ? i18n::tr("Stop") : i18n::tr("Record");
@@ -482,17 +519,17 @@ void layerSection(App& a, ImDrawList* dl, ImVec2 p, float w, float& y, float bot
   if (full && ImGui::IsItemClicked()) a.notify(i18n::tr("This clip has 16 layers: Merge layers to record more"));
   targetItem("pads.rec");
   if (button(a, "##lundo", i18n::tr("Undo layer"), ImVec2(p.x + bw + gap, y), ImVec2(p.x + w, y + bh), false, 0,
-             "Removes the newest layer (one undo step)", !c->layers.empty()))
+             "Removes the newest layer (one undo step)", !elsewhere && !c->layers.empty()))
     perform::undoLayer(a.doc, cid);
   targetItem("pads.undolayer");
   if (button(a, "##lclear", i18n::tr("Clear"), ImVec2(p.x, y2), ImVec2(p.x + bw, y2 + bh), false, 0,
-             "Removes every layer of this clip (one undo step)", !c->layers.empty()))
+             "Removes every layer of this clip (one undo step)", !elsewhere && !c->layers.empty()))
     perform::clearLayers(a.doc, cid);
   targetItem("pads.clear");
   if (button(a, "##lmerge", i18n::tr("Merge"), ImVec2(p.x + bw + gap, y2), ImVec2(p.x + w, y2 + bh), false, 0,
              c->kind == ClipKind::Audio ? "Merge layers: the audible layers become one recording (one layer), freeing the others"
                                         : "Merge layers: the audible layers' notes join the clip's own (one undo step)",
-             !c->layers.empty()))
+             !elsewhere && !c->layers.empty()))
     mergeLayers(a, cid);
   targetItem("pads.merge");
   y = y2 + bh + theme::kS3;
@@ -506,18 +543,20 @@ void layerSection(App& a, ImDrawList* dl, ImVec2 p, float w, float& y, float bot
   };
   std::vector<Row> rows;
   if (recHere) rows.push_back({-2});
-  for (int i = static_cast<int>(c->layers.size()) - 1; i >= 0; --i) rows.push_back({i});
-  rows.push_back({-1});
+  if (!elsewhere) {
+    for (int i = static_cast<int>(c->layers.size()) - 1; i >= 0; --i) rows.push_back({i});
+    rows.push_back({-1});
+  }
   for (const Row& r : rows) {
     const ImVec2 r0(p.x, y), r1(p.x + w, y + rowH);
-    dl->AddRectFilled(r0, r1, P.field, theme::kRadiusSm);
+    dl->AddRectFilled(r0, r1, P.field, theme::radiusSm());
     const float cy = std::round(y + rowH * 0.5f);
     std::string tag, what;
     ImU32 lamp = P.led;
     bool muted = false, solo = false;
     float gain = 1;
     if (r.layer == -2) {
-      tag = "L" + std::to_string(perform::nextPass(*c) + 1), what = i18n::tr(gRec.started ? "recording" : "waits for the loop");
+      tag = "L" + std::to_string(elsewhere ? 1 : perform::nextPass(*c) + 1), what = i18n::tr(gRec.started ? "recording" : "waits for the loop");
       lamp = P.danger;
     } else if (r.layer == -1) {
       tag = "L1", what = i18n::tr("base");
@@ -591,9 +630,9 @@ void hoverCard(App& a, ImVec2 q0, ImVec2 q1, float maxX) {
   if (x + w > maxX) x = q0.x - 4 - w;
   const ImVec2 p0(std::round(x), std::round(q0.y)), p1(p0.x + w, p0.y + h);
   ImDrawList* dl = ImGui::GetForegroundDrawList();
-  dl->AddRectFilled(ImVec2(p0.x + 2, p0.y + 3), ImVec2(p1.x + 2, p1.y + 3), theme::withAlpha(0xFF000000, 0.25f), theme::kRadiusLg);
-  dl->AddRectFilled(p0, p1, theme::popupBg(P), theme::kRadiusLg);
-  dl->AddRect(p0, p1, P.lineStrong, theme::kRadiusLg);
+  dl->AddRectFilled(ImVec2(p0.x + 2, p0.y + 3), ImVec2(p1.x + 2, p1.y + 3), theme::withAlpha(0xFF000000, 0.25f), theme::radiusLg());
+  dl->AddRectFilled(p0, p1, theme::popupBg(P), theme::radiusLg());
+  dl->AddRect(p0, p1, P.lineStrong, theme::radiusLg());
   const int t = c->track;
   const std::string title = (t >= 0 ? playlistTrackName(s, static_cast<size_t>(t)) : std::string()) + " \xC2\xB7 " + clipName(s, *c);
   dl->AddRectFilled(ImVec2(p0.x + 12, p0.y + 12 + fs * 0.5f - 4), ImVec2(p0.x + 20, p0.y + 12 + fs * 0.5f + 4), theme::rgb(clipColor(s, *c)), 1);
@@ -605,7 +644,7 @@ void hoverCard(App& a, ImVec2 q0, ImVec2 q1, float maxX) {
   std::string layers = std::to_string(c->layers.size());
   int mutedN = 0;
   for (size_t i = 0; i < c->layers.size(); ++i) mutedN += perform::layerAudible(*c, i) ? 0 : 1;
-  if (mutedN) layers += " (" + std::to_string(mutedN) + " " + i18n::tr("muted") + ")";
+  if (mutedN) layers += " (" + i18n::plural(mutedN, "%d muted", "%d muted") + ")";
   const std::string rowsText[rows][2] = {{i18n::tr("Length"), lb},
                                          {i18n::tr("Launch"), livelook::clipLaunchSummary(a, c->id, false)},
                                          {i18n::tr("Follow"), livelook::clipLaunchSummary(a, c->id, true)},
@@ -620,7 +659,6 @@ void hoverCard(App& a, ImVec2 q0, ImVec2 q1, float maxX) {
 
 // The A/B side toggles of a track: two small cells.
 void sideCells(App& a, int t, ImVec2 p0, ImVec2 p1) {
-  const auto& P = pal();
   const Song& s = a.doc.song();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const int side = t < static_cast<int>(s.tracks.size()) ? s.tracks[static_cast<size_t>(t)].xfade : 0;
@@ -634,11 +672,11 @@ void sideCells(App& a, int t, ImVec2 p0, ImVec2 p1) {
     target("pads.side." + std::to_string(t) + "." + (k == 1 ? "A" : "B"), b0, b1);
     ImGui::PopID();
     const bool on = side == k;
-    dl->AddRectFilled(b0, b1, on ? theme::mix(P.surface700, P.hot, 0.25f) : hov ? P.surface700 : P.surface800, theme::kRadiusSm);
+    const theme::FaceLook look = ui::face::button(dl, b0, b1, theme::radiusSm(), on, hov, ImGui::IsItemActive(), false, 0, "pads.side");  // K-628
     const char* l = k == 1 ? "A" : "B";
     const float fs = ImGui::GetFontSize() - 2;
     const float lw = a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, l).x;
-    dl->AddText(a.fontRegular, fs, ImVec2(std::round((b0.x + b1.x - lw) * 0.5f), std::round((b0.y + b1.y - fs) * 0.5f)), on ? P.hot : P.textFaint, l);
+    dl->AddText(a.fontRegular, fs, ImVec2(std::round((b0.x + b1.x - lw) * 0.5f), std::round((b0.y + b1.y - fs) * 0.5f)), look.text, l);
     if (hov) ui::Hint(k == 1 ? "Crossfader side A: this track fades out as the crossfader moves to B (click again: no side)"
                              : "Crossfader side B: this track fades out as the crossfader moves to A (click again: no side)");
     if (click) perform::setTrackSide(a.doc, t, on ? 0 : k);
@@ -670,7 +708,7 @@ void ringBox(ImDrawList* dl, ImVec2 a0, ImVec2 a1) {
 void padItems(App& a, int t, int k) {
   const ObjectId id = livelook::surface::slotClip(a, t, k);
   if (const Clip* c = a.doc.song().clip(id)) {
-    const bool rec = gRec.on && gRec.clip == id;
+    const bool rec = recOf(id);
     if (ImGui::MenuItem(rec ? i18n::tr("Stop recording layers") : i18n::tr("Record loop layers"), nullptr, rec, rec || !perform::layersFull(*c))) toggleLayerRecord(a, id);
     if (ImGui::MenuItem(i18n::tr("Undo layer"), nullptr, false, !c->layers.empty())) perform::undoLayer(a.doc, id);
     if (ImGui::MenuItem(i18n::tr("Merge layers"), nullptr, false, !c->layers.empty())) mergeLayers(a, id);
@@ -704,10 +742,10 @@ void gridOverlay(App& a, const livelook::GridView& v) {
     target("pads.scene." + std::to_string(k), q.a, q.b);
   }
   ImGui::PushClipRect(ImVec2(v.clip0.x - 3, v.clip0.y - 3), ImVec2(v.clip1.x + 3, v.clip1.y + 3), true);
-  if (const Clip* rc = gRec.on ? s.clip(gRec.clip) : nullptr) {  // the clip loop layers record over
-    const int k = trackmodes::sceneOf(s, rc->start);
-    if (std::find(v.cols.begin(), v.cols.end(), rc->track) != v.cols.end() && k >= 0 && k < v.rows) {
-      const livelook::GridRect q = v.slot(rc->track, k);
+  gRecMark = recPlace(s);  // the clip loop layers record into (K-581: over a locked clip, before its first pass: the free slot)
+  if (const auto [t, k] = gRecMark; t >= 0) {
+    if (std::find(v.cols.begin(), v.cols.end(), t) != v.cols.end() && k >= 0 && k < v.rows) {
+      const livelook::GridRect q = v.slot(t, k);
       v.dl->AddCircleFilled(ImVec2(q.b.x - 8, q.a.y + 8), 3.5f, P.danger, 12);
     }
   }
@@ -824,7 +862,7 @@ int segPair(App& a, const char* id, ImVec2 p, float segW, float h, int chosen, c
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float fs = ImGui::GetFontSize();
-  const float r = std::min(theme::kRadius + 1, h * 0.5f), rr = std::max(1.0f, r - 1);
+  const float r = std::min(theme::radius() + 1, h * 0.5f), rr = std::max(1.0f, r - 1);
   dl->AddRectFilled(p, ImVec2(p.x + 2 * segW + 4, p.y + h), theme::mix(P.surface900, P.ink, 0.25f), r);
   int clicked = -1;
   ImGui::PushID(id);
@@ -897,7 +935,7 @@ float toolbar(App& a, ImVec2 o, float w, bool folded, bool& perfShown) {
       if (shown[i]) n += iw[i] + (i == Ring ? theme::kS3 : theme::kS1);
     return n + (more ? moreW + theme::kS1 : 0.0f);
   };
-  bool more = false;
+  bool more = true;  // K-489: always there: it also holds Remove the clip grid
   for (int drop : {Ring, Back, RecSet, Follow, StopAll}) {
     if (x + need(more) <= right) break;
     shown[drop] = false;
@@ -917,8 +955,8 @@ float toolbar(App& a, ImVec2 o, float w, bool folded, bool& perfShown) {
     if (ImGui::InvisibleButton("##quant", ImVec2(fw, bh))) ImGui::OpenPopup("##quantpop");
     const bool hov = ImGui::IsItemHovered();
     targetItem("pads.quant");
-    dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + fw, y0 + bh), P.field, theme::kRadiusSm);
-    dl->AddRect(ImVec2(x, y0), ImVec2(x + fw, y0 + bh), hov ? P.lineStrong : P.line, theme::kRadiusSm);
+    dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + fw, y0 + bh), P.field, theme::radiusSm());
+    dl->AddRect(ImVec2(x, y0), ImVec2(x + fw, y0 + bh), hov ? P.lineStrong : P.line, theme::radiusSm());
     dl->AddText(a.fontMono, fs, ImVec2(x + 8, std::round(y0 + (bh - fs) * 0.5f)), P.text, gl);
     ui::Hint("Launch quantisation: where a launched clip starts (every track; a clip can have its own)");
     ImGui::SetNextWindowPos(ImVec2(x, y0 + bh + 2));
@@ -1006,6 +1044,10 @@ float toolbar(App& a, ImVec2 o, float w, bool folded, bool& perfShown) {
           ImGui::EndMenu();
         }
       }
+      bool folded = !launchShown;
+      for (int i = 0; i < kItems; ++i) folded = folded || !shown[i];
+      if (folded) ImGui::Separator();  // (after the folded controls)
+      removeGridMenuItem(a);
       ImGui::EndPopup();
     }
     rx -= theme::kS1;
@@ -1031,7 +1073,7 @@ void emptyState(App& a, ImVec2 p0, ImVec2 p1) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float fs = ImGui::GetFontSize();
   const char* title = i18n::tr("No clip grid yet");
-  const char* body = i18n::tr("The clips at the start of the song, before the live area's end, become the pads. Make one from the song: each part of the song becomes a scene.");
+  const char* body = i18n::tr("Make one from the song: each part of the song becomes a scene of pads. The song itself stays as it is.");
   const float w = std::min(460.0f, p1.x - p0.x - 32);
   const float cx = (p0.x + p1.x) * 0.5f, top = std::round(p0.y + std::max(24.0f, (p1.y - p0.y) * 0.3f));
   ImFont* bold = a.fontBold ? a.fontBold : a.fontRegular;
@@ -1043,7 +1085,7 @@ void emptyState(App& a, ImVec2 p0, ImVec2 p1) {
   const float bw = labelW(a, bl) + 32;
   const float by = top + fs + 12 + bs.y + 16;
   if (button(a, "##makegrid", bl, ImVec2(std::round(cx - bw * 0.5f), by), ImVec2(std::round(cx + bw * 0.5f), by + 28), true, 0,
-             "Copies the song's parts into the grid as scenes (or makes an empty grid of four scenes). One undo step")) {
+             "Copies the song's parts into the grid as scenes (or makes an empty grid of four scenes). The song stays as it is. One undo step")) {
     const int n = perform::makeClipGrid(a.doc);
     if (n > 0) a.notify(i18n::plural(n, "Clip grid made: %d scene", "Clip grid made: %d scenes"));
   }
@@ -1052,22 +1094,21 @@ void emptyState(App& a, ImVec2 p0, ImVec2 p1) {
 
 // ------------------------------------------------------------------ the window: toolbar, grid and rail ----
 // Studio (a tab beside the Playlist and the Piano roll, or floating): the toolbar and the grid, the rail at the
-// right. Smooth (its grid region): the rail ("Performance") at the left. Where the window is too narrow for both
-// (a small window, a large interface scale, Smooth's grid region beside the tracks) the rail folds into a
+// right. Where the window is too narrow for both (a small window, a large interface scale) the rail folds into a
 // Grid / Performance switch at the top: the two take the room in turn.
-constexpr float kRailW = 252.0f, kSmoothRailW = 232.0f, kGridMinW = 420.0f;
+constexpr float kRailW = 252.0f, kGridMinW = 420.0f;
 
-void drawView(App& a, bool smooth) {
+void drawView(App& a) {
   const auto& P = pal();
   const Song& s = a.doc.song();
   const ImVec2 o = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
   const ImVec2 e(o.x + av.x, o.y + std::max(av.y, 120.0f));
   ImGui::GetWindowDrawList()->AddRectFilled(o, e, P.surface900);
-  const float railW = smooth ? kSmoothRailW : kRailW;
+  const float railW = kRailW;
   const bool rail = av.x >= railW + kGridMinW;
   static bool perfShown = false;  // folded: the Performance side is the one shown
-  // c080-pads-polish: one bar across the whole view (Smooth: the main-area switch at its left start, where the
-  // tracks bar has it), then the rail and the grid under it, side by side; folded, they take the room in turn.
+  // c080-pads-polish: one bar across the whole view, then the rail and the grid under it, side by side; folded,
+  // they take the room in turn.
   const float top = o.y + toolbar(a, o, av.x, !rail, perfShown);
   if (!rail) {
     if (perfShown) {
@@ -1081,9 +1122,8 @@ void drawView(App& a, bool smooth) {
     ImGui::Dummy(ImVec2(1, 0));
     return;
   }
-  const float gx0 = smooth ? o.x + railW + 1 : o.x, gx1 = smooth ? e.x : e.x - railW - 1;
-  if (smooth) railPanel(a, ImVec2(o.x, top), ImVec2(o.x + railW, e.y), i18n::tr("Performance"), o.x + railW + 0.5f);
-  else railPanel(a, ImVec2(e.x - railW, top), e, nullptr, e.x - railW - 0.5f);
+  const float gx0 = o.x, gx1 = e.x - railW - 1;
+  railPanel(a, ImVec2(e.x - railW, top), e, nullptr, e.x - railW - 0.5f);
   if (s.live.areaEnd <= 0) emptyState(a, ImVec2(gx0, top), ImVec2(gx1, e.y));
   else drawGrid(a, ImVec2(gx0, top), ImVec2(gx1, e.y));
   ImGui::SetCursorScreenPos(ImVec2(o.x, e.y));
@@ -1117,13 +1157,17 @@ void commitPass(App& a) {
   bool any = false;
   for (const auto& [ch, ns] : gRec.notes) any = any || !ns.empty();
   if (any) {
-    const Clip* c = a.doc.song().clip(gRec.clip);
+    const Clip* c = a.doc.song().clip(recTarget(a.doc.song()));
     if (c && perform::layersFull(*c)) {
       a.notify(i18n::tr("This clip has 16 layers: Merge layers to record more"));
       stopRecord(a, false);
       return;
     }
-    perform::addMidiLayer(a.doc, gRec.clip, gRec.notes);
+    const ObjectId in = perform::recordPass(a.doc, gRec.clip, gRec.into, gRec.notes);
+    if (in != kNoId && in != gRec.clip && in != gRec.into) {  // K-581: a locked clip gets no layer: a clip on a free track does
+      gRec.into = in, gRec.launchInto = true;
+      cliplockui::placedElsewhere(a, {in}, {gRec.track});
+    }
   }
   gRec.notes.clear();
   // Held notes go on into the next pass from its start.
@@ -1145,59 +1189,59 @@ double heardTick(const App& a, double stamp) {
   return stamp >= 0 && a.engine.heardTick(stamp, latency, &t) ? t : a.engine.position();
 }
 
+// The audio sample rendered for what was heard at `stamp` (as heardTick; < 0: the last block's).
+double sampleAt(const App& a, double stamp) {
+  const double now = static_cast<double>(a.engine.blockSample());
+  if (stamp < 0) return now;
+  const double sr = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : 44100.0;
+  const double latency = static_cast<double>(std::max(0, a.audioBuffer) + std::max(0, a.engine.outputLatency())) / sr;
+  return std::min(now, now - (a.engine.blockTime() - (stamp - latency)) * sr);
+}
+
+// K-581: ends the passes the loop has finished since the last look, up to a sample and the clip's place then. Counted from
+// the audio played in between: a frame that takes longer than the loop still gives every pass its layer.
+void countPasses(App& a, double sample, double content) {
+  if (sample < gRec.lastSample) return;  // (a key heard before the last frame)
+  const double sr = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : 44100.0;
+  const Song& s = a.doc.song();
+  const double played = (sample - gRec.lastSample) / sr * (s.tempo > 0 ? s.tempo : 120.0) / 60.0 * static_cast<double>(std::max(1, s.ppq));
+  const long n = perform::passesEnded(gRec.lastContent, played, content, static_cast<double>(gRec.len));
+  gRec.lastContent = content;
+  gRec.lastSample = sample;
+  if (n > 0 && !gRec.held.empty()) devsig::reach("pads-held-round");  // dev checks (waitfor)
+  for (long k = 0; k < n && gRec.on; ++k) {
+    commitPass(a);
+    ++gRec.pass;
+  }
+}
+
 // ------------------------------------------------------------------ ring actions ----
 
 void moveRing(App& a, int dt, int dk) {
   const int nT = std::max(1, static_cast<int>(livelook::surface::columns(a).size()));
   const int nK = std::max(1, livelook::surface::scenes(a));
-  gRing.t = std::clamp(gRing.t + dt, 0, std::max(0, nT - 1));
-  gRing.k = std::clamp(gRing.k + dk, 0, std::max(0, nK - 1));
+  gRing.t = gl::clampSafe(gRing.t + dt, 0, std::max(0, nT - 1));
+  gRing.k = gl::clampSafe(gRing.k + dk, 0, std::max(0, nK - 1));
 }
 
 }  // namespace
 
 // ================================================================== public ====
 
-bool sessionShown(const App& a) { return a.showLivePads && !livelook::active(a); }
+bool sessionShown(const App& a) { return a.showLivePads; }
 
 int ringTrack() { return gRing.t; }
 int ringScene() { return gRing.k; }
 int ringSize() { return gRing.size; }
 
 void draw(App& a) {
-  drawView(a, layoutui::active() == layout::Preset::Logic);
-  releasePad(a);
-}
-
-bool clipsRail(const App& a) { return a.settings.getBool("pads.clipsRail"); }
-void setClipsRail(App& a, bool on) { a.settings.set("pads.clipsRail", on); }
-
-void drawClips(App& a) {
-  const auto& P = pal();
-  if (!clipsRail(a)) {
-    livelook::drawClipGrid(a);
-    return;
-  }
-  const ImVec2 o = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
-  const float railW = std::min(264.0f, std::max(0.0f, av.x * 0.4f));
-  ImGui::BeginChild("##clipsgridside", ImVec2(av.x - railW, av.y), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-  livelook::drawClipGrid(a);
-  ImGui::EndChild();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImVec2 r0(o.x + av.x - railW, o.y), r1(o.x + av.x, o.y + av.y);
-  dl->AddRectFilled(ImVec2(r0.x + theme::kS2, r0.y + theme::kS2), ImVec2(r1.x - theme::kS2, r1.y - theme::kS2), P.surface800, theme::kRadiusLg);
-  ImGui::SetCursorScreenPos(r0);
-  ImGui::BeginChild("##clipsrail", ImVec2(railW, av.y), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
-  const float bottom = drawRail(a, ImVec2(r0.x + theme::kS2 + theme::kS3, r0.y + theme::kS2 + theme::kS3), railW - 2 * (theme::kS2 + theme::kS3), nullptr, 0.0f);  // (Clips' rail: as it was)
-  ImGui::SetCursorScreenPos(ImVec2(r0.x, bottom));
-  ImGui::Dummy(ImVec2(1, theme::kS3));
-  ImGui::EndChild();
+  drawView(a);
   releasePad(a);
 }
 
 ObjectId layerClip(const App& a) {
   const Song& s = a.doc.song();
-  if (gRec.on && s.clip(gRec.clip)) return gRec.clip;
+  if (gRec.on && s.clip(gRec.clip)) return s.clip(recTarget(s)) ? recTarget(s) : gRec.clip;
   for (ObjectId id : a.playlist.selected)
     if (const Clip* c = s.clip(id); c && c->start < s.live.areaEnd && c->kind != ClipKind::Automation) return id;
   for (int t : a.playlist.trackSel)
@@ -1212,7 +1256,7 @@ ObjectId layerRecordClip() { return gRec.on ? gRec.clip : kNoId; }
 void toggleLayerRecord(App& a, ObjectId clip) {
   const Song& s = a.doc.song();
   if (gRec.on) {
-    const bool same = gRec.clip == clip;
+    const bool same = recOf(clip);
     stopRecord(a, false);
     a.notify(i18n::tr("Layer recording off"));
     if (same || clip == kNoId) return;
@@ -1223,6 +1267,7 @@ void toggleLayerRecord(App& a, ObjectId clip) {
     a.notify(i18n::tr("This clip has 16 layers: Merge layers to record more"));
     return;
   }
+  livelook::stopSessionRecord(a);  // K-670: one of the two records at a time (never both on one clip)
   gRec = LayerRec{};
   gRec.on = true;
   gRec.clip = clip;
@@ -1241,7 +1286,8 @@ void toggleLayerRecord(App& a, ObjectId clip) {
   }
   if (a.engine.liveActive(c->track) != clip) launchClip(a, clip);
   if (!a.engine.playing()) a.engine.play();
-  a.notify(gRec.audio ? i18n::tr("Recording audio layers: one per pass, from the next pass") : i18n::tr("Recording layers: every pass you play over becomes a layer"));
+  if (!cliplock::locked(s, gRec.track))  // K-581: (locked: each pass goes to another track, and says so)
+    a.notify(gRec.audio ? i18n::tr("Recording audio layers: one per pass, from the next pass") : i18n::tr("Recording layers: every pass you play over becomes a layer"));
 }
 
 void frame(App& a) {
@@ -1253,6 +1299,7 @@ void frame(App& a) {
     return;
   }
   gRec.len = std::max<Tick>(1, s.clipLength(*c));
+  if (a.engine.liveActive(gRec.track) != gRec.clip && a.engine.liveActive(c->track) == gRec.clip) gRec.track = c->track;  // K-94: its track moved, the engine has it now
   const bool playing = a.engine.playing() && a.engine.liveActive(gRec.track) == gRec.clip;
   if (!playing) {
     if (gRec.started) {  // the clip stopped: the record ends (the pass it was in is left out)
@@ -1272,28 +1319,43 @@ void frame(App& a) {
     gRec.started = true;
     gRec.pass = 0;
     gRec.lastContent = content;
+    gRec.lastSample = sampleAt(a, -1);
     if (gRec.audio) gRec.punchFrom = a.engine.position() + (len - content);
     return;
   }
-  if (content + len * 0.5 < gRec.lastContent) {
-    commitPass(a);
-    ++gRec.pass;
+  countPasses(a, sampleAt(a, -1), content);
+  if (!gRec.on) return;  // (16 layers)
+  // K-581: the clip the first pass made starts with the loop's next round, when nothing else plays on its track: launched
+  // once no launch line comes before that round.
+  if (gRec.launchInto) {
+    const Clip* in = s.clip(gRec.into);
+    if (!in || a.engine.liveActive(in->track) != kNoId || a.engine.liveQueued(in->track) != kNoId) {
+      gRec.launchInto = false;
+    } else {
+      const LaunchGrid g = s.tracks[static_cast<size_t>(in->track)].launch;
+      const double line = g == LaunchGrid::Now ? static_cast<double>(s.ppq) / 16.0 : static_cast<double>(launchGridTicks(s, g, gRec.len));
+      if (len - content <= line) launchClip(a, gRec.into);  // (asked again until the engine has the new clip)
+    }
   }
-  gRec.lastContent = content;
 }
 
 bool noteOn(App& a, ObjectId channel, int pitch, int velocity, double stamp) {
   if (!gRec.on || gRec.audio || !gRec.started) return false;
   if (a.engine.liveActive(gRec.track) != gRec.clip) return false;
-  gRec.held[{channel, pitch}] = {contentTick(a, heardTick(a, stamp)), std::clamp(velocity, 1, 127)};
+  const double at = contentTick(a, heardTick(a, stamp));
+  countPasses(a, sampleAt(a, stamp), at);
+  if (!gRec.on) return false;
+  gRec.held[{channel, pitch}] = {at, std::clamp(velocity, 1, 127)};
   return true;
 }
 
 bool noteOff(App& a, ObjectId channel, int pitch, double stamp) {
   if (!gRec.on || gRec.audio) return false;
+  if (!gRec.held.count({channel, pitch})) return false;
+  const double end = contentTick(a, heardTick(a, stamp));
+  countPasses(a, sampleAt(a, stamp), end);  // (first: the passes it was held through are layers of their own)
   auto it = gRec.held.find({channel, pitch});
   if (it == gRec.held.end()) return false;
-  const double end = contentTick(a, heardTick(a, stamp));
   Note n;
   n.start = static_cast<Tick>(std::floor(it->second.first));
   n.length = std::max<Tick>(1, static_cast<Tick>(std::llround(end >= it->second.first ? end - it->second.first : static_cast<double>(gRec.len) - it->second.first)));
@@ -1319,6 +1381,11 @@ bool audioLayerPunch(const App& a, double& from, double& to) {
   return true;
 }
 
+int lockedLayerTrack(const App& a) {
+  const Clip* c = gRec.takePending ? a.doc.song().clip(gRec.clip) : nullptr;
+  return c && cliplock::locked(a.doc.song(), *c) ? c->track : -1;
+}
+
 bool audioTakesCommitted(App& a, const std::vector<ObjectId>& clips) {
   if (!gRec.takePending) return false;
   gRec.takePending = false;
@@ -1326,13 +1393,14 @@ bool audioTakesCommitted(App& a, const std::vector<ObjectId>& clips) {
   const Song& s0 = a.doc.song();
   const Clip* base = s0.clip(target);
   if (!base || clips.empty()) return false;
+  if (cliplock::locked(s0, *base)) return false;  // K-581: a locked clip gets no layer: the takes stay on the playlist
   const Tick len = std::max<Tick>(1, s0.clipLength(*base));
   const double bpm = s0.tempo > 0 ? s0.tempo : 120.0;
   const double secPerTick = 60.0 / (bpm * static_cast<double>(std::max(1, s0.ppq)));
   const double from = gRec.punchFrom;
   int made = 0;
   bool full = false;
-  a.doc.editSong("record audio layers", [&](Song& s) {
+  if (!a.doc.editSong("record audio layers", [&](Song& s) {
     for (ObjectId id : clips) {
       const Clip* tc = s.clip(id);
       if (!tc || tc->kind != ClipKind::Audio) continue;
@@ -1356,7 +1424,7 @@ bool audioTakesCommitted(App& a, const std::vector<ObjectId>& clips) {
         if (perform::appendLayer(s, target, ly)) ++made;
       }
     }
-  });
+  })) return false;
   if (made == 0) a.notify(i18n::tr("No whole pass was recorded: an audio layer is one full loop of the clip"));
   else a.notify(i18n::plural(made, "%d audio layer recorded", "%d audio layers recorded"));
   if (full) a.notify(i18n::tr("This clip has 16 layers: Merge layers to record more"));
@@ -1387,9 +1455,14 @@ bool mergeLayers(App& a, ObjectId clip) {
   }
   const size_t frames = static_cast<size_t>(std::llround(seconds * rate));
   AudioBuffer buf(2, frames);
+  std::vector<packs::edison::TrailLayer> trail;  // K-321n: each layer's recording, read from its offset
+  const double outSec = static_cast<double>(frames) / rate;
   for (const auto& [sp, ly] : parts) {
     const double ratio = sp->sampleRate / rate * (ly->seconds > 0 ? ly->seconds / seconds : 1.0);
     const double o = ly->offset * sp->sampleRate;
+    const double speed = ratio * rate / sp->sampleRate;  // source seconds per output second
+    trail.push_back({packs::edison::pieceTrail(packs::edison::provOfFile(sp->path, sp->seconds()), {{ly->offset, ly->offset + outSec * speed, 0.0, outSec}}, outSec),
+                     outSec, 0.0});
     for (size_t i = 0; i < frames; ++i) {
       const double at = o + static_cast<double>(i) * ratio;
       const size_t k = static_cast<size_t>(at);
@@ -1407,15 +1480,17 @@ bool mergeLayers(App& a, ObjectId clip) {
   char name[64];
   std::snprintf(name, sizeof name, "merged-layers-%llu.wav", static_cast<unsigned long long>(clip * 1000 + c->layers.size()));
   const std::string path = (std::filesystem::path(dir) / name).string();
+  // origin: map (the layers' parts of their recordings' trails, written just below)
   if (!writeWav(path, buf, static_cast<int>(std::lround(rate)), 32)) {
     a.notify(i18n::tr("Merge layers: the merged recording could not be written"), true);
     return false;
   }
+  packs::edison::writeTrail(path, packs::edison::layerTrails(trail, outSec, "Merge layers"));  // K-321n
   const Channel* first = s.channel(parts.front().second->source);
   const ObjectId mixer = first ? first->mixerTrack : s.masterId();
   const std::string chName = (first ? first->name : std::string("Layers")) + " " + i18n::tr("merged");
   const Rgb color = first ? first->color : 0x7A8696;
-  a.doc.editSong("merge layers", [&](Song& x) {
+  if (!a.doc.editSong("merge layers", [&](Song& x) {
     Clip* cc = x.clip(clip);
     if (!cc) return;
     Channel ch;
@@ -1436,7 +1511,7 @@ bool mergeLayers(App& a, ObjectId clip) {
     ly.seconds = seconds;
     ly.bpm = bpm;
     perform::appendLayer(x, clip, ly);
-  });
+  })) return false;
   a.notify(i18n::tr("Layers merged into one recording"));
   return true;
 }
@@ -1490,6 +1565,16 @@ void runAction(App& a, RemoteAction act, uint32_t arg) {
 void pressSlot(App& a, int t, int k) { pressSlot(a, t, k, true); }
 void releaseHeld(App& a) { releasePad(a); }
 void launchSceneRow(App& a, int k) { launchScene(a, k); }
+
+void removeGridMenuItem(App& a) {
+  const bool clicked = ImGui::MenuItem(i18n::tr("Remove the clip grid"), nullptr, false, a.doc.song().live.areaEnd > 0);
+  targetItem("pads.removegrid");
+  if (clicked && perform::removeClipGrid(a.doc)) {
+    a.syncEngine();
+    a.notify(i18n::tr("Clip grid removed: the song is as it was before it"));
+  }
+  ui::Hint("Deletes the clip grid's clips and moves the song back to the start, as it was before the grid. One undo step");
+}
 void cycleSide(App& a, int t) {
   const Song& s = a.doc.song();
   if (t < 0 || static_cast<size_t>(t) >= s.tracks.size()) return;
@@ -1568,7 +1653,7 @@ void drawPerformer(App& a, float x0, float y0, float x1, float y1) {
   dl->AddText(bold, fs, ImVec2(x, y), P.text, i18n::tr("Crossfader"));
   {
     const int curve = std::clamp<int>(s.perform.xfadeCurve, 0, perform::kXfadeCurves - 1);
-    const char* cn = i18n::tr(perform::xfadeCurveName(curve));
+    const char* cn = curveText(curve);
     const float cw = labelW(a, cn);
     ImGui::SetCursorScreenPos(ImVec2(x + w - cw - 2, y - 1));
     if (ImGui::InvisibleButton("##xfcurve", ImVec2(cw + 2, fs + 2))) ImGui::OpenPopup("##xfcurvepop");
@@ -1577,7 +1662,7 @@ void drawPerformer(App& a, float x0, float y0, float x1, float y1) {
     targetItem("pads.xfcurve");
     if (ImGui::BeginPopup("##xfcurvepop")) {
       for (int c = 0; c < perform::kXfadeCurves; ++c)
-        if (ImGui::MenuItem(i18n::tr(perform::xfadeCurveName(c)), nullptr, c == curve)) perform::setXfadeCurve(a.doc, c);
+        if (ImGui::MenuItem(curveText(c), nullptr, c == curve)) perform::setXfadeCurve(a.doc, c);
       ImGui::EndPopup();
     }
   }
@@ -1602,7 +1687,7 @@ void drawPerformer(App& a, float x0, float y0, float x1, float y1) {
     ui::SetNextFaderHorizontal(&trackerBarFace);
     ui::ParamFader("##pm", perform::macroParam(k), ImVec2(w - nameW - valW, fs + 2));
     targetItem("pads.macro." + std::to_string(k));
-    ui::Hint(nm + ": " + std::to_string(perform::macroLinks(s, k).size()) + " " + i18n::tr("linked controls") + ". " +
+    ui::Hint(nm + ": " + i18n::plural(static_cast<long>(perform::macroLinks(s, k).size()), "%d linked control", "%d linked controls") + ". " +
              i18n::tr("Right-click any knob, Link to macro, to add one"));
     ImGui::PopID();
     char hx[8];
@@ -1620,10 +1705,10 @@ void drawPerformer(App& a, float x0, float y0, float x1, float y1) {
     dl->AddText(a.fontRegular, fs, ImVec2(x, y), P.textFaint, i18n::tr("Select a pad"));
     return;
   }
-  const bool recHere = gRec.on && gRec.clip == cid;
+  const bool recHere = recOf(cid);
   auto blocks = [&](float level) { return std::string(static_cast<size_t>(std::clamp(static_cast<int>(std::lround(level * 5.0f)), 0, 10)), '|'); };
   if (recHere) {
-    std::snprintf(line, sizeof line, "L%d rec %s", perform::nextPass(*c) + 1, blocks(1.0f).c_str());
+    std::snprintf(line, sizeof line, "L%d rec %s", recElsewhere(s, cid) ? 1 : perform::nextPass(*c) + 1, blocks(1.0f).c_str());
     dl->AddText(mono, fs, ImVec2(x, y), P.danger, line);
     y += lh - 2;
   }
@@ -1693,19 +1778,32 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     runAction(a, static_cast<RemoteAction>(std::atoi(args[1].c_str())), args.size() >= 3 ? static_cast<uint32_t>(std::atoi(args[2].c_str())) : 0u);
     return;
   }
+  if (what == "rec" && args.size() >= 2) {  // K-581: rec <clip>: the pad's record button; rec <track> <scene>: an empty slot's; rec <track> stop
+    if (args.size() >= 3 && args[2] == "stop") livelook::stopSessionRecord(a);
+    else if (args.size() >= 3) livelook::startSessionRecord(a, std::atoi(args[1].c_str()), std::atoi(args[2].c_str()));
+    else toggleLayerRecord(a, static_cast<ObjectId>(std::strtoul(args[1].c_str(), nullptr, 10)));
+    return;
+  }
+  if (what == "arm" && args.size() >= 2) {  // K-581: arm <track>: a MIDI track of the grid
+    livelook::toggleMidiArm(a, std::atoi(args[1].c_str()), true);
+    return;
+  }
   if (what == "note" && args.size() >= 3) {  // note on|off <pitch> [velocity]: as a played key on the selected channel
     if (args[1] == "on") a.playedNoteOn(a.selChannel, std::atoi(args[2].c_str()), args.size() >= 4 ? std::atoi(args[3].c_str()) : 100);
     else a.playedNoteOff(a.selChannel, std::atoi(args[2].c_str()));
     return;
   }
   if (gRec.on && gRec.track >= 0)
-    std::printf("pads rec frame %d: pos %.0f origin %lld len %lld pass %ld held %zu notes %zu playing %d\n", frame, a.engine.position(),
+    std::printf("pads rec frame %d: pos %.0f origin %lld len %lld pass %ld held %zu notes %zu playing %d into %u from %lld mark %d.%d\n", frame, a.engine.position(),
                 static_cast<long long>(a.engine.liveOrigin(gRec.track)), static_cast<long long>(gRec.len), gRec.pass, gRec.held.size(), gRec.notes.size(),
-                a.engine.playing() ? 1 : 0);
+                a.engine.playing() ? 1 : 0, static_cast<unsigned>(gRec.into),
+                s.clip(gRec.into) && a.engine.liveActive(s.clip(gRec.into)->track) == gRec.into ? static_cast<long long>(a.engine.liveOrigin(s.clip(gRec.into)->track)) : -1LL, gRecMark.first, gRecMark.second);
   std::printf("pads frame %d: xfade %.3f curve %d undo %zu ring %d %d %d shown %d rec %d clip %u started %d layout %d area %lld scene %d\n", frame,
               static_cast<double>(s.perform.xfade), static_cast<int>(s.perform.xfadeCurve), a.doc.history().position(), gRing.t, gRing.k, gRing.size,
               gRingShown ? 1 : 0, gRec.on ? 1 : 0, static_cast<unsigned>(gRec.clip), gRec.started ? 1 : 0, static_cast<int>(layoutui::active()),
               static_cast<long long>(s.live.areaEnd), a.engine.liveScene());
+  std::printf("  grid only %d hidden %d origin %lld\n", s.live.gridOnly ? 1 : 0, livelook::gridHidden(a) ? 1 : 0,
+              static_cast<long long>(livelook::arrangementOrigin(a)));  // K-489
   {  // the rail's Next card: the scene playing and the scene waiting
     const NextInfo n = nextInfo(a);
     std::printf("  next playing \"%s\" waits \"%s\"\n", n.playing.c_str(), n.waits.c_str());

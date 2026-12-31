@@ -4,15 +4,21 @@
 //   Pluck           → K-401 Batch 8 Dusk Grid Option A
 //   Acid Bass       → bass-line panel (700 wide: main wheel row, tweaks / distortion, 16-step sequencer)
 // FM Synth, Sampler, Granular and MIDI Out live in PluginEditorsFlSynth2.cpp.
+#include "app/PluginUI.h"
 #include "DuskGridUi.h"
+#include "HeaderPartsTable.h"
 #include "PluginEditorsB2.h"
 #include "PluginEditorsFlSynth.h"
+#include "AcidText.h"
 #include <array>
 #include "../engine/Dsp.h"
 #include "../engine/DrumModels.h"
+#include "../engine/AcidStep.h"
 #include "DuskGridUi.h"
 #include "KeyGlide.h"
 #include "KeyLight.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -246,9 +252,9 @@ struct DrumSvfResp {
 };
 
 DrumSvfResp drumSvfComplex(double f, double fc, double res01, double sr) {
-  const double g = std::tan(dsp::kPi * std::clamp(fc, 10.0, sr * 0.49) / sr);
+  const double g = std::tan(dsp::kPi * gl::clampSafe(fc, 10.0, sr * 0.49) / sr);
   const double k = 2.0 - 1.98 * std::clamp(res01, 0.0, 1.0);
-  const double u = std::tan(dsp::kPi * std::clamp(f, 10.0, sr * 0.49) / sr) / std::max(1e-9, g);
+  const double u = std::tan(dsp::kPi * gl::clampSafe(f, 10.0, sr * 0.49) / sr) / std::max(1e-9, g);
   const double dr = 1.0 - u * u;
   const double di = k * u;
   const double dm = std::max(1e-30, dr * dr + di * di);
@@ -263,7 +269,7 @@ DrumSvfResp drumSvfComplex(double f, double fc, double res01, double sr) {
 
 double drumOnePoleLpMag(double f, double fc, double sr) {
   if (fc >= 19900.0) return 1.0;
-  const double a = std::exp(-dsp::kTwoPi * std::clamp(fc, 1.0, sr * 0.49) / sr);
+  const double a = std::exp(-dsp::kTwoPi * gl::clampSafe(fc, 1.0, sr * 0.49) / sr);
   const double w = dsp::kTwoPi * f / sr;
   return (1.0 - a) / std::sqrt(std::max(1e-30, 1.0 + a * a - 2.0 * a * std::cos(w)));
 }
@@ -401,7 +407,7 @@ void editorKickFl(App& a, const PluginTarget& t, float width) {
     const double fMax = std::max(520.0, std::max(p0, p1) * 1.25);
     const double logSpan = std::log(fMax / fMin);
     auto fToY = [&](double f) {
-      const double u = std::log(std::clamp(f, fMin, fMax) / fMin) / logSpan;
+      const double u = std::log(gl::clampSafe(f, fMin, fMax) / fMin) / logSpan;
       return wp0.y + padT + static_cast<float>(1.0 - u) * ph;
     };
     auto tToX = [&](double tm) { return wp0.x + padL + static_cast<float>(tm / kViewDur) * pw; };
@@ -413,15 +419,19 @@ void editorKickFl(App& a, const PluginTarget& t, float width) {
     }
     ImGui::PushFont(app().fontMono, cv.font(7.6f));
     const double hzTicks[3] = {p1, std::clamp(std::sqrt(p1 * fMax), 90.0, 320.0), fMax > 620.0 ? 800.0 : 400.0};
-    for (int ti = 0; ti < 3; ++ti) {
+    float lastLy[3] = {-1e9f, -1e9f, -1e9f};
+    for (int ti : {0, 2, 1}) {  // (the middle one last: it is left out where it would touch one of the others, K-660)
       const double hz = hzTicks[ti];
       const float y = fToY(hz);
+      const float lh = ImGui::GetFontSize();
+      if (ti == 1 && (std::fabs(y - lastLy[0]) < lh || std::fabs(y - lastLy[2]) < lh)) continue;
+      lastLy[ti] = y;
       dusk::dashedLine(cv.dl, ImVec2(wp0.x + padL, y), ImVec2(wp0.x + padL + pw, y),
                        ti == 0 ? theme::withAlpha(T.hot, 0.26f) : C.gridSub, cv.d(2.0f), cv.d(3.0f));
       char lb[16];
       std::snprintf(lb, sizeof lb, "%.0f Hz", hz);
       const ImVec2 ls = ui::TextSizeExact(lb);
-      cv.dl->AddText(ImVec2(wp0.x + padL - cv.d(5.0f) - ls.x, std::clamp(y - ls.y * 0.5f, wp0.y + padT - cv.d(2.0f), wp1.y - ls.y - 1.0f)),
+      cv.dl->AddText(ImVec2(wp0.x + padL - cv.d(5.0f) - ls.x, gl::clampSafe(y - ls.y * 0.5f, wp0.y + padT - cv.d(2.0f), wp1.y - ls.y - 1.0f)),
                      ti == 0 ? T.hot : C.textFaint, lb);
     }
     // Sub octave dashed floor line (End Pitch / 2)
@@ -429,13 +439,6 @@ void editorKickFl(App& a, const PluginTarget& t, float width) {
     const float ySub = fToY(subHz);
     dusk::dashedLine(cv.dl, ImVec2(wp0.x + padL, ySub), ImVec2(wp0.x + padL + pw, ySub),
                      theme::withAlpha(T.mod, subLvl > 0.01 ? 0.72f : 0.32f), cv.d(3.0f), cv.d(3.0f));
-    {
-      char subLbl[32];
-      std::snprintf(subLbl, sizeof subLbl, "SUB %.0f Hz (%d%%)", subHz, static_cast<int>(std::lround(subLvl * 100.0)));
-      const ImVec2 ss = ui::TextSizeExact(subLbl);
-      const float sy = std::max(wp0.y + padT + cv.d(1.0f), ySub - ss.y - cv.d(2.0f));
-      cv.dl->AddText(ImVec2(wp0.x + padL + pw - ss.x - cv.d(2.0f), sy), theme::withAlpha(T.mod, subLvl > 0.01 ? 0.95f : 0.55f), subLbl);
-    }
     ImGui::PopFont();
 
     // Variation +/- halo polygon + dashed alternate curve + main glowing amber pitch contour
@@ -465,6 +468,24 @@ void editorKickFl(App& a, const PluginTarget& t, float width) {
     if (sweep < kViewDur * 0.96) {
       const double fTau = evalSweep(p0, p1, sweep, linear, sweep);
       dusk::glowDot(cv.dl, ImVec2(tToX(sweep), fToY(fTau)), cv.d(2.6f), T.amberSoft, C.dark);
+    }
+
+    {  // the sub octave's name, after the curves: over its line, above the curve's tail where there is no room between, else on
+       // the graph's ground (K-660: the tail ran through it)
+      ImGui::PushFont(app().fontMono, cv.font(7.6f));
+      char subLbl[32];
+      std::snprintf(subLbl, sizeof subLbl, "SUB %.0f Hz (%d%%)", subHz, static_cast<int>(std::lround(subLvl * 100.0)));
+      const ImVec2 ss = ui::TextSizeExact(subLbl);
+      const float lx = wp0.x + padL + pw - ss.x - cv.d(2.0f);
+      float top = 1e9f, bot = -1e9f;  // the curves over the label's width
+      for (int i = 0; i <= kPN; ++i)
+        for (const ImVec2* c : {ptsMain, ptsAlt, ptsHi, ptsLo})
+          if (c[i].x >= lx - cv.d(4.0f)) top = std::min(top, c[i].y), bot = std::max(bot, c[i].y);
+      const float gapY = 3.0f + cv.d(4.0f), yMin = wp0.y + padT;
+      float sy = ySub - ss.y - cv.d(2.0f);
+      if (sy < bot + cv.d(3.0f) && top - gapY - ss.y >= yMin) sy = top - gapY - ss.y;
+      dusk::plotLabel(cv.dl, ImVec2(lx, std::max(yMin, sy)), theme::withAlpha(T.mod, subLvl > 0.01 ? 0.95f : 0.8f), subLbl);  // (0.55 was 3.0:1)
+      ImGui::PopFont();
     }
 
     ImGui::PushFont(app().fontMonoBold, cv.font(8.0f));
@@ -1037,7 +1058,7 @@ void editorSnareFl(App& a, const PluginTarget& t, float width) {
       if (db > 0) std::snprintf(lb, sizeof lb, "+%d", db);
       else std::snprintf(lb, sizeof lb, "%d", db);
       const ImVec2 ls = ui::TextSizeExact(lb);
-      cv.dl->AddText(ImVec2(wp0.x + padL - cv.d(4.0f) - ls.x, std::clamp(y - ls.y * 0.5f, wp0.y + padT - cv.d(1.0f), wp1.y - ls.y)),
+      cv.dl->AddText(ImVec2(wp0.x + padL - cv.d(4.0f) - ls.x, gl::clampSafe(y - ls.y * 0.5f, wp0.y + padT - cv.d(1.0f), wp1.y - ls.y)),
                      C.textFaint, lb);
     }
     ImGui::PopFont();
@@ -1277,9 +1298,9 @@ struct DrumSvfMag {
 DrumSvfMag drumSvfMag(double f, double fc, double res01, double sr) {
   constexpr double kPi = 3.14159265358979323846;
   const double nyq = std::max(1000.0, sr * 0.49);
-  const double g = std::tan(kPi * std::clamp(fc, 10.0, nyq) / sr);
+  const double g = std::tan(kPi * gl::clampSafe(fc, 10.0, nyq) / sr);
   const double k = 2.0 - 1.98 * std::clamp(res01, 0.0, 1.0);
-  const double u = std::tan(kPi * std::clamp(f, 10.0, nyq) / sr) / std::max(1e-9, g);
+  const double u = std::tan(kPi * gl::clampSafe(f, 10.0, nyq) / sr) / std::max(1e-9, g);
   const double dm = std::hypot(1.0 - u * u, k * u);
   return {u / std::max(1e-12, dm), (u * u) / std::max(1e-12, dm)};
 }
@@ -1349,43 +1370,28 @@ bool drumSegParam(App& a, const PluginTarget& t, const dusk::Canvas& cv, int par
   const ParamId pid = t.pid(param);
   auto desc = describeParam(s, pid);
   if (!desc || count <= 0) return false;
-  const int curVal = std::clamp(static_cast<int>(std::lround(getParam(s, pid).value_or(static_cast<double>(minVal)))), minVal, minVal + count - 1);
+  const int curVal = gl::clampSafe(static_cast<int>(std::lround(getParam(s, pid).value_or(static_cast<double>(minVal)))), minVal, minVal + count - 1);
   const int curIdx = curVal - minVal;
   bool changed = false;
   ImGui::PushID(param + idSalt * 1000);
   const float cw = w / static_cast<float>(count);
-  const float r = cv.d(3.0f);
-  const ImU32 onTop = theme::mix(cv.c.dark ? theme::pal().surface800 : theme::pal().surface800, activeCol, cv.c.dark ? 0.24f : 0.16f);
-  const ImU32 onBot = theme::mix(cv.c.dark ? theme::pal().surface900 : theme::pal().surface800, activeCol, cv.c.dark ? 0.14f : 0.09f);
-  const ImU32 onBdr = theme::withAlpha(activeCol, cv.c.dark ? 0.72f : 0.85f);
+  // K-542: one track, the chosen part softly tinted (the shared segmented face).
+  const ImVec2 t0 = cv.p(x, y), t1 = cv.p(x + w, y + h);
+  dusk::segTrack(cv, t0, t1);
   for (int i = 0; i < count; ++i) {
     const float sx = x + cw * static_cast<float>(i);
-    const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw - (i + 1 < count ? 1.0f : 0.0f), y + h);
+    const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw, y + h);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##dsg", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != curIdx) {
+    const bool dsgHit = ImGui::InvisibleButton("##dsg", ImVec2(p1.x - p0.x, p1.y - p0.y)); pui::nameParamItem(pid, i); if (dsgHit && i != curIdx) {
       a.doc.setParam(pid, static_cast<double>(minVal + i), false);
       changed = true;
     }
     const bool hov = ImGui::IsItemHovered(), on = (i == curIdx);
     if (i == 0) pui::devItemHere(pid);
     pui::paramMenuItem(a, pid);
-    if (on) {
-      dusk::vgradRect(cv.dl, p0, p1, onTop, onBot, r);
-      cv.dl->AddRect(p0, p1, onBdr, r, 0, 1.0f);
-      const float inset = cv.d(count > 4 ? 2.5f : 4.0f);
-      cv.dl->AddRectFilled(ImVec2(p0.x + inset, p1.y - cv.d(2.8f)), ImVec2(p1.x - inset, p1.y - cv.d(1.0f)), activeCol, 1.0f);
-    } else {
-      dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(cv.c.raisedTop, cv.c.text, 0.08f) : cv.c.raisedTop, cv.c.raisedBot, r);
-      cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), cv.c.cardSheen, 1.0f);
-      cv.dl->AddRect(p0, p1, cv.c.raisedBorder, r, 0, 1.0f);
-    }
-    const float fsz = cv.font(fontPt);
-    ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
-    theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (on ? cv.d(1.2f) : 0.0f)),
-                      on ? activeCol : (hov ? cv.c.text : cv.c.textDim), labels[i]);
-    ImGui::PopFont();
-    if (hov) a.setHint(desc->name + ": " + labels[i]);
+    dusk::segInTrack(cv, t0, t1, count, i, on, hov, false, false, activeCol, labels[i], fontPt, "drumSegParam");
+    if (hov) a.setHint(std::string(i18n::trParam(desc->name)) + ": " + labels[i]);
     ImGui::PopID();
   }
   ImGui::PopID();
@@ -2094,7 +2100,7 @@ void editorClapFl(App& a, const PluginTarget& t, float width) {
     const auto zoomR = dusk::well(cv, 24, 446, 250, 68);
     const ImVec2 zp0 = zoomR.first, zp1 = zoomR.second;
     const float zw = zp1.x - zp0.x, zh = zp1.y - zp0.y;
-    const float padL = cv.d(9.0f), padR = cv.d(9.0f), padT = cv.d(20.0f), padB = cv.d(13.0f);
+    const float padL = cv.d(9.0f), padR = cv.d(9.0f), padT = cv.d(26.0f), padB = cv.d(13.0f);  // (K-539: the hits' names have a row over the curves)
     const float pw = std::max(1.0f, zw - padL - padR), ph = std::max(12.0f, zh - padT - padB);
     const double zDur = std::max(0.056, tailStart * 1.32);
     auto tToX = [&](double sec) { return zp0.x + padL + static_cast<float>(std::clamp(sec / zDur, 0.0, 1.0)) * pw; };
@@ -2128,6 +2134,7 @@ void editorClapFl(App& a, const PluginTarget& t, float width) {
 
     // Individual staggered bursts + humanize jitter brackets + H1L/H2R labels
     const double pulseSpan = std::min(zDur * 0.35, std::max(0.012, hitDecay * 3.5));
+    float lastNameX1 = -1e9f;  // K-539: a hit's name stands over the curves, at its start; left out where the last one stands
     for (int b = 0; b < hits; ++b) {
       const ImU32 col = (taps[b].isRight && stereo > 0.02) ? A.mod : A.hot;
       ImVec2 pPts[25];
@@ -2149,10 +2156,14 @@ void editorClapFl(App& a, const PluginTarget& t, float width) {
         cv.dl->AddLine(ImVec2(xLo, yB), ImVec2(xHi, yB), A.violet, cv.d(1.25f));
       }
       if (hits <= 5 || (b % 2 == 0) || b == hits - 1) {
-        char hl[10];
+        char hl[16];  // (H, any int, L/R)
         std::snprintf(hl, sizeof hl, "H%d%c", b + 1, taps[b].isRight ? 'R' : 'L');
         ImGui::PushFont(app().fontMonoBold, cv.font(6.8f));
-        cv.dl->AddText(ImVec2(tToX(taps[b].tb) + cv.d(5.0f), aToY(taps[b].amp) + cv.d(0.5f)), col, hl);
+        const ImVec2 hs = ui::TextSizeExact(hl), at(std::min(tToX(taps[b].tb), zp1.x - padR - hs.x), zp0.y + padT - hs.y - cv.d(1.5f));
+        if (at.x > lastNameX1 + cv.d(3.0f)) {
+          cv.dl->AddText(at, col, hl);
+          lastNameX1 = at.x + hs.x;
+        }
         ImGui::PopFont();
       }
     }
@@ -2247,34 +2258,8 @@ constexpr float kPluckW = 840.0f, kPluckH = 556.0f;
 // Theme-compliant recessed telemetry status bar with bottom accent fill.
 void pluckTelemetryBar(const dusk::Canvas& cv, float x, float y, float w, float h, const char* label, const char* valText,
                        float fill01, ImU32 accentCol) {
-  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
-  const float r = cv.d(3.5f);
-  cv.dl->AddRectFilled(p0, p1, cv.c.fieldBg, r);
-  const float barH = std::max(1.5f, cv.d(2.0f));
-  const float by1 = p1.y - cv.d(0.8f), by0 = by1 - barH;
-  const float bx0 = p0.x + cv.d(2.0f), bx1 = p1.x - cv.d(2.0f), bw = std::max(1.0f, bx1 - bx0);
-  const float f = std::clamp(fill01, 0.0f, 1.0f);
-  if (f > 0.002f) {
-    cv.dl->AddRectFilled(ImVec2(bx0, p0.y + 1.0f), ImVec2(bx0 + bw * f, by0 - 0.5f),
-                         theme::withAlpha(accentCol, cv.c.dark ? 0.10f : 0.08f), cv.d(1.5f));
-    cv.dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw * f, by1), theme::withAlpha(accentCol, 0.88f), cv.d(1.0f));
-  }
-  cv.dl->AddRect(p0, p1, cv.c.fieldBorder, r, 0, 1.0f);
-  const float fsz = cv.font(9.2f);
-  const float textH = std::max(4.0f, (by0 - cv.d(1.0f)) - p0.y);
-  cv.dl->PushClipRect(ImVec2(p0.x + cv.d(2.0f), p0.y), ImVec2(p1.x - cv.d(2.0f), by0), true);
-  if (label && *label) {
-    ImGui::PushFont(nullptr, fsz);
-    cv.dl->AddText(ImVec2(p0.x + cv.d(7.0f), theme::textTop(ImGui::GetFont(), fsz, p0.y, textH)), cv.c.textDim, label);
-    ImGui::PopFont();
-  }
-  if (valText && *valText) {
-    ImGui::PushFont(app().fontMono, fsz);
-    const ImVec2 vsz = ui::TextSizeExact(valText);
-    cv.dl->AddText(ImVec2(p1.x - cv.d(7.0f) - vsz.x, theme::textTop(ImGui::GetFont(), fsz, p0.y, textH)), cv.c.text, valText);
-    ImGui::PopFont();
-  }
-  cv.dl->PopClipRect();
+  (void)fill01, (void)accentCol;  // K-598: the number is neutral
+  dusk::plainReadout(cv, x, y, w, h, label, valText, 0, 9.2f, false, 6.0f);
 }
 
 // UI-thread Karplus-Strong stereo preview simulation matching PluckGen (Generators.cpp),
@@ -2324,7 +2309,7 @@ const PluckWaveSim& pluckSimCache(uint64_t key, double decay, double damp, doubl
       lp += (nextRnd() - lp) * a;
       ex[static_cast<size_t>(i)] = static_cast<float>(lp);
     }
-    const int p = std::clamp(static_cast<int>(std::lround(pickPos * static_cast<double>(len))), 1, len - 1);
+    const int p = gl::clampSafe(static_cast<int>(std::lround(pickPos * static_cast<double>(len))), 1, len - 1);
     float maxA = 1e-4f;
     for (int i = 0; i < len; ++i) {
       const float v = ex[static_cast<size_t>(i)] - (i >= p ? ex[static_cast<size_t>(i - p)] : 0.0f);
@@ -2437,11 +2422,13 @@ void editorPluckFl(App& a, const PluginTarget& t, float width) {
   // B2: under the plugin header its items are on the header row (b2ed strip pass) and the bar is left out.
   if (b2ed::frame(t)) dusk::card(cv, 12, 8, 816, 34);
   if (b2ed::items(t)) {
-  dusk::tintToggle(a, t, cv, PlkNormalize, 248, 14, 146, 22, "Normalize Decay", C.led, 9.6f, dusk::TintOpts().salt(1000).dev(false));
-  dusk::tintToggle(a, t, cv, PlkGate, 402, 14, 146, 22, "Gate on Release", C.hot, 9.6f, dusk::TintOpts().salt(1000).dev(false));
-  const dusk::Canvas& cvBar = cv;
-  const dusk::Canvas cv = b2ed::pulled(cvBar, 176);  // (the voice count and meters next to the switches on the header row)
-  dusk::caption(cv, 650, 20, 138, "", "16 VOICES", C.textDim);
+  {  // the voice count on the baseline of the header row's words (14 .. 36)
+    ImGui::PushFont(app().fontMono, cv.font(9.5f));
+    const float base = dusk::baselineInRow(cv, 9.6f, 14, 22), px = cv.font(9.5f);
+    const ImVec2 ts = ui::TextSizeExact("16 VOICES");
+    cv.dl->AddText(ImVec2(cv.p(650 + 138, 0).x - ts.x, std::round(base - theme::baselineOf(ImGui::GetFont(), px, 0.0f))), C.textDim, "16 VOICES");
+    ImGui::PopFont();
+  }
   const float outDb = dusk::tapPeakDb(t.tap(a));
   dusk::meterBar(cv, 798, 15, 6, 20, outDb, false, 48.0f);
   dusk::meterBar(cv, 807, 15, 6, 20, outDb - (stereoW > 0.05 ? 0.6f : 0.0f), false, 48.0f);
@@ -2506,6 +2493,7 @@ void editorPluckFl(App& a, const PluginTarget& t, float width) {
     // Interactive Pick Position drag zone over the string bed
     ImGui::SetCursorScreenPos(ImVec2(wp0.x, wp0.y));
     ImGui::InvisibleButton("##plk_pick_drag", ImVec2(ww, strH));
+    a11ytree::node(a11y::Role::Image, i18n::tr("Pick position"));  // K-475 A8g: pointer edits
     const bool pickHov = ImGui::IsItemHovered();
     const bool pickAct = ImGui::IsItemActive();
     if (pickAct && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
@@ -2532,8 +2520,7 @@ void editorPluckFl(App& a, const PluginTarget& t, float width) {
       char pb[24];
       std::snprintf(pb, sizeof pb, "PICK %.0f%%", pickPos * 100.0);
       const ImVec2 b0(xR - cv.d(66.0f), wp0.y + cv.d(3.5f)), b1(xR, wp0.y + cv.d(16.0f));
-      cv.dl->AddRectFilled(b0, b1, theme::withAlpha(C.fieldBg, 0.92f), cv.d(2.5f));
-      cv.dl->AddRect(b0, b1, theme::withAlpha(C.hot, 0.56f), cv.d(2.5f), 0, 1.0f);
+      ui::face::tag(cv.dl, b0, b1, cv.d(2.5f));
       ImGui::PushFont(a.fontMonoBold, cv.font(7.6f));
       theme::centreText(cv.dl, ImGui::GetFont(), cv.font(7.6f), b0, b1, C.hot, pb);
       ImGui::PopFont();
@@ -2844,7 +2831,7 @@ void editorPluckFl(App& a, const PluginTarget& t, float width) {
       }
     }
     if (hov && hoverNote >= 0) {
-      a.setHint(ed::noteName(hoverNote) + "   (click or drag to strum · vertical position sets pluck velocity)");
+      a.setHint(keycaps::fill(i18n::N_("%s   (click or drag to strum · vertical position sets pluck velocity)"), {ed::noteName(hoverNote)}));
     }
     ImGui::PopID();
   }
@@ -3000,7 +2987,7 @@ void acidDrawFilterBode(App& a, const PluginTarget& t, const dusk::Canvas& cv, I
   };
   const float y0 = p0.y + padT + ph * 0.44f;
   auto dbToY = [&](double db) {
-    return std::clamp(y0 - static_cast<float>(db) * (ph * 0.48f / 22.0f), p0.y + padT + cv.d(2.0f), p0.y + padT + ph - cv.d(2.0f));
+    return gl::clampSafe(y0 - static_cast<float>(db) * (ph * 0.48f / 22.0f), p0.y + padT + cv.d(2.0f), p0.y + padT + ph - cv.d(2.0f));
   };
 
   const double cutoff = std::clamp(static_cast<double>(val(st, AcCutoff, 500.0f)), 60.0, 8000.0);
@@ -3218,15 +3205,15 @@ void editorAcidFl(App& a, const PluginTarget& t, float width) {
     dusk::caption(cv, 22, 18, 280, "MONO VOICE");
   }
   if (b2ed::items(t)) {
-  dusk::togglePill(a, t, cv, AcSeqOn, 454, 12, 96, 22, "Sequencer", true, colLed);
+  dusk::togglePill(a, t, cv, AcSeqOn, 454, 12, 120, 22, "Sequencer", true, colLed);  // K-544: wide enough for the whole name
   static const char* kWaveLabels[2] = {"Saw", "Square"};
-  dusk::segSwitch(a, t, cv, AcWave, 558, 12, 114, 22, kWaveLabels, 2, 9.8f);
+  dusk::segSwitch(a, t, cv, AcWave, 582, 12, 114, 22, kWaveLabels, 2, 9.8f);
   const dusk::Canvas& cvBar = cv;
   const dusk::Canvas cv = b2ed::pulled(cvBar, 140);  // (the step count and meter next to the switches on the header row)
   ImGui::PushFont(app().fontMono, cv.font(9.0f));
-  const char* modeBadge = "16 STEPS";
-  const ImVec2 mbsz = ui::TextSizeExact(modeBadge);
-  cv.dl->AddText(ImVec2(cv.p(872, 18).x - mbsz.x, cv.p(0, 18).y), C.textFaint, modeBadge);
+  const std::string modeBadge = acidui::stepsBadge(st.params.size() > static_cast<size_t>(AcSeqLength) ? st.params[AcSeqLength] : 16.0f);  // K-535: its Steps
+  const ImVec2 mbsz = ui::TextSizeExact(modeBadge.c_str());
+  cv.dl->AddText(ImVec2(cv.p(872, 18).x - mbsz.x, cv.p(0, 18).y), C.textFaint, modeBadge.c_str());
   ImGui::PopFont();
   const float outDb = dusk::tapPeakDb(t.tap(a));
   dusk::meterBar(cv, 884, 13, 10, 20, outDb, false, 48.0f);  // the instrument's output (the tap is mono)
@@ -3300,11 +3287,7 @@ void editorAcidFl(App& a, const PluginTarget& t, float width) {
   const bool seqOn = bval(st, AcSeqOn);
   dusk::card(cv, 12, 400, 896, 204);
   {
-    // Clickable power icon + sequencer title
-    ImGui::SetCursorScreenPos(cv.p(20, 406));
-    if (ImGui::InvisibleButton("##ac_seq_hdr", cv.sz(190, 22))) a.doc.setParam(t.pid(AcSeqOn), seqOn ? 0.0 : 1.0, false);
-    pui::paramMenuItem(a, t.pid(AcSeqOn));  // automation, MIDI link and macro menu
-    if (ImGui::IsItemHovered()) a.setHint(seqOn ? "Click to disable internal 16-step sequencer" : "Click to enable internal 16-step sequencer");
+    // (its switch is "Sequencer" in the header)
     dusk::cardTitle(cv, 22, 409, "16-STEP ACID SEQUENCER", seqOn, true, colHot);
   }
   dusk::valueBar(a, t, cv, AcSeqLength, 222, 406, 76, 20, "Steps", colHot,
@@ -3333,6 +3316,7 @@ void editorAcidFl(App& a, const PluginTarget& t, float width) {
     const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
     ImGui::SetCursorScreenPos(p0);
     const bool clicked = ImGui::InvisibleButton(id, cv.sz(w, h));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, hint ? a11y::firstSentence(i18n::tr(hint)) : a11y::labelText(lbl));  // K-475 A8g
     const bool hov = ImGui::IsItemHovered();
     const float r = cv.d(3.0f);
     dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(C.raisedTop, C.text, 0.10f) : C.raisedTop, C.raisedBot, r);
@@ -3375,7 +3359,10 @@ void editorAcidFl(App& a, const PluginTarget& t, float width) {
   const int seqLen = std::clamp(ival(st, AcSeqLength, 16), 1, kAcSteps);
   int playStep = -1;
   if (a.engine.playing() && seqOn) {
-    playStep = static_cast<int>(std::fmod(a.engine.position() / std::max(1, a.doc.song().ppq) * 4.0, static_cast<double>(seqLen)));
+    // K-538: the step the engine plays: its own clock, Shuffle included (the plain 16th lit an off-beat step early)
+    double local = 0;
+    const double beat = a.engine.position() / std::max(1, a.doc.song().ppq);
+    playStep = acidstep::stepIndex(acidstep::stepAt(beat, static_cast<double>(val(st, AcSeqShuffle)), local), seqLen);
   }
 
   const float gridX = 72.0f, gridW = 824.0f;
@@ -3410,18 +3397,13 @@ void editorAcidFl(App& a, const PluginTarget& t, float width) {
     ImGui::PopFont();
   }
 
-  auto drawLitCell = [&](ImVec2 q0, ImVec2 q1, ImU32 col, const char* txt, float fpt, bool inLen, bool hov) {
-    const float rr = cv.d(3.0f);
-    const float mul = inLen ? 1.0f : 0.38f;
-    const ImU32 topC = theme::mix(C.cardTop, col, (C.dark ? 0.24f : 0.18f) * mul);
-    const ImU32 botC = theme::mix(C.fieldBg, col, (C.dark ? 0.14f : 0.11f) * mul);
-    dusk::vgradRect(cv.dl, q0, q1, hov ? theme::mix(topC, C.text, 0.08f) : topC, botC, rr);
-    cv.dl->AddRect(q0, q1, theme::withAlpha(col, (hov ? 0.85f : 0.65f) * mul), rr, 0, 1.0f);
-    cv.dl->AddRectFilled(ImVec2(q0.x + cv.d(3.0f), q1.y - cv.d(2.6f)), ImVec2(q1.x - cv.d(3.0f), q1.y - cv.d(1.0f)),
-                         theme::withAlpha(col, 0.90f * mul), 1.0f);
-    ImGui::PushFont(app().fontMonoBold, cv.font(fpt));
-    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(fpt), q0, ImVec2(q1.x, q1.y - cv.d(1.5f)),
-                      theme::withAlpha(col, inLen ? 1.0f : 0.55f), txt);
+  // K-542: a step cell is the shared switch face (soft tint when on, plain face when off): no lit border, no underline.
+  // Steps past the pattern's length are dimmed.
+  auto stepCell = [&](ImVec2 q0, ImVec2 q1, bool on, ImU32 col, const char* txt, float fpt, bool inLen, bool hov) {
+    const theme::FaceLook l = ui::face::toggle(cv.dl, q0, q1, cv.d(3.0f), on, hov, false, !inLen, col, "acid::stepCell");
+    if (!*txt) return;
+    ImGui::PushFont(on ? app().fontMonoBold : app().fontMono, cv.font(fpt));
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(fpt), q0, q1, on ? l.text : C.textFaint, txt);
     ImGui::PopFont();
   };
 
@@ -3472,40 +3454,17 @@ void editorAcidFl(App& a, const PluginTarget& t, float width) {
         ImGui::PopFont();
       } else if (r == 2) {
         // GATE (Rest / Note / Tie)
-        if (v == 1) {
-          drawLitCell(q0, q1, colLed, "NOTE", 8.2f, inLen, hov);
-        } else if (v == 2) {
-          drawLitCell(q0, q1, colViolet, "TIE", 8.2f, inLen, hov);
-        } else {
-          dusk::vgradRect(cv.dl, q0, q1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : theme::withAlpha(C.raisedTop, inLen ? 0.65f : 0.35f),
-                          theme::withAlpha(C.raisedBot, inLen ? 0.65f : 0.35f), rr);
-          cv.dl->AddRect(q0, q1, theme::withAlpha(C.raisedBorder, inLen ? 0.75f : 0.40f), rr, 0, 1.0f);
-          ImGui::PushFont(app().fontMono, cv.font(10.0f));
-          theme::centreText(cv.dl, ImGui::GetFont(), cv.font(10.0f), q0, q1, C.textFaint, "\xC2\xB7");
-          ImGui::PopFont();
-        }
+        stepCell(q0, q1, v != 0, v == 2 ? colViolet : colLed, v == 1 ? "NOTE" : v == 2 ? "TIE" : "\xC2\xB7", v != 0 ? 8.2f : 10.0f, inLen, hov);
       } else if (r == 3) {
-        // SLIDE (+ luminous cyan inter-step slide bridge!)
-        if (v != 0) {
-          drawLitCell(q0, q1, colMod, "SLD", 8.2f, inLen, hov);
-          if (k + 1 < seqLen) {
-            const float by = (q0.y + q1.y) * 0.5f;
-            cv.dl->AddLine(ImVec2(q1.x - cv.d(0.5f), by), ImVec2(q1.x + cv.d(cellGap + 1.0f), by), colMod, cv.d(2.4f));
-          }
-        } else {
-          dusk::vgradRect(cv.dl, q0, q1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : theme::withAlpha(C.raisedTop, inLen ? 0.58f : 0.30f),
-                          theme::withAlpha(C.raisedBot, inLen ? 0.58f : 0.30f), rr);
-          cv.dl->AddRect(q0, q1, theme::withAlpha(C.raisedBorder, inLen ? 0.70f : 0.35f), rr, 0, 1.0f);
+        // SLIDE (a short bar in the gap joins the step to the next one)
+        stepCell(q0, q1, v != 0, colMod, v != 0 ? "SLD" : "", 8.2f, inLen, hov);
+        if (v != 0 && k + 1 < seqLen) {
+          const float by = (q0.y + q1.y) * 0.5f;
+          cv.dl->AddLine(ImVec2(q1.x - cv.d(0.5f), by), ImVec2(q1.x + cv.d(cellGap + 1.0f), by), colMod, cv.d(2.4f));
         }
       } else {
         // ACCENT
-        if (v != 0) {
-          drawLitCell(q0, q1, colHot, "ACC", 8.2f, inLen, hov);
-        } else {
-          dusk::vgradRect(cv.dl, q0, q1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : theme::withAlpha(C.raisedTop, inLen ? 0.58f : 0.30f),
-                          theme::withAlpha(C.raisedBot, inLen ? 0.58f : 0.30f), rr);
-          cv.dl->AddRect(q0, q1, theme::withAlpha(C.raisedBorder, inLen ? 0.70f : 0.35f), rr, 0, 1.0f);
-        }
+        stepCell(q0, q1, v != 0, colHot, v != 0 ? "ACC" : "", 8.2f, inLen, hov);
       }
 
       if (click || rclick || (hov && io.MouseWheel != 0.0f)) {
@@ -3516,7 +3475,7 @@ void editorAcidFl(App& a, const PluginTarget& t, float width) {
                                 : 1 - (v != 0 ? 1 : 0);
         a.doc.setParam(t.pid(param), static_cast<double>(nv), false);
       }
-      if (hov) a.setHint(std::string("Step ") + std::to_string(k + 1) + " " + kLaneNames[r] + "   (click, right-click or wheel to change)");
+      if (hov) a.setHint(keycaps::fill(i18n::N_("Step %s %s   (click, right-click or wheel to change)"), {std::to_string(k + 1), kLaneNames[r]}));
       ImGui::PopID();
     }
 
@@ -3550,10 +3509,14 @@ void editorAcidFl(App& a, const PluginTarget& t, float width) {
 }
 
 // B2: each editor's top bar on the plugin header row (b2ed strip pass): design x range, centre line, pull.
-const pui::HeaderPartsReg kHdrPluck("gl.pluck", b2ed::stripParts<editorPluckFl, 248, 814, 25, 176>);
-const pui::HeaderPartsReg kHdrAcid("gl.acid", b2ed::stripParts<editorAcidFl, 454, 895, 23, 140>);
+constexpr pui::HeaderPartsEntry kHeaderParts[] = {
+    {"gl.pluck", b2ed::stripParts<editorPluckFl, 730, 814, 25>},
+    {"gl.acid", b2ed::stripParts<editorAcidFl, 454, 895, 23, 140>},
+};
 
 }  // namespace
+
+pui::HeaderPartsFn flSynthHeaderParts(const std::string& type) { return pui::findParts(kHeaderParts, type); }
 
 // Entry point (called before the older built-in editors).
 bool drawFlSynthEditor(App& a, const PluginTarget& t, float width) {

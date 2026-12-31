@@ -1,0 +1,884 @@
+--- topic
+id: plugin[gl.platter]
+kind: window
+title: Platter
+summary: Two DJ decks and a mixer, with cues, loops, beat jumps and scratching.
+keywords: [dj, decks, turntable, crossfader, mixer]
+tags: [plugins, instruments]
+status: draft
+---
+Each deck has a channel fader, trim, three-band EQ, a filter, a tempo fader with sync and key lock, and slip and vinyl modes. A crossfader with its own curve settings blends deck A and deck B.
+
+--- topic
+id: plugin[gl.platter]/params/crossfader
+kind: pluginParam
+param: 17
+title: Crossfader
+summary: Fades between deck A and deck B.
+keywords: [crossfader, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/crossfaderCurve
+kind: pluginParam
+param: 19
+title: Crossfader curve
+summary: How quickly a deck comes in as the crossfader moves.
+keywords: [crossfader, curve]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/crossfaderCut
+kind: pluginParam
+param: 44
+title: Crossfader cut
+summary: Makes the crossfader cut a deck in almost at once.
+keywords: [crossfader, cut, scratch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/crossfaderReverse
+kind: pluginParam
+param: 45
+title: Crossfader reverse
+summary: Swaps the crossfader's sides.
+keywords: [crossfader, reverse]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/faderCurve
+kind: pluginParam
+param: 20
+title: Fader curve
+summary: How the channel faders rise: smooth, linear or sharp.
+keywords: [fader, curve]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/noteMode
+kind: pluginParam
+param: 21
+title: Note mode
+summary: Gate stops a deck when its hot-cue key is let go; trigger keeps it playing.
+keywords: [notes, hot cue, gate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/syncTo
+kind: pluginParam
+param: 42
+title: Sync to
+summary: What a synced deck follows: the project or the other deck.
+keywords: [sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/masterLevel
+kind: pluginParam
+param: 43
+title: Master level
+summary: The output level, up to +6 dB; at the bottom it is off.
+keywords: [master, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aChannelFader
+kind: pluginParam
+param: 0
+title: Deck A channel fader
+summary: How loud deck A is.
+keywords: [fader, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aTrim
+kind: pluginParam
+param: 1
+title: Deck A trim
+summary: Boosts or cuts deck A's input by up to 12 dB.
+keywords: [trim, gain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aEqHigh
+kind: pluginParam
+param: 2
+title: Deck A EQ high
+summary: Boosts deck A's highs by up to 6 dB, or cuts them; at the bottom they are killed.
+keywords: [eq, high, kill]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aEqMid
+kind: pluginParam
+param: 3
+title: Deck A EQ mid
+summary: Boosts deck A's mids by up to 6 dB, or cuts them; at the bottom they are killed.
+keywords: [eq, mid, kill]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aEqLow
+kind: pluginParam
+param: 4
+title: Deck A EQ low
+summary: Boosts deck A's lows by up to 6 dB, or cuts them; at the bottom they are killed.
+keywords: [eq, low, kill]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aFilter
+kind: pluginParam
+param: 5
+title: Deck A filter
+summary: Left of centre a low-pass, right of centre a high-pass on deck A.
+keywords: [filter, sweep]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aFilterResonance
+kind: pluginParam
+param: 6
+title: Deck A filter resonance
+summary: How much deck A's filter rings.
+keywords: [filter, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aTempoFader
+kind: pluginParam
+param: 7
+title: Deck A tempo fader
+summary: Speeds deck A up or slows it down; the top is slowest.
+keywords: [tempo, pitch, fader]
+tags: [plugins, instruments]
+status: draft
+---
+It has no effect while sync is on.
+
+--- topic
+id: plugin[gl.platter]/params/aTempoRange
+kind: pluginParam
+param: 74
+title: Deck A tempo range
+summary: How far deck A's tempo fader reaches: 6%, 10%, 16% or wide.
+keywords: [tempo, range]
+tags: [plugins, instruments]
+status: draft
+---
+Old range uses the old tempo range setting.
+
+--- topic
+id: plugin[gl.platter]/params/aOldTempoRange
+kind: pluginParam
+param: 8
+title: Deck A old tempo range
+summary: Deck A's tempo range from older projects.
+keywords: [tempo, range]
+tags: [plugins, instruments]
+status: draft
+---
+It is used only while the tempo range is set to old range.
+
+--- topic
+id: plugin[gl.platter]/params/aTempoSync
+kind: pluginParam
+param: 9
+title: Deck A tempo sync
+summary: Locks deck A's tempo and beat to the project or the other deck.
+keywords: [sync, tempo, beat]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aKeyLock
+kind: pluginParam
+param: 10
+title: Deck A key lock
+summary: Keeps deck A's pitch when its tempo changes.
+keywords: [key lock, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+It does not act while scratching.
+
+--- topic
+id: plugin[gl.platter]/params/aQuantize
+kind: pluginParam
+param: 11
+title: Deck A quantise
+summary: Snaps deck A's cues and loops to the beat.
+keywords: [quantise, beat]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.platter]/params/aSlip
+kind: pluginParam
+param: 12
+title: Deck A slip
+summary: Keeps deck A's place in time while you scratch or loop, then returns to it.
+keywords: [slip]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aVinylMode
+kind: pluginParam
+param: 13
+title: Deck A vinyl mode
+summary: Touching deck A's jog wheel scratches; off, it nudges the tempo.
+keywords: [vinyl, scratch, jog]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.platter]/params/aStartTime
+kind: pluginParam
+param: 14
+title: Deck A start time
+summary: How long deck A takes to reach full speed, up to 3 seconds.
+keywords: [start, motor]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aStopTime
+kind: pluginParam
+param: 15
+title: Deck A brake time
+summary: How long deck A takes to stop, up to 3 seconds.
+keywords: [brake, stop, motor]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aHandFeel
+kind: pluginParam
+param: 16
+title: Deck A hand feel
+summary: How heavy the record feels when you drag it with the mouse.
+keywords: [hand, scratch, mouse]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aJogSensitivity
+kind: pluginParam
+param: 46
+title: Deck A jog sensitivity
+summary: How far deck A moves for each turn of a jog wheel.
+keywords: [jog, sensitivity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aCrossfaderSide
+kind: pluginParam
+param: 18
+title: Deck A crossfader side
+summary: Which side of the crossfader deck A is on, or through (not faded).
+keywords: [crossfader, side]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aLoopSize
+kind: pluginParam
+param: 22
+title: Deck A loop size
+summary: How many beats an auto loop and a beat jump last on deck A.
+keywords: [loop, beats]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/aSeek
+kind: pluginParam
+param: 48
+title: Deck A seek
+summary: Deck A: jumps the deck to a point in the track.
+keywords: [performance, seek]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aMouseTravel
+kind: pluginParam
+param: 50
+title: Deck A mouse travel
+summary: Deck A: how far the mouse has turned the record.
+keywords: [performance, mouse travel]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aWheel
+kind: pluginParam
+param: 52
+title: Deck A wheel
+summary: Deck A: how far the jog wheel has turned.
+keywords: [performance, wheel]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aNudge
+kind: pluginParam
+param: 54
+title: Deck A nudge
+summary: Deck A: nudges on the jog wheel's rim.
+keywords: [performance, nudge]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aPosition
+kind: pluginParam
+param: 56
+title: Deck A position
+summary: Deck A: where the deck plays in the track.
+keywords: [performance, position]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aPlay
+kind: pluginParam
+param: 58
+title: Deck A play
+summary: Deck A: whether the deck's motor is running.
+keywords: [performance, play]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aWheelTouch
+kind: pluginParam
+param: 60
+title: Deck A wheel touch
+summary: Deck A: whether the jog wheel is touched.
+keywords: [performance, wheel touch]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aMouseHand
+kind: pluginParam
+param: 62
+title: Deck A mouse hand
+summary: Deck A: whether the mouse holds the record.
+keywords: [performance, mouse hand]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aLoop
+kind: pluginParam
+param: 64
+title: Deck A loop
+summary: Deck A: whether the deck loops.
+keywords: [performance, loop]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aLoopIn
+kind: pluginParam
+param: 66
+title: Deck A loop in
+summary: Deck A: where the deck's loop starts.
+keywords: [performance, loop in]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aLoopOut
+kind: pluginParam
+param: 68
+title: Deck A loop out
+summary: Deck A: where the deck's loop ends.
+keywords: [performance, loop out]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aReverse
+kind: pluginParam
+param: 70
+title: Deck A reverse
+summary: Deck A: plays the deck backwards.
+keywords: [performance, reverse]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/aPitchBend
+kind: pluginParam
+param: 72
+title: Deck A pitch bend
+summary: Deck A: bends the deck's speed 4% down or up.
+keywords: [performance, pitch bend]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bChannelFader
+kind: pluginParam
+param: 23
+title: Deck B channel fader
+summary: How loud deck B is.
+keywords: [fader, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bTrim
+kind: pluginParam
+param: 24
+title: Deck B trim
+summary: Boosts or cuts deck B's input by up to 12 dB.
+keywords: [trim, gain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bEqHigh
+kind: pluginParam
+param: 25
+title: Deck B EQ high
+summary: Boosts deck B's highs by up to 6 dB, or cuts them; at the bottom they are killed.
+keywords: [eq, high, kill]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bEqMid
+kind: pluginParam
+param: 26
+title: Deck B EQ mid
+summary: Boosts deck B's mids by up to 6 dB, or cuts them; at the bottom they are killed.
+keywords: [eq, mid, kill]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bEqLow
+kind: pluginParam
+param: 27
+title: Deck B EQ low
+summary: Boosts deck B's lows by up to 6 dB, or cuts them; at the bottom they are killed.
+keywords: [eq, low, kill]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bFilter
+kind: pluginParam
+param: 28
+title: Deck B filter
+summary: Left of centre a low-pass, right of centre a high-pass on deck B.
+keywords: [filter, sweep]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bFilterResonance
+kind: pluginParam
+param: 29
+title: Deck B filter resonance
+summary: How much deck B's filter rings.
+keywords: [filter, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bTempoFader
+kind: pluginParam
+param: 30
+title: Deck B tempo fader
+summary: Speeds deck B up or slows it down; the top is slowest.
+keywords: [tempo, pitch, fader]
+tags: [plugins, instruments]
+status: draft
+---
+It has no effect while sync is on.
+
+--- topic
+id: plugin[gl.platter]/params/bTempoRange
+kind: pluginParam
+param: 75
+title: Deck B tempo range
+summary: How far deck B's tempo fader reaches: 6%, 10%, 16% or wide.
+keywords: [tempo, range]
+tags: [plugins, instruments]
+status: draft
+---
+Old range uses the old tempo range setting.
+
+--- topic
+id: plugin[gl.platter]/params/bOldTempoRange
+kind: pluginParam
+param: 31
+title: Deck B old tempo range
+summary: Deck B's tempo range from older projects.
+keywords: [tempo, range]
+tags: [plugins, instruments]
+status: draft
+---
+It is used only while the tempo range is set to old range.
+
+--- topic
+id: plugin[gl.platter]/params/bTempoSync
+kind: pluginParam
+param: 32
+title: Deck B tempo sync
+summary: Locks deck B's tempo and beat to the project or the other deck.
+keywords: [sync, tempo, beat]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bKeyLock
+kind: pluginParam
+param: 33
+title: Deck B key lock
+summary: Keeps deck B's pitch when its tempo changes.
+keywords: [key lock, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+It does not act while scratching.
+
+--- topic
+id: plugin[gl.platter]/params/bQuantize
+kind: pluginParam
+param: 34
+title: Deck B quantise
+summary: Snaps deck B's cues and loops to the beat.
+keywords: [quantise, beat]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.platter]/params/bSlip
+kind: pluginParam
+param: 35
+title: Deck B slip
+summary: Keeps deck B's place in time while you scratch or loop, then returns to it.
+keywords: [slip]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bVinylMode
+kind: pluginParam
+param: 36
+title: Deck B vinyl mode
+summary: Touching deck B's jog wheel scratches; off, it nudges the tempo.
+keywords: [vinyl, scratch, jog]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.platter]/params/bStartTime
+kind: pluginParam
+param: 37
+title: Deck B start time
+summary: How long deck B takes to reach full speed, up to 3 seconds.
+keywords: [start, motor]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bStopTime
+kind: pluginParam
+param: 38
+title: Deck B brake time
+summary: How long deck B takes to stop, up to 3 seconds.
+keywords: [brake, stop, motor]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bHandFeel
+kind: pluginParam
+param: 39
+title: Deck B hand feel
+summary: How heavy the record feels when you drag it with the mouse.
+keywords: [hand, scratch, mouse]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bJogSensitivity
+kind: pluginParam
+param: 47
+title: Deck B jog sensitivity
+summary: How far deck B moves for each turn of a jog wheel.
+keywords: [jog, sensitivity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bCrossfaderSide
+kind: pluginParam
+param: 40
+title: Deck B crossfader side
+summary: Which side of the crossfader deck B is on, or through (not faded).
+keywords: [crossfader, side]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bLoopSize
+kind: pluginParam
+param: 41
+title: Deck B loop size
+summary: How many beats an auto loop and a beat jump last on deck B.
+keywords: [loop, beats]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.platter]/params/bSeek
+kind: pluginParam
+param: 49
+title: Deck B seek
+summary: Deck B: jumps the deck to a point in the track.
+keywords: [performance, seek]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bMouseTravel
+kind: pluginParam
+param: 51
+title: Deck B mouse travel
+summary: Deck B: how far the mouse has turned the record.
+keywords: [performance, mouse travel]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bWheel
+kind: pluginParam
+param: 53
+title: Deck B wheel
+summary: Deck B: how far the jog wheel has turned.
+keywords: [performance, wheel]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bNudge
+kind: pluginParam
+param: 55
+title: Deck B nudge
+summary: Deck B: nudges on the jog wheel's rim.
+keywords: [performance, nudge]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bPosition
+kind: pluginParam
+param: 57
+title: Deck B position
+summary: Deck B: where the deck plays in the track.
+keywords: [performance, position]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bPlay
+kind: pluginParam
+param: 59
+title: Deck B play
+summary: Deck B: whether the deck's motor is running.
+keywords: [performance, play]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bWheelTouch
+kind: pluginParam
+param: 61
+title: Deck B wheel touch
+summary: Deck B: whether the jog wheel is touched.
+keywords: [performance, wheel touch]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bMouseHand
+kind: pluginParam
+param: 63
+title: Deck B mouse hand
+summary: Deck B: whether the mouse holds the record.
+keywords: [performance, mouse hand]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bLoop
+kind: pluginParam
+param: 65
+title: Deck B loop
+summary: Deck B: whether the deck loops.
+keywords: [performance, loop]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bLoopIn
+kind: pluginParam
+param: 67
+title: Deck B loop in
+summary: Deck B: where the deck's loop starts.
+keywords: [performance, loop in]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bLoopOut
+kind: pluginParam
+param: 69
+title: Deck B loop out
+summary: Deck B: where the deck's loop ends.
+keywords: [performance, loop out]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bReverse
+kind: pluginParam
+param: 71
+title: Deck B reverse
+summary: Deck B: plays the deck backwards.
+keywords: [performance, reverse]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.
+
+--- topic
+id: plugin[gl.platter]/params/bPitchBend
+kind: pluginParam
+param: 73
+title: Deck B pitch bend
+summary: Deck B: bends the deck's speed 4% down or up.
+keywords: [performance, pitch bend]
+tags: [plugins, instruments]
+status: draft
+---
+It is a lane for recorded performances: only automation that plays it back moves the deck.

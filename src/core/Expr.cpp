@@ -1,5 +1,6 @@
 #include "Expr.h"
 #include "Platform.h"
+#include "ClampSafe.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -532,7 +533,7 @@ double Expr::eval(const double* vars, uint32_t* rng, HostCall host, void* ctx) c
           case FTrunc: r = std::trunc(a[0]); break;
           case FFrac: r = frac(a[0]); break;
           case FFmod: r = a[1] != 0 ? std::fmod(a[0], a[1]) : 0.0; break;
-          case FClamp: r = std::clamp(a[0], std::min(a[1], a[2]), std::max(a[1], a[2])); break;
+          case FClamp: r = gl::clampSafe(a[0], std::min(a[1], a[2]), std::max(a[1], a[2])); break;
           case FLerp: r = a[0] + (a[1] - a[0]) * a[2]; break;
           case FStep: r = a[1] >= a[0] ? 1.0 : 0.0; break;
           case FSmooth: {

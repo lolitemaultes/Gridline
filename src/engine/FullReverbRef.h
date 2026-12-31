@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include "../core/ClampSafe.h"
 
 namespace gl::fullrev {
 
@@ -225,7 +226,7 @@ class Engine {
   void setStudio(const StudioSettings& s) {
     if (s.predelay != st_.predelay) {  // the reference re-allocates: everything restarts silent
       st_.predelay = s.predelay;
-      pd_.N = std::clamp(s.predelay, 1, pd_.cap);
+      pd_.N = gl::clampSafe(s.predelay, 1, pd_.cap);
       for (auto* L : lines()) L->p = 0;
       pd_.p = 0;
       resume();
@@ -298,7 +299,7 @@ class Engine {
       --p;
     }
     void setLen(int n) {
-      N = std::clamp(n, 1, cap);
+      N = gl::clampSafe(n, 1, cap);
       p %= N;
     }
     float ap(float x, float cff, float cfb) {

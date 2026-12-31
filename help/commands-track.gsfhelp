@@ -1,0 +1,52 @@
+--- topic
+id: cmd:track.delete
+kind: command
+title: Delete track
+summary: Deletes the selected playlist tracks, asking first when there is more than one.
+keywords: [delete, track]
+tags: [tracks]
+status: draft
+---
+With none selected it deletes the current track. One track always stays. It works while the playlist has focus.
+
+--- topic
+id: cmd:track.mute
+kind: command
+title: Mute track
+summary: Mutes or unmutes the selected playlist tracks.
+keywords: [mute, track]
+tags: [tracks]
+status: draft
+---
+It works while the playlist has focus.
+
+--- topic
+id: cmd:track.solo
+kind: command
+title: Solo track
+summary: Solos the selected tracks' mixer strips, or ends the solo.
+keywords: [solo, track]
+tags: [tracks]
+status: draft
+---
+The other tracks go quiet without being muted, so their mute buttons stay as they were. It works while the playlist has focus.
+
+--- topic
+id: cmd:track.newAudio
+kind: command
+title: New audio track
+summary: Adds a new audio track and selects it.
+keywords: [audio track, new]
+tags: [tracks]
+status: draft
+---
+
+--- topic
+id: cmd:track.newMidi
+kind: command
+title: New MIDI track
+summary: Adds a new MIDI track and selects it.
+keywords: [midi track, new]
+tags: [tracks]
+status: draft
+---

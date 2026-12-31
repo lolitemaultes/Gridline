@@ -174,7 +174,7 @@ void deviceRows(App& a, float fieldW) {
   ImGui::PopFont();
   ui::Hint("As the driver reports it; recordings are moved earlier by input + output latency");
   label("Device");
-  ImGui::TextColored(theme::vec(P.textDim), i18n::tr("%d in, %d out \xC2\xB7 %s"), s.numIn, s.numOut, s.format.c_str());
+  ImGui::TextColored(theme::vec(P.textDim), i18n::tr("%d in, %d out \xC2\xB7 %s"), s.numIn, s.numOut, s.format.c_str());  // count-ok: channel counts, "in"/"out" (no noun)
 }
 
 void channelRows(App& a, float fieldW) {

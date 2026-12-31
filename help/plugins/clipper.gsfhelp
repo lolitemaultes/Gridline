@@ -1,0 +1,82 @@
+--- topic
+id: plugin[gl.clipper]
+kind: window
+title: Clipper
+summary: Rounds off peaks above a threshold to make the sound louder without overs.
+keywords: [clipper, clipping, loudness, peaks]
+tags: [plugins, effects]
+status: draft
+---
+Input gain drives the sound in, and Ceiling sets where peaks end. Oversampling at 2 or 4 times reduces harsh overtones, and Mix blends in the dry sound.
+
+--- topic
+id: plugin[gl.clipper]/params/threshold
+kind: pluginParam
+param: 0
+title: Threshold
+summary: The level where clipping starts to round off the peaks.
+keywords: [threshold, clip, knee, peaks]
+tags: [plugins, effects]
+status: draft
+---
+Below it the signal passes unchanged. With Ceiling at 0 dBFS, peaks above it approach 0 dBFS smoothly; with
+Ceiling at threshold, the curve bends from two thirds of the threshold and never goes past it. Drag sideways on
+the transfer curve to move it.
+
+--- topic
+id: plugin[gl.clipper]/params/postGain
+kind: pluginParam
+param: 1
+title: Post gain
+summary: The output level after clipping and the mix, from −60 to +12 dB.
+keywords: [gain, output, level, post]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.clipper]/params/ceiling
+kind: pluginParam
+param: 2
+title: Ceiling
+summary: Where clipped peaks end: at 0 dBFS, or at the threshold itself.
+keywords: [ceiling, clip, limit, full scale]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.clipper]/params/oversampling
+kind: pluginParam
+param: 3
+title: Oversampling
+summary: Clips at 2 or 4 times the sample rate for fewer harsh overtones, with a little latency.
+keywords: [oversampling, aliasing, quality, latency]
+tags: [plugins, effects]
+status: draft
+---
+2× adds 15 samples of latency and 4× adds 22; the dry signal is delayed to match, and the plugin reports the
+latency so the mixer can compensate.
+
+--- topic
+id: plugin[gl.clipper]/params/inputGain
+kind: pluginParam
+param: 4
+title: Input gain
+summary: Drives the signal into the clipper, up to +24 dB, for more clipping.
+keywords: [input, drive, gain]
+tags: [plugins, effects]
+status: draft
+---
+Only the clipped signal is driven: with Mix under 100 %, the dry signal stays at its own level.
+
+--- topic
+id: plugin[gl.clipper]/params/mix
+kind: pluginParam
+param: 5
+title: Mix
+summary: Blends the dry signal with the clipped one: 100 % is clipped only.
+keywords: [mix, dry, wet, parallel]
+tags: [plugins, effects]
+status: draft
+---

@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 #include "../../core/PluginInfo.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::utility {
 
@@ -111,6 +112,15 @@ enum ScopeVecStyle { SvsThin, SvsRibbon, SvsTube, SvsGlow };
 // Spectrum bands for choice index i (32 .. 8192) and the FFT size (2 x bands, at least 1024).
 inline int scopeBands(int idx) { return 32 << std::clamp(idx, 0, 8); }
 inline int scopeFftSize(int idx) { return std::max(1024, 2 * scopeBands(idx)); }
+// K-535: the wave view holds at most 16384 frames (two windows' worth fills the 32768-frame ring); its
+// frame count for a set window, and the span it really shows (what its label prints).
+inline constexpr double kScopeWaveMaxFrames = 16384.0;
+inline std::size_t scopeWaveFrames(double windowSec, double sr, double minFrames) {
+  return static_cast<std::size_t>(gl::clampSafe(windowSec * sr, minFrames, kScopeWaveMaxFrames));
+}
+inline double scopeWaveShownSec(double windowSec, double sr, double minFrames) {
+  return sr > 0 ? static_cast<double>(scopeWaveFrames(windowSec, sr, minFrames)) / sr : windowSec;
+}
 
 // ---------------------------------------------------------- gl.bankeq (Morph EQ)
 // 31 parallel constant-peak band-passes at 20·2^(i/3) Hz; three curves per bank
@@ -303,7 +313,7 @@ inline double ceCurveAt(const float* pts, double hz) {
   double v = 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
   double lo = std::min(p1, p2), hi = std::max(p1, p2);  // no overshoot between two points
   double span = std::max(1.0, hi - lo) * 0.5;
-  return std::clamp(v, lo - span, hi + span);
+  return gl::clampSafe(v, lo - span, hi + span);
 }
 
 // Bilinear morph of the four snapshots: A top-left, B top-right, C bottom-left, D bottom-right.
@@ -359,7 +369,7 @@ struct Coefs {
   }
 };
 inline Coefs peakCoefs(double sr, double hz, double q, double gainDb) {
-  hz = std::clamp(hz, 10.0, sr * 0.49);
+  hz = gl::clampSafe(hz, 10.0, sr * 0.49);
   double A = std::pow(10.0, gainDb / 40.0), w = 2 * 3.14159265358979323846 * hz / sr, cw = std::cos(w);
   double alpha = std::sin(w) / (2 * q);
   double a0 = 1 + alpha / A;

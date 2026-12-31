@@ -24,9 +24,20 @@ struct Geometry {
 };
 Geometry gBase;
 bool gStyled = false;
+bool gCornered = false;  // K-499: the Corners setting changed the roundings (restored at frame end)
+
+// K-499 (#93 item 7): every rounding of the style times the Corners setting's scale.
+void scaleCorners(Geometry& g, float k) {
+  g.frameRounding *= k;
+  g.grabRounding *= k;
+  g.tabRounding *= k;
+  g.windowRounding *= k;
+  g.childRounding *= k;
+  g.popupRounding *= k;
+  g.scrollbarRounding *= k;
+  g.menuItemRounding *= k;
+}
 const layout::Style* gStyle = nullptr;
-ImVec4 gSep[2];       // checkpoint 30: the base splitter hover and held colours, put back at frame end
-bool gSepSet = false;
 uint64_t gFrameThemeGen = 0;  // K-395: detect any mid-frame theme::apply() so stale overrides are never restored
 
 Geometry read(const ImGuiStyle& st) {
@@ -76,7 +87,14 @@ void beginStyleFrame(App& a, bool welcomeScreen) {
   gFrameThemeGen = theme::generation();
   gStyle = shellBuilt(a, active()) ? &layout::style(active()) : &layout::style(layout::Preset::Studio);
   gStyled = false;
+  gCornered = false;
   const layout::Style& s = *gStyle;
+  // K-499: the person's corners (Settings > Appearance > Corners) times the layout's own; plugin editors
+  // put x1 back (BaseStyleScope).
+  const double cornerSetting = a.settings.getNumber("ui.cornerScale");
+  const float cornerScale = layout::cornerFactor(s, cornerSetting);  // (the Tracker: 1, its own look)
+  theme::setCornerFactor(cornerScale);
+  GImGuiGridlineTabInk = theme::shownTabInk(theme::pal());  // K-544: the shown tab's name (ImGui has no colour for it)
   // K-106: the Tracker's menus use its own words (Song, Roll, Steps) for the shared items.
   GImGuiGridlineMenuLabel = !welcomeScreen && s.preset == layout::Preset::Tracker ? &trackerview::menuWords : nullptr;
   // rsz-1118: dock splitters of a region shell: a band beside the main view keeps its size while the main
@@ -84,7 +102,17 @@ void beginStyleFrame(App& a, bool welcomeScreen) {
   GImGuiGridlineSplitterCentre = false;
   GImGuiGridlineSplitterLimits = nullptr;
   GImGuiGridlineSplitterLine = 0.0f;
-  if (welcomeScreen || layout::isStudio(s)) return;  // Studio and the welcome screen: nothing changes
+  if (welcomeScreen || layout::isStudio(s)) {  // Studio and the welcome screen: nothing changes (but the corners)
+    if (cornerScale != 1.0f) {
+      ImGuiStyle& st = ImGui::GetStyle();
+      gBase = read(st);
+      Geometry g = gBase;
+      scaleCorners(g, cornerScale);
+      write(st, g);
+      gCornered = true;
+    }
+    return;
+  }
   ImGuiStyle& st = ImGui::GetStyle();
   if (shellBuilt(a, active())) {
     GImGuiGridlineSplitterCentre = true;
@@ -100,8 +128,6 @@ void beginStyleFrame(App& a, bool welcomeScreen) {
   g.tabRounding = s.tabRounding;
   g.windowRounding = g.childRounding = g.popupRounding = s.panelRounding;
   if (s.menuRounding >= 0) g.popupRounding = s.menuRounding;
-  // K-452: one popup style in Studio, Smooth and Clips (Studio's corners; Clips' panels keep theirs)
-  if (s.preset == layout::Preset::Live || s.preset == layout::Preset::Logic) g.popupRounding = gBase.popupRounding;
   g.separator = s.panelGap;
   // K-297: a docked panel's tab shows its close button all the time, not only under the pointer (a
   // panel docked in a side region was otherwise closed from the View menu only).
@@ -112,21 +138,9 @@ void beginStyleFrame(App& a, bool welcomeScreen) {
   // K-106 cp21 (look audit): the Tracker's scroll bars square (no rounded thumb) and its menus framed by
   // a line, as the classic screens; plugin editors keep theirs (BaseStyleScope).
   if (s.preset == layout::Preset::Tracker) g.scrollbarRounding = 0, g.popupBorder = 1;
+  scaleCorners(g, cornerScale);  // K-499 (x1 in the Tracker)
   write(st, g);
   gStyled = true;
-  if (s.preset == layout::Preset::Live) {
-    // rsz-1118: Clips' 6 px gaps between its inset panels stay as they are under the pointer; a 2 px line
-    // along the middle shows the divider, in the accent (soft on hover, full while held). Studio fills
-    // the whole gap orange.
-    gSep[0] = st.Colors[ImGuiCol_SeparatorHovered], gSep[1] = st.Colors[ImGuiCol_SeparatorActive];
-    ImVec4 acc = ImGui::ColorConvertU32ToFloat4(theme::pal().accent);
-    acc.w = 1.0f;
-    st.Colors[ImGuiCol_SeparatorActive] = acc;
-    acc.w = 0.55f;
-    st.Colors[ImGuiCol_SeparatorHovered] = acc;
-    gSepSet = true;
-    GImGuiGridlineSplitterLine = 2.0f;
-  }
 }
 
 void endStyleFrame() {
@@ -138,12 +152,9 @@ void endStyleFrame() {
   GImGuiGridlineToggleW = 0.0f;  // never carried into the next frame (a group left open by an early return)
   GImGuiGridlineMenuLive = false;
   const bool themeChanged = theme::generation() != gFrameThemeGen;  // K-395: never overwrite a new theme with frame-start colours
-  if (gStyled) write(ImGui::GetStyle(), gBase);
-  if (gSepSet && !themeChanged) {
-    ImGuiStyle& st = ImGui::GetStyle();
-    st.Colors[ImGuiCol_SeparatorHovered] = gSep[0], st.Colors[ImGuiCol_SeparatorActive] = gSep[1];
-  }
-  gSepSet = false;
+  if (gStyled || gCornered) write(ImGui::GetStyle(), gBase);
+  gCornered = false;
+  theme::setCornerFactor(1.0f);  // (between frames: the base)
   GImGuiGridlineCheckRounding = -1.0f;
   GImGuiGridlineRadioDot = -1.0f;
   GImGuiGridlineMenuHover = 0;
@@ -168,10 +179,24 @@ bool gMenuSaved[16];     // the Live menu look at each open scope
 }
 
 BaseStyleScope::BaseStyleScope() {
+  corner = theme::cornerFactor();  // K-499: a plugin editor keeps its own corners
+  theme::setCornerFactor(1.0f);
   if (gBaseDepth < 16) gToggleSaved[gBaseDepth] = GImGuiGridlineToggleW, gMenuSaved[gBaseDepth] = GImGuiGridlineMenuLive;
   GImGuiGridlineToggleW = 0.0f;
   GImGuiGridlineMenuLive = false;  // a plugin body's menus keep ImGui's look
   ++gBaseDepth;
+  if (gCornered && !gStyled) {  // K-499: Studio's sizes are the base already; only the corners go back
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, gBase.frameRounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, gBase.grabRounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, gBase.childRounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, gBase.popupRounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_TabRounding, gBase.tabRounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, gBase.scrollbarRounding);
+    pushed = 6;
+    menuRight = GImGuiGridlineMenuRight;  // (kept as they are)
+    flat = look::flatFaces();
+    return;
+  }
   if (!gStyled) return;
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, gBase.framePadding);
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, gBase.itemSpacing);
@@ -191,6 +216,7 @@ BaseStyleScope::BaseStyleScope() {
 }
 
 BaseStyleScope::~BaseStyleScope() {
+  theme::setCornerFactor(corner);
   --gBaseDepth;
   if (gBaseDepth >= 0 && gBaseDepth < 16) GImGuiGridlineToggleW = gToggleSaved[gBaseDepth], GImGuiGridlineMenuLive = gMenuSaved[gBaseDepth];
   if (pushed) ImGui::PopStyleVar(pushed);

@@ -44,11 +44,18 @@
 
 namespace gl::pitch {
 
-// Bump whenever rendered output changes, so cached takes are made again (part of takeKey).
+// Bump whenever rendered output changes, so cached takes are made again (part of takeKey). K-470 K1: a Scribe keeps
+// the renderer it was made with ("ana" "renderer"); before bumping, the version being left must be frozen in
+// FrozenEngines.h and dispatched in CurveRenderer::prepare (test_scribe_versions fails otherwise).
 inline constexpr uint32_t kRendererVersion = 1;
 
-// The rendered-take cache key: source id, analysis hash, the model's canonical JSON, the renderer
-// version and the output rate. 16 hex digits.
+namespace frozen {
+class RendererV1;
+}
+class PolyRenderer;
+
+// The rendered-take cache key: source id, analysis hash, the model's canonical JSON, the model's renderer
+// (scribe::rendererFor) and the output rate. 16 hex digits.
 std::string takeKey(const scribe::Model& m, double outRate);
 
 struct RenderOptions {
@@ -56,6 +63,7 @@ struct RenderOptions {
   bool forceFallback = false;       // every edited voiced note uses the fallback (tests)
   bool noFallback = false;          // never (tests)
   bool neverCopy = false;           // render neutral segments too instead of copying the source (tests)
+  uint32_t version = 0;             // K-470 K1: the renderer (0 = the newest; an older one is its frozen copy)
 };
 
 struct Preview {
@@ -71,7 +79,8 @@ class CurveRenderer {
   CurveRenderer(const CurveRenderer&) = delete;
   CurveRenderer& operator=(const CurveRenderer&) = delete;
 
-  // audio: channels of equal length (kept by shared pointer); analysis of their mono mix.
+  // audio: channels of equal length (kept by shared pointer); analysis of their mono mix. A polyphonic analysis
+  // (mode 1) is rendered by the polyphonic renderer (PolyRender.h; previews and the curves then read neutral).
   bool prepare(std::shared_ptr<const std::vector<std::vector<float>>> audio, double sampleRate,
                std::shared_ptr<const MelodicAnalysis> analysis, const RenderOptions& opt = {});
   // Builds the controls and the time map for `m` (normalized by the caller or here) and marks the
@@ -99,10 +108,13 @@ class CurveRenderer {
   float gainAt(int64_t src) const;    // linear
   bool usesFallback(size_t note) const;
   float noteConfidence(size_t note) const;
+  uint32_t version() const;  // the renderer prepared
 
  private:
   struct Impl;
   std::unique_ptr<Impl> d_;
+  std::unique_ptr<frozen::RendererV1> v1_;  // set while an older renderer is prepared
+  std::unique_ptr<PolyRenderer> poly_;      // set while a polyphonic analysis (mode 1) is prepared (PolyRender.h)
 };
 
 }  // namespace gl::pitch

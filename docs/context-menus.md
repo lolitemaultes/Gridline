@@ -42,7 +42,7 @@ value fields or parameter names in the list; an automation clip names what it dr
 | Channel rack menu | **Selected channels** | New patterns from the selection, layers, swing mix, declicking, step loops, truncated swing, cut itself, Freeze, Hibernate, their mixer tracks |
 | | **All channels** | Audio clip channels, the pattern's automation clips |
 | Mixer track | **File** | Open and save the track state, insert a track from a state file |
-| | **Stereo and polarity** | Mono or stereo, swap left and right, reverse polarity, stereo separation |
+| | **Stereo and polarity** | Mono or stereo, swap left and right, reverse polarity, width |
 | | **Routing** | Channel routing, track routing, select related tracks, audio track link, unroute, reset routing |
 | | **Group** | Create, add to, remove from and colour a group |
 | | **CPU** | Freeze, Hibernate, threaded processing, track latency |

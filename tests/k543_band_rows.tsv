@@ -1,0 +1,4 @@
+# K-543 sweep: editors whose own title band keeps controls under the plugin header (a second top row).
+# Shrink-only: take a type off when its band is gone; never add one.
+gl.multisampler	its title band keeps controls under the header (fail-first 12-17)
+gl.waveprogram	its title band keeps controls under the header (fail-first 12-17)

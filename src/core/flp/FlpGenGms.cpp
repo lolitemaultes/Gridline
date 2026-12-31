@@ -27,6 +27,7 @@
 #include "../PluginBrand.h"
 #include "../../packs/synths/gms.h"
 #include "FlpGen.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::gen {
 
@@ -34,7 +35,7 @@ namespace {
 
 namespace gm = gl::packs::synths::gms;
 
-double clampd(double v, double lo, double hi) { return std::clamp(v, lo, hi); }
+double clampd(double v, double lo, double hi) { return gl::clampSafe(v, lo, hi); }
 
 std::string lower(std::string s) {
   for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -92,7 +93,7 @@ bool decodeGmsFull(Context& c, const std::vector<Event>& events, PluginMapping& 
   auto P = [&](int i) { return static_cast<double>(std::clamp(p[i], -4.0f, 4.0f)); };
   auto on = [&](int i) { return p[i] >= 0.5f; };
   auto sq = [&](int i) { return clampd(P(i), 0, 1) * clampd(P(i), 0, 1); };
-  auto idx = [&](int i, int mult, int hi) { return std::clamp(static_cast<int>(mult * clampd(P(i), 0, 1)), 0, hi); };
+  auto idx = [&](int i, int mult, int hi) { return gl::clampSafe(static_cast<int>(mult * clampd(P(i), 0, 1)), 0, hi); };
 
   PluginState s = base("gl.gms");
   // Waves → the FL install's own single-cycle files (converted locally, never bundled).

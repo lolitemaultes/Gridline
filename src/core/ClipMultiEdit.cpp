@@ -6,6 +6,7 @@
 #include "Automation.h"
 #include "ClipGain.h"
 #include "Fades.h"
+#include "ClampSafe.h"
 
 namespace gl::clipmulti {
 
@@ -133,7 +134,7 @@ Snapshot capture(const Song& s, const std::vector<ObjectId>& ids, Param p, Objec
         const bool in = p == Param::FadeIn;
         e.base = in ? f.in.len : f.out.len;
         e.lo = 0, e.hi = std::max(0.0, durationOf(s, tm, *c) - (in ? f.out.len : f.in.len));
-        e.base = std::clamp(e.base, e.lo, e.hi);
+        e.base = gl::clampSafe(e.base, e.lo, e.hi);
         break;
       }
       case Param::FadeInCurve:
@@ -188,7 +189,7 @@ void applyOffset(std::vector<Clip>& clips, const Snapshot& snap, double delta, d
   if (!std::isfinite(delta)) return;
   Index index(clips);
   for (const Entry& e : snap.clips) {
-    double v = std::clamp(e.base + delta, e.lo, e.hi);
+    double v = gl::clampSafe(e.base + delta, e.lo, e.hi);
     if (isCurve(snap.param) && e.id == snap.anchor && std::fabs(v) < curveDetent) v = 0;
     writeEntry(index, snap, e, v);
   }
@@ -197,7 +198,7 @@ void applyOffset(std::vector<Clip>& clips, const Snapshot& snap, double delta, d
 void applyValue(std::vector<Clip>& clips, const Snapshot& snap, double value) {
   if (!std::isfinite(value)) return;
   Index index(clips);
-  for (const Entry& e : snap.clips) writeEntry(index, snap, e, std::clamp(value, e.lo, e.hi));
+  for (const Entry& e : snap.clips) writeEntry(index, snap, e, gl::clampSafe(value, e.lo, e.hi));
 }
 
 bool offset(Document& doc, const std::string& label, const Snapshot& snap, double delta, uint64_t mergeKey, double curveDetent) {

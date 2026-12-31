@@ -1,0 +1,59 @@
+--- topic
+id: settings/browser/listen
+kind: setting
+title: Analyse the sample folders
+summary: Gridline analyses your sounds in the background to find their kind, tempo and key.
+keywords: [library, sample, analyse, index, battery, folder]
+tags: [settings]
+status: draft
+---
+On the Files page, under Sample library. Off: sounds are only listed, and found by their names. What was found before
+stays. It waits while the song plays and while a laptop runs on its battery. One folder is left out with Analyse this
+folder in its right-click menu.
+
+--- topic
+id: settings/browser/previewCarryPitch
+kind: setting
+title: Carry pitch
+summary: A file dropped into the project keeps the pitch you gave its preview.
+keywords: [preview, pitch, transpose, drop, sample]
+tags: [settings]
+status: draft
+---
+In the right-click menu of Pitch, under Options in the preview panel. On: dragging the file into the project applies the
+same transpose. Off: the file arrives at its original pitch.
+
+--- topic
+id: settings/browser/previewSpeed
+kind: setting
+title: Preview speed
+summary: Every preview plays at half, normal or double speed and keeps its pitch.
+keywords: [preview, speed, half, double, tempo]
+tags: [settings]
+status: draft
+---
+Under Options in the preview panel. It changes only what you hear in the preview, not the file or what you drop into the
+project.
+
+--- topic
+id: settings/browser/previewStart
+kind: setting
+title: Start on next
+summary: A synced preview waits for the song's next 1/8, 1/4, 1/2 or bar, so it starts in time.
+keywords: [preview, start, sync, bar, quantize]
+tags: [settings]
+status: draft
+---
+Under Options in the preview panel. It works while the song plays, Sync is on and the file is a loop; otherwise the preview
+starts at once, and the control's hint says why.
+
+--- topic
+id: settings/browser/previewSync
+kind: setting
+title: Preview sync
+summary: Previews follow the song tempo when the file's tempo is known.
+keywords: [preview, sync, tempo, loop, bpm]
+tags: [settings]
+status: draft
+---
+Under Options in the preview panel. Audio clips you drop on the Playlist follow the song tempo too.

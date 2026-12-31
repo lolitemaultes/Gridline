@@ -1,0 +1,12 @@
+# K-544: buttons crowded / off centre per app window (size, window, crowd, centre). Shrink-only: lower a count when a
+# batch fixes sites; never raise one. Fail-first 12-17: 367 findings (cell grids marked after: 2x 69) in 5 windows x 2 sizes (handoff/k542-sweep-inventory.md).
+wide	Browser###Browser	0	0
+wide	Playlist###Playlist	11	0
+wide	Mixer###Mixer	12	0
+wide	##topbar	10	0
+wide	Channel rack###Channel rack	25	0
+small	Browser###Browser	0	0
+small	Playlist###Playlist	11	0
+small	Mixer###Mixer	12	0
+small	##topbar	9	0
+small	Channel rack###Channel rack	25	0

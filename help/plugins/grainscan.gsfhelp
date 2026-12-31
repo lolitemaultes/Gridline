@@ -1,0 +1,275 @@
+--- topic
+id: plugin[gl.grainscan]
+kind: window
+title: Grain Scanner
+summary: A grain player that scans through the channel sample in short grains.
+keywords: [granular, sample, grains, scan]
+tags: [plugins, instruments]
+status: draft
+---
+Grain attack, hold and spacing set the grains, and wave spacing sets how fast playback moves; randomness and a swinging effect vary where grains start. Keys can change the pitch, or pick the start by percent, step or transient.
+
+--- topic
+id: plugin[gl.grainscan]/params/grainAttack
+kind: pluginParam
+param: 0
+title: Grain attack
+summary: How long each grain fades in and out.
+keywords: [grain, attack, fade]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.grainscan]/params/grainHold
+kind: pluginParam
+param: 1
+title: Grain hold
+summary: How long each grain stays at full level between its fades.
+keywords: [grain, hold]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.grainscan]/params/grainSpacing
+kind: pluginParam
+param: 2
+title: Grain spacing
+summary: The time between grains, as a share of a grain's length.
+keywords: [grain, spacing, density]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.grainscan]/params/waveSpacing
+kind: pluginParam
+param: 3
+title: Wave spacing
+summary: How far playback moves through the sample per grain; negative plays backwards.
+keywords: [wave, spacing, speed]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 it stays in place. Equal to grain spacing plays at normal speed.
+
+--- topic
+id: plugin[gl.grainscan]/params/effectDepth
+kind: pluginParam
+param: 4
+title: Effect depth
+summary: How far each grain's start swings back and forth.
+keywords: [effect, depth, wobble]
+tags: [plugins, instruments]
+status: draft
+---
+It needs wave spacing above or below 0.
+
+--- topic
+id: plugin[gl.grainscan]/params/effectSpeed
+kind: pluginParam
+param: 5
+title: Effect speed
+summary: How fast the effect swings.
+keywords: [effect, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.grainscan]/params/randomness
+kind: pluginParam
+param: 6
+title: Randomness
+summary: How often a grain starts at a random place in the sample.
+keywords: [random, grains]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.grainscan]/params/stereo
+kind: pluginParam
+param: 7
+title: Stereo
+summary: Pans every other grain left and right.
+keywords: [stereo, pan]
+tags: [plugins, instruments]
+status: draft
+---
+How far the grains spread across the stereo field: at 0 every grain sits in the middle.
+
+--- topic
+id: plugin[gl.grainscan]/params/loop
+kind: pluginParam
+param: 8
+title: Loop
+summary: Keeps playing round the sample; off, the note ends at the sample's end.
+keywords: [loop]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.grainscan]/params/hold
+kind: pluginParam
+param: 9
+title: Hold
+summary: Freezes playback at its current place.
+keywords: [hold, freeze]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Freeze.
+
+--- topic
+id: plugin[gl.grainscan]/params/start
+kind: pluginParam
+param: 10
+title: Start
+summary: Where in the sample playback starts.
+keywords: [start, position]
+tags: [plugins, instruments]
+status: draft
+---
+In Transient mode the keys pick the start instead.
+
+--- topic
+id: plugin[gl.grainscan]/params/transientHold
+kind: pluginParam
+param: 11
+title: Transient hold
+summary: Hits closer together than this are ignored when finding transients.
+keywords: [transient, hold]
+tags: [plugins, instruments]
+status: draft
+---
+Only with Key to set to transient.
+
+--- topic
+id: plugin[gl.grainscan]/params/transientSource
+kind: pluginParam
+param: 12
+title: Transient source
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [transient, source, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Transients are always found automatically.
+
+--- topic
+id: plugin[gl.grainscan]/params/keyTo
+kind: pluginParam
+param: 13
+title: Key to
+summary: What a key does: change the pitch, or pick the start by percent, step or transient.
+keywords: [key, pitch, start, transient]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.grainscan]/params/tempoLocked
+kind: pluginParam
+param: 14
+title: Tempo locked
+summary: Plays the whole sample over one bar of the song tempo.
+keywords: [tempo, lock, sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.grainscan]/params/envelope
+kind: pluginParam
+param: 15
+title: Envelope
+summary: Turns the volume envelope on; off, notes start and stop quickly.
+keywords: [envelope, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.grainscan]/params/envAttack
+kind: pluginParam
+param: 16
+title: Env attack
+summary: How long the volume takes to rise.
+keywords: [envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the envelope on.
+
+--- topic
+id: plugin[gl.grainscan]/params/envHold
+kind: pluginParam
+param: 17
+title: Env hold
+summary: How long the volume stays at full after the attack.
+keywords: [envelope, hold]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the envelope on.
+
+--- topic
+id: plugin[gl.grainscan]/params/envDecay
+kind: pluginParam
+param: 18
+title: Env decay
+summary: How long the volume takes to fall to the sustain level.
+keywords: [envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the envelope on.
+
+--- topic
+id: plugin[gl.grainscan]/params/envSustain
+kind: pluginParam
+param: 19
+title: Env sustain
+summary: The level held while a key is down.
+keywords: [envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the envelope on.
+
+--- topic
+id: plugin[gl.grainscan]/params/envRelease
+kind: pluginParam
+param: 20
+title: Env release
+summary: How long the sound fades after a key is let go.
+keywords: [envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the envelope on.
+
+--- topic
+id: plugin[gl.grainscan]/params/volume
+kind: pluginParam
+param: 21
+title: Volume
+summary: The output level.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.grainscan]/params/rootNote
+kind: pluginParam
+param: 22
+title: Root note
+summary: The key that plays the sample at its own pitch, and where key counting starts.
+keywords: [root, note, key]
+tags: [plugins, instruments]
+status: draft
+---

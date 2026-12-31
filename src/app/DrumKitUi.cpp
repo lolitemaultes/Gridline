@@ -215,8 +215,9 @@ void drawReport(App& a) {
   }
   {
     char line[160];
-    std::snprintf(line, sizeof line, i18n::tr("%d instruments, %d sample layers, on %d drum pad channels"), r.instruments, r.layers, r.channels);
-    if (r.channels == 1) std::snprintf(line, sizeof line, i18n::tr("%d instruments, %d sample layers, on one drum pad channel"), r.instruments, r.layers);
+    const std::string on = r.channels == 1 ? std::string(i18n::tr("on one drum pad channel")) : i18n::plural(r.channels, "on %d drum pad channel", "on %d drum pad channels");
+    std::snprintf(line, sizeof line, "%s, %s, %s", i18n::plural(r.instruments, "%d instrument", "%d instruments").c_str(),
+                  i18n::plural(r.layers, "%d sample layer", "%d sample layers").c_str(), on.c_str());
     const float x = ImGui::GetCursorPosX();
     ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("Loaded"));
     ImGui::SameLine(x + kLabelW);
@@ -238,7 +239,7 @@ void drawReport(App& a) {
   }
   ImGui::Dummy(ImVec2(kW, theme::kS2));
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kW - ui::ButtonRowWidth(1, kButtonW));
-  if (ui::PrimaryButton("OK", kButtonW) || keys::escapePressed() || ImGui::IsKeyPressed(ImGuiKey_Enter, false) || r.closeReq) {
+  if (ui::PrimaryButton("OK", kButtonW) || keys::escapePressed() || ::gl::keys::enterPressed(false) || r.closeReq) {
     r.open = false;
     ImGui::CloseCurrentPopup();
   }

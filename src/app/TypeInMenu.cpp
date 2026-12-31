@@ -55,12 +55,14 @@ void menuItems(App& a, const std::vector<ParamId>& params) {
 }
 
 void begin(App& a) {
-  // Escape closes the menus this editor opened (keyboard navigation is off, so ImGui leaves them open).
+  // Escape closes the menus this editor opened (keyboard navigation is off, so ImGui leaves them open). Not a question:
+  // it answers Escape itself, and one closed here behind its back was opened again in the same frame (K-767).
   if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
     ImGuiContext& g = *ImGui::GetCurrentContext();
     const ImGuiWindow* root = g.CurrentWindow ? g.CurrentWindow->RootWindow : nullptr;
     for (int i = 0; root && i < g.OpenPopupStack.Size; ++i) {
       const ImGuiWindow* w = g.OpenPopupStack[i].Window;
+      if (w && (w->Flags & ImGuiWindowFlags_Modal)) continue;
       const ImGuiWindow* parent = w ? w->ParentWindow : nullptr;
       while (parent && (parent->Flags & ImGuiWindowFlags_Popup)) parent = parent->ParentWindow;
       if (parent && parent->RootWindow == root) {

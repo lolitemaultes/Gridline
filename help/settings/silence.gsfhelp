@@ -1,0 +1,69 @@
+--- topic
+id: settings/silence/autoThreshold
+kind: setting
+title: Automatic threshold
+summary: Trim and Remove silence pick their threshold themselves; off uses the slider.
+keywords: [silence, threshold]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/silence/fadeMs
+kind: setting
+title: Silence fades
+summary: Fades at each cut that Trim and Remove silence make, 0 to 50 ms.
+keywords: [silence, fades]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/silence/keepBreaths
+kind: setting
+title: Keep breaths
+summary: Remove silence keeps quiet breaths instead of cutting them.
+keywords: [silence, breaths, vocals]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/silence/marginMs
+kind: setting
+title: Silence margin
+summary: Audio kept around sound when silence is cut, 0 to 250 ms.
+keywords: [silence, margin]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/silence/minGapMs
+kind: setting
+title: Shortest gap
+summary: The shortest silent gap that gets removed, 50 to 2000 ms.
+keywords: [silence, gap]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/silence/ripple
+kind: setting
+title: Close the gaps
+summary: Remove silence moves later audio up to close the gaps it removed.
+keywords: [silence, ripple]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/silence/thresholdDb
+kind: setting
+title: Silence threshold
+summary: The level below which audio counts as silence, -90 to -20 dB.
+keywords: [silence, threshold]
+tags: [settings]
+status: draft
+---

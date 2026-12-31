@@ -26,6 +26,8 @@ struct DevState {
   struct Lane {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;   // the lane's zone area
     float zx0 = 0, zx1 = 0;                 // the zone bar
+    float mid = 0;                          // the middle of the row's face
+    std::vector<float> centres;             // and of its lamp, mute, solo, level, pan and transpose
   };
   std::vector<Lane> lanes;
   float macroX[8] = {}, macroY[8] = {};      // macro knob centres

@@ -1,0 +1,54 @@
+--- topic
+id: plugin[gl.minislide]
+kind: window
+title: Slide
+summary: A frequency shifter that moves every frequency by the same number of Hz.
+keywords: [frequency shifter, shift, spiral, metallic]
+tags: [plugins, effects]
+status: draft
+---
+Shift moves frequencies up or down by up to 2000 Hz, and Stereo shifts the two sides apart. Feedback creates rising or falling spirals.
+
+--- topic
+id: plugin[gl.minislide]/params/shift
+kind: pluginParam
+param: 0
+title: Shift
+summary: Moves every frequency up or down by the same number of Hz, up to 2000.
+keywords: [shift, frequency, inharmonic]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minislide]/params/stereo
+kind: pluginParam
+param: 1
+title: Stereo
+summary: Shifts the left side down and the right side up by this much more.
+keywords: [stereo, width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minislide]/params/feedback
+kind: pluginParam
+param: 2
+title: Feedback
+summary: Feeds the shifted sound back for rising or falling spirals.
+keywords: [feedback, spiral]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minislide]/params/mix
+kind: pluginParam
+param: 3
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

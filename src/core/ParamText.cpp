@@ -100,6 +100,12 @@ bool percent(const std::string& rest) { return rest == "%" || rest == "pct" || r
 }  // namespace
 
 bool parse(const ParamDesc& d, const std::string& text, double& out, const timeknob::Spec* time, double tempo) {
+  if (d.mapped()) {  // K-538: typed in display units, stored as the parameter's own value
+    double shown = 0.0;
+    if (!parse(d.displayed(), text, shown, time, tempo)) return false;
+    out = d.clamp(d.fromDisplay(shown));
+    return true;
+  }
   std::string s = squeeze(text);
   if (s.empty()) return false;
   auto done = [&](double v) {

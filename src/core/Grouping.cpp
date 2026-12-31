@@ -1,4 +1,5 @@
 // Gridline — groups and loops (J-31). See Grouping.h.
+#include "ClipLock.h"
 #include "Grouping.h"
 #include "Lanes.h"
 #include <algorithm>
@@ -155,7 +156,9 @@ bool deletePatternGroup(Document& d, int group) {
 
 // --------------------------------------------------------------- clip groups ----
 
-ObjectId groupClips(Document& d, const std::set<ObjectId>& clips) {
+ObjectId groupClips(Document& d, const std::set<ObjectId>& all) {
+  std::set<ObjectId> clips = all;
+  if (!cliplock::pick(d, clips)) return kNoId;  // K-581
   size_t n = 0;
   for (ObjectId id : clips) n += d.song().clip(id) ? 1 : 0;
   if (n < 2) return kNoId;

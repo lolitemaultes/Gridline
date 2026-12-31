@@ -1826,7 +1826,7 @@ void testDropRules() {
 void testCatalog() {
   const PluginInfo* info = findPlugin(sm::kType);
   expect(info && info->name == "Seltmann" && info->kind == PluginKind::Generator && info->usesSample, "catalogue: Seltmann instrument");
-  expect(info && info->presets.size() >= 2 && info->presets.size() <= 6, "catalogue: 2-6 factory sounds");
+  expect(info && info->presets.size() == 16, "catalogue: 16 factory sounds (K-481 batch 10)");
   expect(isFlagship(sm::kType) && pluginBrand(sm::kType)->family == BrandFamily::Sample, "brand: Sample family flagship");
   const std::string kw = pluginKeywords(sm::kType);
   bool all = true;
@@ -1952,6 +1952,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+#include "../AllocCounter.h"  // the nothrow forms, through this file's own new / delete (ASan pairs match)
 
 int main(int argc, char** argv) {
   const std::string only = argc > 1 ? argv[1] : "";

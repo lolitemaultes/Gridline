@@ -75,8 +75,8 @@ struct InsertParams {
   int eqGain[3] = {0, 0, 0};
   int eqFreq[3] = {-1, -1, -1};  // -1: not stored (defaults)
   int eqBw[3] = {-1, -1, -1};
-  int slotEnabled[kEffectSlots] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
-  int slotMix[kEffectSlots] = {12800, 12800, 12800, 12800, 12800, 12800, 12800, 12800, 12800, 12800};
+  int slotEnabled[kFlSlots] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+  int slotMix[kFlSlots] = {12800, 12800, 12800, 12800, 12800, 12800, 12800, 12800, 12800, 12800};
   std::map<int, int> routeLevel;  // destination insert → level (0..16000)
   bool touched = false;           // any non-default value
 };
@@ -114,8 +114,8 @@ static std::map<int, InsertParams> decodeParams(const std::vector<Event>& evs) {
       p.routeLevel[r.id] = r.value;
       continue;
     }
-    if (r.id == 0 && slot < kEffectSlots) p.slotEnabled[slot] = r.value;
-    else if (r.id == 1 && slot < kEffectSlots) p.slotMix[slot] = r.value;
+    if (r.id == 0 && slot < kFlSlots) p.slotEnabled[slot] = r.value;
+    else if (r.id == 1 && slot < kFlSlots) p.slotMix[slot] = r.value;
     else if (r.id >= 64 && r.id < 192) p.routeLevel[r.id - 64] = r.value;
     else if (r.id == 192) p.volume = r.value;
     else if (r.id == 193) p.pan = r.value;
@@ -295,7 +295,7 @@ void importMixer(Context& c) {
             t.eqFreq[b] = static_cast<float>(std::clamp(fx::flEqFreqHz(p.eqFreq[b]), 20.0, 20000.0));
           if (p.eqBw[b] >= 0 && p.eqBw[b] != 17500) t.eqQ[b] = static_cast<float>(std::clamp(fx::flInsertEqQ(p.eqBw[b]), 0.1, 10.0));
         }
-        for (size_t k = 0; k < t.slots.size() && k < static_cast<size_t>(kEffectSlots); ++k) {
+        for (size_t k = 0; k < t.slots.size() && k < static_cast<size_t>(kFlSlots); ++k) {
           t.slots[k].enabled = p.slotEnabled[k] != 0 && fxOn;
           t.slots[k].mix = static_cast<float>(std::clamp(p.slotMix[k] / 12800.0, 0.0, 1.0));
         }

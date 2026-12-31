@@ -17,7 +17,19 @@
 //      percussive onsets.
 //   4. Consonants: unvoiced, non-silent spans, classed as sibilant (bright), plosive (a short burst
 //      with a sharp attack) or breath (the rest).
-//   5. Notes: voiced runs split at unvoiced gaps over 30 ms, at sustained moves of the vibrato-free
+//   1b. Analyser 3: an octave check on the candidates where two of them are harmonically related: a magnitude
+//      spectrum of the frame (2048 points at about 48 kHz, 4096 when a candidate is under 110 Hz) shows whether a
+//      candidate is a sub-harmonic (energy only on every 2nd or 3rd of its harmonics) or an octave high (energy
+//      between its harmonics); such a candidate keeps a small part of its probability.
+//   5 (analyser 3). Notes: voiced runs split at new attacks (a level dip followed by an onset); between them the
+//      pitch line is fitted piece by piece (a level, a level with vibrato, or with a vibrato that grows or fades),
+//      every extra note costing a penalty (lower with a higher sensitivity), so notes split where the pitch steps
+//      and not inside a vibrato or a scoop; each cut then moves to where the pitch crosses halfway for good. Short
+//      pieces that never settle (a scoop, a release, the last swing of a vibrato) join their note; pieces at the
+//      same pitch with no attack between them join, also across a voicing gap under 150 ms with no level dip (a
+//      breathy note). The centre line is the running median within each note. Confidence: the chance the note is
+//      right, calibrated on labelled generated material, with a reason when it is under one half (NoteDoubt).
+//   5 (analysers 1, 2). Notes: voiced runs split at unvoiced gaps over 30 ms, at sustained moves of the vibrato-free
 //      centre line (a running median one vibrato cycle long) of more than ~0.6 semitone, and at
 //      level dips followed by an onset (the same note sung twice); fragments under 60 ms join the
 //      nearer neighbour. Quick steps of one fast run (three or more, each under 200 ms, no new attack between them,
@@ -37,8 +49,10 @@
 
 namespace gl::pitch {
 
-// The analyser's own version: bump it whenever results change, so cached analysis files are redone.
-inline constexpr uint32_t kMelodicAnalyserVersion = 2;  // 2: fast runs grouped
+// The analyser's own version: bump it whenever results change, so cached analysis files are redone. K-470 K1: a
+// Scribe keeps the analyser it was made with (its "ana" "ver"); before bumping, the version being left must be
+// frozen in FrozenEngines.h and dispatched in ScribeEngine.cpp (test_scribe_versions fails otherwise).
+inline constexpr uint32_t kMelodicAnalyserVersion = 3;  // 2: fast runs grouped; 3: octave check, note fit, calibrated confidence
 
 struct MelodicSettings {
   double fminHz = 65;     // lowest pitch looked for (C2)
@@ -46,6 +60,9 @@ struct MelodicSettings {
   double sensitivity = 0.5;  // 0..1: higher splits notes more readily (0.75+: every step of a fast run) and counts breathier sound as pitched
   double hopSeconds = 0.0025;
   double a4 = 440;
+  // K-470 K6: what the sound is analysed as: 0 a melody (this file's analyser), 1 chords and parts (PolyAnalysis.h;
+  // range and sensitivity mapped there). Part of the analysis key only when not 0, so every melodic key stays as it was.
+  uint8_t mode = 0;
 };
 
 enum class SpanKind : uint8_t { Sibilant = 0, Plosive = 1, Breath = 2 };
@@ -65,8 +82,15 @@ struct Note {
   float vibDepth = 0;          // semitones, amplitude (half the peak-to-peak swing)
   float vibStart = 0, vibEnd = 0;  // depth over the first and last third, semitones
   float vibOnset = 0;          // seconds from the note start until the vibrato reaches half its depth
-  float confidence = 0;        // 0..1, mean voicing probability
+  float confidence = 0;        // 0..1. Analyser 3: calibrated, the chance the note is right (0.5: half of such
+                               // notes are wrong). Analysers 1 and 2: the mean voicing probability.
+  uint8_t doubt = 0;           // analyser 3: what makes the note uncertain (NoteDoubt; 0 when it is not)
+  uint8_t voice = 0;           // polyphonic analysis: 0 = the lowest of the notes sounding with it
+  bool doubled = false;        // polyphonic analysis: a part doubled an octave below in parallel (one note)
 };
+
+// Why a note's confidence is low (analyser 3), for the editor's hint.
+enum class NoteDoubt : uint8_t { None = 0, Breathy = 1, TwoPitches = 2, Short = 3, Unsteady = 4 };
 
 struct KeyGuess {
   int root = 0;       // pitch class 0 = C
@@ -75,6 +99,8 @@ struct KeyGuess {
 };
 
 struct MelodicAnalysis {
+  uint32_t analyserVersion = kMelodicAnalyserVersion;  // the analyser that made it (the .glpitch header carries it)
+  uint8_t mode = 0;  // 0: melodic; 1: polyphonic (PolyAnalysis.h: the polyphonic analyser's version; notes overlap)
   double sampleRate = 0;
   int64_t frames = 0;  // source length in samples
   int hop = 0;         // samples between pitch frames; frame i is centred at i * hop

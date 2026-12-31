@@ -8,7 +8,7 @@
 #      the new room with the tracks selected; undo takes the room away again;
 #   4. Add to the stage: tracks in another room come into the room shown, in free places across the
 #      front, one undo step;
-#   5. the panel opens from the palette's command in each layout (Studio, Clips, Smooth, Tracker), with
+#   5. the panel opens from the palette's command in Studio and the Tracker, with
 #      screenshots (SHOTS).
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DOUT=<dir> [-DSHOTS=<dir>] -P stage_pick_app.cmake
 cmake_minimum_required(VERSION 3.16)
@@ -198,8 +198,8 @@ check("the added tracks stand in free places, never on one spot (${spots})" nSp 
 stagerep(2)
 check("undo: back in the other room (${s_undo})" s_undo EQUAL U0)
 
-# ---- 5. the panel in every layout ----
-foreach(lay studio live logic tracker)
+# ---- 5. the panel in Studio and the Tracker ----
+foreach(lay studio tracker)
   run(panel_${lay} ${lay} 50 "${MARK}10 clipsel 47\n12 palette run cmd:stage.fromMarkers\n30 stage pick find area 1\n32 shot \"${SHOTS}/stage-pick-panel-${lay}.ppm\"\n34 quit discard\n")
   pick(0)
   check("${lay}: the palette's command opens the panel on the Stage (${p_panel})" p_panel EQUAL 1)

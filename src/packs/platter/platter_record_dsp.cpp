@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <set>
 #include "../../core/Document.h"
+#include "../../core/ClipLock.h"
 #include "../../core/Meter.h"
 #include "../../core/Params.h"
 #include "../../core/PatternAutomation.h"
@@ -441,14 +442,17 @@ Tick clipOrigin(Document& doc, ObjectId pattern, ObjectId channel, Tick tick, Ti
     return false;
   };
   int track = trackmodes::instrumentTrackOf(s, channel);
-  if (track >= 0 && busy(track)) track = -1;
+  const int own = track;
+  if (track >= 0 && (busy(track) || cliplock::locked(s, track))) track = -1;  // (K-581: not onto a locked track)
   if (track < 0) {
     for (track = 0; track < static_cast<int>(s.tracks.size()); ++track) {
-      if (s.tracks[static_cast<size_t>(track)].mode != TrackMode::Unassigned) continue;
+      if (s.tracks[static_cast<size_t>(track)].mode != TrackMode::Unassigned || cliplock::locked(s, track)) continue;
       if (!busy(track)) break;
     }
   }
   if (track >= kMaxPlaylistTracks || track >= static_cast<int>(s.tracks.size())) track = 0;
+  if (cliplock::locked(s, own) || cliplock::locked(s, track))
+    if (const int t = cliplock::freeTrack(s, std::max(own, 0), start, start + len); t >= 0) track = t;  // below its own, else a new one
   doc.addClip(pattern, track, start);
   return start;
 }
@@ -652,7 +656,7 @@ PassWritten writePass(Document& doc, ObjectId channel, const Performance& perf, 
   };
   auto usable = [&](int t) {  // (plain tracks: not an instrument's or audio's)
     if (t >= static_cast<int>(s.tracks.size())) return true;  // (added)
-    return s.tracks[static_cast<size_t>(t)].mode == TrackMode::Unassigned && !busy(t);
+    return s.tracks[static_cast<size_t>(t)].mode == TrackMode::Unassigned && !busy(t) && !cliplock::locked(s, t);  // (K-581)
   };
   // J-179 (the default): one new pattern "<channel> take N" holds the pass's clips (named,
   // coloured and ranged as the playlist clips below), placed once where the pass was played:
@@ -669,7 +673,11 @@ PassWritten writePass(Document& doc, ObjectId channel, const Performance& perf, 
         for (const PerfLane& l : lanes) addPatternClip(p, passClip(l, channel, chName, static_cast<double>(start)));
       });
       int track = trackmodes::instrumentTrackOf(s, channel);
-      if (track >= 0 && busy(track)) track = -1;
+      if (cliplock::locked(s, track)) {  // K-581: a free one below it
+        if (const int t = cliplock::freeTrack(s, track, start, start + len); t >= 0) out.lockedFrom = track, track = t;
+      } else if (track >= 0 && busy(track)) {
+        track = -1;
+      }
       for (int t = 0; track < 0 && t < kMaxPlaylistTracks; ++t)
         if (usable(t)) track = t;
       if (track < 0) track = kMaxPlaylistTracks - 1;

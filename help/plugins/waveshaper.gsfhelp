@@ -1,0 +1,162 @@
+--- topic
+id: plugin[gl.waveshaper]
+kind: window
+title: Waveshaper
+summary: A distortion that bends the sound through a curve you draw from points.
+keywords: [distortion, curve, shaper, saturation]
+tags: [plugins, effects]
+status: draft
+---
+The points can be joined by straight lines, smooth curves or steps, and the lower half of the curve can mirror the upper half. It has pre and post gain, mix and oversampling.
+
+--- topic
+id: plugin[gl.waveshaper]/params/point{n}
+kind: pluginParam
+param: 0
+title: Point {n}
+summary: The output level of the curve at point {n}.
+keywords: [point, curve, shape]
+tags: [plugins, effects]
+status: draft
+---
+Drawing in the graph replaces the points with a free curve, and these then do nothing. With mirror on, the left half follows the right.
+
+--- topic
+id: plugin[gl.waveshaper]/params/preGain
+kind: pluginParam
+param: 17
+title: Pre gain
+summary: Drives the sound into the curve, up to 36 dB.
+keywords: [gain, drive, input]
+tags: [plugins, effects]
+status: draft
+---
+Only with reference gain staging off.
+
+--- topic
+id: plugin[gl.waveshaper]/params/postGain
+kind: pluginParam
+param: 18
+title: Post gain
+summary: Boosts or cuts the shaped sound.
+keywords: [gain, output]
+tags: [plugins, effects]
+status: draft
+---
+The dry part is not affected. Only with reference gain staging off.
+
+--- topic
+id: plugin[gl.waveshaper]/params/mix
+kind: pluginParam
+param: 19
+title: Mix
+summary: How much of the shaped sound is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveshaper]/params/mirrorNegativeHalf
+kind: pluginParam
+param: 20
+title: Mirror negative half
+summary: Makes the lower half of the curve mirror the upper half.
+keywords: [mirror, symmetry]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Unipolar.
+
+--- topic
+id: plugin[gl.waveshaper]/params/removeDc
+kind: pluginParam
+param: 21
+title: Remove DC
+summary: Removes any offset the curve adds.
+keywords: [dc offset]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveshaper]/params/oversampling
+kind: pluginParam
+param: 22
+title: Oversampling
+summary: Runs the shaper at a higher rate for a cleaner sound.
+keywords: [oversampling, aliasing]
+tags: [plugins, effects]
+status: draft
+---
+Without a drawn curve, 16x currently runs as 8x. It may add a little latency, which Gridline makes up for.
+
+--- topic
+id: plugin[gl.waveshaper]/params/curve
+kind: pluginParam
+param: 23
+title: Curve
+summary: How the points are joined: straight lines, smooth curves or steps.
+keywords: [curve, interpolation]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveshaper]/params/preAmp
+kind: pluginParam
+param: 24
+title: Pre amp
+summary: Drives the sound into the curve, from about −9.5 to +7.4 dB.
+keywords: [gain, drive, input]
+tags: [plugins, effects]
+status: draft
+---
+It also changes the dry level. Only with reference gain staging on.
+
+--- topic
+id: plugin[gl.waveshaper]/params/postGain[#param:25]
+kind: pluginParam
+param: 25
+title: Post gain
+summary: Turns the output down; at the top it is unchanged.
+keywords: [gain, output]
+tags: [plugins, effects]
+status: draft
+---
+It also changes the dry level. Only with reference gain staging on.
+
+--- topic
+id: plugin[gl.waveshaper]/params/referenceGainStaging
+kind: pluginParam
+param: 26
+title: Reference gain staging
+summary: Chooses the gain controls: pre amp and post gain in %, or pre and post gain in dB.
+keywords: [gain staging, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use it.
+
+--- topic
+id: plugin[gl.waveshaper]/params/hqNoTruncation
+kind: pluginParam
+param: 27
+title: HQ (no truncation)
+summary: Reads a drawn curve more finely for a cleaner sound.
+keywords: [quality, curve]
+tags: [plugins, effects]
+status: draft
+---
+Only with a drawn curve and reference gain staging on.
+
+--- topic
+id: plugin[gl.waveshaper]/params/smoothModulation
+kind: pluginParam
+param: 28
+title: Smooth modulation
+summary: Smooths sudden gain changes over about 5 ms.
+keywords: [smooth, modulation, gain]
+tags: [plugins, effects]
+status: draft
+---

@@ -3,6 +3,8 @@
 // Shared by the catalogue (mini_info.cpp), the DSP (mini_*_dsp.cpp) and the
 // editors (mini_ui.cpp): parameter indices, families and the type list.
 #pragma once
+#include <algorithm>
+#include <cstddef>
 #include <string>
 
 namespace gl::packs::mini {
@@ -45,7 +47,12 @@ namespace crumble { enum { Rate, Bits, Jitter, Smooth, Dither, Mix, Count }; }
 namespace clang { enum { Freq, Shape, Bias, Spread, Source, Mix, Count }; }
 
 // --- pitch --------------------------------------------------------------------
-namespace slide { enum { Shift, Stereo, Feedback, Mix, Count }; }
+// K-611: Slide's data says which pair of filters an instance plays with. A new one shifts cleanly (kNew); no mark, or
+// kBefore, is the pair of versions up to 0.8.0 b17, which lets a second tone through above about 1 kHz.
+namespace slide {
+enum { Shift, Stereo, Feedback, Mix, Count };
+inline constexpr const char *kNew = "{\"v\":2}", *kBefore = "{\"v\":1}";
+}  // namespace slide
 namespace interval { enum { Pitch, Fine, Grain, Jitter, Mix, Count }; }
 
 // --- motion -------------------------------------------------------------------
@@ -126,5 +133,21 @@ inline constexpr const char* kRewindNames[] = {"1/16", "1/8", "1/4", "1/2", "1 b
 inline constexpr double kRewindBeats[] = {0.25, 0.5, 1.0, 2.0, 4.0};
 inline constexpr const char* kPulseRates[] = {"1/8", "1/16 T", "1/16", "1/32 T", "1/32"};
 inline constexpr double kPulseBeats[] = {0.5, 1.0 / 6.0, 0.25, 1.0 / 12.0, 0.125};
+
+// K-535: Volley's and Rewind's delay lines (fixed size: the DSP's rings round these up to a power of two), and
+// the time they really hold at a sample rate, for the DSP's caps and the editor's read-outs alike.
+inline constexpr size_t ringPow2(size_t n) {
+  size_t m = 16;
+  while (m < n) m <<= 1;
+  return m;
+}
+inline constexpr size_t kVolleyRing = ringPow2(static_cast<size_t>(2.6 * 96000.0));
+inline constexpr size_t kRewindRing = ringPow2(static_cast<size_t>(2.7 * 96000.0));
+// A Volley tap set to `ms` (one line holds size - 4 samples).
+inline double volleyHeldMs(double ms, double sr) { return std::min(ms, (static_cast<double>(kVolleyRing) - 4.0) / std::max(1.0, sr) * 1000.0); }
+// A Rewind segment set to `ms` (it plays back from a line twice its length).
+inline double rewindHeldMs(double ms, double sr) {
+  return std::min(ms, ((static_cast<double>(kRewindRing) - 4.0) * 0.5 - 4.0) / std::max(1.0, sr) * 1000.0);
+}
 
 }  // namespace gl::packs::mini

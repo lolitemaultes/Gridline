@@ -616,6 +616,35 @@ void testRecordPoints() {
   expect(std::fabs(postFx - 0.5f) < 0.02f, "post effects (pre fader) tap: the track before its fader");
   expect(post > 0 && post < in * 0.8f, "post fader tap: the fader applies");
   expect(recordPeak(RecordPoint::PostFader, 0.8f, false) >= 0, "output taps record without a device input");
+  {  // K-574: muted (or another track soloed) while it records after its effects: silence, not the last block again and again
+    for (const bool solo : {false, true}) {
+      Rig r;
+      r.song.mixer[1].input = 0;
+      r.song.mixer[1].armed = true;
+      r.song.mixer[1].monitor = static_cast<uint8_t>(InputMonitor::On);
+      r.song.mixer[1].recPoint = static_cast<uint8_t>(RecordPoint::PostEffects);
+      r.build();
+      r.rec.begin();
+      r.eng.setRecording(true);
+      r.eng.play();
+      r.run(9600);
+      (solo ? r.song.mixer[2].solo : r.song.mixer[1].muted) = true;
+      r.build();
+      r.run(9600);
+      r.eng.setRecording(false);
+      r.eng.stop();
+      r.run(4096);
+      const auto takes = r.rec.release();
+      expect(takes.size() == 1 && takes[0].frames() >= 19000, "K-574: one take over the whole recording");
+      float before = 0, after = 0;
+      for (size_t i = 0; !takes.empty() && i < takes[0].L.size(); ++i) {
+        float& v = i < 9600 ? before : after;
+        if (i < 9600 || i >= 9600 + 512) v = std::max(v, std::fabs(takes[0].L[i]));
+      }
+      std::printf("# recorded after the effects: %.3f, then %s: %.3f\n", before, solo ? "another track soloed" : "muted", after);
+      expect(before > 0.4f && after == 0.0f, solo ? "K-574: and silence once another track is soloed" : "K-574: and silence once it is muted");
+    }
+  }
   MixerTrack m;
   m.armed = true;
   expect(!m.records(), "input tap without an input does not record");

@@ -1,0 +1,159 @@
+--- topic
+id: plugin[gl.dist]
+kind: window
+title: Distortion
+summary: Distorts the sound with eight curves, from soft clipping to folding and rectifying.
+keywords: [distortion, drive, saturation, fold]
+tags: [plugins, effects]
+status: draft
+---
+Drive pushes the sound in by up to 40 dB (40 dB more with Extreme drive), and Tone tames the highs afterwards. Pre band makes one frequency distort harder, and Color makes the curve lopsided. Oversampling of up to 8 times keeps the highs cleaner.
+
+--- topic
+id: plugin[gl.dist]/params/mode
+kind: pluginParam
+param: 0
+title: Mode
+summary: The distortion curve: soft, hard, fold, tube, two fast ones, overdrive or rectify.
+keywords: [mode, curve, distortion, shaper]
+tags: [plugins, effects]
+status: draft
+---
+Soft rounds peaks off smoothly; Hard cuts them flat at the threshold; Fold folds them back; Tube and Overdrive are lopsided, adding even harmonics; Rectify flips the negative half (Color sets how much).
+
+--- topic
+id: plugin[gl.dist]/params/drive
+kind: pluginParam
+param: 1
+title: Drive
+summary: How hard the signal is pushed into the distortion, up to 40 dB.
+keywords: [drive, gain, distortion]
+tags: [plugins, effects]
+status: draft
+---
+x100 drive adds another 40 dB.
+
+--- topic
+id: plugin[gl.dist]/params/tone
+kind: pluginParam
+param: 2
+title: Tone
+summary: A low-pass filter after the distortion, to tame harsh highs.
+keywords: [tone, filter, low pass, distortion]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dist]/params/mix
+kind: pluginParam
+param: 3
+title: Mix
+summary: Blends the dry signal with the distorted one.
+keywords: [mix, dry, wet, parallel]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dist]/params/output
+kind: pluginParam
+param: 4
+title: Output
+summary: The output level after the mix, from −24 to +6 dB.
+keywords: [output, level, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dist]/params/preBand
+kind: pluginParam
+param: 5
+title: Pre band
+summary: The frequency that Pre band amount makes distort harder.
+keywords: [pre, band, emphasis, frequency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dist]/params/preBandAmount
+kind: pluginParam
+param: 6
+title: Pre band amount
+summary: Boosts the pre band before the distortion and cuts it after, so that band distorts more.
+keywords: [pre, emphasis, band, distortion]
+tags: [plugins, effects]
+status: draft
+---
+The cut after the distortion restores the band's level, so mostly its character changes. At 0 it is off.
+
+--- topic
+id: plugin[gl.dist]/params/color
+kind: pluginParam
+param: 7
+title: Color
+summary: Makes the distortion lopsided, for warmer even harmonics; in Rectify, how much it flips.
+keywords: [color, bias, asymmetry, harmonics]
+tags: [plugins, effects]
+status: draft
+---
+In Rectify mode −100 % is almost clean, 0 half-wave and +100 % full-wave. Any setting but 0 also removes DC.
+
+--- topic
+id: plugin[gl.dist]/params/oversampling
+kind: pluginParam
+param: 8
+title: Oversampling
+summary: Distorts at 2, 4 or 8 times the sample rate for cleaner highs; adds latency.
+keywords: [oversampling, aliasing, quality, latency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dist]/params/removeDc
+kind: pluginParam
+param: 9
+title: Remove DC
+summary: Removes the offset some distortion curves leave, which can make clicks.
+keywords: [dc, offset, filter]
+tags: [plugins, effects]
+status: draft
+---
+Always on in Rectify mode and when Color is not 0.
+
+--- topic
+id: plugin[gl.dist]/params/threshold
+kind: pluginParam
+param: 10
+title: Threshold
+summary: The level where Hard, Fold and the two fast modes clip or fold.
+keywords: [threshold, clip, fold]
+tags: [plugins, effects]
+status: draft
+---
+The other modes ignore it.
+
+--- topic
+id: plugin[gl.dist]/params/x100Drive
+kind: pluginParam
+param: 11
+title: Extreme drive
+summary: Adds 40 dB to Drive, for extreme distortion.
+keywords: [drive, extreme, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.dist]/params/softClipOutput
+kind: pluginParam
+param: 12
+title: Soft clip output
+summary: Softly clips the final output, after the output level.
+keywords: [soft clip, output, limit]
+tags: [plugins, effects]
+status: draft
+---

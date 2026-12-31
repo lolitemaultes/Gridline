@@ -1,0 +1,283 @@
+--- topic
+id: plugin[gl.squeeze]
+kind: window
+title: Pinch
+summary: A distortion that reshapes short wave cycles, crushes bits and ring-modulates.
+keywords: [distortion, crush, bitcrush, grit]
+tags: [plugins, effects]
+status: draft
+---
+It has squarize, step and rate-divide crushing, and a filter that can go before or after the distortion. The Reference engine has its own controls, including a gate made of gated stretches.
+
+--- topic
+id: plugin[gl.squeeze]/params/gain
+kind: pluginParam
+param: 0
+title: Gain
+summary: Drives the sound into the effect, from −24 to +12 dB.
+keywords: [gain, drive, input]
+tags: [plugins, effects]
+status: draft
+---
+The dry sound is not affected. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/mix
+kind: pluginParam
+param: 1
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.squeeze]/params/squarize
+kind: pluginParam
+param: 2
+title: Squarize
+summary: Pushes the wave towards a square for a harder, buzzier sound.
+keywords: [squarize, square, distortion]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/steps
+kind: pluginParam
+param: 3
+title: Steps
+summary: Lowers the bit depth to this many levels; at the top it is off.
+keywords: [steps, bit depth, crush]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/punch
+kind: pluginParam
+param: 4
+title: Punch
+summary: How strongly the short wave cycles are reshaped.
+keywords: [punch, amount]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Amount. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/preserve
+kind: pluginParam
+param: 5
+title: Preserve
+summary: Cycles shorter than this are reshaped; longer ones, the lows, pass.
+keywords: [preserve, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/impact
+kind: pluginParam
+param: 6
+title: Impact
+summary: How long the effect holds off after each hit, keeping attacks clean.
+keywords: [impact, transient]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/relation
+kind: pluginParam
+param: 7
+title: Relation
+summary: How the short cycles are reshaped: flipped, skipped, halved or rooted.
+keywords: [relation, mode]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/ringFrequency
+kind: pluginParam
+param: 8
+title: Ring frequency
+summary: The frequency of the ring modulator.
+keywords: [ring, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/ringAmount
+kind: pluginParam
+param: 9
+title: Ring amount
+summary: How much ring modulation is added.
+keywords: [ring, amount]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/rateDivide
+kind: pluginParam
+param: 10
+title: Rate divide
+summary: Lowers the sample rate by holding each sample for this many.
+keywords: [rate, divide, decimate]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/filter
+kind: pluginParam
+param: 11
+title: Filter
+summary: Turns the filter on.
+keywords: [filter, on]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.squeeze]/params/filterType
+kind: pluginParam
+param: 12
+title: Filter type
+summary: The filter type: low-pass, high-pass, band-pass, notch, or a fifth shape.
+keywords: [filter, type]
+tags: [plugins, effects]
+status: draft
+---
+The fifth shape differs by engine: a boosted peak in Legacy, low minus high in Reference.
+
+--- topic
+id: plugin[gl.squeeze]/params/cutoff
+kind: pluginParam
+param: 13
+title: Cutoff
+summary: The filter's frequency.
+keywords: [cutoff, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/resonance
+kind: pluginParam
+param: 14
+title: Resonance
+summary: How sharply the filter rings at its frequency.
+keywords: [resonance, filter]
+tags: [plugins, effects]
+status: draft
+---
+In Reference it rings on its own at the very top.
+
+--- topic
+id: plugin[gl.squeeze]/params/filterPosition
+kind: pluginParam
+param: 15
+title: Filter position
+summary: Whether the filter comes before or after the distortion.
+keywords: [filter, position, pre, post]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.squeeze]/params/engine
+kind: pluginParam
+param: 16
+title: Engine
+summary: Legacy or Reference: each engine uses its own set of controls.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.squeeze]/params/gain[#param:17]
+kind: pluginParam
+param: 17
+title: Gain
+summary: The output level, up to +2 dB; at 0 it is silent.
+keywords: [gain, output]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/steps[#param:18]
+kind: pluginParam
+param: 18
+title: Steps
+summary: Lowers the bit depth to this many levels; at the top it is off.
+keywords: [steps, bit depth, crush]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/cutoff[#param:19]
+kind: pluginParam
+param: 19
+title: Cutoff
+summary: The filter's frequency.
+keywords: [cutoff, frequency]
+tags: [plugins, effects]
+status: draft
+---
+The top of the range changes nothing. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/impact[#param:20]
+kind: pluginParam
+param: 20
+title: Impact
+summary: How long each gated stretch lasts; at 0 the gate is off.
+keywords: [impact, gate, chop]
+tags: [plugins, effects]
+status: draft
+---
+During it the level drops to the amount. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/preserve[#param:21]
+kind: pluginParam
+param: 21
+title: Preserve
+summary: How long the sound passes untouched between gated stretches.
+keywords: [preserve, gate]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.squeeze]/params/amount
+kind: pluginParam
+param: 22
+title: Amount
+summary: The level during each gated stretch; at 0 it is silent.
+keywords: [amount, gate, level]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.

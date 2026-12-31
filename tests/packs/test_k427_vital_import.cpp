@@ -52,6 +52,7 @@ void* operator new(size_t sz) {
 }
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, size_t) noexcept { std::free(p); }
+#include "../AllocCounter.h"  // the nothrow forms, through this file's own new / delete (ASan pairs match)
 
 namespace {
 
@@ -963,6 +964,52 @@ int main() {
       bankAfter.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
     expect(bankBefore == bankAfter, ".vitalbank archive is byte-for-byte unmutated after scan & open");
+
+    // K-808: a damaged bank whose directory claims an enormous preset is refused with a message (it threw, uncaught).
+    {
+      const std::string damaged = (tmpRoot / "Damaged.vitalbank").u8string(), name = "Bank/Pad.vital";
+      gl::ZipWriter zw;
+      expect(zw.open(damaged) && zw.add(name, {'{', '}'}) && zw.close(), "K-808: the bank is written");
+      std::ifstream in(fs::u8path(damaged), std::ios::binary);
+      std::string z((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      in.close();
+      const size_t dir = z.find("PK\x01\x02"), end = z.find("PK\x05\x06");
+      const bool found = dir != std::string::npos && end != std::string::npos;
+      expect(found, "K-808: the bank's directory is found");
+      if (found) {
+        std::string rec = z.substr(dir, end - dir), tail = z.substr(end), extra(20, '\0');
+        const auto put = [](std::string& s, size_t at, uint64_t v, int n) {
+          for (int i = 0; i < n; ++i) s[at + static_cast<size_t>(i)] = static_cast<char>((v >> (8 * i)) & 0xFF);
+        };
+        put(extra, 0, 1, 2), put(extra, 2, 16, 2), put(extra, 4, uint64_t{1} << 62, 8), put(extra, 12, (uint64_t{1} << 62) / 1032, 8);
+        put(rec, 20, 0xFFFFFFFFu, 4), put(rec, 24, 0xFFFFFFFFu, 4), put(rec, 30, extra.size(), 2);
+        rec.insert(46 + name.size(), extra);
+        put(tail, 12, rec.size(), 4);
+        std::ofstream(fs::u8path(damaged), std::ios::binary) << z.substr(0, dir) << rec << tail;
+        gl::PluginState st;
+        pl::ImportReport rep;
+        bool opened = true;
+        std::string thrown;
+        try {
+          opened = pl::openPresetFile(damaged, st, rep, {});
+        } catch (const std::exception& x) {
+          thrown = x.what();
+        }
+        expect(!opened && !rep.error.empty() && thrown.empty(), ("K-808: the damaged bank is refused with a message (" + rep.error + thrown + ")").c_str());
+      }
+    }
+
+    // A preset in a bank has the limit of a preset file (128 MB).
+    {
+      const std::string large = (tmpRoot / "Large.vitalbank").u8string();
+      gl::ZipWriter zw;
+      expect(zw.open(large) && zw.add("Bank/Pad.vital", std::vector<uint8_t>((size_t{128} << 20) + 1, ' ')) && zw.close(), "too large: the bank is written");
+      gl::PluginState st;
+      pl::ImportReport rep;
+      const bool opened = pl::openPresetFile(large, st, rep, {});
+      expect(!opened && rep.error.find("too large") != std::string::npos, ("too large: a preset over 128 MB in a bank is refused (" + rep.error + ")").c_str());
+      fs::remove(fs::u8path(large));
+    }
 
     // Verify libraryFolderTree + libraryPresetsIn + browserFilter
     pl::LibrarySnapshot snap;

@@ -11,7 +11,7 @@ namespace gl::packs::flexpack {
 inline bool controlPlays(int cat, int k) {
   using namespace gl::flex;
   switch (k) {  // kept for the original preset only: no engine reads these
-    case VolH: case FltH: case PostReso: case PostType: case DlyType: case DlyMod: case DlyColor: case RevMod: case RevModSpeed: case BandMix:
+    case VolH: case FltH: case PostReso: case PostType: case DlyType: case BandMix:
     case LimType:
       return false;
     default: break;

@@ -213,7 +213,7 @@ int main() {
   {
     const PluginInfo* info = findPlugin(flex::kType);
     expect(info && info->params.size() == static_cast<size_t>(flex::PCount) && info->presets.size() >= 2 && info->presets.size() <= 6,
-           "gl.flex: catalogue entry (49 parameters, factory presets)");
+           "gl.flex: catalogue entry (50 parameters, factory presets)");
     PluginState shortSt;
     shortSt.type = flex::kType;
     shortSt.params = {0.2f, 0.3f};

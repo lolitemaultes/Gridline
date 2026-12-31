@@ -208,11 +208,14 @@ inline void customFrom(const Vec& params, CustomCurve& c) {
     }
 }
 
-// Custom curve gain at p, time-scaled by the duration factor f around the first node.
-inline double customGain(const CustomCurve& c, double p, double f) {
-  p -= std::floor(p);
+// Custom curve gain at p, time-scaled by the duration factor f around the first node. `oneShot` (K-535): a
+// one-shot plays the drawn curve once and holds the last node's level from that node on (no wrap back to
+// the first node, which only a repeating cycle needs).
+inline double customGain(const CustomCurve& c, double p, double f, bool oneShot = false) {
+  p = oneShot ? std::clamp(p, 0.0, 1.0) : p - std::floor(p);
   if (c.n <= 0) return 1.0;
   if (f != 1.0) p = std::clamp(c.x[0] + (p - c.x[0]) / f, 0.0, 1.0);
+  if (oneShot && p >= c.x[c.n - 1]) return c.y[c.n - 1];
   // segment containing p (closed loop)
   int i = c.n - 1;
   for (int k = 0; k < c.n; ++k)
@@ -235,10 +238,10 @@ inline constexpr float kDefNodeX[kNodes] = {0.00f, 0.03f, 0.10f, 0.22f, 0.36f, 0
 inline constexpr float kDefNodeY[kNodes] = {0.00f, 0.08f, 0.38f, 0.64f, 0.81f, 0.91f, 0.97f, 1.00f};
 
 // Curve gain (0..1, before Amount) of shape `shape` at cycle position p.
-inline double curveAt(int shape, const CustomCurve& custom, double p, double duration) {
+inline double curveAt(int shape, const CustomCurve& custom, double p, double duration, bool oneShot = false) {
   const double f = durationFactor(duration);
   if (shape >= 0 && shape < kShapeCount) return shapeGain(kShapes[shape], p, f);
-  return customGain(custom, p, f);
+  return customGain(custom, p, f, oneShot);
 }
 
 // Output gain with the Amount control: 1 - amount * (1 - curve).

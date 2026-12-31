@@ -11,6 +11,8 @@
 
 namespace gl {
 
+struct Song;
+
 // A timestamped outgoing MIDI message (up to a 10-byte MTC full-frame sysex).
 struct MidiOutEvent {
   int64_t sample = 0;  // absolute engine sample (AudioEngine sample counter)
@@ -136,11 +138,31 @@ int mtcRateCode(SyncOut s);  // 0 = 24, 1 = 25, 2 = 29.97 drop, 3 = 30
 // Timecode of frame number `frame` (drop-frame labelling for 29.97 drop).
 Timecode mtcTimecode(SyncOut s, int64_t frame);
 
+// K-94 V6: a song with its own timecode (Song::timecode) in MIDI timecode: the kind its frame rate is sent as (48, 50, 60 ...
+// at a half, a third or a quarter of it), at the rate's own speed (23.976: kind 24, 0.1 % slower), from its start timecode.
+// Off: none, the times count from 00:00:00:00 in the kind the person chose.
+struct MtcSong {
+  SyncOut kind = SyncOut::Off;
+  double fps = 0;            // frames a second really sent
+  int64_t startQuarter = 0;  // the timecode at song time 0, in quarter frames of `kind`
+  double zeroSec = 0;        // where song time 0 is (a clip grid before the song), in seconds
+  bool on() const { return kind != SyncOut::Off; }
+  bool operator==(const MtcSong& o) const { return kind == o.kind && fps == o.fps && startQuarter == o.startQuarter && zeroSec == o.zeroSec; }
+  bool operator!=(const MtcSong& o) const { return !(*this == o); }
+};
+MtcSong mtcSong(const Song& s);
+// Where a master stands in the song (seconds, negative: before the song's start) when a receiver that hears `rate` reads
+// `seconds`: the master's 01:00:00:00 is the song's start when that is the song's start timecode.
+double mtcSongSeconds(const MtcSong& song, SyncOut rate, double seconds);
+
 // Generates sync messages for transport segments. Positions are ticks at
 // `ppq`; clocks are sent 24 per quarter note. Call from the audio thread.
 class MidiClockOut {
  public:
   void setMode(SyncOut m) { mode_ = m; }
+  // The song's own timecode; taken up by the MTC modes only. Set both before start().
+  void setSong(const MtcSong& s) { song_ = s; }
+  const MtcSong& song() const { return song_; }
   SyncOut mode() const { return mode_; }
   void setPpq(int ppq) { ppq_ = ppq > 0 ? ppq : 96; }
   void setSampleRate(double sr) { sr_ = sr > 0 ? sr : 44100.0; }
@@ -175,13 +197,15 @@ class MidiClockOut {
         emit(at + off, 0xF8);
       }
     } else {
-      const double r = mtcFrameRate(mode_) * 4.0;  // quarter frames per second
+      const bool own = song_.on();
+      const double r = (own ? song_.fps : mtcFrameRate(mode_)) * 4.0;  // quarter frames per second
+      if (own) sec0 -= song_.zeroSec, sec1 -= song_.zeroSec;
       if (sec1 <= sec0) return;
       for (int64_t j = static_cast<int64_t>(std::ceil(sec0 * r - 1e-9)); static_cast<double>(j) / r < sec1 - 1e-12; ++j) {
         double off = (static_cast<double>(j) / r - sec0) / (sec1 - sec0) * len;
-        int64_t o = static_cast<int64_t>(std::ceil(off - 1e-9));
+        int64_t o = static_cast<int64_t>(std::ceil(off - (own ? 1e-6 : 1e-9)));  // (hours in, a double is off by more than 1e-9 of a sample)
         if (o < 0 || o >= len) continue;
-        quarterFrame(at + o, j);
+        if (j + song_.startQuarter >= 0) quarterFrame(at + o, j + song_.startQuarter);
       }
     }
   }
@@ -195,7 +219,9 @@ class MidiClockOut {
   void announce(double tick, double sec, int64_t at, bool fresh);
   void quarterFrame(int64_t at, int64_t index);
   void fullFrame(double sec, int64_t at);
+  SyncOut kind() const { return song_.on() ? song_.kind : mode_; }  // the MTC kind sent
   SyncOut mode_ = SyncOut::Off;
+  MtcSong song_;
   int ppq_ = 96;
   double sr_ = 44100.0;
   bool running_ = false, pendingStart_ = false;

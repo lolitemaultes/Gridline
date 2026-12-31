@@ -92,7 +92,6 @@ gl.limiter	gap	3
 gl.limiter	ctl-row	12
 gl.gate	row	6
 gl.gate	baseline	22
-gl.delay	label	12
 gl.scope	baseline	1
 gl.scope	label	3
 gl.reverb	col	3
@@ -150,7 +149,6 @@ gl.overdrive	baseline	6
 gl.squeeze	label	2
 gl.effector	baseline	49
 gl.transplit	row	6
-gl.transplit	label	2
 gl.transplit	ctl-row	12
 gl.transplit	baseline	29
 gl.peakctl	label	2
@@ -176,7 +174,6 @@ gl.chater	baseline	4
 gl.patchplayer	baseline	4	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)
 gl.turntable	label	1	cleanup-079: false positive: Handspring is a card title over the card, not a knob label (Turntable is out of scope here)
 gl.turntable	baseline	4	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)
-gl.envctl	label	3	cleanup-079: false positive: 'Mod' is the Mod card's title (lg::card), not the label of the knob under it
 gl.cvin	baseline	10	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)
 gl.tracker	baseline	9	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)
 gl.eq	baseline	10	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)
@@ -191,9 +188,6 @@ gl.surface	baseline	11	cleanup-079: redesigned editor on main (c080 waves): capt
 gl.send	baseline	3	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)
 gl.bussend	baseline	4	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)
 gl.busreturn	baseline	4	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)
-gl.drawneq	label	3	cleanup-079: false positive: 'Shape' is a card title (left aligned), not the label of the knob under it
-gl.bankeq	label	3	cleanup-079: false positive: 'Motion' is the Motion card's title (lg::card), not the label of the knob under it
 gl.spectro	baseline	6	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)
 gl.meter	baseline	6	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)
 gl.clock	baseline	6	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)
-gl.miniecho	baseline	1	cleanup-079: redesigned editor on main (c080 waves): captions of two text sizes on one row differ by 0.5 to 3 px at the baseline (font rounding; checked in alignment.tsv, no visible misalignment at 100 %)

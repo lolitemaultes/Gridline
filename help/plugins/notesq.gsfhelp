@@ -1,0 +1,144 @@
+--- topic
+id: plugin[gl.notesq]
+kind: window
+title: Note Sequencer
+summary: A 16-step sequencer that plays patterns from the notes you hold.
+keywords: [sequencer, arpeggio, steps, pattern]
+tags: [plugins, controls]
+status: draft
+---
+A note effect. Each step plays one held note, the lowest, the highest, all of them or a random one, and has its own octave, velocity, gate and tie. Length, Rate, Swing and Transpose shape the whole pattern, and Pass held notes also plays the keys you hold.
+
+--- topic
+id: plugin[gl.notesq]/params/step{n}On
+kind: pluginParam
+param: 0
+title: Step {n} on
+summary: Whether step {n} plays or rests.
+keywords: [step, on, rest]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.notesq]/params/step{n}Note
+kind: pluginParam
+param: 1
+title: Step {n} note
+summary: Which held note step {n} plays: note 1 to 6, the lowest, highest, all, or random.
+keywords: [step, note]
+tags: [plugins, instruments]
+status: draft
+---
+Notes are counted from the lowest held. With fewer notes held, the count wraps round.
+
+--- topic
+id: plugin[gl.notesq]/params/step{n}Octave
+kind: pluginParam
+param: 2
+title: Step {n} octave
+summary: Shifts step {n} by up to two octaves.
+keywords: [step, octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.notesq]/params/step{n}Velocity
+kind: pluginParam
+param: 3
+title: Step {n} velocity
+summary: How hard step {n} plays; at 0 it rests.
+keywords: [step, velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.notesq]/params/step{n}Gate
+kind: pluginParam
+param: 4
+title: Step {n} gate
+summary: How much of step {n} its note plays.
+keywords: [step, gate, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.notesq]/params/step{n}Tie
+kind: pluginParam
+param: 5
+title: Step {n} tie
+summary: Holds the notes of the step before through step {n}.
+keywords: [step, tie, legato]
+tags: [plugins, instruments]
+status: draft
+---
+It holds even if the step is off.
+
+--- topic
+id: plugin[gl.notesq]/params/length
+kind: pluginParam
+param: 96
+title: Length
+summary: How many steps the pattern has, 1 to 16.
+keywords: [length, steps]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.notesq]/params/rate
+kind: pluginParam
+param: 97
+title: Rate
+summary: How long each step lasts, as a note value.
+keywords: [rate, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.notesq]/params/swing
+kind: pluginParam
+param: 98
+title: Swing
+summary: Delays every other step.
+keywords: [swing, groove]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.notesq]/params/transpose
+kind: pluginParam
+param: 99
+title: Transpose
+summary: Shifts every step by up to 24 semitones.
+keywords: [transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.notesq]/params/passHeldNotes
+kind: pluginParam
+param: 100
+title: Pass held notes
+summary: Also plays the keys you hold.
+keywords: [pass, held notes]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.notesq]/params/velocity
+kind: pluginParam
+param: 101
+title: Velocity
+summary: Uses the step velocity times the velocity played, or the step velocity alone.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---

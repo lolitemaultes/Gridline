@@ -21,6 +21,7 @@
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
 #include "seltmann_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::seltmann::sui {
 
@@ -68,7 +69,7 @@ void regionCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   if (e.m.slices.empty()) return;
-  e.selSlice = std::clamp(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
+  e.selSlice = gl::clampSafe(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
   Slice s = e.m.slices[static_cast<size_t>(e.selSlice)];
   float x = p0.x;
   float y = p0.y;
@@ -79,7 +80,7 @@ void regionCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w) {
   changed |= fieldKnob(a, "##kg", ImVec2(x + 1 * kw, y), s.gain, -24, 12, 0, i18n::N_("Gain"), "%+.1f dB", &rel, true);
   changed |= fieldKnob(a, "##kfi", ImVec2(x + 2 * kw, y), s.fadeIn, 0, 200, 0, i18n::N_("Fade in"), "%.0f ms", &rel);
   changed |= fieldKnob(a, "##kfo", ImVec2(x + 3 * kw, y), s.fadeOut, 0, 400, 0, i18n::N_("Fade out"), "%.0f ms", &rel);
-  changed |= fieldKnob(a, "##ko", ImVec2(x + 4 * kw, y), off, 0, 90, 0, i18n::N_("Start"), "%.0f%%", &rel);
+  changed |= fieldKnob(a, "##ko", ImVec2(x + 4 * kw, y), off, 0, 90, 0, C_("start position", "Start"), "%.0f%%", &rel);
   changed |= fieldKnob(a, "##kl", ImVec2(x + 5 * kw, y), len, 5, 100, 100, i18n::N_("Length"), "%.0f%%", &rel);
   changed |= fieldKnob(a, "##kc", ImVec2(x + 6 * kw, y), choke, 0, 8, 0, i18n::N_("Choke"), "%.0f", &rel, false, 1);
   s.offset = off / 100, s.length = len / 100, s.choke = static_cast<int>(std::lround(choke));
@@ -115,7 +116,7 @@ void regionCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w) {
     const bool can = e.m.slices.size() > 1;
     const int with = e.selSlice > 0 ? e.selSlice - 1 : 1;
     char lb[32];
-    std::snprintf(lb, sizeof lb, "%s %s", i18n::tr("Join"), regionName(with).c_str());
+    std::snprintf(lb, sizeof lb, "%s %s", i18n::tr(C_("join regions", "Join")), regionName(with).c_str());
     if (button("##sjoin", ImVec2(x, y), ImVec2(62, 24), lb, false,
                can ? i18n::N_("Join the region with the one before it (the first one joins the next)") : i18n::N_("The last region cannot be joined")) &&
         can)
@@ -154,7 +155,7 @@ void stepCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w) {
   float pitch = st.pitch, gain = st.gain, len = st.length * 100, off = st.offset * 100, stut = static_cast<float>(st.stutter);
   ch |= fieldKnob(a, "##tp", ImVec2(x + 0 * kw, y), pitch, -24, 24, 0, i18n::N_("Pitch"), "%+.1f st", &rel, true);
   ch |= fieldKnob(a, "##tg", ImVec2(x + 1 * kw, y), gain, -30, 6, 0, i18n::N_("Gain"), "%+.1f dB", &rel, true);
-  ch |= fieldKnob(a, "##to", ImVec2(x + 2 * kw, y), off, 0, 90, 0, i18n::N_("Start"), "%.0f%%", &rel);
+  ch |= fieldKnob(a, "##to", ImVec2(x + 2 * kw, y), off, 0, 90, 0, C_("start position", "Start"), "%.0f%%", &rel);
   ch |= fieldKnob(a, "##tl", ImVec2(x + 3 * kw, y), len, 5, 100, 100, i18n::N_("Length"), "%.0f%%", &rel);
   ch |= fieldKnob(a, "##ts", ImVec2(x + 4 * kw, y), stut, 1, 16, 1, i18n::N_("Stutter"), "x%.0f", &rel, false, 1);
   st.pitch = pitch, st.gain = gain, st.length = len / 100, st.offset = off / 100, st.stutter = std::clamp(static_cast<int>(std::lround(stut)), 1, 16);
@@ -165,7 +166,7 @@ void stepCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w) {
     const int k = st.src == kRest ? -1 : stepSlice(nm.pattern, st, nSl);
     ImGui::SetCursorScreenPos(ImVec2(px, y + 16));
     ImGui::SetNextItemWidth(96);
-    if (ImGui::BeginCombo("##tplays", k < 0 ? i18n::tr("Rest") : regionName(k).c_str())) {
+    if (gl::ui::FitBeginCombo("##tplays", k < 0 ? i18n::tr("Rest") : regionName(k).c_str())) {
       if (ImGui::Selectable(i18n::tr("Rest"), k < 0)) st.src = kRest, st.slot = false, structural = true;
       for (int l = 0; l < nSl && l < 128; ++l)
         if (ImGui::Selectable(regionName(l).c_str(), l == k)) st.slot = false, st.src = l, structural = true;
@@ -216,6 +217,15 @@ void stepCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w) {
 }
 
 // ------------------------------------------------------------------ sound
+const char* const kSoundKnobs[13] = {i18n::N_("Swing"),   i18n::N_("Gate"),    i18n::N_("Velocity"), i18n::N_("Pitch"),     i18n::N_("Attack"),
+                                      i18n::N_("Decay"),   i18n::N_("Sustain"), i18n::N_("Release"),  i18n::N_("Declick"),   i18n::N_("Cutoff"),
+                                      i18n::N_("Resonance"), i18n::N_("Pan"),   i18n::N_("Volume")};
+// One knob's cell: as wide as the language's longest name.
+float soundKnobCell() {
+  float cell = pui::knobCellWidth(pui::KnobSmall);
+  for (const char* n : kSoundKnobs) cell = std::max(cell, std::ceil(ImGui::GetFont()->CalcTextSizeA(12.0f, 1e9f, 0, i18n::tr(n)).x));
+  return cell;
+}
 void soundCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -238,25 +248,27 @@ void soundCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w) {
   x += 136;
   ImGui::SetCursorScreenPos(ImVec2(x, y + 18));
   pui::led(a, t, SmLock, i18n::tr("Lock to song"));
-  ImGui::SetCursorScreenPos(ImVec2(x + 120, y + 18));
-  pui::led(a, t, SmMono, i18n::tr("Mono"));
-  x += 220;
-  ImGui::SetCursorScreenPos(ImVec2(x, y + 16));
-  pui::stepper(a, t, SmBaseNote, 120, i18n::tr("Base"));
+  x = ImGui::GetItemRectMax().x + 16;  // a name and its Off | On pair: as wide as the language makes them
+  {  // the name on one line with the switch's beside it
+    const char* const base = i18n::tr("Base");
+    const ImVec2 ts = ui::TextSizeExact(base);
+    dl->AddText(ImVec2(x, y + 18 + (22 - ts.y) * 0.5f), P.textDim, base);
+    ImGui::SetCursorScreenPos(ImVec2(x + ts.x + 6, y + 18));
+    pui::stepper(a, t, SmBaseNote, 120);
+  }
   {
     char b[48];
     std::snprintf(b, sizeof b, "%s %s", i18n::tr("pattern key"), noteName(baseNote(a, t) - 12).c_str());
     dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(x, y + 46), P.textFaint, b);
   }
   const float ky = y + 64;
-  const float kw = pui::knobCellWidth(pui::KnobSmall) + 4;
+  const float cell = soundKnobCell(), kw = cell + 4;
   const int params[13] = {SmSwing, SmGate, SmVelocity, SmPitch, SmAttack, SmDecay, SmSustain, SmRelease, SmDeclick, SmCutoff, SmReso, SmPan, SmVolume};
-  const char* names[13] = {i18n::N_("Swing"),   i18n::N_("Gate"),    i18n::N_("Velocity"), i18n::N_("Pitch"),     i18n::N_("Attack"),
-                           i18n::N_("Decay"),   i18n::N_("Sustain"), i18n::N_("Release"),  i18n::N_("Declick"),   i18n::N_("Cutoff"),
-                           i18n::N_("Resonance"), i18n::N_("Pan"),   i18n::N_("Volume")};
-  for (int k = 0; k < 13; ++k) pui::knobAt(a, t, params[k], ImVec2(p0.x + k * kw, ky), i18n::tr(names[k]), pui::KnobSmall);
+  for (int k = 0; k < 13; ++k) pui::knobAt(a, t, params[k], ImVec2(p0.x + k * kw, ky), i18n::tr(kSoundKnobs[k]), pui::KnobSmall, cell);
   ImGui::SetCursorScreenPos(ImVec2(p0.x, ky + pui::knobCellHeight(pui::KnobSmall) + 8));
   pui::led(a, t, SmReverse, i18n::tr("Reverse every region"));
+  ImGui::SetCursorScreenPos(ImVec2(ImGui::GetItemRectMax().x + 16, ImGui::GetItemRectMin().y));
+  pui::led(a, t, SmMono, i18n::tr("Mono"));
   (void)w;
   (void)e;
 }
@@ -372,7 +384,7 @@ void loopsCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1) {
     char it[64], lab[64], info[64];
     std::snprintf(it, sizeof it, "span:%d:%d", l.firstBeat, l.firstBeat + l.bars * bpb);
     std::snprintf(lab, sizeof lab, "%s %d", i18n::tr("Phrase at bar"), bar);
-    std::snprintf(info, sizeof info, "%d %s", l.bars, l.bars == 1 ? i18n::tr("bar") : i18n::tr("bars"));
+    std::snprintf(info, sizeof info, "%s", i18n::plural(l.bars, "%d bar", "%d bars").c_str());
     int sec = 0;
     for (const auto& s : e.m.grid.sections)
       if (l.firstBeat >= s.firstBeat && l.firstBeat < s.endBeat) sec = s.label;
@@ -383,7 +395,7 @@ void loopsCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1) {
     char it[64], lab[64], info[64];
     std::snprintf(it, sizeof it, "span:%d:%d", s.firstBeat, s.endBeat);
     std::snprintf(lab, sizeof lab, "%s %s%zu", i18n::tr("Section"), slotName(s.label), i + 1);
-    std::snprintf(info, sizeof info, "%d %s", (s.endBeat - s.firstBeat) / bpb, i18n::tr("bars"));
+    std::snprintf(info, sizeof info, "%s", i18n::plural((s.endBeat - s.firstBeat) / bpb, "%d bar", "%d bars").c_str());
     rows.push_back({it, lab, info, s.label, -1});
   }
   const float rowH = 34, colGap = 12;
@@ -400,7 +412,7 @@ void loopsCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1) {
     if (hv && !ImGui::IsItemActive()) ui::Tooltip(i18n::tr("Drag into the playlist (audio clip), the channel rack (sampler) or the browser. Right-click to add it without dragging"));
     if (hv) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     dragOut(a, t, e, r.item, r.label);
-    cl->AddRectFilled(r0, r1, hv ? P.surface700 : P.surface900, theme::kRadius);
+    cl->AddRectFilled(r0, r1, hv ? P.surface700 : P.surface900, theme::kRadiusBase);
     cl->AddRectFilled(r0, ImVec2(r0.x + 4, r1.y), r.color >= 0 ? slotColor(r.color) : accent(), 1);
     grip(cl, ImVec2(r0.x + 15, (r0.y + r1.y) * 0.5f), hv ? P.text : P.textFaint);
     theme::textEllipsis(cl, a.fontRegular, theme::kFontCaption, ImVec2(r0.x + 26, r0.y + 8), colW - 150, P.text, r.label.c_str());
@@ -410,7 +422,7 @@ void loopsCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1) {
         cl->AddCircleFilled(ImVec2(r1.x - 100 + s * 6.0f, (r0.y + r1.y) * 0.5f), 2, r.score > 0.55f + s * 0.12f ? accent() : P.surface600, 8);
     if (button("##lplay", ImVec2(r1.x - 30, r0.y + 3), ImVec2(26, rowH - 10), "", false, i18n::N_("Listen to this loop"), static_cast<int>(ui::Icon::Play))) {
       const std::string f = renderItem(a, t, e, r.item, r.label);
-      if (!f.empty()) a.previewSample(f);
+      if (!f.empty()) a.previewSample(f, "seltmann");
     }
     ImGui::PopID();
   }
@@ -453,7 +465,7 @@ void takesCard(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w) {
 const char* cardTitle(int card) {
   switch (card) {
     case CardRegion: return i18n::tr("Region");
-    case CardStep: return i18n::tr("Step");
+    case CardStep: return i18n::tr(C_("grid step", "Step"));
     case CardSound: return i18n::tr("Sound");
     case CardGrid: return i18n::tr("Tempo and grid");
     case CardLoops: return i18n::tr("Loops to drag out");
@@ -495,7 +507,7 @@ ImVec2 cardSize(const Ed& e, int card, float maxW) {
   switch (card) {
     case CardRegion:
     case CardStep: s = ImVec2(600, 196); break;
-    case CardSound: s = ImVec2(std::max(700.0f, 13 * (pui::knobCellWidth(pui::KnobSmall) + 4) + 28), 104 + pui::knobCellHeight(pui::KnobSmall) + 40); break;
+    case CardSound: s = ImVec2(std::max(700.0f, 13 * (soundKnobCell() + 4) + 28), 104 + pui::knobCellHeight(pui::KnobSmall) + 48); break;
     case CardGrid: s = ImVec2(830, 138); break;
     case CardLoops: s = ImVec2(620, std::clamp(56.0f + static_cast<float>((loopRows(e) + 1) / 2) * 34.0f, 100.0f, 330.0f)); break;
     case CardChop: s = ImVec2(800, 140); break;
@@ -520,13 +532,13 @@ void drawCard(App& a, const PluginTarget& t, Ed& e, const LiveView& lv) {
   const ImVec2 sz = cardSize(e, e.card, roomW);
   // where it opens: under the point it was asked for (above when there is no room), inside the room
   float x = std::round(e.cardAnchor.x - sz.x * 0.5f);
-  x = std::clamp(x, e.win0.x + 8, std::max(e.win0.x + 8, e.win1.x - 8 - sz.x));
+  x = gl::clampSafe(x, e.win0.x + 8, std::max(e.win0.x + 8, e.win1.x - 8 - sz.x));
   float y = e.cardBelow ? e.cardAnchor.y + 10 : e.cardAnchor.y - 10 - sz.y;
   const ImGuiViewport* vp = ImGui::GetWindowViewport();
   const float vy0 = vp->WorkPos.y + 4, vy1 = vp->WorkPos.y + vp->WorkSize.y - 4;
   if (e.cardBelow && y + sz.y > vy1) y = e.cardAnchor.y - 10 - sz.y;
   if (!e.cardBelow && y < vy0) y = e.cardAnchor.y + 10;
-  y = std::clamp(y, vy0, std::max(vy0, vy1 - sz.y));
+  y = gl::clampSafe(y, vy0, std::max(vy0, vy1 - sz.y));
   ImGui::SetNextWindowPos(ImVec2(x, std::round(y)));
   ImGui::SetNextWindowSize(sz);
   ImGui::SetNextWindowViewport(vp->ID);
@@ -553,20 +565,20 @@ void drawCard(App& a, const PluginTarget& t, Ed& e, const LiveView& lv) {
   if (shown) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // the card: a raised panel with a small arrow towards where it was opened
-    skin::raisedFace(dl, p0, p1, P.surface800, theme::kRadiusLg);
-    dl->AddRect(p0, p1, theme::withAlpha(accent(), 0.55f), theme::kRadiusLg, 0, 1.0f);
+    skin::raisedFace(dl, p0, p1, P.surface800, theme::kRadiusLgBase);
+    dl->AddRect(p0, p1, theme::withAlpha(accent(), 0.55f), theme::kRadiusLgBase, 0, 1.0f);
     // header: a badge (regions), the title, facts, play and the WAV handle (regions), close
     const float hx = p0.x + 14, hy = p0.y + 10;
     float tx = hx;
     const bool reg = e.card == CardRegion || e.card == CardStep;
     if (reg && !e.m.slices.empty()) {
-      const int k = std::clamp(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
+      const int k = gl::clampSafe(e.selSlice, 0, static_cast<int>(e.m.slices.size()) - 1);
       const ImU32 c = regionColor(k);
-      dl->AddRectFilled(ImVec2(hx, hy), ImVec2(hx + 22, hy + 22), c, theme::kRadius);
+      dl->AddRectFilled(ImVec2(hx, hy), ImVec2(hx + 22, hy + 22), c, theme::kRadiusBase);
       textC(dl, a.fontBold, 13, ImVec2(hx + 11, hy + 11), theme::contrastText(c), regionName(k).c_str());
       tx += 30;
       char tb[48];
-      if (e.card == CardStep) std::snprintf(tb, sizeof tb, "%s %d", i18n::tr("Step"), e.selStep + 1);
+      if (e.card == CardStep) std::snprintf(tb, sizeof tb, "%s %d", i18n::tr(C_("grid step", "Step")), e.selStep + 1);
       else std::snprintf(tb, sizeof tb, "%s %s", i18n::tr("Region"), regionName(k).c_str());
       dl->AddText(a.fontBold, theme::kFontBody, ImVec2(tx, hy + 3), P.text, tb);
       tx += a.fontBold->CalcTextSizeA(theme::kFontBody, 1e9f, 0, tb).x + 10;

@@ -1,6 +1,11 @@
 // Gridline — "plasma" pack: the editor's frame (see plasma_ui.h): the top bar,
 // the panels, the motion dock, the play bar, the keyboard drawer, and the
 // view of the stage.
+#include "../../app/ColourKeep.h"  // K-598
+#include "../../app/A11yTree.h"  // K-475 A8c
+#include "app/GsfLive.h"
+#include "../../core/Motion.h"  // K-475 A1
+#include "core/GsfPath.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -12,9 +17,13 @@
 #include "../../app/Keys.h"
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
+#include "../../core/SongTools.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "plasma_dsp.h"
 #include "plasma_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../app/LayoutAudit.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::plasma::ui {
 
@@ -117,6 +126,7 @@ void themeGlyph(const Ctx& c, ImVec2 m, float r, ImU32 col) {
 
 // A small dual stereo vertical meter (Mockup 11 top bar).
 void meterStereo(Ctx& c, float x, float y, float h) {
+  colourlog::keep(c.p(x, y), c.p(x + 16.f, y + h), "meter");
   for (int ch = 0; ch < 2; ++ch) {
     const float mx = x + ch * 10.f;
     // the empty track is a recessed well (Light: the theme's well tone, never a white field; Dark unchanged)
@@ -140,7 +150,13 @@ void topSync(Ctx& c) {
   if (pui::devHeaderPreset(c.t, nullptr, nullptr) != name) pui::presetLoaded(c.t, kType, name);
 }
 
-float soundPickerW(const Ctx& c) { return c.m.openFormat.empty() ? 456.f : 484.f; }
+// K-545h/K-545i: Library and Save as are as wide as their labels in the interface language need (fr "Bibliothèque",
+// de "Speichern unter"), 88 at least; the picker (and the plugin header's room for it) grows with them
+namespace {
+float libraryCellW(const Ctx& c) { return std::max(88.f, std::ceil(31.f + textW(c, "Library", sgPx(11.5f), false) + 10.f)); }
+float saveCellW(const Ctx& c) { return std::max(88.f, std::ceil(32.f + textW(c, "Save as", sgPx(11.5f), false) + 10.f)); }
+}  // namespace
+float soundPickerW(const Ctx& c) { return 272.f + libraryCellW(c) + 8.f + saveCellW(c) + (c.m.openFormat.empty() ? 0.f : 28.f); }
 
 // The sound picker: previous, the sound's name (its menu: Init, factory sounds, Open file, Library), next;
 // Library; Save as; the open report. From x0 on the bar's row (y 8, 32 tall). Returns its right end.
@@ -153,11 +169,12 @@ float soundPicker(Ctx& c, float x0) {
     const float x = x0, w = 264.f, aw = 24.f;
     layoutBox(c, x, by, w, bh, "preset");
     sgFieldBox(c, x, by, w, bh, false, 3.0f);
+    gl::audit::track(c.p(x, by), c.p(x + w, by + bh));  // K-544: previous, the name and next are one box (crowd::joined)
     for (int s = 0; s < 2; ++s) {
       const float ax = s == 0 ? x : x + w - aw;
       ImGui::PushID(s + 4390);
       ImGui::SetCursorScreenPos(c.p(ax, by));
-      if (ImGui::InvisibleButton("##step", c.F.sz(aw, bh))) libraryStep(c, s == 0 ? -1 : 1);
+      const bool stepHit = ImGui::InvisibleButton("##step", c.F.sz(aw, bh)); gsf::live::item(s == 0 ? "previousSound" : "nextSound"); sgA11y(s == 0 ? i18n::N_("Previous sound in library") : i18n::N_("Next sound in library")); if (stepHit) libraryStep(c, s == 0 ? -1 : 1);
       const bool hv = ImGui::IsItemHovered();
       if (hv) c.a.setHint(s == 0 ? "Previous sound in library" : "Next sound in library");
       iconArrow(c.dl, c.p(ax + aw * 0.5f, cy), c.s(7.5f), s == 0 ? 0 : 1, hv ? P.title : P.text);
@@ -165,7 +182,8 @@ float soundPicker(Ctx& c, float x0) {
     }
     ImGui::SetCursorScreenPos(c.p(x + aw, by));
     if (ImGui::InvisibleButton("##soundname", c.F.sz(w - aw * 2, bh))) ImGui::OpenPopup("##sound");
-    if (ImGui::IsItemHovered()) c.a.setHint(name + ": click for Init, factory sounds, Open file and Library");
+    sgA11y(i18n::N_("Sound"), {}, name);
+    if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("%s: click for Init, factory sounds, Open file and Library"), {name}));
     if (ImGui::BeginPopup("##sound")) {
       soundMenu(c);
       ImGui::EndPopup();
@@ -179,16 +197,20 @@ float soundPicker(Ctx& c, float x0) {
     const float nx = x + aw + 6.f, nw = w - aw * 2 - 12.f - kw;
     std::string shown = name;
     const float np = sgPx(14.5f);
-    while (shown.size() > 2 && textW(c, shown.c_str(), np, false) > nw) shown.pop_back();
-    text(c, nx, cy - np * 0.68f, shown.c_str(), P.hotText, np, false);
+    shown = fitCut(c, shown, nw, np, false, 2);  // (translated, whole characters)
+    textL(c, nx, cy, shown.c_str(), P.hotText, np, false);
   }
   // Library & Save as buttons
+  float libEnd = x0 + 360.f;
   {
-    const float x = x0 + 272.f, w = 88.f;
+    const float x = x0 + 272.f, w = libraryCellW(c);
+    libEnd = x + w;
     layoutBox(c, x, by, w, bh, "Library");
     ImGui::PushID("toplib");
     ImGui::SetCursorScreenPos(c.p(x, by));
     const bool click = ImGui::InvisibleButton("##lb", c.F.sz(w, bh));
+    gsf::live::item("library");
+    sgA11y(i18n::N_("Library"));
     const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive(), on = c.u.view == VLibrary;
     if (on) sgOnBox(c, x, by, w, bh, 3.0f);
     else sgRaised(c, x, by, w, bh, hv, act, 3.0f);
@@ -203,8 +225,9 @@ float soundPicker(Ctx& c, float x0) {
     }
     ImGui::PopID();
   }
-  saveAsButton(c, "save", x0 + 368.f, by, 88.f, bh, true);
-  float leftEnd = x0 + 462.f;
+  const float saveW = saveCellW(c);
+  saveAsButton(c, "save", libEnd + 8.f, by, saveW, bh, true);
+  float leftEnd = libEnd + 8.f + saveW + 6.f;
   if (!c.m.openFormat.empty()) {
     const bool approx = !c.m.openNotes.empty() || !c.m.openMissing.empty();
     const float iw = 24.f;
@@ -234,7 +257,9 @@ void ownSwitches(Ctx& c, float x0) {
   const Pal& P = c.P;
   const float by = 8.f, bh = 32.f;
   {
-    const float sx = x0, sw = 114.f;
+    // K-545h: wider when the labels in the interface language need it (fr "Panneaux"), into the gap before the knob
+    const float need = 2.f * std::ceil(std::max(textW(c, "Panels", 11.5f, false), textW(c, "Patch", 11.5f, false)) + 8.f);
+    const float sx = x0, sw = std::clamp(need, 114.f, 120.f);  // (English: 114 as before; 120 keeps clear of the knob)
     const int hit = sgSeg(c, "pp", sx, by, sw, bh, {"Panels", "Patch"}, c.u.patch ? 1 : 0, 11.5f);
     if (ImGui::IsMouseHoveringRect(c.p(sx, by), c.p(sx + sw, by + bh)))
       c.a.setHint("Panels: Stage Dusk Grid view. Patch: signal-flow boxes and wires (Tab)");
@@ -251,7 +276,7 @@ void ownSwitches(Ctx& c, float x0) {
       MonoText mono;
       std::string vs = ptext(c, G_MasterVol);
       if (const size_t cut = vs.find(" ["); cut != std::string::npos) vs.resize(cut);
-      text(c, x0 + 162.f, 24.f, vs.c_str(), P.hotText, sgPx(10.5f), false);
+      text(c, x0 + 162.f, 24.f, vs.c_str(), P.text, sgPx(10.5f), false);  // a number text is neutral (K-598)
     }
     meterStereo(c, x0 + 228.f, by, bh);
   }
@@ -259,7 +284,9 @@ void ownSwitches(Ctx& c, float x0) {
     const float tx = x0 + 258.f, ty = 10.f, tw = 28.f, th = 28.f;
     layoutBox(c, tx, ty, tw, th, "theme");
     ImGui::SetCursorScreenPos(c.p(tx, ty));
+    gl::audit::nextThemeSwitch();  // K-457: the light audit's crawl does not press it
     const bool click = ImGui::InvisibleButton("##theme", c.F.sz(tw, th));
+    sgA11y(theme::isDark() ? i18n::N_("Switch Gridline to the light theme") : i18n::N_("Switch Gridline to the dark theme"));
     const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     sgRaised(c, tx, ty, tw, th, hv, act, 3.0f);
     themeGlyph(c, c.p(tx + tw * 0.5f, ty + th * 0.5f), c.s(5.5f), hv ? P.title : P.textDim);
@@ -268,7 +295,7 @@ void ownSwitches(Ctx& c, float x0) {
   }
 }
 
-const char* const kTabNames[TabCount] = {"Synth", "Effects", "Links", "Play", "Setup"};
+const char* const kTabNames[TabCount] = {i18n::N_("Synth"), i18n::N_("Effects"), i18n::N_("Links"), i18n::N_("Play"), i18n::N_("Setup")};
 const char* const kTabTips[TabCount] = {"Synth: focused layer stage, sibling layers, filters, amp and modulators",
                                         "Effects: Main, Send A and Send B effect chains",
                                         "Links: modulation matrix grouped by source or target",
@@ -282,7 +309,7 @@ void pickTab(Ctx& c, int i) {
   const int cur = lib ? -1 : tabOf(c.u.view);
   if (i == TabPlay && cur == TabPlay) return;
   if (isOverlay(c.u.view)) closeOverlay(c.u);
-  c.u.view = views[i];
+  c.u.view = views[i], c.u.large = false;  // the tab's own page, not a block's page left open (the Filters page)
   if (i != TabSynth && i != TabEffects) c.u.patch = false;
 }
 
@@ -335,8 +362,13 @@ void topBar(Ctx& c) {
       ImGui::SetCursorScreenPos(c.p(tx, 0));
       if (ImGui::InvisibleButton("##tab", c.F.sz(tw, kTopH - 1))) pickTab(c, i);
       const bool hv = ImGui::IsItemHovered(), on = cur == i;
+      if (a11ytree::collecting()) {  // K-475 A8c: the page tabs, the shown one selected
+        a11ytree::node(a11y::Role::Tab, i18n::tr(names[i]));
+        if (on) a11ytree::states(a11y::state::Selected);
+      }
       if (hv) c.a.setHint(tips[i]);
-      const ImU32 tc = on ? P.title : (hv ? P.text : (lib ? P.textFaint : P.textDim));
+      ImU32 tc = hv ? P.text : (lib ? P.textFaint : P.textDim);
+      if (on) tc = onFace(c, c.p(tx + 2.f, 8.f), c.p(tx + tw - 2.f, kTopH - 9.f), c.s(3.0f), P.hot, underFace(c), "plasma::pageTab");
       if (i == TabLinks && nl > 0) {
         const float lw = textW(c, names[i], tp, on);
         float bw = 0;
@@ -345,13 +377,12 @@ void topBar(Ctx& c) {
           bw = textW(c, badge, sgPx(11.0f), false);
         }
         const float sx = tx + (tw - (lw + 5.f + bw)) * 0.5f;
-        text(c, sx, cy - tp * 0.68f, names[i], tc, tp, on);
+        textL(c, sx, cy, names[i], tc, tp, on);
         MonoText mono;
-        text(c, sx + lw + 5.f, cy - sgPx(11.0f) * 0.68f, badge, P.hotText, sgPx(11.0f), false);
+        textL(c, sx + lw + 5.f, cy, badge, P.hotText, sgPx(11.0f), false, tp);
       } else {
         textMid(c, tx, tx + tw, cy, names[i], tc, tp, on);
       }
-      if (on) c.dl->AddRectFilled(c.p(tx + tw * 0.24f, kTopH - 3.5f), c.p(tx + tw * 0.76f, kTopH - 1.5f), P.hot, c.s(1.0f));
       ImGui::PopID();
       tx += tw;
     }
@@ -391,7 +422,7 @@ void sourceRow(Ctx& c, int src, float x, float y, float w, bool sel, int view, c
     if (view == VLfo) c.u.lfoTab = (src - SrcLfo1) % kLfos;
     c.u.view = view;
   }
-  if (hv) c.a.setHint(dockName(src) + (view >= 0 ? ": click to open \xC2\xB7 drag the dot onto a control to link it" : ": drag the dot onto a control to link it"));
+  if (hv) c.a.setHint(keycaps::fill(view >= 0 ? i18n::N_("%s: click to open \xC2\xB7 drag the dot onto a control to link it") : i18n::N_("%s: drag the dot onto a control to link it"), {dockName(src)}));
   sourceGrip(c, src, x + 11, y + h * 0.5f, 6.0f);
   ImGui::PopID();
 }
@@ -404,8 +435,11 @@ void playChip(Ctx& c, const char* id, float x, float y, float w, float h, int on
   reach(onK);
   const bool on = val(c, onK) >= 0.5, sel = c.u.view == view;
   layoutBox(c, x, y, w, h, name);
+  gl::audit::track(c.p(x, y), c.p(x + w, y + h));  // K-544: its power glyph and name are one chip (crowd::joined)
   ImGui::SetCursorScreenPos(c.p(x + 24.f, y));
   const bool openHit = ImGui::InvisibleButton("##open", c.F.sz(w - 24.f, h));
+  gsf::live::item(gsf::camel(std::string("open ") + name).c_str());  // GSF: openArpeggiator / openPhrases (the chip's name opens its view)
+  sgA11y(name);
   const bool hv = ImGui::IsItemHovered();
   if (sel) sgOnBox(c, x, y, w, h, 3.0f);
   else sgRaised(c, x, y, w, h, hv, false, 3.0f);
@@ -442,7 +476,7 @@ void playBar(Ctx& c) {
   playChip(c, "phr", 752.f, fy, 96.f, fh, G_ClipOn, "Phrases", VPhrases, "Phrases: power toggles phrase player, name opens it");
   // Key & Scale readout + Play More popup (reaches every extra play param)
   {
-    static const std::vector<int> kPlayMore = {G_Key, G_Scale, G_PortaCurve, G_PortaAlways, G_PortaScaled, G_BendUp, G_BendDown, G_Swing, G_SwingDiv};
+    static const std::vector<int> kPlayMore = {tailP(T_KeyFrom), G_Key, G_Scale, G_PortaCurve, G_PortaAlways, G_PortaScaled, G_BendUp, G_BendDown, G_Swing, G_SwingDiv};
     for (int k : kPlayMore) reach(k);
     const float kx = 864.f, kw = 166.f;
     ImGui::PushID("keyscale");
@@ -451,21 +485,34 @@ void playBar(Ctx& c) {
     const bool hv = ImGui::IsItemHovered();
     if (hv) c.a.setHint("Key, scale, glide options, bend range, swing and key zones (click to edit)");
     const float tp = sgPx(11.0f);
-    const std::string keyS = ptext(c, G_Key);
-    const std::string sclS = ptext(c, G_Scale);
+    // K-477 H5: Key from the song: the song's key where the playhead is, "song"
+    const bool fromSong = c.st.params.size() > static_cast<size_t>(tailP(T_KeyFrom)) && c.st.params[static_cast<size_t>(tailP(T_KeyFrom))] >= 0.5f;
+    std::string keyS = ptext(c, G_Key), sclS = ptext(c, G_Scale);
+    if (fromSong) {
+      const ops::KeyAt k = ops::keyAt(c.a.doc.song(), static_cast<Tick>(c.a.engine.position()));
+      keyS = k.found() ? ops::keyName(k.root, k.scale) : std::string(i18n::tr("own"));
+      sclS = i18n::tr("from the song");
+    }
+    sgA11y(i18n::N_("Key and scale"), {}, keyS + ", " + sclS);
     float px = kx + 4.f;
-    labelBeside(c, px, fy, fh, "Key", hv ? P.text : P.textDim, tp, false);
-    px += textW(c, "Key", tp, false) + 5.f;
+    labelBeside(c, px, fy, fh, C_("musical key", "Key"), hv ? P.text : P.textDim, tp, false);
+    px += textW(c, C_("musical key", "Key"), tp, false) + 5.f;
     labelBeside(c, px, fy, fh, keyS.c_str(), P.hotText, tp, false);
-    px += textW(c, keyS.c_str(), tp, false) + 12.f;
+    px += textW(c, keyS.c_str(), tp, false) + (fromSong ? 5.75f : 12.f);  // (5.75: the dot's narrow left bearing)
+    if (fromSong) {  // "Key G Major · from the song": the same 5 px gaps as Key -> value
+      labelBeside(c, px, fy, fh, "\xC2\xB7", P.textDim, tp, false);
+      px += textW(c, "\xC2\xB7", tp, false) + 5.f;
+    }
     const float rem = kx + kw - px;
     if (rem > 40.f) {
-      labelBeside(c, px, fy, fh, "Scale", hv ? P.text : P.textDim, tp, false);
-      px += textW(c, "Scale", tp, false) + 5.f;
+      if (!fromSong) {
+        labelBeside(c, px, fy, fh, C_("musical scale", "Scale"), hv ? P.text : P.textDim, tp, false);
+        px += textW(c, C_("musical scale", "Scale"), tp, false) + 5.f;
+      }
       std::string sc = sclS;
       const float sr = kx + kw - px;
-      while (sc.size() > 2 && textW(c, sc.c_str(), tp, false) > sr) sc.pop_back();
-      if (!sc.empty()) labelBeside(c, px, fy, fh, sc.c_str(), P.hotText, tp, false);
+      sc = fitCut(c, sc, sr, tp, false, 2);  // (translated, whole characters)
+      if (!sc.empty()) labelBeside(c, px, fy, fh, sc.c_str(), fromSong ? P.textDim : P.hotText, tp, false);
     }
     if (ImGui::BeginPopup("##ksmore")) {
       paramRows(c, kPlayMore);
@@ -479,6 +526,8 @@ void playBar(Ctx& c) {
     const float kx = 1144.f, w = 112.f;
     ImGui::SetCursorScreenPos(c.p(kx, fy));
     const bool click = ImGui::InvisibleButton("##kbd", c.F.sz(w, fh));
+    gsf::live::item("keyboardDrawer");
+    sgA11y(i18n::N_("Keyboard"));
     const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     layoutBox(c, kx, fy, w, fh, "Keyboard");
     if (c.u.drawer) sgOnBox(c, kx, fy, w, fh, 3.0f);
@@ -556,7 +605,7 @@ void drawFrame(Ctx& c) {
     u.drawer = !u.drawer;
   {
     const float want = u.drawer && !isOverlay(u.view) ? 1.f : 0.f;
-    const bool anim = c.a.settings.getBool("ui.animations") && !std::getenv("GL_PLASMA_VIEW") && !std::getenv("GL_PLASMA_VIEWS");
+    const bool anim = motion::animationsOn() && !std::getenv("GL_PLASMA_VIEW") && !std::getenv("GL_PLASMA_VIEWS");
     u.drawerT = anim ? (std::fabs(want - u.drawerT) < 0.01f ? want : u.drawerT + (want - u.drawerT) * std::min(1.f, ImGui::GetIO().DeltaTime * 14.f)) : want;
   }
   panelRect(c, 0, 0, kW, kH, P.frame);
@@ -610,7 +659,7 @@ void drawFrame(Ctx& c) {
   if (!u.large && (u.view == VFilters || u.view == VAmp)) u.view = VLayer;
   // the advanced panel grows from its block (a fifth of a second), and shrinks back on close
   {
-    const bool anim = c.a.settings.getBool("ui.animations") && !std::getenv("GL_PLASMA_VIEW") && !std::getenv("GL_PLASMA_VIEWS");
+    const bool anim = motion::animationsOn() && !std::getenv("GL_PLASMA_VIEW") && !std::getenv("GL_PLASMA_VIEWS");
     const float step = anim ? ImGui::GetIO().DeltaTime / 0.18f : 1.f;
     if (u.closing) {
       u.expandT -= step;
@@ -661,9 +710,9 @@ void drawFrame(Ctx& c) {
   } else {
     // with the drawer out the view is shorter: it scrolls (wheel) so nothing hides behind it
     const float dh = drawerH(u);
-    u.stageScroll = std::clamp(u.stageScroll, 0.f, dh);
+    u.stageScroll = gl::clampSafe(u.stageScroll, 0.f, dh);
     if (dh > 0 && ImGui::IsMouseHoveringRect(c.p(0, kStageHeadY), c.p(kStageW, kPlayY - dh)) && ImGui::GetIO().MouseWheel != 0 && !ImGui::IsAnyItemActive())
-      u.stageScroll = std::clamp(u.stageScroll - ImGui::GetIO().MouseWheel * 48.f, 0.f, dh);
+      u.stageScroll = gl::clampSafe(u.stageScroll - ImGui::GetIO().MouseWheel * 48.f, 0.f, dh);
     skin::Form G = c.F;
     G.o.y -= u.stageScroll * G.s;
     Ctx sc{c.a, c.t, G, c.dl, c.st, c.m, c.u, c.P, c.live, c.hasLive, c.graph};
@@ -712,7 +761,7 @@ void stageView(Ctx& c) {
 void scrollBody(Ctx& c, float x, float y0, float w, float y1, float& sc, float& content,
                 const std::function<float(Ctx&, float, float, float)>& fn) {
   const float bh = y1 - y0;
-  sc = std::clamp(sc, 0.f, std::max(0.f, content - bh));
+  sc = gl::clampSafe(sc, 0.f, std::max(0.f, content - bh));
   const ImVec2 a = c.p(x + 3, y0), b = c.p(x + w - 3, y1);
   ImGui::PushClipRect(a, b, true);
   layoutScroll(c);
@@ -729,7 +778,7 @@ void scrollBody(Ctx& c, float x, float y0, float w, float y1, float& sc, float& 
   if (content > bh) {
     if (ImGui::IsMouseHoveringRect(a, b) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemActive()) {
       const float wh = ImGui::GetIO().MouseWheel;
-      if (wh != 0) sc = std::clamp(sc - wh * 48.f, 0.f, content - bh);
+      if (wh != 0) sc = gl::clampSafe(sc - wh * 48.f, 0.f, content - bh);
     }
     const float th = bh * bh / content, ty = y0 + (bh - th) * (sc / std::max(1.f, content - bh));
     c.dl->AddRectFilled(c.p(x + w - 8, y0), c.p(x + w - 5, y1), theme::withAlpha(c.P.line, 0.5f), c.s(2));

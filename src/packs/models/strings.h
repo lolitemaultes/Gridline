@@ -39,7 +39,10 @@ enum TsParam {
   TsS2Ratio = TsMod1 + 4 * kTsMods, TsDlySync, TsTranspose,
   TsCount,
   // Gridline-side (J-33): 0 = J-22 waveguide engine, 1 = reference engine (twinref.h).
-  TsEngine = TsCount, TsParamCount
+  TsEngine = TsCount,
+  // 0.8.0, hidden: 1 = the exciter's low cut goes as low as it is set, as before 0.8.0 (songs saved then); 0 = it stops
+  // at half the note. The waveguide engine alone reads it.
+  TsOldLoCut, TsParamCount
 };
 enum TsModField { TmSource, TmAmount, TmNegative, TmDest, TmStride };
 inline constexpr int tsMod(int slot, int field) { return TsMod1 + slot * TmStride + field; }
@@ -52,7 +55,8 @@ inline constexpr int kTsRatios = 7;     // string 2 ratio steps (TsS2Ratio raw 0
 inline constexpr int kTsDlySyncs = 10;  // delay sync steps (TsDlySync raw 0..9, 0 = free)
 
 // --------------------------------------------------------------- Plucker
-enum PkParam { PkDecay = 0, PkColor, PkNormalize, PkGate, PkWiden, PkCount };
+// K-481: PkLevel is Gridline's output level, 0..200 % (100 %: as before); the reference's state has tags 0..4 only.
+enum PkParam { PkDecay = 0, PkColor, PkNormalize, PkGate, PkWiden, PkLevel, PkCount };
 
 // ------------------------------------------------------------- Step Bass
 // Patch parameters: index = the reference's patch float index 0..40 (= its

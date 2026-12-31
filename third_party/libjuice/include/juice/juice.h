@@ -122,6 +122,8 @@ JUICE_EXPORT juice_agent_t *juice_create(const juice_config_t *config);
 JUICE_EXPORT void juice_destroy(juice_agent_t *agent);
 
 JUICE_EXPORT int juice_gather_candidates(juice_agent_t *agent);
+// Gridline change (K-839): server names are still being looked up (juice_destroy would wait for that).
+JUICE_EXPORT bool juice_is_resolving(juice_agent_t *agent);
 JUICE_EXPORT int juice_get_local_description(juice_agent_t *agent, char *buffer, size_t size);
 JUICE_EXPORT int juice_set_remote_description(juice_agent_t *agent, const char *sdp);
 JUICE_EXPORT int juice_add_remote_candidate(juice_agent_t *agent, const char *sdp);

@@ -22,6 +22,7 @@
 #include "../core/PluginInfo.h"
 #include "../core/Png.h"
 #include "../core/Project.h"
+#include "../core/Update.h"
 #include "../core/Zip.h"
 #include "Session.h"
 
@@ -304,7 +305,9 @@ std::string Session::stateToLocal(const std::string& shared) const {
   if (!safeMediaName(rel)) return shared;
   if (auto it = stateCache_.find(rel); it != stateCache_.end()) return it->second;
   std::string file, data;
-  if (!readFileText(localPath(rel), file, kMaxStateFileBytes) || !decompressState(file, data)) return shared;  // still arriving
+  if (!readFileText(localPath(rel), file, kMaxStateFileBytes)) return shared;  // still arriving
+  // K-643: the plugin reads what the shared project names, not what someone else put under that name in the folder.
+  if (update::sha256Hex(file) != fs::path(rel).stem().string() || !decompressState(file, data)) return shared;
   if (stateCache_.size() >= 8) stateCache_.clear();
   stateCache_[rel] = data;
   stateRefs_[stateKey(data)] = rel;

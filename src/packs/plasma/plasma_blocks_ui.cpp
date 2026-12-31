@@ -18,12 +18,17 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "../../app/GsfLive.h"
 #include "../../app/Theme.h"
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "plasma_dsp.h"
+#include "plasma_filter_node.h"
+#include "plasma_graph.h"
 #include "plasma_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::plasma::ui {
 
@@ -44,8 +49,7 @@ std::string fitStr(const Ctx& c, const std::string& s, float maxW, float px, boo
   if (wOf(s) <= maxW) return s;
   std::string t = s;
   while (t.size() > 1) {
-    t.pop_back();
-    while (!t.empty() && (static_cast<unsigned char>(t.back()) & 0xC0) == 0x80) t.pop_back();
+    i18n::dropLastChar(t);  // a whole UTF-8 character
     while (!t.empty() && t.back() == ' ') t.pop_back();
     const std::string sh = t + ".";
     if (!t.empty() && wOf(sh) <= maxW) return sh;
@@ -248,7 +252,7 @@ void drawFilterWell(Ctx& c, int f, float x, float y, float w, float h) {
     return x + pad + static_cast<float>(u) * (w - pad * 2.f);
   };
   const float top = y + 16.f;
-  auto ly = [&](float db) { return std::clamp(top - db * (h - 24.f) / 36.f, y + 3.f, y + h - 2.f); };
+  auto ly = [&](float db) { return gl::clampSafe(top - db * (h - 24.f) / 36.f, y + 3.f, y + h - 2.f); };
   dotsV(c, lx(100.0), y + 4.f, y + h - 4.f);
   dotsV(c, lx(1000.0), y + 4.f, y + h - 4.f);
   dotsV(c, lx(10000.0), y + 4.f, y + h - 4.f);
@@ -292,24 +296,66 @@ void drawFilterWell(Ctx& c, int f, float x, float y, float w, float h) {
       mpts[static_cast<size_t>(i)] = c.p(lx(hz[i]), ly(db));
     }
     for (int i = 0; i + 1 < N; i += 2) c.dl->AddLine(mpts[static_cast<size_t>(i)], mpts[static_cast<size_t>(i + 1)], c.P.mod, std::max(1.2f, c.s(1.4f)));
-    const int mi = std::clamp(static_cast<int>(std::lround(std::log(modCut / 20.0) / std::log(1000.0) * (N - 1))), 0, N - 1);
-    c.dl->AddCircleFilled(mpts[static_cast<size_t>(mi)], c.s(2.6f), c.P.mod, 12);
+    const graph::FilterNode mn = graph::filterNode(ftype, 48000, modCut, res, var);
+    c.dl->AddCircleFilled(c.p(lx(mn.hz), ly(static_cast<float>(mn.db))), c.s(2.6f), c.P.mod, 12);
   }
-  c.dl->AddPolyline(pts.data(), N, curveCol, 0, std::max(1.3f, c.s(1.6f)));
-  const int ci = std::clamp(static_cast<int>(std::lround(std::log(setCut / 20.0) / std::log(1000.0) * (N - 1))), 0, N - 1);
-  c.dl->AddCircleFilled(pts[static_cast<size_t>(ci)], c.s(3.4f), c.P.well, 12);
-  c.dl->AddCircle(pts[static_cast<size_t>(ci)], c.s(3.4f), on ? c.P.hot : c.P.textFaint, 12, std::max(1.3f, c.s(1.6f)));
+  // the cutoff / resonance point: on the line at the cutoff (a vertex of it, so the line passes through it)
+  const graph::FilterNode node = graph::filterNode(ftype, 48000, setCut, res, var);
+  const ImVec2 np = c.p(lx(node.hz), ly(static_cast<float>(node.db)));
+  if (np.x > pts.front().x && np.x < pts.back().x) {
+    auto at = std::lower_bound(pts.begin(), pts.end(), np.x, [](const ImVec2& q, float vx) { return q.x < vx; });
+    if (at->x == np.x) *at = np;
+    else pts.insert(at, np);
+  }
+  c.dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), curveCol, 0, std::max(1.3f, c.s(1.6f)));
+  c.dl->AddCircleFilled(np, c.s(3.4f), c.P.well, 12);
+  c.dl->AddCircle(np, c.s(3.4f), on ? c.P.hot : c.P.textFaint, 12, std::max(1.3f, c.s(1.6f)));
   c.dl->PopClipRect();
 
   // Direct drag: cutoff (X) & resonance (Y); double-click opens Filters view
   ImGui::SetCursorScreenPos(c.p(x, y));
   ImGui::InvisibleButton("##fg", c.F.sz(w, h));
-  if (ImGui::IsItemActive() && (ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0)) {
-    const ImVec2 m = ImGui::GetIO().MousePos, a = c.p(x, y), b = c.p(x + w, y + h);
-    const double fx = std::clamp((m.x - a.x) / std::max(1.f, b.x - a.x), 0.f, 1.f);
-    const double fy = std::clamp(1.0 - (m.y - a.y) / std::max(1.f, b.y - a.y), 0.0, 1.0);
-    setv(c, filtP(f, F_Freq), std::clamp(cutoffNorm(20.0 * std::pow(1000.0, fx)), 0.0, 1.0), true);
-    setv(c, filtP(f, F_Res), fy, true);
+  gsf::live::item(("filters/filter[#filter:" + std::to_string(f + 1) + "]/graph").c_str());
+  {
+    // Left / right: the cutoff, the press keeping its offset from the point (the plot's log scale). Up / down:
+    // the resonance whose point is at the pointer's height, so the point stays on the line under the pointer
+    // (graph::filterResFor); a shape the resonance barely moves: relative.
+    static float grabDx = 0, grabDy = 0, relY = 0;
+    static double relRes = 0;
+    static bool rel = false;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsItemActivated()) {
+      grabDx = np.x - io.MouseClickedPos[ImGuiMouseButton_Left].x;
+      grabDy = np.y - io.MouseClickedPos[ImGuiMouseButton_Left].y;
+      rel = false;
+    }
+    if (ImGui::IsItemActive() && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
+      const ImVec2 m = io.MousePos, a = c.p(x + pad, y), b = c.p(x + w - pad, y + h);
+      const double u = std::clamp((m.x + grabDx - a.x) / std::max(1.f, b.x - a.x), 0.f, 1.f);
+      const double newV = std::clamp(cutoffNorm(20.0 * std::pow(1000.0, u)), 0.0, 1.0);
+      setv(c, filtP(f, F_Freq), newV, true);
+      const float yTop = c.p(0, y + 3.f).y, yBot = c.p(0, y + h - 2.f).y;
+      const float sy = gl::clampSafe(m.y + grabDy, yTop, yBot);
+      const float ty = y + (sy - a.y) / std::max(1.f, b.y - a.y) * h;  // design y
+      const double want = static_cast<double>(top - ty) * 36.0 / static_cast<double>(h - 24.f);
+      bool flat = false;
+      const double r = graph::filterResFor(ftype, 48000, cutoffHz(newV), var, want, flat);
+      if (flat) {
+        if (!rel) rel = true, relRes = res, relY = m.y;
+        setv(c, filtP(f, F_Res), std::clamp(relRes + (relY - m.y) / std::max(1.f, b.y - a.y), 0.0, 1.0), true);
+      } else {
+        rel = false;
+        setv(c, filtP(f, F_Res), r, true);
+      }
+    }
+    pui::DevPoints dp;  // dev / tests: "ptat plasma.ftile<f> 0", "dot plasma.ftileline<f>"
+    const ImVec2 a = c.p(x, y), b = c.p(x + w, y + h);
+    dp.x0 = a.x, dp.y0 = a.y, dp.x1 = b.x, dp.y1 = b.y;
+    dp.pts.assign(1, {static_cast<double>((np.x - a.x) / std::max(1.f, b.x - a.x)), static_cast<double>((b.y - np.y) / std::max(1.f, b.y - a.y)), 0.0});
+    dp.at.assign(1, np);
+    dp.drag = ImGui::IsItemActive() ? 0 : -1;
+    pui::devPointsSet("plasma.ftile" + std::to_string(f), dp);
+    pui::devDotSet("plasma.ftileline" + std::to_string(f), np, pts.data(), static_cast<int>(pts.size()), true);
   }
   if (ImGui::IsItemDeactivated()) c.a.doc.endGesture();
   if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) c.u.large = true, openView(c.u, VFilters);
@@ -330,7 +376,7 @@ void drawFilterCard(Ctx& c, int f, float x) {
   {
     const std::vector<int> fMore = {filtP(f, F_Stereo), filtP(f, F_Wet), filtP(f, F_Level), filtP(f, F_X), filtP(f, F_Y),
                                     tailP(f == 0 ? T_Pad1 : T_Pad2), tailP(T_KeyCentre), tailP(T_DriveMode),
-                                    routeP(f == 0 ? RtF1 : RtF2, R_Dest), routeP(f == 0 ? RtF1 : RtF2, R_Balance),
+                                    routeP(f == 0 ? RtF1 : RtF2, R_Dest),
                                     routeP(f == 0 ? RtF1 : RtF2, R_Bus1), routeP(f == 0 ? RtF1 : RtF2, R_Bus2),
                                     tailP(f == 0 ? T_RawF1 : T_RawF2)};
     for (int k : fMore) reach(k);
@@ -338,6 +384,8 @@ void drawFilterCard(Ctx& c, int f, float x) {
     layoutBox(c, bx, by, 24.f, 24.f, "fmore");
     ImGui::SetCursorScreenPos(c.p(bx, by));
     bool openPop = ImGui::InvisibleButton("##fm", c.F.sz(24.f, 24.f));
+    gsf::live::item(("filters/filter[#filter:" + std::to_string(f + 1) + "]/more").c_str());
+    sgA11y(i18n::N_("More settings, filter"), std::to_string(f + 1));
     const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     if (f == 0 && c.u.devMenu) {
       static int first = -1;
@@ -353,11 +401,11 @@ void drawFilterCard(Ctx& c, int f, float x) {
       ImGui::Separator();
       paramRows(c, fMore);
       ImGui::Separator();
-      const char* srcs[5] = {"Layer 1", "Layer 2", "Layer 3", "Root", "Texture"};
+      const char* srcs[5] = {"Layer 1", "Layer 2", "Layer 3", C_("plasma part", "Root"), "Texture"};
       const int rs[5] = {RtA, RtB, RtC, RtSub, RtNoise};
       if (ImGui::BeginMenu(i18n::tr("Inputs"))) {
         for (int i = 0; i < 5; ++i)
-          if (ImGui::MenuItem(srcs[i], nullptr, routeFeeds(c, rs[i], f))) routeToggleFeed(c, rs[i], f);
+          if (ImGui::MenuItem(i18n::tr(srcs[i]), nullptr, routeFeeds(c, rs[i], f))) routeToggleFeed(c, rs[i], f);
         ImGui::EndMenu();
       }
       if (f == 1) {
@@ -408,13 +456,13 @@ void drawMiniEnv(const Ctx& c, int e, float x, float y, float w, float h, bool n
       c.dl->AddCircle(np, c.s(2.8f), col, 10, std::max(1.2f, c.s(1.4f)));
     }
   }
-  if (playing(c) && c.live.envStage[e] > 0) {
-    const float lv = std::clamp(c.live.env[e], 0.f, 1.f);
-    float tx = a + d + hold * 0.5f, ty = sy;
-    if (c.live.envStage[e] == 1) tx = a * lv, ty = bot - (bot - top) * lv;
-    else if (c.live.envStage[e] == 3) tx = a + d * 0.5f, ty = bot - (bot - top) * lv;
-    else if (c.live.envStage[e] >= 5) tx = a + d + hold + r * 0.5f, ty = bot - (bot - top) * lv;
-    glowDot(c, c.p(X(tx), ty), 2.8f, c.P.hot);
+  if (playing(c) && c.live.envStage[e] > 0) {  // K-538: on the drawn picture, at the engine's progress through the stage
+    graph::MiniEnv m;
+    m.a = a, m.d = d, m.hold = hold, m.r = r, m.s = s;
+    const double scale = val(c, G_EnvScale);
+    auto secs = [&](int k) { return envTime(val(c, envP(e, k))) * scale; };
+    const graph::Dot dot = graph::miniEnvDot(m, c.live.envStage[e], c.live.envTime[e], c.live.env[e], secs(E_Attack), secs(E_Hold), secs(E_Decay), secs(E_Release));
+    glowDot(c, c.p(X(dot.t), bot - (bot - top) * dot.level), 2.8f, c.P.hot);
   }
 }
 
@@ -439,7 +487,7 @@ void drawAmpCard(Ctx& c) {
       dvw = textW(c, ds.c_str(), sgPx(11.f), false);
     }
     const float dlw = textW(c, "Depth", sgPx(11.f), false);
-    const float kw = textW(c, "Keys", sgPx(11.f), false) + 16.f;
+    const float kw = textW(c, C_("key range", "Keys"), sgPx(11.f), false) + 16.f;
     const float kx = x + w - 12.f - kw;
     const float dx = kx - 12.f - dvw - 4.f - dlw;
     if (dx > x + 140.f) {
@@ -453,8 +501,9 @@ void drawAmpCard(Ctx& c) {
     }
     ImGui::SetCursorScreenPos(c.p(kx, y + 10.f));
     if (ImGui::InvisibleButton("##ampkeys", c.F.sz(kw, 22.f))) ImGui::OpenPopup("##ampmore");
+    sgA11y(i18n::N_("Volume key settings"));
     const bool hv = ImGui::IsItemHovered();
-    text(c, kx, y + 16.f, "Keys", hv ? c.P.hotText : c.P.text, sgPx(11.f), false);
+    text(c, kx, y + 16.f, C_("key range", "Keys"), hv ? c.P.hotText : c.P.text, sgPx(11.f), false);
     iconArrow(c.dl, c.p(kx + kw - 5.f, y + 21.f), c.s(5.0f), 3, hv ? c.P.text : c.P.textDim);
     if (hv) c.a.setHint("Envelope 1 options, curves, hold & Envelope editor");
     if (ImGui::BeginPopup("##ampmore")) {
@@ -480,18 +529,20 @@ void drawAmpCard(Ctx& c) {
 void drawMiniLfo(const Ctx& c, int l, float x, float y, float w, float h, ImU32 col) {
   dotsH(c, x, x + w, y + h * 0.5f);
   const Curve cv = lfoShapePublic(c, l);
+  const bool bankLaw = val(c, tailP(T_LfoLaw)) >= 0.5;  // K-538: the bend the engine plays
+  auto yAt = [&](float u) { return y + h - 2.f - static_cast<float>(std::clamp(lfoCurveAt(cv, u, bankLaw), 0.0, 1.0)) * (h - 4.f); };
   constexpr int N = 48;
   std::vector<ImVec2> pts(N + 1);
   for (int i = 0; i <= N; ++i) {
     const float u = i / static_cast<float>(N);
-    const float v = static_cast<float>(std::clamp(curveAt(cv, u), 0.0, 1.0));
-    pts[static_cast<size_t>(i)] = c.p(x + u * w, y + h - 2.f - v * (h - 4.f));
+    pts[static_cast<size_t>(i)] = c.p(x + u * w, yAt(u));
   }
   c.dl->AddPolyline(pts.data(), N + 1, col, 0, std::max(1.2f, c.s(1.4f)));
-  const float ph = playing(c) ? (c.live.lfoPhase[l] - std::floor(c.live.lfoPhase[l])) : 0.62f;
-  const int pi = std::clamp(static_cast<int>(std::lround(ph * N)), 0, N);
+  // K-538: the dot where the engine reads the shape, on the curve (it snapped to the nearest of the line's
+  // 49 points before, and ran on the raw phase in reverse, ping-pong or swing)
+  const float ph = playing(c) ? std::clamp(c.live.lfoRead[l], 0.f, 1.f) : 0.62f;
   vline(c, x + ph * w, y, y + h, theme::withAlpha(c.P.text, c.P.dark ? 0.12f : 0.14f));
-  glowDot(c, pts[static_cast<size_t>(pi)], 2.6f, c.P.hot);
+  glowDot(c, c.p(x + ph * w, yAt(ph)), 2.6f, c.P.hot);
 }
 
 void drawLfoTile(Ctx& c, int l, float x) {
@@ -503,10 +554,10 @@ void drawLfoTile(Ctx& c, int l, float x) {
   sourceGrip(c, src, x + 18.f, y + 19.f, 7.0f);
   const std::string title = "LFO " + std::to_string(l + 1);
   ImGui::SetCursorScreenPos(c.p(x + 30.f, y + 6.f));
-  if (ImGui::InvisibleButton("##lt", c.F.sz(64.f, 24.f))) c.u.selMod = l;
+  const bool ltHit = ImGui::InvisibleButton("##lt", c.F.sz(64.f, 24.f)); gsf::live::item(("lfos/lfo[#lfo:" + std::to_string(l + 1) + "]/title").c_str()); sgA11y(i18n::N_("LFO"), std::to_string(l + 1)); if (ltHit) c.u.selMod = l;
   if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) c.u.lfoTab = l, openView(c.u, VLfo);
-  if (ImGui::IsItemHovered()) c.a.setHint(title + ": click to select, double-click to edit shape & rate");
-  text(c, x + 32.f, y + 12.f, title.c_str(), sel ? c.P.hotText : c.P.title, sgPx(12.f), true);
+  if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("%s: click to select, double-click to edit shape & rate"), {trs(title)}));
+  text(c, x + 32.f, y + 12.f, title.c_str(), sgCardInk(c, sel), sgPx(12.f), true);
   const int n = linksOf(c, src) + linksOf(c, SrcLfo1Y + l);
   if (n > 0) {
     char lb[24];
@@ -516,9 +567,9 @@ void drawLfoTile(Ctx& c, int l, float x) {
   }
   drawMiniLfo(c, l, x + 12.f, y + 38.f, 72.f, 38.f, sel ? c.P.knob : c.P.textDim);
   ImGui::SetCursorScreenPos(c.p(x + 12.f, y + 38.f));
-  if (ImGui::InvisibleButton("##lg", c.F.sz(72.f, 38.f))) c.u.selMod = l;
+  const bool lgHit = ImGui::InvisibleButton("##lg", c.F.sz(72.f, 38.f)); gsf::live::item(("lfos/lfo[#lfo:" + std::to_string(l + 1) + "]/graph").c_str()); if (lgHit) c.u.selMod = l;
   if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) c.u.lfoTab = l, openView(c.u, VLfo);
-  if (ImGui::IsItemHovered()) c.a.setHint(title + ": double-click to open LFO editor");
+  if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("%s: double-click to open LFO editor"), {trs(title)}));
   // Rate label + interactive mono readout
   text(c, x + 94.f, y + 40.f, "Rate", c.P.textDim, sgPx(10.5f), false);
   {
@@ -544,9 +595,10 @@ void drawEnv2Tile(Ctx& c, float x) {
   sourceGrip(c, src, x + 18.f, y + 19.f, 7.0f);
   ImGui::SetCursorScreenPos(c.p(x + 30.f, y + 6.f));
   if (ImGui::InvisibleButton("##et", c.F.sz(110.f, 24.f))) c.u.selMod = 2;
+  sgA11y(i18n::N_("Envelope 2"));
   if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) c.u.envTab = 1, openView(c.u, VEnv);
   if (ImGui::IsItemHovered()) c.a.setHint("Envelope 2: double-click to open envelope editor");
-  text(c, x + 32.f, y + 12.f, "Envelope 2", sel ? c.P.hotText : c.P.title, sgPx(12.f), true);
+  text(c, x + 32.f, y + 12.f, "Envelope 2", sgCardInk(c, sel), sgPx(12.f), true);
   const int n = linksOf(c, src);
   if (n > 0) {
     char lb[24];
@@ -577,8 +629,11 @@ void drawEnv2Tile(Ctx& c, float x) {
   ImGui::PopID();
 }
 
-void drawMacrosTile(Ctx& c, float x) {
-  const float y = 652.f, w = 380.f, h = 88.f;
+void drawMacrosTile(Ctx& c, float x, float w) {
+  const float y = 652.f, h = 88.f;
+  // 380 wide, or less where the played sources beside it need more (perfTile): then the margins give the room first, so
+  // that the names keep theirs
+  const float side = w < 380.f ? 6.f : 12.f, cell = (w - 2.f * side) / static_cast<float>(kMacros);
   ImGui::PushID("sgmacros");
   sgCard(c, x, y, w, h, false);
   text(c, x + 12.f, y + 12.f, "Macros", c.P.title, sgPx(12.f), true);
@@ -586,17 +641,24 @@ void drawMacrosTile(Ctx& c, float x) {
   for (int j = 0; j < kMacros; ++j)
     if (linksOf(c, SrcMacro1 + j) > 0 || val(c, macroP(j)) > 0.001 || !c.m.macroName[static_cast<size_t>(j)].empty()) ++used;
   char mb[24];
-  std::snprintf(mb, sizeof mb, "%d of %d", std::max(used, 1), kMacros);
+  std::snprintf(mb, sizeof mb, i18n::tr("%d of %d"), std::max(used, 1), kMacros);
   textR(c, x + w - 12.f, y + 12.f, mb, c.P.textDim, sgPx(10.5f), false);
   for (int j = 0; j < kMacros; ++j) {
     ImGui::PushID(j);
-    const float cx = x + 12.f + 22.25f + 44.5f * j;
-    const std::string nm = c.m.macroName[static_cast<size_t>(j)].empty() ? ("M" + std::to_string(j + 1)) : c.m.macroName[static_cast<size_t>(j)];
+    const float cx = x + side + cell * (static_cast<float>(j) + 0.5f);
+    // a macro still under its default name shows its short name (eight "Macro N" in 44-unit cells ran
+    // together, 3 px apart); a name the sound gives it stays
+    const std::string& given = c.m.macroName[static_cast<size_t>(j)];
+    const bool plain = given.empty() || given == "Macro " + std::to_string(j + 1);
+    const std::string nm = plain ? ("M" + std::to_string(j + 1)) : given;
     const bool isZero = val(c, macroP(j)) <= 0.001;
-    sgKnob(c, macroP(j), cx, y + 35.f, 22.f, 44.f, nm.c_str(), false, isZero, false, false);
+    sgKnob(c, macroP(j), cx, y + 35.f, 22.f, std::min(44.f, cell + 0.6f), nm.c_str(), false, isZero, false, false);
     // Label click arms/drags this Macro as a modulation source; right-click renames via knob menu
-    ImGui::SetCursorScreenPos(c.p(cx - 21.f, y + 60.f));
-    if (ImGui::InvisibleButton("##mlnk", c.F.sz(42.f, 18.f))) {
+    ImGui::SetCursorScreenPos(c.p(cx - cell * 0.5f + 1.25f, y + 60.f));
+    const bool mlnkHit = ImGui::InvisibleButton("##mlnk", c.F.sz(cell - 2.5f, 18.f));
+    gsf::live::item(("macros/macro[#macro:" + std::to_string(j + 1) + "]/source").c_str());  // K-482 H1
+    sgA11y(i18n::N_("Modulation source"), nm);
+    if (mlnkHit) {
       const int src = SrcMacro1 + j;
       c.u.linkSrc = (c.u.linkSrc == src) ? -1 : src;
     }
@@ -608,30 +670,50 @@ void drawMacrosTile(Ctx& c, float x) {
       ImGui::GetForegroundDrawList()->AddCircleFilled(m, c.s(4.f), c.P.mod);
       ImGui::EndDragDropSource();
     }
-    if (ImGui::IsItemHovered()) c.a.setHint(nm + ": drag label onto any knob to link, click for Link mode, right-click knob to rename");
+    if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("%s: drag label onto any knob to link, click for Link mode, right-click knob to rename"), {trs(nm)}));
     macroRenamePopup(c, j);
     ImGui::PopID();
   }
   ImGui::PopID();
 }
 
-void drawPerfTile(Ctx& c, float x) {
-  const float y = 652.f, w = 168.f, h = 88.f;
+const char* const kPerfNames[3] = {"Velocity", "Mod wheel", "Pressure"};
+// The tile of the played sources: 168 wide, unless a language's name is too long for the space beside its value (Japanese; how
+// long depends on the computer's font). Then its margins get smaller and the tile as wide as the name needs; the macros
+// beside it give the room.
+struct PerfTile {
+  float w = 168.f, dot = 20.f, right = 12.f;  // width, centre of the source dots, margin at the right
+};
+PerfTile perfTile(const Ctx& c) {
+  float name = 0, value = 0;
+  for (const char* n : kPerfNames) name = std::max(name, textW(c, n, sgPx(11.f), false));
+  {
+    MonoText mono;
+    value = textW(c, "0.00", sgPx(10.8f), false);
+  }
+  PerfTile t;
+  if (t.dot + 14.f + name + 5.f + value + t.right <= t.w) return t;
+  t.dot = 14.5f, t.right = 8.f;
+  t.w = gl::clampSafe(std::ceil(t.dot + 14.f + name + 4.5f + value + t.right), t.w, 224.f);
+  return t;
+}
+
+void drawPerfTile(Ctx& c, float x, const PerfTile& tile) {
+  const float y = 652.f, w = tile.w, h = 88.f;
   ImGui::PushID("sgperf");
   sgCard(c, x, y, w, h, false);
   const int srcs[3] = {SrcVelo, SrcModWheel, SrcAftertouch};
-  const char* names[3] = {"Velocity", "Mod wheel", "Pressure"};
   for (int j = 0; j < 3; ++j) {
     const float ry = y + 12.f + j * 23.f;
-    sourceGrip(c, srcs[j], x + 20.f, ry + 8.f, 6.5f);
-    text(c, x + 34.f, ry + 1.f, names[j], c.P.text, sgPx(11.f), false);
+    sourceGrip(c, srcs[j], x + tile.dot, ry + 8.f, 6.5f);
+    text(c, x + tile.dot + 14.f, ry + 1.f, kPerfNames[j], c.P.text, sgPx(11.f), false);
     float v = 0.f;
     if (j == 1) v = valf(c, G_ModWheel);
     else if (c.hasLive && srcs[j] < SourceCount) v = c.live.source[srcs[j]];
     char vb[16];
     std::snprintf(vb, sizeof vb, "%.2f", static_cast<double>(std::clamp(v, 0.f, 1.f)));
     MonoText mono;
-    textR(c, x + w - 12.f, ry + 1.f, vb, c.P.text, sgPx(10.8f), false);
+    textR(c, x + w - tile.right, ry + 1.f, vb, c.P.text, sgPx(10.8f), false);
   }
   ImGui::PopID();
 }
@@ -642,8 +724,9 @@ void drawMoreModTile(Ctx& c, float x) {
   layoutBox(c, x, y, w, h, "More");
   ImGui::SetCursorScreenPos(c.p(x, y));
   const bool click = ImGui::InvisibleButton("##mm", c.F.sz(w, h));
+  sgA11y(i18n::N_("More modulators"));
   const bool hv = ImGui::IsItemHovered();
-  sgCard(c, x, y, w, h, hv);
+  sgCard(c, x, y, w, h, false, 0.f, hv);
   // Crisp 2x2 grid icon
   const ImU32 ic = hv ? c.P.hot : c.P.textDim;
   const float gx = x + 26.f, gy = y + 20.f;
@@ -666,9 +749,7 @@ void drawMoreModTile(Ctx& c, float x) {
     ImGui::Separator();
     ImGui::TextDisabled("%s", i18n::tr("Envelopes 3 & 4"));
     for (int e = 2; e < kEnvs; ++e) {
-      char eb[32];
-      std::snprintf(eb, sizeof eb, "Envelope %d", e + 1);
-      if (ImGui::MenuItem(eb)) c.u.envTab = e, openView(c.u, VEnv);
+      if (ImGui::MenuItem(keycaps::fill(i18n::N_("Envelope %s"), {std::to_string(e + 1)}).c_str())) c.u.envTab = e, openView(c.u, VEnv);
     }
     ImGui::Separator();
     if (ImGui::MenuItem(i18n::tr("Key & touch (response curves, MPE)..."))) openView(c.u, VKeys);
@@ -686,8 +767,10 @@ void drawBandsBAndC(Ctx& c) {
   drawLfoTile(c, 0, 24.f);
   drawLfoTile(c, 1, 192.f);
   drawEnv2Tile(c, 360.f);
-  drawMacrosTile(c, 612.f);
-  drawPerfTile(c, 1004.f);
+  const PerfTile perf = perfTile(c);
+  const float perfX = 1172.f - perf.w;
+  drawMacrosTile(c, 612.f, perfX - 12.f - 612.f);
+  drawPerfTile(c, perfX, perf);
   drawMoreModTile(c, 1184.f);
 }
 
@@ -704,6 +787,8 @@ void drawRoutingBus(Ctx& c) {
     ImGui::PushID(label);
     ImGui::SetCursorScreenPos(c.p(x, cy));
     const bool hit = ImGui::InvisibleButton("##bc", c.F.sz(cw, 24.f));
+    gsf::live::item(("busChips/chip[~chip:" + gsf::live::idKey(ImGui::GetItemID()) + "]").c_str());
+    sgA11y(label);
     const bool hv = ImGui::IsItemHovered();
     sgFieldBox(c, x, cy, cw, 24.f, hv, 3.0f);
     textMid(c, x, x + cw, cy + 12.f, label, hv ? c.P.hotText : c.P.text, sgPx(10.8f), false);
@@ -723,7 +808,7 @@ void drawRoutingBus(Ctx& c) {
     x += 12.f;
   };
 
-  const char* srcNames[5] = {"Layer 1", "Layer 2", "Layer 3", "Root", "Texture"};
+  const char* srcNames[5] = {"Layer 1", "Layer 2", "Layer 3", C_("plasma part", "Root"), "Texture"};
   const int srcEn[5] = {oscP(0, O_Enable), oscP(1, O_Enable), oscP(2, O_Enable), subP(S_Enable), noiseP(N_Enable)};
   const int srcRt[5] = {RtA, RtB, RtC, RtSub, RtNoise};
   std::vector<std::pair<std::string, std::function<void()>>> f1, f2, outG, dirG;
@@ -773,6 +858,7 @@ void drawRoutingBus(Ctx& c) {
       ImGui::PushID(nd.slot + 4400);
       ImGui::SetCursorScreenPos(c.p(x, cy));
       const bool hit = ImGui::InvisibleButton("##fxch", c.F.sz(fw, 24.f));
+      sgA11y(i18n::N_("Effect"), std::to_string(nd.slot + 1), i18n::tr(nm));
       const bool hv = ImGui::IsItemHovered();
       sgRaised(c, x, cy, fw, 24.f, hv, false, 3.0f);
       const ImVec2 dc = c.p(x + 11.f, cy + 12.f);
@@ -781,7 +867,7 @@ void drawRoutingBus(Ctx& c) {
       labelBeside(c, x + 19.f, cy, 24.f, nm, on ? c.P.text : c.P.textDim, sgPx(10.8f), false);
       if (hit) setv(c, fxP(nd.slot, X_On), on ? 0 : 1);
       if (hv && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) openView(c.u, VEffects);
-      if (hv) c.a.setHint(std::string(nm) + (on ? ": on (click: bypass, right-click: Effects)" : ": bypassed (click: enable, right-click: Effects)"));
+      if (hv) c.a.setHint(keycaps::fill(on ? i18n::N_("%s: on (click: bypass, right-click: Effects)") : i18n::N_("%s: bypassed (click: enable, right-click: Effects)"), {trs(nm)}));
       ImGui::PopID();
       x += fw + 4.f;
       iconArrow(c.dl, c.p(x + 4.f, cy + 12.f), c.s(5.0f), 1, c.P.textFaint);
@@ -792,6 +878,7 @@ void drawRoutingBus(Ctx& c) {
     if (x + ow <= maxX) {
       ImGui::SetCursorScreenPos(c.p(x, cy));
       const bool hit = ImGui::InvisibleButton("##busout", c.F.sz(ow, 24.f));
+      sgA11y(i18n::N_("Effects output"));
       sgOnBox(c, x, cy, ow, 24.f, 3.0f);
       textMid(c, x, x + ow, cy + 12.f, "Out", c.P.hotText, sgPx(10.8f), true);
       if (hit) openView(c.u, VEffects);
@@ -805,7 +892,7 @@ void drawRoutingBus(Ctx& c) {
 void drawFocusedStage(Ctx& c, int o) {
   const float x = 24.f, y = 60.f, w = 616.f, h = 392.f;
   ImGui::PushID(o + 8800);
-  sgCard(c, x, y, w, h, true);
+  sgCard(c, x, y, w, h, true, 40.f);
   const bool on = val(c, oscP(o, O_Enable)) >= 0.5;
   const int type = vali(c, oscP(o, O_Type));
   const bool usesTbl = layerUsesTable(c, o);
@@ -813,14 +900,16 @@ void drawFocusedStage(Ctx& c, int o) {
   // Header row (y + 10)
   sgPower(c, oscP(o, O_Enable), x + 12.f, y + 14.f, 16.f);
   const std::string lTitle = "Layer " + std::to_string(o + 1);
-  text(c, x + 34.f, y + 15.f, lTitle.c_str(), on ? c.P.title : c.P.textDim, sgPx(12.f), true);
+  text(c, x + 34.f, y + 15.f, lTitle.c_str(), on ? sgCardInk(c, true) : c.P.textDim, sgPx(12.f), true);
   sgChoiceField(c, oscP(o, O_Type), x + 100.f, y + 10.f, 124.f, 24.f, nullptr, false);
   {
     const std::string srcNm = layerSourceName(c, o);
     reach(oscP(o, O_Table));
     sgChoiceField(c, -1, x + 232.f, y + 10.f, 150.f, 24.f, nullptr, false, srcNm.c_str(), [&] { tableMenuPublic(c, o); });
+    gsf::live::item(("layers/layer[#layer:" + std::to_string(o + 1) + "]/source").c_str());  // GSF: the layer's table / sample source field (sgChoiceField with no parameter)
+    sgA11y(i18n::N_("Source, layer"), std::to_string(o + 1), srcNm);
   }
-  if (const int hit = sgSeg(c, "maindet", x + 454.f, y + 10.f, 150.f, 24.f, {"Main", "All settings"}, 0, 11.0f); hit == 1) {
+  if (const int hit = sgSeg(c, "maindet", x + 454.f, y + 10.f, 150.f, 24.f, {C_("main controls", "Main"), "All settings"}, 0, 11.0f); hit == 1) {
     c.u.stageSrc = o, setFullView(c, true);
   }
 
@@ -845,7 +934,7 @@ void drawFocusedStage(Ctx& c, int o) {
       std::snprintf(fb2, sizeof fb2, " / %d", totalF);
       const float fx0 = vx + 10.f;
       text(c, fx0, vy + 6.f, "Frame", c.P.textDim, sgPx(10.5f), false);
-      const float fw0 = textW(c, "Frame ", sgPx(10.5f), false);
+      const float fw0 = textW(c, "Frame", sgPx(10.5f), false) + textW(c, " ", sgPx(10.5f), false);  // the label as shown, then a space
       {
         MonoText mono;
         text(c, fx0 + fw0, vy + 6.f, fb1, c.P.hotText, sgPx(10.5f), false);
@@ -881,6 +970,7 @@ void drawFocusedStage(Ctx& c, int o) {
     layoutBox(c, ex, ey, ew, eh, "Edit table");
     ImGui::SetCursorScreenPos(c.p(ex, ey));
     const bool hit = ImGui::InvisibleButton("##edtbl", c.F.sz(ew, eh));
+    sgA11y(i18n::N_("Edit table"));
     const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     sgRaised(c, ex, ey, ew, eh, hv, act, 3.0f);
     iconPencil(c.dl, c.p(ex + 12.f, ey + eh * 0.5f), c.s(10.f), hv ? c.P.text : c.P.textDim);
@@ -975,9 +1065,9 @@ void drawSiblingLayerCard(Ctx& c, int o, float x) {
   sgPower(c, oscP(o, O_Enable), x + 12.f, y + 14.f, 16.f);
   const std::string lTitle = "Layer " + std::to_string(o + 1);
   ImGui::SetCursorScreenPos(c.p(x + 32.f, y + 8.f));
-  if (ImGui::InvisibleButton("##focus", c.F.sz(76.f, 26.f))) c.u.layer = c.u.stageSrc = c.u.lastStageLayer = o;
+  const bool focusHit = ImGui::InvisibleButton("##focus", c.F.sz(76.f, 26.f)); gsf::live::item(("layers/layer[#layer:" + std::to_string(o + 1) + "]/title").c_str()); sgA11y(i18n::N_("Layer"), std::to_string(o + 1)); if (focusHit) c.u.layer = c.u.stageSrc = c.u.lastStageLayer = o;
   const bool thv = ImGui::IsItemHovered();
-  if (thv) c.a.setHint(lTitle + ": click to bring onto the big stage");
+  if (thv) c.a.setHint(keycaps::fill(i18n::N_("%s: click to bring onto the big stage"), {lTitle}));
   text(c, x + 34.f, y + 15.f, lTitle.c_str(), thv ? c.P.hotText : (on ? c.P.title : c.P.textDim), sgPx(12.f), true);
 
   // Engine inline picker at top-right
@@ -986,7 +1076,7 @@ void drawSiblingLayerCard(Ctx& c, int o, float x) {
     const float ew = std::min(82.f, textW(c, engNm.c_str(), sgPx(10.8f), false) + 14.f);
     const float ex = x + w - 10.f - ew;
     ImGui::SetCursorScreenPos(c.p(ex, y + 10.f));
-    if (ImGui::InvisibleButton("##eng", c.F.sz(ew, 22.f))) ImGui::OpenPopup("##engpop");
+    const bool engHit = ImGui::InvisibleButton("##eng", c.F.sz(ew, 22.f)); gsf::live::item(("layers/layer[#layer:" + std::to_string(o + 1) + "]/engine").c_str()); sgA11y(i18n::N_("Engine, layer"), std::to_string(o + 1), engNm); if (engHit) ImGui::OpenPopup("##engpop");
     const bool hv = ImGui::IsItemHovered();
     const std::string sh = fitStr(c, engNm, ew - 12.f, sgPx(10.8f), false, false);
     if (!sh.empty()) textR(c, x + w - 22.f, y + 15.f, sh.c_str(), hv ? c.P.text : c.P.textDim, sgPx(10.8f), false);
@@ -994,7 +1084,7 @@ void drawSiblingLayerCard(Ctx& c, int o, float x) {
     if (ImGui::BeginPopup("##engpop")) {
       static const char* const eNames[OscTypeCount] = {"Wavetable", "Multisample", "Sample", "Grains", "Spectral"};
       for (int i = 0; i < OscTypeCount; ++i)
-        if (ImGui::MenuItem(eNames[i], nullptr, vali(c, oscP(o, O_Type)) == i)) setv(c, oscP(o, O_Type), i);
+        if (ImGui::MenuItem(i18n::tr(eNames[i]), nullptr, vali(c, oscP(o, O_Type)) == i)) setv(c, oscP(o, O_Type), i);
       ImGui::EndPopup();
     }
   }
@@ -1008,7 +1098,7 @@ void drawSiblingLayerCard(Ctx& c, int o, float x) {
     // Source selector click area at top of well
     const std::string srcNm = layerSourceName(c, o);
     ImGui::SetCursorScreenPos(c.p(wx + 4.f, wy + 2.f));
-    if (ImGui::InvisibleButton("##tbl", c.F.sz(ww - 8.f, 18.f))) ImGui::OpenPopup("##tblpop");
+    const bool tblHit = ImGui::InvisibleButton("##tbl", c.F.sz(ww - 8.f, 18.f)); gsf::live::item(("layers/layer[#layer:" + std::to_string(o + 1) + "]/source").c_str()); sgA11y(i18n::N_("Source, layer"), std::to_string(o + 1), srcNm); if (tblHit) ImGui::OpenPopup("##tblpop");
     const bool shv = ImGui::IsItemHovered();
     const std::string sn = fitStr(c, srcNm, ww - 26.f, sgPx(10.8f), false, false);
     if (!sn.empty()) {
@@ -1021,8 +1111,8 @@ void drawSiblingLayerCard(Ctx& c, int o, float x) {
     }
     // Lower half of well focuses layer onto big stage
     ImGui::SetCursorScreenPos(c.p(wx, wy + 20.f));
-    if (ImGui::InvisibleButton("##wfoc", c.F.sz(ww, wh - 20.f))) c.u.layer = c.u.stageSrc = c.u.lastStageLayer = o;
-    if (ImGui::IsItemHovered()) c.a.setHint(lTitle + ": click to bring onto the big stage");
+    const bool wfocHit = ImGui::InvisibleButton("##wfoc", c.F.sz(ww, wh - 20.f)); gsf::live::item(("layers/layer[#layer:" + std::to_string(o + 1) + "]/well").c_str()); sgA11y(i18n::N_("Show on the stage, layer"), std::to_string(o + 1)); if (wfocHit) c.u.layer = c.u.stageSrc = c.u.lastStageLayer = o;
+    if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("%s: click to bring onto the big stage"), {lTitle}));
   }
 
   // Morph 1 choice
@@ -1062,10 +1152,10 @@ void drawRootSmallCard(Ctx& c) {
   const bool on = val(c, subP(S_Enable)) >= 0.5;
   sgPower(c, subP(S_Enable), x + 12.f, y + 14.f, 16.f);
   ImGui::SetCursorScreenPos(c.p(x + 32.f, y + 8.f));
-  if (ImGui::InvisibleButton("##rt", c.F.sz(62.f, 24.f))) c.u.stageSrc = 3, setFullView(c, true);
+  const bool rtHit = ImGui::InvisibleButton("##rt", c.F.sz(62.f, 24.f)); gsf::live::item("subTitle"); sgA11y(i18n::N_("Root")); if (rtHit) c.u.stageSrc = 3, setFullView(c, true);
   const bool thv = ImGui::IsItemHovered();
   if (thv) c.a.setHint("Root: click to open all Root settings");
-  text(c, x + 34.f, y + 15.f, "Root", thv ? c.P.hotText : (on ? c.P.title : c.P.textDim), sgPx(12.f), true);
+  text(c, x + 34.f, y + 15.f, C_("plasma part", "Root"), thv ? c.P.hotText : (on ? c.P.title : c.P.textDim), sgPx(12.f), true);
 
   static const char* const sNames[SubShapeCount] = {"Sine", "Round", "Triangle", "Saw", "Square", "Pulse"};
   const int curS = std::clamp(vali(c, subP(S_Shape)), 0, SubShapeCount - 1);
@@ -1073,13 +1163,13 @@ void drawRootSmallCard(Ctx& c) {
   {
     const float sw = 72.f, sx = x + w - 10.f - sw;
     ImGui::SetCursorScreenPos(c.p(sx, y + 10.f));
-    if (ImGui::InvisibleButton("##sh", c.F.sz(sw, 22.f))) ImGui::OpenPopup("##shpop");
+    const bool shHit = ImGui::InvisibleButton("##sh", c.F.sz(sw, 22.f)); gsf::live::item("subShape"); sgA11y(i18n::N_("Root shape"), {}, sNames[curS]); if (shHit) ImGui::OpenPopup("##shpop");
     const bool hv = ImGui::IsItemHovered();
-    textR(c, x + w - 22.f, y + 15.f, sNames[curS], hv ? c.P.hotText : c.P.text, sgPx(11.f), false);
+    textR(c, x + w - 22.f, y + 15.f, i18n::tr(sNames[curS]), hv ? c.P.hotText : c.P.text, sgPx(11.f), false);
     iconArrow(c.dl, c.p(x + w - 15.f, y + 21.f), c.s(4.8f), 3, hv ? c.P.text : c.P.textDim);
     if (ImGui::BeginPopup("##shpop")) {
       for (int i = 0; i < SubShapeCount; ++i)
-        if (ImGui::MenuItem(sNames[i], nullptr, curS == i)) setv(c, subP(S_Shape), i);
+        if (ImGui::MenuItem(i18n::tr(sNames[i]), nullptr, curS == i)) setv(c, subP(S_Shape), i);
       ImGui::EndPopup();
     }
   }
@@ -1101,7 +1191,8 @@ void drawTextureSmallCard(Ctx& c) {
   const bool on = val(c, noiseP(N_Enable)) >= 0.5;
   sgPower(c, noiseP(N_Enable), x + 12.f, y + 14.f, 16.f);
   ImGui::SetCursorScreenPos(c.p(x + 32.f, y + 8.f));
-  if (ImGui::InvisibleButton("##tt", c.F.sz(68.f, 24.f))) c.u.stageSrc = 4, setFullView(c, true);
+  // K-539: the title's hit area ends where the type picker starts (x + 96)
+  const bool ttHit = ImGui::InvisibleButton("##tt", c.F.sz(64.f, 24.f)); gsf::live::item("noiseTitle"); sgA11y(i18n::N_("Texture")); if (ttHit) c.u.stageSrc = 4, setFullView(c, true);
   const bool thv = ImGui::IsItemHovered();
   if (thv) c.a.setHint("Texture: click to open all Texture settings");
   text(c, x + 34.f, y + 15.f, "Texture", thv ? c.P.hotText : (on ? c.P.title : c.P.textDim), sgPx(12.f), true);
@@ -1115,6 +1206,7 @@ void drawTextureSmallCard(Ctx& c) {
     const float sw = 74.f, sx = x + w - 10.f - sw;
     ImGui::SetCursorScreenPos(c.p(sx, y + 10.f));
     if (ImGui::InvisibleButton("##ns", c.F.sz(sw, 22.f))) ImGui::OpenPopup("##nspop");
+    sgA11y(i18n::N_("Texture type"), {}, nm);
     const bool hv = ImGui::IsItemHovered();
     const std::string sh = fitStr(c, nm, sw - 14.f, sgPx(10.8f), false, false);
     if (!sh.empty()) textR(c, x + w - 22.f, y + 15.f, sh.c_str(), hv ? c.P.hotText : c.P.text, sgPx(10.8f), false);
@@ -1149,7 +1241,7 @@ void drawTextureSmallCard(Ctx& c) {
 void drawLayerDetailStage(Ctx& c, int o) {
   const float x = 24.f, y = 60.f, w = 1040.f, h = 440.f;
   ImGui::PushID(o + 8900);
-  sgCard(c, x, y, w, h, true);
+  sgCard(c, x, y, w, h, false);
   const bool on = val(c, oscP(o, O_Enable)) >= 0.5;
   const int type = vali(c, oscP(o, O_Type));
   const bool usesTbl = layerUsesTable(c, o);
@@ -1167,8 +1259,10 @@ void drawLayerDetailStage(Ctx& c, int o) {
     const std::string srcNm = layerSourceName(c, o);
     reach(oscP(o, O_Table));
     sgChoiceField(c, -1, x + 512.f, y + 10.f, 168.f, 24.f, nullptr, false, srcNm.c_str(), [&] { tableMenuPublic(c, o); });
+    gsf::live::item(("layers/layer[#layer:" + std::to_string(o + 1) + "]/source").c_str());  // GSF: the layer's table / sample source field
+    sgA11y(i18n::N_("Source, layer"), std::to_string(o + 1), srcNm);
   }
-  if (const int hit = sgSeg(c, "maindet2", x + w - 12.f - 150.f, y + 10.f, 150.f, 24.f, {"Main", "All settings"}, 1, 11.0f); hit == 0) {
+  if (const int hit = sgSeg(c, "maindet2", x + w - 12.f - 150.f, y + 10.f, 150.f, 24.f, {C_("main controls", "Main"), "All settings"}, 1, 11.0f); hit == 0) {
     setFullView(c, false);
   }
 
@@ -1291,7 +1385,7 @@ void drawLayerDetailStage(Ctx& c, int o) {
     else if (type == OscGranular) tabNames = {"Grains", "Scatter", "Region", "Loop"};
     else tabNames = {"Bands", "Region", "Loop"};
     int& tab = c.u.layerCard;
-    tab = std::clamp(tab, 0, static_cast<int>(tabNames.size()) - 1);
+    tab = gl::clampSafe(tab, 0, static_cast<int>(tabNames.size()) - 1);
     if (const int hit = sgSeg(c, "engsub", C[0], Y0 + 214.f, CW, 22.f, tabNames, tab, 10.0f); hit >= 0) tab = hit;
     std::vector<FieldItem> items;
     if (type == OscSample) {
@@ -1311,7 +1405,7 @@ void drawLayerDetailStage(Ctx& c, int o) {
     } else {
       if (tab == 0)
         items = {{oscP(o, O_SCut), "Shift"}, {oscP(o, O_SMix), "Mix"}, {oscP(o, O_SLo), "Low"},
-                 {oscP(o, O_SHi), "High"},   {oscP(o, O_SPhaseLock), "Phase lock"}, {oscP(o, O_STransients), "Transients"}};
+                 {oscP(o, O_SHi), C_("frequency band", "High")},   {oscP(o, O_SPhaseLock), "Phase lock"}, {oscP(o, O_STransients), "Transients"}};
       else items = (tab == 1) ? region : loop;
     }
     for (size_t i = 0; i < items.size() && i < 10; ++i) {
@@ -1387,7 +1481,7 @@ void drawLayerDetailStage(Ctx& c, int o) {
     sgCField(c, tailP(T_RawA + o), C[4], Y0 + 130.f, CW, 24.f, "Skips Envelope 1");
 
     sgCaption(c, C[4], Y0 + 172.f, CW, "ZONES");
-    text(c, C[4], Y0 + 190.f, "Keys", c.P.textDim, sgPx(10.8f), false);
+    text(c, C[4], Y0 + 190.f, C_("key range", "Keys"), c.P.textDim, sgPx(10.8f), false);
     drawKeyRangeBar(c, C[4] + 56.f, Y0 + 191.f, CW - 56.f, vali(c, oscP(o, O_KeyMin)), vali(c, oscP(o, O_KeyMax)), c.P.hot);
     text(c, C[4], Y0 + 210.f, "Velocity", c.P.textDim, sgPx(10.8f), false);
     drawKeyRangeBar(c, C[4] + 56.f, Y0 + 211.f, CW - 56.f, vali(c, oscP(o, O_VelMin)), vali(c, oscP(o, O_VelMax)), c.P.dark ? c.P.knob : c.P.textFaint);  // Light: no dark slab
@@ -1405,12 +1499,12 @@ void drawLayerDetailStage(Ctx& c, int o) {
 void drawRootDetailStage(Ctx& c) {
   const float x = 24.f, y = 60.f, w = 1040.f, h = 440.f;
   ImGui::PushID("sgrootdet");
-  sgCard(c, x, y, w, h, true);
+  sgCard(c, x, y, w, h, false);
   const bool on = val(c, subP(S_Enable)) >= 0.5;
   sgPower(c, subP(S_Enable), x + 12.f, y + 14.f, 16.f);
-  text(c, x + 34.f, y + 15.f, "Root", on ? c.P.title : c.P.textDim, sgPx(12.f), true);
+  text(c, x + 34.f, y + 15.f, C_("plasma part", "Root"), on ? c.P.title : c.P.textDim, sgPx(12.f), true);
   text(c, x + 80.f, y + 16.f, "Sub oscillator", c.P.textDim, sgPx(11.f), false);
-  if (const int hit = sgSeg(c, "rmaindet", x + w - 12.f - 150.f, y + 10.f, 150.f, 24.f, {"Main", "All settings"}, 1, 11.0f); hit == 0) {
+  if (const int hit = sgSeg(c, "rmaindet", x + w - 12.f - 150.f, y + 10.f, 150.f, 24.f, {C_("main controls", "Main"), "All settings"}, 1, 11.0f); hit == 0) {
     setFullView(c, false);
   }
   const float Y0 = y + 52.f;
@@ -1463,7 +1557,7 @@ void drawRootDetailStage(Ctx& c) {
 void drawTextureDetailStage(Ctx& c) {
   const float x = 24.f, y = 60.f, w = 1040.f, h = 440.f;
   ImGui::PushID("sgtexdet");
-  sgCard(c, x, y, w, h, true);
+  sgCard(c, x, y, w, h, false);
   const bool on = val(c, noiseP(N_Enable)) >= 0.5;
   sgPower(c, noiseP(N_Enable), x + 12.f, y + 14.f, 16.f);
   text(c, x + 34.f, y + 15.f, "Texture", on ? c.P.title : c.P.textDim, sgPx(12.f), true);
@@ -1485,7 +1579,8 @@ void drawTextureDetailStage(Ctx& c) {
                  });
                });
   });
-  if (const int hit = sgSeg(c, "tmaindet", x + w - 12.f - 150.f, y + 10.f, 150.f, 24.f, {"Main", "All settings"}, 1, 11.0f); hit == 0) {
+  gsf::live::item("texture/source");  // GSF: the texture's source list (a field with no parameter of its own)
+  if (const int hit = sgSeg(c, "tmaindet", x + w - 12.f - 150.f, y + 10.f, 150.f, 24.f, {C_("main controls", "Main"), "All settings"}, 1, 11.0f); hit == 0) {
     setFullView(c, false);
   }
   const float Y0 = y + 52.f;
@@ -1533,7 +1628,7 @@ void drawTextureDetailStage(Ctx& c) {
 void drawSwitcherRail(Ctx& c) {
   const float x = 1076.f, w = 180.f;
   ImGui::PushID("sgrail");
-  const char* names[5] = {"Layer 1", "Layer 2", "Layer 3", "Root", "Texture"};
+  const char* names[5] = {"Layer 1", "Layer 2", "Layer 3", C_("plasma part", "Root"), "Texture"};
   const int ens[5] = {oscP(0, O_Enable), oscP(1, O_Enable), oscP(2, O_Enable), subP(S_Enable), noiseP(N_Enable)};
   static const char* const rNames[SubShapeCount] = {"Sine", "Round", "Triangle", "Saw", "Square", "Pulse"};
   const auto& nNames = noiseNames();
@@ -1566,7 +1661,7 @@ void drawSwitcherRail(Ctx& c) {
     if (j < 3) drawLayerCycle(c, j, x + w - 52.f, y + 18.f, 40.f, 24.f, wc, false, false);
     else if (j == 3) drawRootWave(c, std::clamp(vali(c, subP(S_Shape)), 0, SubShapeCount - 1), x + w - 52.f, y + 18.f, 40.f, 24.f, wc, false, false);
     else drawNoiseBars(c, x + w - 52.f, y + 18.f, 40.f, 24.f, wc, valf(c, noiseP(N_Color)));
-    if (hv) c.a.setHint(std::string(names[j]) + ": click to inspect all settings");
+    if (hv) c.a.setHint(keycaps::fill(i18n::N_("%s: click to inspect all settings"), {trs(names[j])}));
     ImGui::PopID();
   }
   // Main chain mini card (y = 420, h = 80)

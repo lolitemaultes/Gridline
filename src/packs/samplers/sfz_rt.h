@@ -6,6 +6,7 @@
 #include <filesystem>
 #include "sfz_fx.h"
 #include "../../engine/RegionActivity.h"
+#include "../../core/ClampSafe.h"
 
 namespace sfzp {
 
@@ -74,10 +75,10 @@ inline std::shared_ptr<SfzData> buildSfz(const std::string& path) {
       if (!rt.smp || rt.smp->frames() < 2) continue;
       rt.n = static_cast<int64_t>(rt.smp->frames());
       int64_t off = r.offsetPercent ? static_cast<int64_t>(static_cast<double>(rt.n) * static_cast<double>(r.offset) / 100.0) : r.offset;
-      rt.start = std::clamp<int64_t>(off, 0, rt.n - 2);
-      rt.end = r.end > 0 ? std::clamp<int64_t>(r.end + 1, rt.start + 2, rt.n) : rt.n;
-      rt.ls = r.loopStart >= 0 ? std::clamp<int64_t>(r.loopStart, 0, rt.end - 2) : 0;
-      rt.le = r.loopEnd > 0 ? std::clamp<int64_t>(r.loopEnd + 1, rt.ls + 2, rt.end) : rt.end;
+      rt.start = gl::clampSafe<int64_t>(off, 0, rt.n - 2);
+      rt.end = r.end > 0 ? gl::clampSafe<int64_t>(r.end + 1, rt.start + 2, rt.n) : rt.n;
+      rt.ls = r.loopStart >= 0 ? gl::clampSafe<int64_t>(r.loopStart, 0, rt.end - 2) : 0;
+      rt.le = r.loopEnd > 0 ? gl::clampSafe<int64_t>(r.loopEnd + 1, rt.ls + 2, rt.end) : rt.end;
       rt.hasLoop = (r.loopMode == LoopMode::Continuous || r.loopMode == LoopMode::Sustain) && rt.le - rt.ls >= 2;
       if (!r.md5.empty() && r.md5 != "null" && r.md5.size() != 32)
         d->ins.report.warnings.push_back("md5 of " + r.sample + " is not a 32 digit sum");
@@ -294,7 +295,7 @@ struct FilterState {
     resDb = std::isfinite(resDb) ? std::clamp(resDb, -48.0, 48.0) : 0.0;
     gainDb = std::isfinite(gainDb) ? std::clamp(gainDb, -48.0, 48.0) : 0.0;
     type = t;
-    hz = std::clamp(hz, 10.0, sr * 0.45);
+    hz = gl::clampSafe(hz, 10.0, sr * 0.45);
     const double q = std::pow(10.0, resDb / 20.0) * 0.7071;
     const double r01 = std::clamp((2.0 - 1.0 / std::max(0.5, q)) / 1.98, 0.0, 0.995);
     switch (t) {
@@ -868,7 +869,7 @@ class Player {
     if (r.offsetRandom > 0) off += static_cast<int64_t>(fx::rndf(v.rng) * static_cast<float>(r.offsetRandom));
     for (const auto& m : r.cc)
       if (m.target == Target::Offset) off += static_cast<int64_t>(m.depth * ccVal(m.curve, m.cc));
-    off = rr.n > 2 ? std::clamp<int64_t>(off, 0, rr.end - 2) : 0;
+    off = rr.n > 2 ? gl::clampSafe<int64_t>(off, 0, rr.end - 2) : 0;
     v.dir = v.reverse ? -1 : 1;
     v.pos = v.reverse ? static_cast<double>(rr.end - 1) : static_cast<double>(off);
     v.looping = rr.hasLoop;
@@ -1183,7 +1184,7 @@ class Player {
       const Eq& e = r.eq[static_cast<size_t>(k)];
       if (!e.used) continue;
       double hz = e.freq + eqF[k] + e.vel2freq * v.vel, bw = e.bw + eqB[k], gdb = e.gain + eqG[k] + e.vel2gain * v.vel;
-      hz = std::isfinite(hz) ? std::clamp(hz, 20.0, sr_ * 0.45) : 1000.0;
+      hz = std::isfinite(hz) ? gl::clampSafe(hz, 20.0, sr_ * 0.45) : 1000.0;
       bw = std::isfinite(bw) ? std::clamp(bw, 0.05, 4.0) : 1.0;
       gdb = std::isfinite(gdb) ? std::clamp(gdb, -48.0, 48.0) : 0.0;
       const double q = std::sqrt(std::exp2(bw)) / (std::exp2(bw) - 1.0);

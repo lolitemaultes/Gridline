@@ -7,6 +7,18 @@ namespace gl::ui {
 
 const char* iconSvgName(Icon icon) {
   switch (icon) {
+    case Icon::Shield: return "shield";    // K-472 V4
+    case Icon::Warning: return "warning";  // K-472 V4
+    case Icon::NoteWhole: return "note-whole";  // K-560
+    case Icon::NoteHalf: return "note-half";  // K-560
+    case Icon::NoteQuarter: return "note-quarter";  // K-560
+    case Icon::NoteEighth: return "note-eighth";  // K-560
+    case Icon::NoteSixteenth: return "note-sixteenth";  // K-560
+    case Icon::NoteDotted: return "note-dotted";  // K-560
+    case Icon::NoteTriplet: return "note-triplet";  // K-560
+    case Icon::NoteSharp: return "note-sharp";  // K-560
+    case Icon::NoteFlat: return "note-flat";  // K-560
+    case Icon::NoteNatural: return "note-natural";  // K-560
     case Icon::Play: return "play-filled";
     case Icon::Pause: return "pause-filled";
     case Icon::Stop: return "stop-filled";
@@ -14,6 +26,7 @@ const char* iconSvgName(Icon icon) {
     case Icon::Plus: return "plus";
     case Icon::Minus: return "minus";
     case Icon::Close: return "x";
+    case Icon::CloseThin: return "x-thin";
     case Icon::Pattern: return "layout-grid";
     case Icon::Song: return "list-music";
     case Icon::Draw: return "pencil";
@@ -29,6 +42,7 @@ const char* iconSvgName(Icon icon) {
     case Icon::Save: return "save";
     case Icon::Open: return "folder-open";
     case Icon::NewFile: return "file-plus";
+    case Icon::FolderPlus: return "folder-plus";
     case Icon::Keyboard: return "keyboard";
     case Icon::Browser: return "folder-tree";
     case Icon::Rack: return "grid-3x3";
@@ -90,6 +104,7 @@ const char* iconSvgName(Icon icon) {
     case Icon::Info: return "info";
     case Icon::PlusMinus: return "plus-minus";
     case Icon::ListBullets: return "list-bullets";
+    case Icon::ListRows: return "list-rows";
     case Icon::GripDots: return "grip-dots";
     case Icon::Star: return "star";
     case Icon::StarFilled: return "star-filled";
@@ -139,8 +154,14 @@ const char* iconSvgName(Icon icon) {
     case Icon::DisplayEnvelope: return "display-envelope";
     case Icon::DisplayLevels: return "display-levels";
     case Icon::DisplayDots: return "display-dots";
+    case Icon::OrderUp: return "order-up";
+    case Icon::OrderDown: return "order-down";
+    case Icon::OrderBothWays: return "order-both-ways";
+    case Icon::OrderAsPlayed: return "order-as-played";
+    case Icon::OrderRandom: return "order-random";
     case Icon::DisplayBars: return "display-bars";
     case Icon::DisplayLine: return "display-line";
+    case Icon::ViewPage: return "view-page";
     case Icon::Snowflake: return "snowflake";
     case Icon::SlideArrow: return "slide-arrow";
     case Icon::Sine: return "sine";
@@ -207,6 +228,13 @@ const char* iconSvgName(Icon icon) {
     case Icon::ArrangementLanes: return "arrangement-lanes";
     case Icon::ViewPitchGraph: return "view-pitch-graph";
     case Icon::ViewTunerNeedle: return "view-tuner-needle";
+    case Icon::ArpUp: return "arp-up";
+    case Icon::ArpDown: return "arp-down";
+    case Icon::ArpUpDown: return "arp-up-down";
+    case Icon::ArpDownUp: return "arp-down-up";
+    case Icon::ArpRandom: return "arp-random";
+    case Icon::ArpPlayed: return "arp-played";
+    case Icon::ArpChord: return "arp-chord";
     case Icon::Count: break;
   }
   return nullptr;

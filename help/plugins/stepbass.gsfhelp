@@ -1,0 +1,531 @@
+--- topic
+id: plugin[gl.stepbass]
+kind: window
+title: Step Bass
+summary: A one-note-at-a-time bass synth with a resonant filter, accents and built-in effects.
+keywords: [bass, acid, mono, synth]
+tags: [plugins, instruments]
+status: draft
+---
+A saw-to-pulse oscillator feeds a squelchy filter with envelope and accent. Distortion, a stereo delay and reverb are built in.
+
+--- topic
+id: plugin[gl.stepbass]/params/tuning
+kind: pluginParam
+param: 0
+title: Tuning
+summary: Tunes the bass by up to 12 semitones.
+keywords: [tuning, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/sawPulse
+kind: pluginParam
+param: 1
+title: Saw/pulse
+summary: Blends from a saw to a pulse wave.
+keywords: [saw, pulse, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/classicPulse
+kind: pluginParam
+param: 41
+title: Classic pulse
+summary: Uses a rounder, older pulse shape.
+keywords: [pulse, classic]
+tags: [plugins, instruments]
+status: draft
+---
+It is only heard with some pulse in the blend.
+
+--- topic
+id: plugin[gl.stepbass]/params/pulseWidth
+kind: pluginParam
+param: 11
+title: Pulse width
+summary: The pulse's width; low values give a square.
+keywords: [pulse width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/pwmRate
+kind: pluginParam
+param: 12
+title: PWM rate
+summary: How fast the pulse width moves.
+keywords: [pwm, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/pwmDepth
+kind: pluginParam
+param: 13
+title: PWM depth
+summary: How far the pulse width moves.
+keywords: [pwm, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/cutoff
+kind: pluginParam
+param: 2
+title: Cutoff
+summary: Where the filter starts to cut, 40 Hz to 9 kHz.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/resonance
+kind: pluginParam
+param: 4
+title: Resonance
+summary: How much the filter squelches at its cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/keyFollow
+kind: pluginParam
+param: 3
+title: Key follow
+summary: Makes the cutoff follow the notes played.
+keywords: [key tracking, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/envMod
+kind: pluginParam
+param: 5
+title: Envelope mod
+summary: How far the filter envelope opens the cutoff.
+keywords: [envelope, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/decay
+kind: pluginParam
+param: 6
+title: Decay
+summary: How long the filter envelope takes to close.
+keywords: [decay, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/accent
+kind: pluginParam
+param: 7
+title: Accent
+summary: How much accented notes are louder and brighter.
+keywords: [accent]
+tags: [plugins, instruments]
+status: draft
+---
+A played note is accented when hit hard.
+
+--- topic
+id: plugin[gl.stepbass]/params/minDecay
+kind: pluginParam
+param: 10
+title: Minimum decay
+summary: The decay accented notes use, when it is shorter than decay.
+keywords: [accent, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/volume
+kind: pluginParam
+param: 8
+title: Volume
+summary: The output level.
+keywords: [volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/highPass
+kind: pluginParam
+param: 9
+title: High-pass
+summary: Removes lows below this frequency, 5 to 600 Hz.
+keywords: [high-pass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/clicks
+kind: pluginParam
+param: 40
+title: Clicks
+summary: Adds a click at the start of each note that does not slide.
+keywords: [click, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/distortion
+kind: pluginParam
+param: 27
+title: Distortion
+summary: Turns the distortion on.
+keywords: [distortion]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/distHighPass
+kind: pluginParam
+param: 28
+title: Distortion high-pass
+summary: Removes lows before the distortion.
+keywords: [distortion, high-pass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/distDrive
+kind: pluginParam
+param: 29
+title: Distortion drive
+summary: How hard the distortion drives.
+keywords: [distortion, drive]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/distTone
+kind: pluginParam
+param: 30
+title: Distortion tone
+summary: Darkens the distortion.
+keywords: [distortion, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/distVolume
+kind: pluginParam
+param: 31
+title: Distortion volume
+summary: The level after the distortion.
+keywords: [distortion, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/delay
+kind: pluginParam
+param: 32
+title: Delay
+summary: Turns the stereo delay on.
+keywords: [delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/delaySync
+kind: pluginParam
+param: 33
+title: Delay sync
+summary: Times the delay in note lengths.
+keywords: [delay, sync]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.stepbass]/params/delayAmount
+kind: pluginParam
+param: 34
+title: Delay amount
+summary: How loud the delay is.
+keywords: [delay, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/delayTime
+kind: pluginParam
+param: 35
+title: Delay time
+summary: How long the delay waits, a note length when synced.
+keywords: [delay, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/delayRightTap
+kind: pluginParam
+param: 36
+title: Delay right tap
+summary: Makes the right side's delay shorter or longer than the left.
+keywords: [delay, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/delayFeedback
+kind: pluginParam
+param: 37
+title: Delay feedback
+summary: How many times the delay repeats.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/delayTone
+kind: pluginParam
+param: 38
+title: Delay tone
+summary: Darkens the repeats.
+keywords: [delay, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/delayStereo
+kind: pluginParam
+param: 39
+title: Delay stereo
+summary: Crosses the repeats between left and right.
+keywords: [delay, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverb
+kind: pluginParam
+param: 14
+title: Reverb
+summary: Turns the reverb on.
+keywords: [reverb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbLowCut
+kind: pluginParam
+param: 15
+title: Reverb low cut
+summary: Removes lows from the reverb.
+keywords: [reverb, low]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbHighCut
+kind: pluginParam
+param: 16
+title: Reverb high cut
+summary: Removes highs from the reverb.
+keywords: [reverb, high]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbPredelay
+kind: pluginParam
+param: 17
+title: Reverb predelay
+summary: How long the reverb waits, up to 200 ms.
+keywords: [reverb, predelay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbPreFdbk
+kind: pluginParam
+param: 18
+title: Reverb predelay feedback
+summary: Repeats the predelay.
+keywords: [reverb, predelay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbSize
+kind: pluginParam
+param: 19
+title: Reverb size
+summary: How large the reverb sounds.
+keywords: [reverb, size]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbDiffusion
+kind: pluginParam
+param: 20
+title: Reverb diffusion
+summary: How much of the sound enters the reverb's tail.
+keywords: [reverb, diffusion]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbDecay
+kind: pluginParam
+param: 21
+title: Reverb decay
+summary: How long the reverb rings, up to 10 seconds.
+keywords: [reverb, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbDamping
+kind: pluginParam
+param: 22
+title: Reverb damping
+summary: How fast the reverb's highs die away.
+keywords: [reverb, damping]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbWidth
+kind: pluginParam
+param: 23
+title: Reverb width
+summary: How wide the reverb is.
+keywords: [reverb, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbDry
+kind: pluginParam
+param: 24
+title: Reverb dry
+summary: How loud the dry sound is while the reverb is on.
+keywords: [reverb, dry]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbEarly
+kind: pluginParam
+param: 25
+title: Reverb early
+summary: How loud the reverb's first, undiffused sound is.
+keywords: [reverb, early]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/reverbWet
+kind: pluginParam
+param: 26
+title: Reverb wet
+summary: How loud the reverb is.
+keywords: [reverb, wet]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/sequencer
+kind: pluginParam
+param: 43
+title: Sequencer
+summary: Plays the program's sequence while a key is held.
+keywords: [sequencer]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/program
+kind: pluginParam
+param: 42
+title: Program
+summary: Which stored sequence the sequencer plays.
+keywords: [program, sequence]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/sequenceKey
+kind: pluginParam
+param: 44
+title: Sequence key
+summary: The key at which the sequence plays as written.
+keywords: [sequence, key]
+tags: [plugins, instruments]
+status: draft
+---
+Other keys transpose it.
+
+--- topic
+id: plugin[gl.stepbass]/params/tempo
+kind: pluginParam
+param: 45
+title: Tempo
+summary: Whether the sequence follows the song's tempo or its own.
+keywords: [tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stepbass]/params/ownTempo
+kind: pluginParam
+param: 46
+title: Own tempo
+summary: The sequence's own tempo, 10 to 522 BPM.
+keywords: [tempo, bpm]
+tags: [plugins, instruments]
+status: draft
+---

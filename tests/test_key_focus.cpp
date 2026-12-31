@@ -10,6 +10,7 @@
 #endif
 #include "Check.h"
 #include "app/KeyFocus.h"
+#include "app/TextEvents.h"
 #include <SDL.h>
 #include <cstdio>
 #include <cstring>
@@ -100,6 +101,31 @@ int main() {
     keyfocus::adopt(e, id);
     before = g.InputEventsQueue.Size;
     expect(ImGui_ImplSDL2_ProcessEvent(&e) && g.InputEventsQueue.Size > before, "after the fix: typed text reaches the interface");
+
+    // ---- 3. K-552: a key for a plugin's interface makes no typed text, one for Gridline does. SDL's macOS order
+    // (SDL_cocoakeyboard.m): the key event is pushed, then the key becomes text if SDL_TEXTINPUT is on.
+    {
+      static bool plugin = false;
+      textevents::install([]() { return plugin; });
+      auto typed = [&](bool forPlugin) {  // what one key press gives: 1 the key, +2 the text
+        plugin = forPlugin;
+        SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+        SDL_Event k = key(SDL_KEYDOWN, id);
+        SDL_PushEvent(&k);
+        if (SDL_EventState(SDL_TEXTINPUT, SDL_QUERY) == SDL_ENABLE) {
+          SDL_Event t = text("a", id);
+          SDL_PushEvent(&t);
+        }
+        return (SDL_HasEvent(SDL_KEYDOWN) ? 1 : 0) + (SDL_HasEvent(SDL_TEXTINPUT) ? 2 : 0);
+      };
+      expect(typed(false) == 3, "K-552: a key typed into Gridline gives the key and its text");
+      expect(typed(true) == 1, "K-552: the first key after a click on a plugin gives the key only (the typing keyboard needs it), no text");
+      expect(typed(true) == 1, "... and the next one");
+      expect(typed(false) == 3, "... and the first key back in Gridline gives its text again");
+      expect(typed(true) == 1 && typed(false) == 3, "... also when the plugin closed or crashed in between (no switch-back needed)");
+      SDL_StartTextInput();
+      expect(typed(true) == 1, "... and after SDL turned its text on again itself");
+    }
 
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();

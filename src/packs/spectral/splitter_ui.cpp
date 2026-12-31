@@ -22,15 +22,19 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
+#include "../../app/LayoutAudit.h"
 #include "../models/b21_ui.h"
 #include "spectral.h"
 #include "spectral_blocks.h"
 #include "splitter_graph.h"
 #include "../spacefx/hb2_row.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::spectral {
 
@@ -74,8 +78,10 @@ std::string paramText(App& a, const PluginTarget& t, int k) {
 }
 
 // A small on / off chip on screen coordinates (graph chips, table cells): click flips, right-click opens the
-// parameter menu.
-bool chip(App& a, const PluginTarget& t, const Canvas& cv, int param, ImVec2 p0, ImVec2 p1, const char* label, ImU32 col, const char* id) {
+// parameter menu. `ground`: the opaque colour under it on the graph, where its outline must stand off (1.6:1).
+bool chip(App& a, const PluginTarget& t, const Canvas& cv, int param, ImVec2 p0, ImVec2 p1, const char* label, ImU32 col, const char* id, ImU32 ground = 0) {
+  static const bool geo = std::getenv("GRIDLINE_EDITOR_GEO") != nullptr;  // tests: "bandchip <id> <param> <x0> <y0> <x1> <y1>"
+  if (geo) std::fprintf(stderr, "bandchip %s %d %.1f %.1f %.1f %.1f\n", id, param, p0.x, p0.y, p1.x, p1.y);
   const Song& s = a.doc.song();
   const ParamId pid = t.pid(param);
   const auto d = describeParam(s, pid);
@@ -90,11 +96,12 @@ bool chip(App& a, const PluginTarget& t, const Canvas& cv, int param, ImVec2 p0,
   const auto& C = cv.c;
   const float r = cv.d(3.0f);
   cv.dl->AddRectFilled(p0, p1, on ? col : (hov ? C.raisedTop : C.fieldBg), r);
-  cv.dl->AddRect(p0, p1, on ? col : (hov ? C.onBorder : C.fieldBorder), r, 0, 1.0f);
+  const ImU32 rim = hov ? C.onBorder : C.fieldBorder;
+  cv.dl->AddRect(p0, p1, on ? col : ground ? theme::readableOn(rim | IM_COL32_A_MASK, ground, 1.6f) : rim, r, 0, 1.0f);
   ImGui::PushFont(app().fontBold, cv.font(9.5f));
   theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.5f), p0, p1, on ? theme::contrastText(col) : C.textDim, label);
   ImGui::PopFont();
-  if (hov) a.setHint(d->name + ": " + (on ? "on" : "off") + "   (click \xC2\xB7 right-click for menu)");
+  if (hov) a.setHint(keycaps::fill(on ? i18n::N_("%s: on   (click \xC2\xB7 right-click for menu)") : i18n::N_("%s: off   (click \xC2\xB7 right-click for menu)"), {i18n::trParam(d->name)}));
   return changed;
 }
 
@@ -160,6 +167,8 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
   }
   const auto gw = dusk::well(cv, kM + kIn, gy + lg::kTitleH, kW - 2 * kM - 2 * kIn, gh - lg::kTitleH - kIn);
   const ImVec2 p0 = gw.first, p1 = gw.second;
+  static const bool geo = std::getenv("GRIDLINE_EDITOR_GEO") != nullptr;  // tests: "bandplot <x0> <y0> <x1> <y1>"
+  if (geo) std::fprintf(stderr, "bandplot %.1f %.1f %.1f %.1f\n", p0.x, p0.y, p1.x, p1.y);
   const float GW = p1.x - p0.x;
   auto yOf = [&](double dbv) { return (p0.y + p1.y) * 0.5f - static_cast<float>(std::clamp(dbv, -24.0, 24.0) / 24.0) * (p1.y - p0.y) * 0.5f * 0.8f; };
   float xs[5] = {p0.x, 0, 0, 0, 0};
@@ -197,25 +206,37 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
     for (int k = 0; k < N; ++k) {
       const float x0 = p0.x + GW * k / N, x1 = p0.x + GW * (k + 1) / N;
       const float hh = std::clamp((db[k] + 90.0f) / 90.0f, 0.0f, 1.0f) * (p1.y - p0.y);
-      cv.dl->AddRectFilled(ImVec2(x0, p1.y - hh), ImVec2(x1, p1.y), theme::withAlpha(C.textDim, C.dark ? 0.10f : 0.12f));
+      if (hh < 1) continue;
+      cv.dl->AddRectFilled(ImVec2(x0, p1.y - hh), ImVec2(x1, p1.y), theme::withAlpha(C.textDim, C.dark ? 0.10f : 0.12f), cv.d(4.0f),
+                           k == 0 ? ImDrawFlags_RoundCornersBottomLeft : k == N - 1 ? ImDrawFlags_RoundCornersBottomRight : ImDrawFlags_RoundCornersNone);
     }
   }
-  for (int b = 0; b < nb; ++b) cv.dl->AddRectFilled(ImVec2(xs[b], p0.y), ImVec2(xs[b + 1], p1.y), theme::withAlpha(colOf(b), 0.06f));
+  // a band that does not sound (muted, or another is soloed) stands darker, without its colour: a narrow one shows no M or S
+  const ImU32 offCol = C.dark ? C.fieldBg : C.textFaint;
+  const float offAlpha = C.dark ? 0.7f : 0.18f, onAlpha = C.dark && theme::isHighContrast() ? 0.09f : 0.06f;  // (High contrast's dark ground is near black)
+  // (inside the graph's frame, and round where it is round)
+  const float rIn = cv.d(4.0f) - 1.0f;
+  for (int b = 0; b < nb; ++b)
+    cv.dl->AddRectFilled(ImVec2(b == 0 ? p0.x + 1 : xs[b], p0.y + 1), ImVec2(b == nb - 1 ? p1.x - 1 : xs[b + 1], p1.y - 1),
+                         bandGain(b) > 0 ? theme::withAlpha(colOf(b), onAlpha) : theme::withAlpha(offCol, offAlpha), rIn,
+                         nb == 1 ? ImDrawFlags_RoundCornersAll : b == 0 ? ImDrawFlags_RoundCornersLeft : b == nb - 1 ? ImDrawFlags_RoundCornersRight : ImDrawFlags_RoundCornersNone);
   for (double dec : {10.0, 100.0, 1000.0, 10000.0})
     for (int m = 1; m <= 9; ++m) {
       const double fq = dec * m;
       if (fq < 20 || fq > 20000) continue;
       const float x = pui::freqToX(fq, p0.x, GW);
-      cv.dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), m == 1 ? C.gridLine : C.gridSub, 1.0f);
+      if (fq > 20 && fq < 20000) cv.dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), m == 1 ? C.gridLine : C.gridSub, 1.0f);
       if (m == 1 || m == 2 || m == 5) {
         const std::string lb = fq >= 1000 ? b21::fmt("%gk", fq / 1000) : b21::fmt("%g", fq);
         b21::axisText(cv, ImVec2(x + cv.d(3.0f), p1.y - cv.d(13.0f)), lb.c_str(), -1);
       }
     }
+  // K-539: a level whose place the last split's frequency takes (a split near the right end) is left out
+  const float lastTagX1 = nb > 1 ? xs[nb - 1] + cv.d(34.0f) : p0.x, tagY1 = p0.y + cv.d(42.0f);
   for (int dbv = -18; dbv <= 18; dbv += 6) {
     const float y = yOf(dbv);
     cv.dl->AddLine(ImVec2(p0.x, y), ImVec2(p1.x, y), dbv == 0 ? C.gridLine : C.gridSub, 1.0f);
-    if (dbv != 0) b21::axisText(cv, ImVec2(p1.x - cv.d(6.0f), y - cv.d(12.0f)), b21::fmt("%+.0f", dbv).c_str(), 1);
+    if (dbv != 0 && !(y - cv.d(12.0f) < tagY1 && lastTagX1 > p1.x - cv.d(28.0f))) b21::axisText(cv, ImVec2(p1.x - cv.d(6.0f), y - cv.d(12.0f)), b21::fmt("%+.0f", dbv).c_str(), 1);
   }
   std::vector<ImVec2> pts;
   pts.reserve(201);
@@ -237,9 +258,9 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
     pts.push_back(ImVec2(pui::freqToX(hz, p0.x, GW), yOf(blk::toDb(re))));
   }
   cv.dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), sumView ? C.textHi : theme::withAlpha(C.textHi, 0.45f), 0, cv.d(sumView ? 2.0f : 1.2f));
-  for (int b = 0; b < nb && fx; ++b) {  // the engine's band peaks, beside the chips
+  for (int b = 0; b < nb && fx; ++b) {  // the engine's band peaks, 8 px beside the chips
     const float pk = fx->tel.a[b].load(std::memory_order_relaxed);
-    const float x0 = xs[b] + cv.d(52.0f), mw = std::clamp((pk + 60.0f) / 60.0f, 0.0f, 1.0f) * std::max(0.0f, xs[b + 1] - x0 - cv.d(8.0f));
+    const float x0 = xs[b] + cv.d(sends ? 34.0f : 62.0f), mw = std::clamp((pk + 60.0f) / 60.0f, 0.0f, 1.0f) * std::max(0.0f, xs[b + 1] - x0 - cv.d(8.0f));
     if (mw > 1) cv.dl->AddRectFilled(ImVec2(x0, p0.y + cv.d(9.0f)), ImVec2(x0 + mw, p0.y + cv.d(13.0f)), pk > -0.5f ? C.danger : colOf(b), cv.d(2.0f));
   }
   cv.dl->PopClipRect();
@@ -259,7 +280,7 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
       const std::string id = std::string(bandName(nb, b)) + "##spband";
       const int lp = levelParam(b), wp = splitParam(b, SbWidth);
       dusk::graphPad(a, t, id.c_str(), ImVec2(x0, p0.y + chipRow), ImVec2(x1, p1.y), splitParam(b, SbPan), lp, wp, false, [&a, &t, lp, wp, b, nb, ref, sends] {
-        return std::string(i18n::tr(bandName(nb, b))) + ": " + i18n::tr(ref ? (sends ? "send level" : "level") : "gain") + " " + paramText(a, t, lp) +
+        return std::string(i18n::tr(bandName(nb, b))) + ": " + i18n::tr(ref ? (sends ? i18n::N_("send level") : "level") : "gain") + " " + paramText(a, t, lp) +
                "  \xC2\xB7  " + i18n::tr("width") + " " + paramText(a, t, wp) + "   (" + i18n::tr("up / down: level, left / right: pan, wheel: width") + ")";
       });
       const bool hov = ImGui::IsItemHovered() || ImGui::IsItemActive();
@@ -267,13 +288,21 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
         if (const auto d = describeParam(a.doc.song(), t.pid(wp)))
           if (getParam(a.doc.song(), t.pid(wp)).value_or(d->def) != d->def) a.doc.setParam(t.pid(wp), d->def, true);
       pui::paramContextMenu(a, t.pid(levelParam(b)), ImVec2(x0, p0.y + chipRow), ImVec2(x1, p1.y));
+      pui::nameParamChild(t.pid(levelParam(b)), "graph");  // GSF: the band pad (paramContextMenu above renamed it params/bandNLevel, as the table's field)
       if (hov) hotBand = b;
       if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) gu.focusBand = b, gu.focusLine = -1;
     }
-    // M / S chips
-    const ImVec2 c0(xs[b] + cv.d(6.0f), p0.y + cv.d(4.0f));
-    chip(a, t, cv, muteParam(b), c0, ImVec2(c0.x + cv.d(20.0f), c0.y + cv.d(15.0f)), "M", C.textDim, "M##spchip");
-    if (!sends) chip(a, t, cv, splitParam(b, SbSolo), ImVec2(c0.x + cv.d(23.0f), c0.y), ImVec2(c0.x + cv.d(43.0f), c0.y + cv.d(15.0f)), "S", colOf(b), "S##spchip");
+    // M / S chips (K-539: none in a band too narrow for them, where the next band's lay over them; the table below has both)
+    if (xs[b + 1] - xs[b] < cv.d(sends ? 28.0f : 56.0f)) {
+      ImGui::PopID();
+      continue;
+    }
+    const ImVec2 c0(std::round(xs[b] + cv.d(6.0f)), std::round(p0.y + cv.d(4.0f)));  // whole pixels: a thin outline stays one line
+    const ImU32 well = C.wellBg | IM_COL32_A_MASK;
+    const ImU32 ground = bandGain(b) > 0 ? theme::mix(well, colOf(b), onAlpha) : theme::mix(well, offCol, offAlpha);
+    chip(a, t, cv, muteParam(b), c0, ImVec2(c0.x + std::round(cv.d(20.0f)), c0.y + std::round(cv.d(15.0f))), "M", C.textDim, "M##spchip", ground);
+    pui::nameParamChild(t.pid(muteParam(b)), "graph");  // GSF: the band's M chip on the graph (the table has params/bandNMute)
+    if (!sends) { chip(a, t, cv, splitParam(b, SbSolo), ImVec2(c0.x + std::round(cv.d(28.0f)), c0.y), ImVec2(c0.x + std::round(cv.d(28.0f)) + std::round(cv.d(20.0f)), c0.y + std::round(cv.d(15.0f))), "S", colOf(b), "S##spchip", ground); pui::nameParamChild(t.pid(splitParam(b, SbSolo)), "graph"); }  // GSF: the band's S chip on the graph
     ImGui::PopID();
   }
   // split lines (after the bands, so their zones win)
@@ -281,7 +310,9 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
     ImGui::PushID(k + 700);
     const int fp = lines[k].param;
     const ParamId pid = t.pid(fp);
-    const ImVec2 z0(xs[k + 1] - zone, p0.y), z1(xs[k + 1] + zone, p1.y);
+    // K-539: the grab zone starts under the chip row (it lay over the next band's M chip, whose left part
+    // then moved the split instead of muting)
+    const ImVec2 z0(xs[k + 1] - zone, p0.y + chipRow), z1(xs[k + 1] + zone, p1.y);
     ImGui::SetCursorScreenPos(z0);
     const std::string id = "split " + std::to_string(k + 1) + "##spline";
     ImGui::InvisibleButton(id.c_str(), ImVec2(z1.x - z0.x, z1.y - z0.y));
@@ -318,13 +349,15 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
     if (hov && !act && io.MouseWheel != 0.0f) {
       const int spar = slopeParamOf(k);
       const int cur = std::lround(pv(st, spar, ref ? 3.f : 1.f)), top = ref ? kSplitSlopes - 1 : 2;
-      const int nv = std::clamp(cur + (io.MouseWheel > 0 ? 1 : -1), 0, top);
+      const int nv = gl::clampSafe(cur + (io.MouseWheel > 0 ? 1 : -1), 0, top);
       if (nv != cur) a.doc.setParam(t.pid(spar), nv, false);
     }
     pui::paramContextMenu(a, pid, z0, z1);
+    pui::nameParamChild(pid, "handle");  // GSF: the split line on the graph (its knob is params/splitN); after the menu, which names the zone by its parameter
     if (hov && !act)
-      a.setHint(std::string(i18n::tr("Split")) + ": " + b21::hzText(lines[k].hz) + "   (drag \xC2\xB7 Shift fine \xC2\xB7 Alt snaps to notes \xC2\xB7 Ctrl / Cmd flips Link "
-                "\xC2\xB7 wheel: slope \xC2\xB7 double-click resets \xC2\xB7 right-click for menu)");
+      a.setHint(keycaps::fill(i18n::N_("Split: %s   (drag \xC2\xB7 Shift fine \xC2\xB7 Alt snaps to notes \xC2\xB7 Ctrl / Cmd flips Link "
+                                        "\xC2\xB7 wheel: slope \xC2\xB7 double-click resets \xC2\xB7 right-click for menu)"),
+                               {b21::hzText(lines[k].hz)}));
     ImGui::PopID();
   }
   // keys for the focused handle
@@ -340,7 +373,7 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
       if (v != 0) {
         const int spar = slopeParamOf(k), top = ref ? kSplitSlopes - 1 : 2;
         const int cur = std::lround(pv(st, spar, ref ? 3.f : 1.f));
-        if (std::clamp(cur + v, 0, top) != cur) a.doc.setParam(t.pid(spar), std::clamp(cur + v, 0, top), false);
+        if (gl::clampSafe(cur + v, 0, top) != cur) a.doc.setParam(t.pid(spar), gl::clampSafe(cur + v, 0, top), false);
       }
     } else {
       const int b = gu.focusBand;
@@ -355,6 +388,8 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
   }
   // focus marks and read-outs
   cv.dl->PushClipRect(p0, p1, true);
+  // (the focused band's outline first: the split labels sit on its sides, over it; K-539)
+  if (gu.focusBand >= 0) cv.dl->AddRect(ImVec2(xs[gu.focusBand] + 1, p0.y + 1), ImVec2(xs[gu.focusBand + 1] - 1, p1.y - 1), C.hot, cv.d(3.0f), 0, 1.5f);
   for (int k = 0; k < nb - 1; ++k) {
     const bool hot = hotLine == k || gu.focusLine == k;
     cv.dl->AddLine(ImVec2(xs[k + 1], p0.y), ImVec2(xs[k + 1], p1.y), hot ? C.textHi : theme::withAlpha(C.textHi, 0.7f), cv.d(hot ? 2.4f : 1.4f));
@@ -362,12 +397,11 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
     const std::string lb = b21::hzText(lines[k].hz);
     ImGui::PushFont(app().fontMono, cv.font(10.0f));
     const ImVec2 ts = ImGui::CalcTextSize(lb.c_str());
-    const float tx = std::clamp(xs[k + 1] - ts.x * 0.5f, p0.x + cv.d(4.0f), p1.x - ts.x - cv.d(4.0f)), ty = p0.y + cv.d(24.0f);
-    cv.dl->AddRectFilled(ImVec2(tx - cv.d(4.0f), ty - cv.d(2.0f)), ImVec2(tx + ts.x + cv.d(4.0f), ty + ts.y + cv.d(2.0f)), theme::withAlpha(C.wellBg, 0.9f), cv.d(3.0f));
+    const float tx = gl::clampSafe(xs[k + 1] - ts.x * 0.5f, p0.x + cv.d(4.0f), p1.x - ts.x - cv.d(4.0f)), ty = p0.y + cv.d(24.0f);
+    cv.dl->AddRectFilled(ImVec2(tx - cv.d(4.0f), ty - cv.d(2.0f)), ImVec2(tx + ts.x + cv.d(4.0f), ty + ts.y + cv.d(2.0f)), theme::withAlpha(C.wellBg, 0.95f), cv.d(3.0f));  // (opaque enough to hide the outline under it)
     cv.dl->AddText(ImVec2(tx, ty), hot ? C.textHi : C.text, lb.c_str());
     ImGui::PopFont();
   }
-  if (gu.focusBand >= 0) cv.dl->AddRect(ImVec2(xs[gu.focusBand] + 1, p0.y + 1), ImVec2(xs[gu.focusBand + 1] - 1, p1.y - 1), C.hot, cv.d(3.0f), 0, 1.5f);
   {
     std::string ro;
     float rx = 0;
@@ -383,12 +417,12 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
       if (pv(st, muteParam(b)) >= 0.5f) ro += std::string("  \xC2\xB7  ") + i18n::tr("muted");
       if (!sends && pv(st, splitParam(b, SbSolo)) >= 0.5f) ro += std::string("  \xC2\xB7  ") + i18n::tr("solo");
       rx = (xs[b] + xs[b + 1]) * 0.5f;
-      a.setHint(ro + "   (drag up / down: level \xC2\xB7 left / right: pan \xC2\xB7 wheel: width \xC2\xB7 Shift fine \xC2\xB7 double-click resets \xC2\xB7 click, then arrow keys)");
+      a.setHint(keycaps::fill(i18n::N_("%s   (drag up / down: level \xC2\xB7 left / right: pan \xC2\xB7 wheel: width \xC2\xB7 Shift fine \xC2\xB7 double-click resets \xC2\xB7 click, then arrow keys)"), {ro}));
     }
     if (!ro.empty()) {
       ImGui::PushFont(app().fontMono, cv.font(10.0f));
       const ImVec2 ts = ImGui::CalcTextSize(ro.c_str());
-      const float tx = std::clamp(rx - ts.x * 0.5f, p0.x + cv.d(4.0f), p1.x - ts.x - cv.d(4.0f)), ty = p1.y - cv.d(34.0f);
+      const float tx = gl::clampSafe(rx - ts.x * 0.5f, p0.x + cv.d(4.0f), p1.x - ts.x - cv.d(4.0f)), ty = p1.y - cv.d(34.0f);
       cv.dl->AddRectFilled(ImVec2(tx - cv.d(5.0f), ty - cv.d(3.0f)), ImVec2(tx + ts.x + cv.d(5.0f), ty + ts.y + cv.d(3.0f)), theme::withAlpha(C.wellBg, 0.94f), cv.d(3.0f));
       cv.dl->AddRect(ImVec2(tx - cv.d(5.0f), ty - cv.d(3.0f)), ImVec2(tx + ts.x + cv.d(5.0f), ty + ts.y + cv.d(3.0f)), C.wellBorder, cv.d(3.0f));
       cv.dl->AddText(ImVec2(tx, ty), C.textHi, ro.c_str());
@@ -403,8 +437,8 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
   {
     lg::card(cv, "crossovers", kM, y2, wX, h2, "Crossovers", xoCol);
     static const char* bc[3] = {"2", "3", "4"};
-    lg::seg(a, t, cv, SpBands, kM + kIn, y2 + 38, 2 * kCell - 4, lg::kCtl, bc, 3, false, xoCol, false, "bands");
-    lg::toggle(a, t, cv, SpLinked, kM + kIn + 2 * kCell, y2 + 38, kCell, lg::kCtl, "Link", xoCol);
+    lg::seg(a, t, cv, SpBands, kM + kIn, y2 + 38, 2 * kCell - 8, lg::kCtl, bc, 3, false, xoCol, false, "bands");  // K-544: 8 px to Link
+    dusk::togglePill(a, t, cv, SpLinked, kM + kIn + 2 * kCell, y2 + 38, kCell, lg::kCtl, "Link", false, xoCol);  // K-542: worded face
     const float r1 = y2 + 72;
     for (int k = 0; k < 3; ++k) {
       const char* nm[3] = {"Split 1", "Split 2", "Split 3"};
@@ -454,19 +488,28 @@ void editorSplitterB21(App& a, const PluginTarget& t, float width) {
       }
       auto cr = [&](int i) { return std::make_pair(cv.p(bx + cols[i].x, ry), cv.p(bx + cols[i].x + cols[i].w, ry + rh)); };
       auto c1 = cr(1), c2 = cr(2), c8 = cr(8);
+      audit::nextGridCell();  // K-544: a cell of the band table (a data grid, not a button row)
       chip(a, t, cv, splitParam(b, SbMute), c1.first, c1.second, "M", C.textDim, "M##tbl");
+      audit::nextGridCell();  // K-544: a cell of the band table (a data grid, not a button row)
       chip(a, t, cv, splitParam(b, SbSolo), c2.first, c2.second, "S", on ? colOf(b) : C.textDim, "S##tbl");
       const ImU32 bcol = on ? colOf(b) : C.textDim;
+      audit::nextGridCell();  // K-544: a cell of the band table (a data grid, not a button row)
       lg::valueBar(a, t, cv, splitParam(b, SbGain), bx + cols[3].x, ry, cols[3].w, rh, "", bcol);
+      audit::nextGridCell();  // K-544: a cell of the band table (a data grid, not a button row)
       lg::valueBar(a, t, cv, splitParam(b, SbPan), bx + cols[4].x, ry, cols[4].w, rh, "", bcol);
+      audit::nextGridCell();  // K-544: a cell of the band table (a data grid, not a button row)
       lg::valueBar(a, t, cv, splitParam(b, SbWidth), bx + cols[5].x, ry, cols[5].w, rh, "", bcol);
+      audit::nextGridCell();  // K-544: a cell of the band table (a data grid, not a button row)
       lg::valueBar(a, t, cv, splitParam2(b, SxMain), bx + cols[6].x, ry, cols[6].w, rh, "", bcol, [](double v) {
         return v <= kSplitSilentDb + 0.01 ? std::string("off") : b21::fmt("%+.1f dB", v);
       });
+      audit::nextGridCell();  // K-544: a cell of the band table (a data grid, not a button row)
       lg::valueBar(a, t, cv, splitParam2(b, SxSend), bx + cols[7].x, ry, cols[7].w, rh, "", bcol, [](double v) {
         return v <= kSplitSilentDb + 0.01 ? std::string("off") : b21::fmt("%+.1f dB", v);
       });
+      audit::nextGridCell();  // K-544: a cell of the band table (a data grid, not a button row)
       chip(a, t, cv, splitParam2(b, SxSendMute), c8.first, c8.second, "M", C.textDim, "SM##tbl");
+      audit::nextGridCell();  // K-544: a cell of the band table (a data grid, not a button row)
       lg::routeField(a, t, cv, splitParam2(b, SxSendTo), bx + cols[9].x, ry, cols[9].w, rh, "",
                    [](int v) { return v < 0 ? std::string("none") : b21::fmt("%.0f", v); }, -1, 33, "send this band to a track or route");
       if (!ref) lg::dimCover(cv, bx + cols[6].x, ry, cols[9].x + cols[9].w - cols[6].x, rh);

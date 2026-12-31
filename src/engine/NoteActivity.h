@@ -56,6 +56,7 @@ class NoteActivity {
         return;
       }
   }
+  bool holding() const { return count_ > 0; }  // some note is down (audio thread)
   void clear() {
     count_ = 0;
     for (int k = 0; k < kKeys; ++k) held_[k] = 0;

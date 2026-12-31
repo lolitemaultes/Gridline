@@ -6,6 +6,7 @@
 //   modulation sweeps its delay through and the span movement swings its pan through, from the engine's own laws;
 //   one row under them: lines, filters, phase, spread (legacy engine only) and mix.
 // Grid: cards 12 px from the edges and 8 px apart; pads 12 px inside their cards; knob rows on one line.
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -90,6 +91,7 @@ void padCard(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, 
   ImGui::PushID(px);
   const std::string hint = std::string(i18n::tr("Drag")) + ": " + kx.label + " " + i18n::tr("across") + ", " + ky.label + " " + i18n::tr("up");
   dusk::graphDrag(a, t, "##pad", p0, p1, px, py, hint);
+  gsf::live::item(("pads/pad[#pad:" + std::to_string(px) + "]").c_str());
   ImGui::PopID();
   dusk::glowDot(cv.dl, dot, cv.d(ImGui::IsItemActive() || ImGui::IsItemHovered() ? 6.0f : 5.0f), col, cv.c.dark);
   knobRow(a, t, cv, {kx, ky}, x + 8, y + 128, w - 16, col);

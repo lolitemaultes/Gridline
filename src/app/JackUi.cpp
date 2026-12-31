@@ -12,7 +12,6 @@
 #include "../host/audio/JackCore.h"
 #include "App.h"
 #include "DisplayConfirmUi.h"
-#include "LiveLook.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -69,8 +68,8 @@ void drawPortTable(App& a, const std::vector<App::JackPortView>& ports, const st
                    const char* tableId) {
   const auto& P = pal();
   if (ports.empty()) return;
-  const ImGuiTableFlags flags = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg;
-  if (!ImGui::BeginTable(tableId, 3, flags)) return;
+  const ImGuiTableFlags flags = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
+  if (!ui::BeginRowTable(tableId, 3, flags)) return;
   ImGui::TableSetupColumn(i18n::tr("Port"), ImGuiTableColumnFlags_WidthFixed, 148.0f);
   ImGui::TableSetupColumn(i18n::tr("Connected to"), ImGuiTableColumnFlags_WidthStretch);
   ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 92.0f);
@@ -134,14 +133,13 @@ bool backendRow(App& a, float) {
   if (!a.jack.available) return false;
   const bool jackOn = a.settings.getString("audio.backend") == "jack";
   label("Driver type");
-  if (ui::TextButton("System audio", !jackOn, 0.0f, "The operating system's audio: works with every device") && jackOn)
-    confirmSet(a, "audio.backend", std::string("system"));
-  ImGui::SameLine(0, theme::kS1);
-  if (ui::TextButton("JACK / PipeWire", jackOn, 0.0f,
-                     "Named inputs and outputs that other apps can connect to (JACK, or PipeWire with its JACK support)") &&
-      !jackOn) {
-    confirmSet(a, "audio.backend", std::string("jack"));
-  }
+  // K-628: one choice, one joined switch
+  const char* names[2] = {"System audio", "JACK / PipeWire"};
+  const char* hints[2] = {i18n::N_("The operating system's audio: works with every device"),
+                          i18n::N_("Named inputs and outputs that other apps can connect to (JACK, or PipeWire with its JACK support)")};
+  int k = jackOn ? 1 : 0;
+  ui::SetNextSegmentedOwnNames();  // settings/systemAudio and settings/jackPipeWire: each half has a help topic of its own
+  if (ui::OptionRow("driver", names, 2, &k, 160.0f, hints)) confirmSet(a, "audio.backend", std::string(k ? "jack" : "system"));
   return jackOn;
 }
 
@@ -179,7 +177,7 @@ void deviceRows(App& a, float) {
 
   // Sample rate follows the server (read-only).
   label("Sample rate");
-  ImGui::PushFont(livelook::numFont(a), theme::kFontNumber + 1);
+  ImGui::PushFont(theme::numFont(a), theme::kFontNumber + 1);
   ImGui::Text(i18n::tr("%d Hz (set by the server)"), s.rate);
   ImGui::PopFont();
   ui::Hint("The audio engine follows the JACK or PipeWire server's sample rate");
@@ -200,9 +198,9 @@ void deviceRows(App& a, float) {
   }
 
   label("Latency");
-  ImGui::PushFont(livelook::numFont(a), theme::kFontNumber + 1);
-  ImGui::Text(i18n::tr("in %d smp (%s)  out %d smp (%s)  %d dropouts"), s.inLatency, msText(s.inLatency, s.rate).c_str(),
-              s.outLatency, msText(s.outLatency, s.rate).c_str(), s.xruns);
+  ImGui::PushFont(theme::numFont(a), theme::kFontNumber + 1);
+  ImGui::TextUnformatted(i18n::pluralf(s.xruns, "in %d smp (%s)  out %d smp (%s)  %d dropout", "in %d smp (%s)  out %d smp (%s)  %d dropouts", s.inLatency,
+                                        msText(s.inLatency, s.rate).c_str(), s.outLatency, msText(s.outLatency, s.rate).c_str(), s.xruns).c_str());
   ImGui::PopFont();
   ui::Hint("As the server reports it; recordings are moved earlier by input + output latency");
 }

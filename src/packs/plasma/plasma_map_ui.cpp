@@ -6,11 +6,13 @@
 #include <cstdio>
 #include "../../core/I18n.h"
 #include "plasma_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::plasma::ui {
 
 namespace {
-constexpr float kLabelW = 236, kRowH = 128;
+constexpr float kRowH = 136, kSwH = 26;
 
 std::string noteName(int k) {
   static const char* const n[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
@@ -21,7 +23,7 @@ std::string noteName(int k) {
 void zoneBar(Ctx& c, int pMin, int pMax, bool vel, bool on, float x0, float x1, float y0, float h, const char* who) {
   reach(pMin);
   reach(pMax);
-  const int lo = vel ? 1 : 0, hi = 127;
+  const int lo = 0, hi = 127;
   const float bw = x1 - x0;
   auto xOf = [&](float v) { return x0 + bw * (v - lo) / static_cast<float>(hi - lo + 1); };
   const float vmin = std::round(valf(c, pMin)), vmax = std::round(valf(c, pMax));
@@ -57,7 +59,7 @@ void zoneBar(Ctx& c, int pMin, int pMax, bool vel, bool on, float x0, float x1, 
   static int mode = 0;
   static float grab = 0;
   const float mx = ImGui::GetIO().MousePos.x;
-  const float val = std::clamp(lo + (mx - c.p(x0, 0).x) / c.s(bw) * static_cast<float>(hi - lo + 1), static_cast<float>(lo), static_cast<float>(hi) + 0.999f);
+  const float val = gl::clampSafe(lo + (mx - c.p(x0, 0).x) / c.s(bw) * static_cast<float>(hi - lo + 1), static_cast<float>(lo), static_cast<float>(hi) + 0.999f);
   const float edge = 6;
   const bool nearMin = std::fabs(mx - c.p(ax, 0).x) < c.s(edge), nearMax = std::fabs(mx - c.p(axe, 0).x) < c.s(edge);
   if (ImGui::IsItemHovered() && (nearMin || nearMax)) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
@@ -72,7 +74,7 @@ void zoneBar(Ctx& c, int pMin, int pMax, bool vel, bool on, float x0, float x1, 
     if (mode == 2) setv(c, pMax, std::max(v, vmin), true);
     if (mode == 3) {
       const float span = vmax - vmin;
-      const float nmin = std::clamp(std::floor(val - grab), static_cast<float>(lo), static_cast<float>(hi) - span);
+      const float nmin = gl::clampSafe(std::floor(val - grab), static_cast<float>(lo), static_cast<float>(hi) - span);
       setv(c, pMin, nmin, true);
       setv(c, pMax, nmin + span, true);
     }
@@ -82,7 +84,7 @@ void zoneBar(Ctx& c, int pMin, int pMax, bool vel, bool on, float x0, float x1, 
     setv(c, pMax, hi);
   }
   if (ImGui::IsItemHovered())
-    c.a.setHint(std::string(vel ? "Velocity zone of " : "Key zone of ") + who + ": drag an end or the middle \xC2\xB7 double-click: everything");
+    c.a.setHint(keycaps::fill(vel ? i18n::N_("Velocity zone of %s: drag an end or the middle \xC2\xB7 double-click: everything") : i18n::N_("Key zone of %s: drag an end or the middle \xC2\xB7 double-click: everything"), {who}));
   ImGui::PopID();
 }
 }  // namespace
@@ -91,7 +93,11 @@ void mappingPanel(Ctx& c) {
   const float hx = stageHead(c, "Key zones");
   text(c, hx, kStageHeadY + 8, "Which keys and velocities each layer plays", c.P.textDim, 11.0f, false);
   const float x = 9, w = kStageW - 18;
-  const float bx0 = x + kLabelW, bx1 = x + w - 14;
+  // The left column: a switch with its whole name, then the name of the zone's bar; each as wide as its longest word.
+  const char *const kFold = i18n::N_("Fold into zone"), *const kFeed = i18n::N_("Keep feeding"), *const kKeys = C_("key range", "Keys");
+  const float swW = std::ceil(std::max(textW(c, kFold, ctlPx(kSwH), false), textW(c, kFeed, ctlPx(kSwH), false))) + 12 + 56.0f * kSwH / 16.0f;
+  const float lx = x + 14 + swW + 16;
+  const float bx0 = lx + std::ceil(std::max(textW(c, kKeys, ctlPx(kSwH), false), textW(c, "Velocity", ctlPx(kSwH), false))) + 20, bx1 = x + w - 14;
   // the key scale along the top
   {
     const float sy = kStageY + 6, bw = bx1 - bx0;
@@ -102,25 +108,27 @@ void mappingPanel(Ctx& c) {
       text(c, kx + 2, sy, noteName(k).c_str(), c.P.textDim, 10.0f, false);
     }
   }
+  const char* const nm[] = {"Layer 1", "Layer 2", "Layer 3", "Texture"};
+  float titleW = 0;
+  for (const char* n : nm) titleW = std::max(titleW, textW(c, n, 12.5f, true));
   for (int o = 0; o <= kOscs; ++o) {  // the three layers, then the texture (key zone only)
     const bool noise = o == kOscs;
     const float ry = kStageY + 30 + o * kRowH;
     ImGui::PushID(o + 9500);
-    const char* nm[] = {"Layer 1", "Layer 2", "Layer 3", "Texture"};
-    const float top = card(c, x, ry, w, kRowH - 4, nm[o], noise ? noiseP(N_Enable) : oscP(o, O_Enable));
+    const float top = card(c, x, ry, w, kRowH - 4, nm[o], noise ? noiseP(N_Enable) : oscP(o, O_Enable), false, titleW);
     const bool on = vali(c, noise ? noiseP(N_Enable) : oscP(o, O_Enable)) != 0;
-    chip(c, noise ? tailP(T_NKeyFold) : oscP(o, O_MapFold), x + 12, top + 2, 140, 26, "Fold into zone");
+    switchCell(c, noise ? tailP(T_NKeyFold) : oscP(o, O_MapFold), x + 14, top + 6, swW, kSwH, kFold);
     if (ImGui::IsItemHovered())
       c.a.setHint(noise ? "Keys outside the zone wrap into it, its width at a time (otherwise the texture is left out)"
                         : "Keys outside the zone move into it by octaves (otherwise they are left out)");
     if (!noise) {
-      chip(c, oscP(o, O_MapWarp), x + 12, top + 34, 140, 26, "Keep feeding");
+      switchCell(c, oscP(o, O_MapWarp), x + 14, top + 51, swW, kSwH, kFeed);
       if (ImGui::IsItemHovered()) c.a.setHint("Outside its zones the layer stays silent but still feeds the other layers' morphs");
     }
-    text(c, x + 162, top + 12, "Keys", c.P.label, 11.0f, false);
+    labelBeside(c, lx, top + 6, kSwH, kKeys, c.P.label, ctlPx(kSwH), false);  // (size and baseline of the switches' names)
     zoneBar(c, noise ? tailP(T_NKeyMin) : oscP(o, O_KeyMin), noise ? tailP(T_NKeyMax) : oscP(o, O_KeyMax), false, on, bx0, bx1, top, 38, nm[o]);
     if (!noise) {
-      text(c, x + 162, top + 56, "Velocity", c.P.label, 11.0f, false);
+      labelBeside(c, lx, top + 51, kSwH, "Velocity", c.P.label, ctlPx(kSwH), false);
       zoneBar(c, oscP(o, O_VelMin), oscP(o, O_VelMax), true, on, bx0, bx1, top + 44, 40, nm[o]);
     }
     ImGui::PopID();

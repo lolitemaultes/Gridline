@@ -1,4 +1,5 @@
 // Gridline - the control bars' model in the app. See ToolbarUi.h.
+#include "PixelGrid.h"
 #include "ToolbarUi.h"
 #include <algorithm>
 #include <cctype>
@@ -18,6 +19,7 @@
 #include "SettingsPages.h"
 #include "Theme.h"
 #include "WorkspacesUi.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::toolbarui {
 
@@ -47,28 +49,11 @@ void storeLayoutText(App& a, Preset p, const std::string& text) {
   else if (a.settings.getString(tb::settingsKey(p)) != text) a.settings.set(tb::settingsKey(p), text);
 }
 
-// Smooth's older show / hide switches become its bar, once.
-void migrate(App& a) {
-  if (runOnly() || a.settings.getBool("layout.logic.toolbarMigrated")) return;
-  a.settings.set("layout.logic.toolbarMigrated", true);
-  if (!a.settings.getString(tb::settingsKey(Preset::Logic)).empty()) return;
-  const tb::Bar b = tb::migrateSmooth([&](const std::string& key, bool& v) {
-    const Json* j = a.settings.value(key);
-    if (!j || !j->is(Json::Type::Bool)) return false;
-    v = j->boolean;
-    return true;
-  });
-  tb::Model m;
-  m.bar = b;
-  storeLayoutText(a, Preset::Logic, tb::toJson(Preset::Logic, m));
-}
-
 void dropGonePins(std::vector<tb::Pin>& pins) { tb::cleanPins(pins); }
 
 }  // namespace
 
 tb::Model layoutModel(App& a, Preset p) {
-  if (p == Preset::Logic) migrate(a);
   tb::Model m = tb::fromJson(p, layoutText(a, p));
   dropGonePins(m.pins);
   return m;
@@ -98,13 +83,6 @@ const tb::Model& model(App& a) {
 }
 
 void changed() { gDirty = true; }
-
-bool shown(App& a, const char* part) { return tb::shown(model(a).bar, part); }
-
-bool always(App& a, const char* part) {
-  const tb::Part* x = tb::find(model(a).bar, part);
-  return x && x->always;
-}
 
 bool barIsOwn(App& a, Preset p) { return !workspacesui::activeOwnBar(a, p).empty(); }
 bool pinsAreOwn(App& a, Preset p) { return !workspacesui::activeOwnPins(a, p).empty(); }
@@ -294,7 +272,7 @@ bool PartDrag::finish(Preset p, tb::Bar& bar, ImDrawList* dl, float x0, float x1
   const auto& P = theme::pal();
   const float rh = self->r1.y - self->r0.y;
   dl->AddRectFilled(ImVec2(x0, self->r0.y), ImVec2(x1, self->r1.y), theme::withAlpha(P.surface900, 0.55f), 4.0f);
-  dl->AddRect(ImVec2(x0, self->r0.y + 0.5f), ImVec2(x1, self->r1.y - 0.5f), theme::withAlpha(P.textFaint, 0.45f), 4.0f);
+  dl->AddRect(ImVec2(x0, self->r0.y), ImVec2(x1, self->r1.y), theme::withAlpha(P.textFaint, pixelgrid::hairline(0.45f, 0.34f)), 4.0f);
   if (across) {  // another side: its whole group lit faintly, so it is plain which side the part goes to
     const float g0 = tg->head ? tg->head->r0.y + 4 : group.front()->r0.y;  // (clear of the row above the heading)
     const float g1 = std::max(group.empty() ? tg->head->r1.y : group.back()->r1.y, ly + 3);
@@ -310,7 +288,7 @@ bool PartDrag::finish(Preset p, tb::Bar& bar, ImDrawList* dl, float x0, float x1
     const std::string to = across && !tg->label.empty() ? std::string("\xE2\x86\x92 ") + tg->label : std::string();
     const float sw = to.empty() ? 0.0f : ImGui::GetFont()->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, to.c_str()).x + 10;
     const float ch = std::round(rh - 4), cw = std::min(tw + 34 + sw, x1 - x0);
-    const float cx = std::round(std::clamp(mp.x + 16, x0, x1 - cw));
+    const float cx = std::round(gl::clampSafe(mp.x + 16, x0, x1 - cw));
     const float cy = std::round(mp.y - ch * 0.5f);
     ImDrawList* fg = ImGui::GetForegroundDrawList(ImGui::GetWindowViewport());
     const ImVec2 g0(cx, cy), g1(cx + cw, cy + ch);
@@ -365,11 +343,45 @@ struct Found {
 };
 std::vector<Found> gFound;
 PartDrag gDrag;  // a part dragged in the list
+// dev ("toolbar rows"): per row, where its name ends, how far it may go, where its switch and the row end.
+struct RowFit {
+  std::string id;
+  float name, room, sw, row;
+};
+std::vector<RowFit> gFit;
+
+constexpr float kNameX = 22, kSwitchW = 26, kEndGap = 8;  // px: a row's name after its grip, its switch, the space after that
+float textW(ImFont* f, float size, const char* t) { return std::ceil(f->CalcTextSizeA(size, 1e9f, 0, t).x); }
+
+// How wide the list is: every line in it has its whole text, in any language (at least 320 px).
+float barListWidth(App& a, Preset lp, const tb::Model& m) {
+  const float fs = ImGui::GetFontSize(), cap = theme::kFontCaption;
+  float in = 320 - 2 * theme::kS3, side = 0;
+  bool sides = false, movable = false;
+  for (const tb::SectionInfo& s : tb::sections(lp)) {
+    sides = sides || s.open;
+    if (s.open) side = std::max(side, textW(a.fontRegular, cap, i18n::tr(s.label)) + 24);
+  }
+  for (const tb::PartInfo& i : tb::parts(lp)) {
+    if (std::string(i.id) == tb::kPins) continue;
+    movable = movable || i.movable;
+    const tb::Part* x = tb::find(m.bar, i.id);
+    float end = kSwitchW + kEndGap + 8;
+    if (i.number >= 0) end += textW(a.fontRegular, cap, i18n::tr("dB")) + 22;
+    if (x && x->always) end += textW(a.fontRegular, theme::kFontLabel, i18n::tr("always")) + 8;
+    const float name = textW(a.fontRegular, fs, i18n::tr(i.label));
+    in = std::max({in, kNameX + name + end, i.movable ? name + 34 + side : 0.0f});  // (and the chip that follows a drag)
+  }
+  if (movable)
+    in = std::max(in, textW(a.fontRegular, cap, sides ? i18n::tr("Drag a part up or down to move it, also to another side") : i18n::tr("Drag a part up or down to move it in its group")));
+  if (tb::part(lp, tb::kPins)) in = std::max(in, kNameX + textW(a.fontRegular, fs, i18n::tr("Show them on the bar")) + 8 + kSwitchW + kEndGap);
+  return std::ceil(in) + 2 * theme::kS3;
+}
 
 // A small on / off switch (the bar list's rows), lit in the hot colour while on.
 bool switchAt(const char* id, ImVec2 p, bool on) {
   const auto& P = theme::pal();
-  const ImVec2 size(26, 14);
+  const ImVec2 size(kSwitchW, 14);
   ImGui::SetCursorScreenPos(p);
   const bool click = ImGui::InvisibleButton(id, size);
   const bool hov = ImGui::IsItemHovered();
@@ -400,6 +412,7 @@ void refreshFound(App& a) {
     e.label = c.label;
     e.path = c.path;
     e.shortcut = c.shortcut;
+    e.alias = keys::formerName(c.id);
     e.order = static_cast<int>(rows.size());
     if (cmdpal::pinnableRow(e)) rows.push_back(e);
   }
@@ -420,6 +433,13 @@ void openBarList(App& a) {
 
 bool barListOpen() { return gOpen; }
 
+// K-545: as wide as its longest row needs, so no part's name is cut in any language (320 to 480 px).
+static const char* dragHint(Preset lp) {
+  bool movable = false, sides = false;  // (a bar with free sides: parts move from one to another too)
+  for (const tb::PartInfo& i : tb::parts(lp)) movable = movable || (i.movable && std::string(i.id) != tb::kPins);
+  for (const tb::SectionInfo& s : tb::sections(lp)) sides = sides || s.open;
+  return !movable ? nullptr : sides ? i18n::tr("Drag a part up or down to move it, also to another side") : i18n::tr("Drag a part up or down to move it in its group");
+}
 void drawBarList(App& a) {
   if (gOpenReq) {
     gOpenReq = false;
@@ -429,9 +449,10 @@ void drawBarList(App& a) {
   }
   const auto& P = theme::pal();
   const Preset lp = layoutui::active();
-  const float W = 320;
+  tb::Model m = modelFor(a, lp);
+  const float W = barListWidth(a, lp, m);
   const ImGuiViewport* vp = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(ImVec2(std::clamp(gAt.x - W * 0.5f, vp->WorkPos.x + 8, vp->WorkPos.x + vp->WorkSize.x - W - 8), gAt.y + 6), ImGuiCond_Appearing);
+  ImGui::SetNextWindowPos(ImVec2(gl::clampSafe(gAt.x - W * 0.5f, vp->WorkPos.x + 8, vp->WorkPos.x + vp->WorkSize.x - W - 8), gAt.y + 6), ImGuiCond_Appearing);
   ImGui::SetNextWindowSize(ImVec2(W, 0));
   ImGui::SetNextWindowSizeConstraints(ImVec2(W, 0), ImVec2(W, vp->WorkSize.y * 0.8f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS3, theme::kS3));
@@ -444,8 +465,8 @@ void drawBarList(App& a) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float fs = ImGui::GetFontSize();
   const float x0 = ImGui::GetCursorScreenPos().x, x1 = x0 + W - 2 * theme::kS3;
-  tb::Model m = modelFor(a, lp);
   bool barEdit = false, pinEdit = false;
+  gFit.clear();
   // ---- title: Control bar, the layout, Reset ----
   {
     const ImVec2 t = ImGui::GetCursorScreenPos();
@@ -471,14 +492,8 @@ void drawBarList(App& a) {
     }
     ImGui::InputTextWithHint("##barfind", i18n::tr("Find a part or a command"), gQuery, sizeof gQuery);
     ImGui::Dummy(ImVec2(1, 2));
-    bool anyMovable = false;
-    for (const tb::PartInfo& i : tb::parts(lp)) anyMovable = anyMovable || (i.movable && std::string(i.id) != tb::kPins);
-    if (anyMovable) {  // how to move one (the grips alone did not say it)
-      const ImVec2 h = ImGui::GetCursorScreenPos();
-      bool sides = false;  // a bar with free sides: parts move from one to another too
-      for (const tb::SectionInfo& s : tb::sections(lp)) sides = sides || s.open;
-      dl->AddText(a.fontRegular, theme::kFontCaption, h, P.textFaint,
-                  sides ? i18n::tr("Drag a part up or down to move it, also to another side") : i18n::tr("Drag a part up or down to move it in its group"));
+    if (const char* how = dragHint(lp)) {  // how to move one (the grips alone did not say it)
+      dl->AddText(a.fontRegular, theme::kFontCaption, ImGui::GetCursorScreenPos(), P.textFaint, how);
       ImGui::Dummy(ImVec2(x1 - x0, theme::kFontCaption + 2));
     }
   }
@@ -487,8 +502,7 @@ void drawBarList(App& a) {
     ImGui::Dummy(ImVec2(1, 2));
     const ImVec2 h = ImGui::GetCursorScreenPos();
     std::string t = i18n::tr(text);
-    for (char& ch : t)
-      if (static_cast<unsigned char>(ch) < 128) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    t = i18n::upper(t);
     dl->AddText(a.fontBold, theme::kFontLabel, h, lit ? P.hot : P.textFaint, t.c_str());
     ImGui::Dummy(ImVec2(x1 - x0, theme::kFontLabel + 6));
   };
@@ -507,7 +521,7 @@ void drawBarList(App& a) {
     heading(sec.label, !gDrag.dragging().empty() && gDrag.target() == sec.id && tb::sectionOf(lp, m.bar, gDrag.dragging()) != sec.id);
     if (show.empty()) {
       const ImVec2 e0 = ImGui::GetCursorScreenPos();
-      dl->AddRect(ImVec2(e0.x + 0.5f, e0.y + 0.5f), ImVec2(x1 - 0.5f, e0.y + rowH - 0.5f), theme::withAlpha(P.textFaint, 0.35f), 4.0f);
+      dl->AddRect(e0, ImVec2(x1, e0.y + rowH), theme::withAlpha(P.textFaint, pixelgrid::hairline(0.35f, 0.27f)), 4.0f);
       theme::centreText(dl, a.fontRegular, theme::kFontCaption, e0, ImVec2(x1, e0.y + rowH), P.textFaint, i18n::tr("Nothing here: drag a part onto this side"));
       ImGui::Dummy(ImVec2(x1 - x0, rowH));
     }
@@ -522,25 +536,82 @@ void drawBarList(App& a) {
       if (hov) dl->AddRectFilled(r0, r1, theme::withAlpha(P.surface600, 0.45f), 4.0f);
       // The grip and the name: a drag on either moves the part inside its group (the line shows where).
       ImGui::SetCursorScreenPos(r0);
-      ImGui::InvisibleButton("##row", ImVec2(x1 - r0.x - 34, rowH));
+      ImGui::InvisibleButton("##row", ImVec2(x1 - r0.x - kSwitchW - kEndGap - 6 - (info->number >= 0 ? 48.0f : 0.0f), rowH));  // (K-499: clear of the dB chip)
       if (info->movable && ImGui::IsItemHovered() && gDrag.dragging().empty()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
       gDrag.row(sec.id, id, i18n::tr(info->label), info->movable, r0, r1);
       if (info->movable) ui::drawIcon(dl, ui::Icon::GripDots, ImVec2(r0.x + 9, r0.y + rowH * 0.5f), 12, hov && gDrag.dragging().empty() ? P.text : P.textFaint);
       if (ImGui::BeginPopupContextItem("##partmenu")) {
         bool alw = x && x->always;
         if (ImGui::MenuItem(i18n::tr("Always shown"), nullptr, &alw)) barEdit = tb::setAlways(m.bar, id, alw) || barEdit;
+        if (info->number >= 0) {  // K-499
+          bool num = x && x->number;
+          if (ImGui::MenuItem(i18n::tr("Show the level in dB"), nullptr, &num)) barEdit = tb::setNumber(lp, m.bar, id, num) || barEdit;
+        }
+        if (info->extra && ImGui::MenuItem(i18n::tr("Remove from the bar"))) barEdit = tb::remove(lp, m.bar, id) || barEdit;
         if (info->fitLevel <= 0) ImGui::TextDisabled("%s", i18n::tr("This part never leaves a narrow window"));
         ImGui::EndPopup();
       }
       const float ty = std::round(r0.y + (rowH - fs) * 0.5f);
-      theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(r0.x + 22, ty), x1 - r0.x - 22 - 80, x && x->shown ? P.text : P.textDim, i18n::tr(info->label));
-      if (x && x->always) dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(x1 - 30 - 46, ty + 1), P.textFaint, i18n::tr("always"));
-      if (switchAt("##on", ImVec2(x1 - 28, r0.y + (rowH - 14) * 0.5f), x && x->shown)) barEdit = tb::setShown(m.bar, id, !(x && x->shown)) || barEdit;
+      // K-499: the output meter's dB figure: a small chip that switches it, left of the switch, on the row's
+      // centre line (lit while on, a quiet outline while off).
+      float tagsW = 0;
+      if (info->number >= 0) {
+        const bool num = x && x->number;
+        const char* dbWord = i18n::tr("dB");
+        const float dw = std::ceil(ImGui::GetFont()->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, dbWord).x);
+        const float cw = dw + 14, ch = 16;
+        const ImVec2 c0(std::round(x1 - kEndGap - kSwitchW - 8 - cw), std::round(r0.y + (rowH - ch) * 0.5f)), c1(c0.x + cw, c0.y + ch);
+        ImGui::SetCursorScreenPos(c0);
+        if (ImGui::InvisibleButton("##db", ImVec2(cw, ch))) barEdit = tb::setNumber(lp, m.bar, id, !num) || barEdit;
+        const bool dh = ImGui::IsItemHovered();
+        if (dh) ImGui::SetTooltip("%s", i18n::tr("Show the level in dB"));
+        if (num) dl->AddRectFilled(c0, c1, dh ? theme::mix(P.hot, P.text, 0.12f) : P.hot, ch * 0.5f);
+        else dl->AddRect(c0, c1, dh ? P.textDim : theme::withAlpha(P.textFaint, pixelgrid::hairline(0.7f, 0.55f)), ch * 0.5f);
+        theme::centreText(dl, ImGui::GetFont(), theme::kFontCaption, c0, c1, num ? theme::contrastText(P.hot) : dh ? P.text : P.textDim, dbWord);
+        tagsW = cw + 16;
+      }
+      const float ctl = x1 - kSwitchW - kEndGap - (tagsW > 0 ? tagsW : 8.0f);  // the end of the name's room
+      const float aw = x && x->always ? textW(a.fontRegular, theme::kFontLabel, i18n::tr("always")) + 8 : 0.0f;
+      dl->AddText(a.fontRegular, fs, ImVec2(r0.x + kNameX, ty), x && x->shown ? P.text : P.textDim, i18n::tr(info->label));
+      if (aw > 0) dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(ctl - aw + 8, ty + 1), P.textFaint, i18n::tr("always"));
+      gFit.push_back(RowFit{id, r0.x + kNameX + textW(a.fontRegular, fs, i18n::tr(info->label)), ctl - aw, x1 - kEndGap, x1});
+      if (info->extra) {  // K-499: an added part is removed rather than switched off
+        ImGui::SetCursorScreenPos(ImVec2(x1 - 24, r0.y + (rowH - 20) * 0.5f));
+        if (ui::IconButton("##remove", ui::Icon::Close, false, 20, "Remove from the bar")) barEdit = tb::remove(lp, m.bar, id) || barEdit;
+      } else if (switchAt("##on", ImVec2(x1 - kEndGap - kSwitchW, r0.y + (rowH - 14) * 0.5f), x && x->shown)) {
+        barEdit = tb::setShown(m.bar, id, !(x && x->shown)) || barEdit;
+      }
       ImGui::SetCursorScreenPos(ImVec2(r0.x, r1.y));
       ImGui::PopID();
     }
   }
   barEdit = gDrag.finish(lp, m.bar, dl, x0, x1) || barEdit;
+  // ---- K-499 (#93 item 6): parts to add (a space as often as wanted, the others once) ----
+  {
+    std::vector<const tb::PartInfo*> add;
+    for (const tb::PartInfo* i : tb::addable(lp, m.bar))
+      if (matches(i18n::tr(i->label), q)) add.push_back(i);
+    if (!add.empty()) {
+      heading(i18n::N_("Add to the bar"));
+      float cx = x0;
+      const float cy = ImGui::GetCursorScreenPos().y, ch = 22;
+      float rowY = cy;
+      for (const tb::PartInfo* i : add) {
+        const std::string text = std::string("+ ") + i18n::tr(i->label);
+        const float w = std::ceil(ImGui::CalcTextSize(text.c_str()).x) + 16;
+        if (cx > x0 && cx + w > x1) cx = x0, rowY += ch + 6;
+        ImGui::SetCursorScreenPos(ImVec2(cx, rowY));
+        ImGui::PushID(i->id);
+        if (ui::TextButton(text.c_str(), false, w, i->repeat ? "Add a space (16 px) at the end of its side; drag it where you want it"
+                                                              : "Add it at the end of its side; drag it where you want it"))
+          barEdit = !tb::add(lp, m.bar, i->id).empty() || barEdit;
+        ImGui::PopID();
+        cx += w + 6;
+      }
+      ImGui::SetCursorScreenPos(ImVec2(x0, rowY + ch));
+      ImGui::Dummy(ImVec2(x1 - x0, 2));
+    }
+  }
   // ---- commands found (pin them from here, as from the palette) ----
   if (!q.empty()) {
     refreshFound(a);
@@ -577,7 +648,7 @@ void drawBarList(App& a) {
       const ImVec2 r0 = ImGui::GetCursorScreenPos();
       const float ty = std::round(r0.y + (rowH - fs) * 0.5f);
       dl->AddText(a.fontRegular, fs, ImVec2(r0.x + 22, ty), P.textDim, i18n::tr("Show them on the bar"));
-      if (switchAt("##pinson", ImVec2(x1 - 28, r0.y + (rowH - 14) * 0.5f), pp && pp->shown)) barEdit = tb::setShown(m.bar, tb::kPins, !(pp && pp->shown)) || barEdit;
+      if (switchAt("##pinson", ImVec2(x1 - kEndGap - kSwitchW, r0.y + (rowH - 14) * 0.5f), pp && pp->shown)) barEdit = tb::setShown(m.bar, tb::kPins, !(pp && pp->shown)) || barEdit;
       ImGui::SetCursorScreenPos(ImVec2(r0.x, r0.y + rowH));
     }
     for (int i = 0; i < static_cast<int>(m.pins.size()); ++i) {
@@ -609,7 +680,7 @@ void drawBarList(App& a) {
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr("Show it on the bar by its name or by its icon"));
       dl->AddText(ImGui::GetFont(), theme::kFontCaption, ImVec2(x1 - 22 - 8 - lookW - 4, ty + 1), ImGui::IsItemHovered() ? P.text : P.textFaint, look);
       if (p.where != tb::Where::Both) {
-        const char* w = p.where == tb::Where::Bar ? i18n::tr("bar") : i18n::tr("palette");
+        const char* w = p.where == tb::Where::Bar ? i18n::tr(C_("control bar", "bar")) : i18n::tr("palette");
         const float ww = ImGui::GetFont()->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, w).x;
         dl->AddText(ImGui::GetFont(), theme::kFontCaption, ImVec2(x1 - 22 - 8 - lookW - 14 - ww, ty + 1), P.textFaint, w);
       }
@@ -655,6 +726,7 @@ namespace {
 struct DrawnPart {
   std::string id, side;
   float x0, x1;
+  bool joined = false;  // drawn inside the part before it (no gap: K-48's Capture in the transport's panel)
 };
 std::vector<DrawnPart> gDrawn;
 int gDrawnFrame = -1;
@@ -668,6 +740,15 @@ void drawnFrame() {
 void notePart(const std::string& id, const std::string& side, float x0, float x1) {
   drawnFrame();
   gDrawn.push_back(DrawnPart{id, side, x0, x1});
+}
+
+void notePartJoined(const std::string& id) {
+  drawnFrame();
+  for (auto it = gDrawn.rbegin(); it != gDrawn.rend(); ++it)
+    if (it->id == id) {
+      it->joined = true;
+      return;
+    }
 }
 
 void noteBarEdges(float left, float right) {
@@ -685,7 +766,7 @@ void devCommand(App& a, const std::vector<std::string>& args) {
     const tb::Model& m = model(a);
     std::printf("TOOLBAR %s own %d/%d parts", layout::id(p), barIsOwn(a, p) ? 1 : 0, pinsAreOwn(a, p) ? 1 : 0);
     for (const tb::Part& x : m.bar.parts)
-      std::printf(" %s%s%s%s%s", x.id.c_str(), x.section.empty() ? "" : "@", x.section.c_str(), x.shown ? "" : "-", x.always ? "!" : "");
+      std::printf(" %s%s%s%s%s%s", x.id.c_str(), x.section.empty() ? "" : "@", x.section.c_str(), x.shown ? "" : "-", x.always ? "!" : "", x.number ? "#" : "");
     std::printf(" pins");
     for (const tb::Pin& x : m.pins) std::printf(" [%s|%s|%d|%d]", x.command.c_str(), x.label.c_str(), x.icon ? 1 : 0, static_cast<int>(x.where));
     std::printf("\n");
@@ -722,11 +803,25 @@ void devCommand(App& a, const std::vector<std::string>& args) {
     const bool ok = i >= 0 && i < static_cast<int>(pins.size()) && runPin(a, pins[static_cast<size_t>(i)]);
     std::printf("TOOLBAR run %d %s\n", i, ok ? "ok" : "refused");
     std::fflush(stdout);
+  } else if (c == "add" && args.size() > 1) {  // K-499: add <kind> [<section> [<anchor> [after|before]]]
+    tb::Bar b = modelFor(a, p).bar;
+    const std::string id = tb::add(p, b, args[1], args.size() > 2 ? args[2] : std::string(), args.size() > 3 ? args[3] : std::string(),
+                                   !(args.size() > 4 && args[4] == "before"));
+    if (!id.empty()) setBar(a, p, b);
+    std::printf("TOOLBAR add %s %s\n", args[1].c_str(), id.empty() ? "refused" : id.c_str());
+    std::fflush(stdout);
+  } else if (c == "remove" && args.size() > 1) {
+    tb::Bar b = modelFor(a, p).bar;
+    if (tb::remove(p, b, args[1])) setBar(a, p, b);
+  } else if (c == "number" && args.size() > 2) {  // number <part> on|off
+    tb::Bar b = modelFor(a, p).bar;
+    if (tb::setNumber(p, b, args[1], args[2] == "on")) setBar(a, p, b);
   } else if (c == "reset") {
     resetBar(a, p);
   } else if (c == "parts") {  // where the bar drew its parts last frame (and the edges its sides are laid from)
     std::printf("BARPARTS %s frame %d edges %.1f %.1f n %d\n", layout::id(p), gDrawnFrame, gEdgeL, gEdgeR, static_cast<int>(gDrawn.size()));
-    for (const DrawnPart& d : gDrawn) std::printf("BARPART %s %s %.1f %.1f\n", d.side.c_str(), d.id.c_str(), d.x0, d.x1);
+    for (const DrawnPart& d : gDrawn)
+      std::printf("BARPART %s %s %.1f %.1f%s\n", d.side.c_str(), d.id.c_str(), d.x0, d.x1, d.joined ? " joined" : "");
     std::fflush(stdout);
   } else if (c == "into" && args.size() > 2) {  // into <part> <section> [<anchor> [after]]: a drop, as a drag makes it
     tb::Bar b = modelFor(a, p).bar;
@@ -735,6 +830,7 @@ void devCommand(App& a, const std::vector<std::string>& args) {
     openBarList(a);
   } else if (c == "rows") {  // the bar list's rows as drawn last frame (and the drag going on)
     std::printf("BARLIST open %d\n%s", gOpen ? 1 : 0, gDrag.devRows().c_str());
+    for (const RowFit& f : gFit) std::printf("BARLIST fit %s name %.1f room %.1f switch %.1f row %.1f\n", f.id.c_str(), f.name, f.room, f.sw, f.row);
     std::fflush(stdout);
   } else if (c == "find") {
     gDevQuery = arg;  // (put in the field next frame, while the list is open)

@@ -13,10 +13,14 @@
 //                 playback footer (Link, Key-Held, One-Shot, Force Hold, Pos Sync, Slot Trig)
 //   Right rail    6-dial Mix & Smoothing tower (Time Mix, Vol Mix, Vol Attack, Vol Release, Tension, Scratch)
 //   Bottom right  Quick Time Effect (8 modes), Step Gate toggle, interactive 16-Step Rhythmic Gate
-//                 pad strip, Gate Smoothing, Master Dry/Wet Mix, and live Active Steps bar
+//                 pad strip, Gate Smoothing, Master Dry/Wet Mix, and live Active Steps bar;
+//                 K-504: Follow Kerf row (link switch, Kerf picker, Gate Open, what it follows)
 //
 // 100% theme::pal() / theme::litRole() compliant — zero hardcoded colour literals, crisp in
 // both Studio Dark and Studio Light.
+#include "ButtonFace.h"
+#include "ToggleLog.h"
+#include "app/PluginUI.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -25,14 +29,20 @@
 #include <map>
 #include <memory>
 #include <string>
+#include "GsfLive.h"
+#include "GraphDev.h"
 #include "../core/I18n.h"
 #include "../engine/Program.h"
+#include "../engine/ShuttleKerf.h"
 #include "../engine/TimeGateSlots.h"
 #include "DuskGridUi.h"
 #include "EnvEditor.h"
 #include "LayoutAudit.h"
+#include "GraphDev.h"
 #include "PluginEditorsCommon.h"
 #include "PluginSkin.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl {
 
@@ -212,65 +222,63 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
     auto desc = param >= 0 ? describeParam(a.doc.song(), pid) : std::optional<ParamDesc>{};
     ImGui::PushID(idTag);
     const float cw = w / static_cast<float>(count);
-    const float r = cv.d(3.0f);
+    const ImVec2 ta = cv.p(x, y), tb = cv.p(x + w, y + h);
+    dusk::segTrack(cv, ta, tb);  // K-633: one joined control, no lit border, no bar
     for (int i = 0; i < count; ++i) {
       const float sx = x + cw * static_cast<float>(i);
-      const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw - (i + 1 < count ? 1.5f : 0.0f), y + h);
+      const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw, y + h);
       ImGui::PushID(i);
       ImGui::SetCursorScreenPos(p0);
-      if (ImGui::InvisibleButton("##sg", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y))) && i != curIdx) onSelect(i);
-      const bool hov = ImGui::IsItemHovered(), on = (i == curIdx);
-      if (param >= 0 && i == 0) pui::devItemHere(pid);
-      if (on) {
-        const ImU32 tTop = theme::mix(P.surface800, toneCol, C.dark ? 0.24f : 0.18f);
-        const ImU32 tBot = theme::mix(P.surface900, toneCol, C.dark ? 0.14f : 0.10f);
-        dusk::vgradRect(cv.dl, p0, p1, tTop, tBot, r);
-        cv.dl->AddRect(p0, p1, theme::withAlpha(toneCol, C.dark ? 0.72f : 0.85f), r, 0, 1.0f);
-        cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(3.5f), p1.y - cv.d(2.8f)), ImVec2(p1.x - cv.d(3.5f), p1.y - cv.d(0.8f)), toneCol, 1.0f);
-      } else {
-        dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : C.raisedTop, C.raisedBot, r);
-        cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), C.cardSheen, 1.0f);
-        cv.dl->AddRect(p0, p1, C.raisedBorder, r, 0, 1.0f);
+      const bool sgHit = ImGui::InvisibleButton("##sg", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
+      if (param >= 0) pui::nameParamItem(pid, i);  // K-482 H1
+      else {
+        gsf::live::autoItem(idTag, {}, "#option:" + std::to_string(i));
+        if (a11ytree::collecting()) {  // K-475 A8f: a view choice (no parameter): named as it reads
+          a11ytree::node(a11y::Role::Radio, i18n::tr(labels[i]));
+          if (i == curIdx) a11ytree::states(a11y::state::Selected);
+        }
       }
-      ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(fontPt));
-      const ImU32 txtCol = on ? (C.dark ? toneCol : C.textHi) : hov ? C.text : C.textDim;
-      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(fontPt), p0, ImVec2(p1.x, p1.y - (on ? cv.d(1.5f) : 0.0f)), txtCol, labels[i]);
-      ImGui::PopFont();
-      if (hov && desc) a.setHint(desc->name + ": " + labels[i]);
+      if (sgHit && i != curIdx) onSelect(i);
+      const bool held = ImGui::IsItemActive(), hov = ImGui::IsItemHovered(), on = (i == curIdx);
+      if (param >= 0 && i == 0) pui::devItemHere(pid);
+      dusk::segInTrack(cv, ta, tb, count, i, on, hov, held, false, toneCol, labels[i], fontPt, "K3Gb::toneSeg");
+      if (hov && desc) a.setHint(std::string(i18n::trParam(desc->name)) + ": " + i18n::tr(labels[i]));
       ImGui::PopID();
     }
     ImGui::PopID();
   };
 
   auto toneToggleParam = [&](const char* idTag, int param, float x, float y, float w, float h, const char* label, ImU32 toneCol, bool withLed = true,
-                             float fontPt = 9.2f) {
+                             float fontPt = 9.2f, bool kept = false) {
+    if (withLed) {  // K-542 (user 2026-12-17): an [Off | On] pair beside the name, no LED dot
+      dusk::OnOffOpts o;
+      o.accent = kept ? C.textFaint : toneCol, o.fontPt = std::max(9.0f, fontPt);
+      ImGui::PushID(idTag);
+      dusk::onOff(a, t, cv, param, x, y, w, h, label, o);
+      ImGui::PopID();
+      return;
+    }
+    // kept: a control the engine does not read (kept for FL projects): it still switches and stores its
+    // value, but draws in grey, so an "on" state never looks as if it changed the sound (K-535).
     const Song& song = a.doc.song();
     const ParamId pid = t.pid(param);
     auto desc = describeParam(song, pid);
     if (!desc) return;
     const bool on = getParam(song, pid).value_or(0.0) >= 0.5;
+    if (kept) toneCol = C.textFaint;
     ImGui::PushID(idTag);
     const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
     ImGui::SetCursorScreenPos(p0);
     const bool clicked = ImGui::InvisibleButton("##tg", cv.sz(w, h));
-    const bool hov = ImGui::IsItemHovered();
+    pui::nameParamItem(pid);  // K-482 H1
+    const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
     pui::paramMenuItem(a, pid);
     pui::devItemHere(pid);
     if (clicked) a.doc.setParam(pid, on ? 0.0 : 1.0, false);
-    const float r = cv.d(3.0f);
-    if (on) {
-      const ImU32 tTop = theme::mix(P.surface800, toneCol, C.dark ? 0.24f : 0.18f);
-      const ImU32 tBot = theme::mix(P.surface900, toneCol, C.dark ? 0.14f : 0.10f);
-      dusk::vgradRect(cv.dl, p0, p1, tTop, tBot, r);
-      cv.dl->AddRect(p0, p1, theme::withAlpha(toneCol, C.dark ? 0.72f : 0.85f), r, 0, 1.0f);
-      cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(3.5f), p1.y - cv.d(2.8f)), ImVec2(p1.x - cv.d(3.5f), p1.y - cv.d(0.8f)), toneCol, 1.0f);
-    } else {
-      dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : C.raisedTop, C.raisedBot, r);
-      cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), C.cardSheen, 1.0f);
-      cv.dl->AddRect(p0, p1, C.raisedBorder, r, 0, 1.0f);
-    }
+    // K-542: the soft tint of its tone when on, a plain face when off; no lit border, no underline
+    const theme::FaceLook look = ui::face::toggle(cv.dl, p0, p1, cv.d(3.0f), on, hov, held, false, toneCol, "K3Gb::toneToggleParam");
     const float fsz = cv.font(fontPt);
-    ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
+    ImGui::PushFont(on && !kept ? app().fontBold : nullptr, fsz);
     if (withLed) {
       const ImVec2 lc(p0.x + cv.d(9.5f), (p0.y + p1.y) * 0.5f);
       const float lr = cv.d(2.8f);
@@ -281,61 +289,48 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
         cv.dl->AddCircleFilled(lc, lr, C.fieldBg, 14);
         cv.dl->AddCircle(lc, lr, C.textFaint, 14, 1.0f);
       }
-      const float ty = theme::textTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y - (on ? cv.d(1.5f) : 0.0f));
+      const float ty = theme::textTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y);
       cv.dl->PushClipRect(ImVec2(p0.x + cv.d(16.0f), p0.y), ImVec2(p1.x - cv.d(3.0f), p1.y), true);
-      cv.dl->AddText(ImVec2(p0.x + cv.d(17.0f), ty), on ? C.textHi : hov ? C.text : C.textDim, label);
+      cv.dl->AddText(ImVec2(p0.x + cv.d(17.0f), ty), look.text, label);
       cv.dl->PopClipRect();
     } else {
-      theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (on ? cv.d(1.5f) : 0.0f)),
-                        on ? (C.dark ? toneCol : C.textHi) : hov ? C.text : C.textDim, label);
+      theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, look.text, label);
     }
     ImGui::PopFont();
-    if (hov) a.setHint(desc->name + ": " + (on ? i18n::tr("on") : i18n::tr("off")));
+    if (hov) a.setHint(std::string(i18n::trParam(desc->name)) + ": " + (on ? i18n::tr("on") : i18n::tr("off")));
     ImGui::PopID();
   };
 
   auto toneToggleState = [&](const char* idTag, float x, float y, float w, float h, const char* label, bool on, ImU32 toneCol, bool withLed,
                              bool enabled, const char* hint) -> bool {
+    if (withLed) {  // K-542 (user 2026-12-17): an [Off | On] pair beside the name, no LED dot (true: the caller flips the state)
+      dusk::OnOffOpts o;
+      o.accent = toneCol, o.dimmed = !enabled;
+      ImGui::BeginDisabled(!enabled);
+      const int pick = dusk::onOffDraw(cv, idTag, x, y, w, h, label, on, o, [&](int side) {
+        if (side < 0) gsf::live::autoItem(idTag);
+        if (ImGui::IsItemHovered() && hint) a.setHint(i18n::tr(hint));
+      });
+      ImGui::EndDisabled();
+      return pick >= 0 && enabled;
+    }
     ImGui::PushID(idTag);
     const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
     ImGui::SetCursorScreenPos(p0);
     ImGui::BeginDisabled(!enabled);
     const bool clicked = ImGui::InvisibleButton("##ts", cv.sz(w, h));
+    gsf::live::autoItem(idTag);
+    if (a11ytree::collecting()) {  // K-475 A8f: named as it reads, pressed while on
+      a11ytree::node(a11y::Role::Button, label);
+      a11ytree::states(static_cast<uint16_t>((on ? a11y::state::Pressed : 0) | (enabled ? 0 : a11y::state::Disabled)));
+    }
     ImGui::EndDisabled();
     const bool hov = enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-    const float r = cv.d(3.0f);
-    const bool lit = on && enabled;
-    if (lit) {
-      const ImU32 tTop = theme::mix(P.surface800, toneCol, C.dark ? 0.24f : 0.18f);
-      const ImU32 tBot = theme::mix(P.surface900, toneCol, C.dark ? 0.14f : 0.10f);
-      dusk::vgradRect(cv.dl, p0, p1, tTop, tBot, r);
-      cv.dl->AddRect(p0, p1, theme::withAlpha(toneCol, C.dark ? 0.72f : 0.85f), r, 0, 1.0f);
-      cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(3.5f), p1.y - cv.d(2.8f)), ImVec2(p1.x - cv.d(3.5f), p1.y - cv.d(0.8f)), toneCol, 1.0f);
-    } else {
-      dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : C.raisedTop, C.raisedBot, r);
-      cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), C.cardSheen, 1.0f);
-      cv.dl->AddRect(p0, p1, C.raisedBorder, r, 0, 1.0f);
-    }
+    // K-633: the one button face (the soft tint of its tone when on), its label in the face's own ink
+    const theme::FaceLook look = ui::face::toggle(cv.dl, p0, p1, cv.d(3.0f), on, hov, ImGui::IsItemActive(), !enabled, toneCol, "K3Gb::toneToggleState");
     const float fsz = cv.font(9.0f);
-    ImGui::PushFont(lit ? app().fontBold : nullptr, fsz);
-    const ImU32 fg = !enabled ? C.textFaint : lit ? C.textHi : hov ? C.text : C.textDim;
-    if (withLed) {
-      const ImVec2 lc(p0.x + cv.d(9.5f), (p0.y + p1.y) * 0.5f);
-      const float lr = cv.d(2.6f);
-      if (lit) {
-        if (C.dark) cv.dl->AddCircleFilled(lc, lr * 2.0f, theme::withAlpha(toneCol, 0.25f), 14);
-        cv.dl->AddCircleFilled(lc, lr, toneCol, 14);
-      } else {
-        cv.dl->AddCircleFilled(lc, lr, C.fieldBg, 14);
-        cv.dl->AddCircle(lc, lr, C.textFaint, 14, 1.0f);
-      }
-      const float ty = theme::textTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y - (lit ? cv.d(1.5f) : 0.0f));
-      cv.dl->PushClipRect(ImVec2(p0.x + cv.d(16.0f), p0.y), ImVec2(p1.x - cv.d(3.0f), p1.y), true);
-      cv.dl->AddText(ImVec2(p0.x + cv.d(17.0f), ty), fg, label);
-      cv.dl->PopClipRect();
-    } else {
-      theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (lit ? cv.d(1.5f) : 0.0f)), fg, label);
-    }
+    ImGui::PushFont(on && enabled ? app().fontBold : nullptr, fsz);
+    theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, look.text, label);
     ImGui::PopFont();
     if (hint && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) a.setHint(hint);
     ImGui::PopID();
@@ -348,6 +343,8 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
     const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
     ImGui::SetCursorScreenPos(p0);
     const bool clicked = ImGui::InvisibleButton("##df", cv.sz(w, h));
+    gsf::live::autoItem(idTag);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::ComboBox, label ? i18n::tr(label) : "", value);  // K-475 A8f: a list, its choice as the value
     const bool hov = ImGui::IsItemHovered();
     const float r = cv.d(3.0f);
     cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(C.fieldBg, C.raisedTop, 0.26f) : C.fieldBg, r);
@@ -387,19 +384,7 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
       pui::devItemHere(pid);
       if (hov) a.setHint(i18n::tr("Hold: repeat the current bar while on (click to toggle)"));
       ImGui::PopID();
-      const float r = cv.d(4.0f);
-      if (holdOn) {
-        if (C.dark) cv.dl->AddRectFilled(ImVec2(p0.x - cv.d(2), p0.y - cv.d(2)), ImVec2(p1.x + cv.d(2), p1.y + cv.d(2)), theme::withAlpha(lime, 0.22f), r + cv.d(2));
-        dusk::vgradRect(cv.dl, p0, p1, theme::mix(P.surface800, lime, C.dark ? 0.42f : 0.28f), theme::mix(P.surface900, lime, C.dark ? 0.26f : 0.16f), r);
-        cv.dl->AddRect(p0, p1, lime, r, 0, 1.2f);
-        cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(4), p1.y - cv.d(3)), ImVec2(p1.x - cv.d(4), p1.y - cv.d(1)), lime, 1.0f);
-      } else {
-        dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(C.raisedTop, lime, 0.12f) : C.raisedTop, C.raisedBot, r);
-        cv.dl->AddRect(p0, p1, theme::withAlpha(lime, hov ? 0.78f : 0.42f), r, 0, 1.0f);
-      }
-      ImGui::PushFont(app().fontBold, cv.font(10.5f));
-      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(10.5f), p0, p1, holdOn ? C.textHi : (C.dark ? lime : C.text), i18n::tr("HOLD"));
-      ImGui::PopFont();
+      dusk::segFace(cv, p0, p1, holdOn, hov, i18n::tr("HOLD"), 10.5f, lime);  // K-633: the one button face
     }
 
     // Live active Time & Volume slot chips (click to focus lane in timeline)
@@ -412,7 +397,14 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
       const ImVec2 p0 = cv.p(cx0, 12), p1 = cv.p(cx0 + cw, 36);
       ImGui::PushID(vol ? "chip_v" : "chip_t");
       ImGui::SetCursorScreenPos(p0);
-      if (ImGui::InvisibleButton("##ch", ImVec2(p1.x - p0.x, p1.y - p0.y))) {
+      const bool chHit = ImGui::InvisibleButton("##ch", ImVec2(p1.x - p0.x, p1.y - p0.y)); gsf::live::item(vol ? "lane[#option:volume]" : "lane[#option:time]");
+      if (a11ytree::collecting()) {  // K-475 A8f: which lane the editor shows; the slot that plays (its name) as the value
+        const char* sn = sel > 0 && sel <= tg::kSlots ? (vol ? bank.vol[sel - 1] : bank.time[sel - 1]).name : "";
+        a11ytree::node(a11y::Role::Radio, i18n::tr(vol ? i18n::N_("Volume slot") : i18n::N_("Time slot")),
+                       sel > 0 ? std::to_string(sel) + (*sn ? std::string(", ") + sn : std::string()) : std::string(i18n::tr("Off")));
+        if (ui.activeLane == L) a11ytree::states(a11y::state::Selected);
+      }
+      if (chHit) {
         ui.activeLane = L;
         if (sel > 0) {
           ui.edit[L] = std::clamp(sel - 1, 0, tg::kSlots - 1);
@@ -462,7 +454,9 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
     }
 
     // Note Triggers toggle pill
-    toneToggleParam("tg_midi", TgMidiTrigger, 496, 13, 114, 22, "Note Triggers", lime, true, 9.0f);
+    // K-535: kept for FL projects (the engine sends no notes to mixer effects), so it draws in grey
+    toneToggleParam("tg_midi", TgMidiTrigger, 496, 13, 114, 22, "Note Triggers", lime, true, 9.0f, true);
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Kept for FL projects: notes do not reach this effect yet, so this switch does not change the sound"));
 
     // Active engine & latency readout pill
     {
@@ -525,6 +519,11 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
       const bool clicked = ImGui::InvisibleButton("##sl", ImVec2(std::max(1.0f, a1.x - a0.x), std::max(1.0f, a1.y - a0.y)));
       const bool hov = ImGui::IsItemHovered();
       if (i == 0) pui::devItemHere(t.pid(vol ? TgVolSlot : TgTimeSlot));
+      gsf::live::item((std::string(vol ? "volumeSlots" : "timeSlots") + "/slot[#slot:" + std::to_string(s + 1) + "]").c_str());  // K-482 H1
+      if (a11ytree::collecting()) {  // K-475 A8f: a slot of the bank, its name as the value; selected while it is the one picked
+        a11ytree::node(a11y::Role::Button, keycaps::fill(vol ? i18n::N_("Volume slot %s") : i18n::N_("Time slot %s"), {std::to_string(s + 1)}), sl.name);
+        if (sel == s + 1) a11ytree::states(a11y::state::Selected);
+      }
       if (clicked) {
         if (!ImGui::GetIO().KeyShift) a.doc.setParam(t.pid(vol ? TgVolSlot : TgTimeSlot), sel == s + 1 ? 0.0 : static_cast<double>(s + 1), false);
         ui.edit[L] = s;
@@ -575,20 +574,21 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
       const bool playing = on && (play == s + 1);
       const bool editing = (ui.edit[L] == s);
       const float r = cv.d(3.0f);
+      // K-633: a slot is a card to pick from: the chosen one is the lane's soft tint (lifted while it plays), the others
+      // stay fields. No lit edge; the dot marks the slot the curve editor shows while it is not the chosen one.
+      theme::FaceLook look{};
       if (on) {
-        const ImU32 top = theme::mix(P.surface800, ln, C.dark ? 0.24f : 0.20f);
-        const ImU32 bot = theme::mix(P.surface900, ln, C.dark ? 0.14f : 0.12f);
-        dusk::vgradRect(cv.dl, a0, a1, hov ? theme::mix(top, C.text, 0.06f) : top, bot, r);
-        cv.dl->AddRect(a0, a1, playing ? ln : theme::withAlpha(ln, C.dark ? 0.78f : 0.88f), r, 0, playing ? 1.4f : 1.0f);
+        look = ui::face::segment(cv.dl, a0, a1, r, true, hov || playing, false, false, ln, "K3Gb::slot");
       } else {
         cv.dl->AddRectFilled(a0, a1, hov ? theme::mix(C.fieldBg, C.raisedTop, 0.28f) : C.fieldBg, r);
-        cv.dl->AddRect(a0, a1, editing ? theme::withAlpha(ln, 0.50f) : C.fieldBorder, r, 0, 1.0f);
       }
+      cv.dl->AddRect(a0, a1, C.fieldBorder, r, 0, 1.0f);
+      togglelog::noteBox("K3Gb::slot", (std::string(vol ? "V" : "T") + std::to_string(s + 1) + (on ? " on" : " off")).c_str(), a0, a1);
 
       // Mini-envelope curve in lower 50% of slot cell
       const float cellH = a1.y - a0.y;
       drawMiniEnv(cv, sl, ImVec2(a0.x + cv.d(4.0f), a0.y + cellH * 0.48f), ImVec2(a1.x - cv.d(4.0f), a1.y - cv.d(3.5f)),
-                  on ? (C.dark ? C.textHi : ln) : ln, on ? 0.22f : 0.10f, on ? 0.92f : 0.62f);
+                  on ? look.text : ln, on ? 0.22f : 0.10f, on ? 0.92f : 0.62f);
 
       // Slot number + name in top band
       char numBuf[16];
@@ -596,13 +596,13 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
       ImGui::PushFont(app().fontMono, cv.font(8.2f));
       const float nw = ui::TextSizeExact(numBuf).x;
       const float ny = a0.y + cv.d(2.0f);
-      cv.dl->AddText(ImVec2(a0.x + cv.d(4.5f), ny), on ? ln : C.textFaint, numBuf);
+      cv.dl->AddText(ImVec2(a0.x + cv.d(4.5f), ny), on ? look.text : C.textFaint, numBuf);
       ImGui::PopFont();
 
       if (sl.name[0]) {
         ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(8.2f));
         const float maxW = std::max(4.0f, (a1.x - a0.x) - cv.d(12.0f) - nw);
-        theme::textEllipsis(cv.dl, ImGui::GetFont(), cv.font(8.2f), ImVec2(a0.x + cv.d(7.5f) + nw, ny), maxW, on ? C.textHi : C.text, sl.name);
+        theme::textEllipsis(cv.dl, ImGui::GetFont(), cv.font(8.2f), ImVec2(a0.x + cv.d(7.5f) + nw, ny), maxW, on ? look.text : C.text, sl.name);
         ImGui::PopFont();
       }
       if (editing && !on) {
@@ -625,7 +625,9 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
   if (ImGui::BeginPopup("##gbrename")) {
     ImGui::TextDisabled("%s", i18n::tr("Slot name"));
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    if (ImGui::InputText("##nm", ui.rename, sizeof ui.rename, ImGuiInputTextFlags_EnterReturnsTrue)) {
+    const bool renamed = ImGui::InputText("##nm", ui.rename, sizeof ui.rename, ImGuiInputTextFlags_EnterReturnsTrue);
+    if (a11ytree::collecting()) a11ytree::nodeFor(ImGui::GetID("##nm"), a11y::Role::TextField, i18n::tr("Slot name"), ui.rename);  // K-475
+    if (renamed) {
       const bool vb = (ui.renameBank == 1);
       tg::Slot sl = vb ? bank.vol[ui.renameSlot] : bank.time[ui.renameSlot];
       sl.setName(ui.rename);
@@ -648,6 +650,8 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
     toneSeg("tg_dec", TgDeclick, 174, 444, 146, 20, decLabels, 3, curDec, cyan, 8.8f,
             [&](int idx) { a.doc.setParam(t.pid(TgDeclick), static_cast<double>(idx), false); });
 
+    const dusk::OnOffBlock left(22, 146, {"Run Stopped", "Att Compensate"});  // K-545: one pair width down the column
+    const dusk::OnOffBlock right(174, 146, {"Remove DC", "HQ Resampling"});
     toneToggleParam("tg_free", TgFreeRun, 22, 470, 146, 20, "Run Stopped", cyan, true, 8.8f);
     toneToggleParam("tg_dc", TgDcRemove, 174, 470, 146, 20, "Remove DC", cyan, true, 8.8f);
     toneToggleParam("tg_comp", TgCompensate, 22, 495, 146, 20, "Att Compensate", lime, true, 8.8f);
@@ -663,9 +667,9 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
             [&](int idx) { a.doc.setParam(t.pid(TgLatencyLaw), static_cast<double>(idx), false); });
 
     const ImU32 refCol = refEngine ? amber : C.textDim;
-    dusk::valueBar(a, t, cv, TgRAttack, 22, 553, 96, 20, "Ref Att", refCol, fmtIntVal);
-    dusk::valueBar(a, t, cv, TgRRelease, 123, 553, 96, 20, "Ref Rel", refCol, fmtIntVal);
-    dusk::valueBar(a, t, cv, TgRScratch, 224, 553, 96, 20, "Ref Scr", refEngine ? cyan : C.textDim, fmtDec2);
+    dusk::valueBar(a, t, cv, TgRAttack, 22, 553, 96, 20, "Ref Att", refCol, fmtIntVal, !refEngine);
+    dusk::valueBar(a, t, cv, TgRRelease, 123, 553, 96, 20, "Ref Rel", refCol, fmtIntVal, !refEngine);
+    dusk::valueBar(a, t, cv, TgRScratch, 224, 553, 96, 20, "Ref Scr", refEngine ? cyan : C.textDim, fmtDec2, !refEngine);
 
     ImGui::PushFont(app().fontMono, cv.font(8.2f));
     cv.dl->AddText(cv.p(22, 581), C.textFaint, "Law 2: 15 smp \xC2\xB7 MIDI C5\xE2\x80\x93" "B7 Time / C2\xE2\x80\x93" "B4 Vol");
@@ -712,7 +716,7 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
       ImGui::EndPopup();
     }
 
-    if (toneToggleState("tg_step", 588, 56, 46, 22, i18n::tr("Step"), ui.step, actCol, false, true,
+    if (toneToggleState("tg_step", 588, 56, 46, 22, i18n::tr(C_("step shape", "Step")), ui.step, actCol, false, true,
                         i18n::tr("Step editing: drag across the graph to draw flat steps of the snap size")))
       ui.step = !ui.step;
     if (toneToggleState("tg_slide", 639, 56, 48, 22, i18n::tr("Slide"), ui.slide, actCol, false, true,
@@ -807,9 +811,12 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
       const float plotTop = 102.0f, plotBot = 336.0f;
       const float beatRulerY = 339.0f;
       const double shownLen = static_cast<double>(std::max(0.25f, actSlot.len));
-      const double activeBeat = (playT > 0 && tPos >= 0.0f) ? std::fmod(static_cast<double>(tPos), shownLen)
-                                : (playV > 0 && vPos >= 0.0f) ? std::fmod(static_cast<double>(vPos), shownLen)
-                                                              : -1.0;
+      // K-538: a lane's playhead is the engine's position in the slot that plays, shown only on that slot (the
+      // engine's position is already inside it): the playing slot's position used to be drawn on the slot being
+      // edited, wrapped to its length, and one line ran across both lanes.
+      const double tHead = playT == ksT + 1 && tPos >= 0.0f ? static_cast<double>(tPos) : -1.0;
+      const double vHead = playV == ksV + 1 && vPos >= 0.0f ? static_cast<double>(vPos) : -1.0;
+      const double activeBeat = actVol ? vHead : tHead;
 
       // Top well info strip
       {
@@ -842,7 +849,7 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
         const float hdrH = 14.0f;
         const ImVec2 h0 = cv.p(gx0, laneTop), h1 = cv.p(gx1, laneTop + hdrH - 1.0f);
         cv.dl->AddRectFilled(h0, h1, theme::withAlpha(lime, C.dark ? 0.08f : 0.12f));
-        const double sampleBeat = activeBeat >= 0.0 ? std::fmod(activeBeat, static_cast<double>(slotT.len)) : static_cast<double>(slotT.len) * 0.5;
+        const double sampleBeat = tHead >= 0.0 ? tHead : static_cast<double>(slotT.len) * 0.5;
         const double dBt = tg::delayBeats(slotT.eval(sampleBeat));
         char hl[96], hr[40];
         std::snprintf(hl, sizeof hl, "TIME \xC2\xB7 T%d %s", ksT + 1, slotT.name[0] ? slotT.name : "Slot");
@@ -891,6 +898,7 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
           return true;
         };
         ImGui::PushFont(app().fontMono, cv.font(8.8f));
+        if (a11ytree::collecting()) eo.spoken = i18n::tr("Time envelope"), eo.spokenValue = i18n::plural(slotT.env.n, "%d point", "%d points");  // K-475 A8f
         const int r = envui::edit("##gbenv_t", e0, e1, slotT.env, ui.envT, eo, makeEnvStyle(lime));
         ImGui::PopFont();
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsMouseHoveringRect(e0, e1)) ui.activeLane = 0;
@@ -908,7 +916,7 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
           if (i == 0) std::snprintf(lb, sizeof lb, "%s", i18n::tr("live"));
           else std::snprintf(lb, sizeof lb, "-%d bt", static_cast<int>(std::lround(frac * 8.0f)));
           const ImVec2 lsz = ui::TextSizeExact(lb);
-          const float ty = std::clamp(yy - lsz.y * 0.5f, e0.y, e1.y - lsz.y);
+          const float ty = gl::clampSafe(yy - lsz.y * 0.5f, e0.y, e1.y - lsz.y);
           cv.dl->AddText(ImVec2(e0.x - cv.d(4.0f) - lsz.x, ty), i == 0 ? lime : C.textFaint, lb);
         }
         ImGui::PopFont();
@@ -954,6 +962,7 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
         es.fill = theme::withAlpha(amber, C.dark ? 0.11f : 0.10f);
         es.line = theme::withAlpha(amber, 0.62f);
         ImGui::PushFont(app().fontMono, cv.font(8.8f));
+        if (a11ytree::collecting()) eo.spoken = i18n::tr("Volume envelope"), eo.spokenValue = i18n::plural(slotV.env.n, "%d point", "%d points");  // K-475 A8f
         const int r = envui::edit("##gbenv_v", e0, e1, slotV.env, ui.envV, eo, es);
         ImGui::PopFont();
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsMouseHoveringRect(e0, e1)) ui.activeLane = 1;
@@ -1001,7 +1010,7 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
           char lb[16];
           std::snprintf(lb, sizeof lb, "%d%%", static_cast<int>(std::lround((1.0f - frac) * 100.0f)));
           const ImVec2 lsz = ui::TextSizeExact(lb);
-          const float ty = std::clamp(yy - lsz.y * 0.5f, e0.y, e1.y - lsz.y);
+          const float ty = gl::clampSafe(yy - lsz.y * 0.5f, e0.y, e1.y - lsz.y);
           cv.dl->AddText(ImVec2(e0.x - cv.d(4.0f) - lsz.x, ty), i == 0 ? amber : C.textFaint, lb);
         }
         ImGui::PopFont();
@@ -1020,16 +1029,35 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
         runVolLane(plotTop, plotBot, false);
       }
 
-      // Unified synced cyan playhead across both lanes
-      if (activeBeat >= 0.0 && shownLen > 0.0) {
-        const float phFrac = static_cast<float>(std::clamp(activeBeat / shownLen, 0.0, 1.0));
-        const float phX = cv.p(gx0 + phFrac * (gx1 - gx0), 0).x;
-        const float py0 = cv.p(0, plotTop + 14.0f).y;
-        const float py1 = cv.p(0, plotBot).y;
-        cv.dl->PushClipRect(wp0, wp1, true);
-        cv.dl->AddLine(ImVec2(phX, py0), ImVec2(phX, py1), cyan, cv.d(1.6f));
-        cv.dl->AddTriangleFilled(ImVec2(phX - cv.d(4.0f), py0), ImVec2(phX + cv.d(4.0f), py0), ImVec2(phX, py0 + cv.d(5.5f)), cyan);
-        cv.dl->PopClipRect();
+      // The cyan playhead of each lane shown (K-538: its own slot's position over its own length, within its lane)
+      auto playhead = [&, wp0 = wp0, wp1 = wp1](const char* dev, double head, double len, float top, float bot) {
+        const bool on = head >= 0.0 && len > 0.0;
+        const float phX = on ? cv.p(gx0 + static_cast<float>(std::clamp(head / len, 0.0, 1.0)) * (gx1 - gx0), 0).x : 0.0f;
+        const float py0 = cv.p(0, top + 14.0f).y, py1 = cv.p(0, bot).y;
+        if (on) {
+          cv.dl->PushClipRect(wp0, wp1, true);
+          cv.dl->AddLine(ImVec2(phX, py0), ImVec2(phX, py1), cyan, cv.d(1.6f));
+          cv.dl->AddTriangleFilled(ImVec2(phX - cv.d(4.0f), py0), ImVec2(phX + cv.d(4.0f), py0), ImVec2(phX, py0 + cv.d(5.5f)), cyan);
+          cv.dl->PopClipRect();
+        }
+        // (--dev-input "dot tg.time | tg.vol": the line against the engine's position in the slot it plays, when the
+        // lane shows that slot)
+        const ImVec2 mid[2] = {ImVec2(cv.p(gx0, 0).x, (py0 + py1) * 0.5f), ImVec2(cv.p(gx1, 0).x, (py0 + py1) * 0.5f)};
+        pui::devDotSet(dev, ImVec2(phX, (py0 + py1) * 0.5f), mid, 2, on);
+        const bool vol = dev[3] == 'v';
+        const int playing = vol ? playV : playT;
+        const float pos = vol ? vPos : tPos;
+        const tg::Slot& ps = vol ? bank.vol[std::clamp(playing - 1, 0, tg::kSlots - 1)] : bank.time[std::clamp(playing - 1, 0, tg::kSlots - 1)];
+        if (on && playing > 0) pui::devDotWant(dev, cv.p(gx0 + static_cast<float>(std::clamp(pos / std::max(0.25f, ps.len), 0.0f, 1.0f)) * (gx1 - gx0), 0).x);
+      };
+      if (ui.viewMode == 2) {
+        const float halfH = (plotBot - plotTop - 6.0f) * 0.5f;
+        playhead("tg.time", tHead, slotT.len, plotTop, plotTop + halfH);
+        playhead("tg.vol", vHead, slotV.len, plotTop + halfH + 6.0f, plotBot);
+      } else if (ui.viewMode == 0) {
+        playhead("tg.time", tHead, slotT.len, plotTop, plotBot);
+      } else {
+        playhead("tg.vol", vHead, slotV.len, plotTop, plotBot);
       }
 
       // Bottom beat ruler
@@ -1078,15 +1106,15 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
         ImGui::EndPopup();
       }
 
-      static const char* psNames[6] = {i18n::N_("Off"), i18n::N_("1/4 beat"), i18n::N_("1/2 beat"),
-                                       i18n::N_("1 beat"), i18n::N_("2 beats"), i18n::N_("4 beats")};
-      const int curPs = std::clamp(actSlot.pos, 0, 5);
+      static const char* psNames[7] = {i18n::N_("Off"),     i18n::N_("1/4 beat"), i18n::N_("1/2 beat"),   i18n::N_("1 beat"),
+                                       i18n::N_("2 beats"), i18n::N_("4 beats"),  i18n::N_("Slot length")};  // K-504: its own length
+      const int curPs = std::clamp(actSlot.pos, 0, tg::PosSlot);
       if (dropdownFace("sl_pos", 738, 360, 150, 22, "Pos Sync", i18n::tr(psNames[curPs]), C.text,
                        i18n::tr("Position sync: where in its envelope a newly started slot begins"))) {
         ImGui::OpenPopup("##tg_psp");
       }
       if (ImGui::BeginPopup("##tg_psp")) {
-        for (int i = 0; i < 6; ++i)
+        for (int i = 0; i <= tg::PosSlot; ++i)
           if (ImGui::MenuItem(i18n::tr(psNames[i]), nullptr, i == curPs) && i != curPs) actSlot.pos = i, actChanged = true;
         ImGui::EndPopup();
       }
@@ -1100,7 +1128,9 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
       const ImVec2 sp0 = cv.p(348, 388), sp1 = cv.p(730, 408);
       ImGui::PushID("slot_ren");
       ImGui::SetCursorScreenPos(sp0);
-      if (ImGui::InvisibleButton("##sr", ImVec2(sp1.x - sp0.x, sp1.y - sp0.y))) {
+      const bool srHit = ImGui::InvisibleButton("##sr", ImVec2(sp1.x - sp0.x, sp1.y - sp0.y)); gsf::live::item("slotName");
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Edit slot name..."), actSlot.name);  // K-475 A8f
+      if (srHit) {
         std::snprintf(ui.rename, sizeof ui.rename, "%s", actSlot.name);
         ui.renameBank = actVol ? 1 : 0;
         ui.renameSlot = actKs;
@@ -1158,7 +1188,10 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
     // Interactive 16-step rhythmic gate pad strip (TgGate..TgGate+15)
     auto [gp0, gp1] = dusk::well(cv, 348, 474, 650, 58);
     int activeSteps = 0;
-    const int curPlayStep = (tPos >= 0.0f) ? (static_cast<int>(std::floor(std::fmod(tPos, 4.0f) * 4.0f)) % kGateSteps) : -1;
+    // K-538: the step the engine gates on: it counts sixteenths of the song's bar while the transport runs and no
+    // volume slot plays (it was counted from the time slot's position, -1 when none played).
+    const double songBeat = a.engine.position() / std::max(1, a.doc.song().ppq);
+    const int curPlayStep = a.engine.playing() && playV == 0 ? (static_cast<int>(std::floor(std::fmod(songBeat, 4.0) * 4.0)) % kGateSteps) : -1;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) ui.gatePaintVal = -1;
     {
       const float padX = 6.0f, padY = 5.0f, gap = 3.0f;
@@ -1185,21 +1218,23 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
         } else if (hov && ui.gatePaintVal >= 0 && ImGui::IsMouseDown(ImGuiMouseButton_Left) && (on ? 1 : 0) != ui.gatePaintVal) {
           a.doc.setParam(pid, static_cast<double>(ui.gatePaintVal), true);
         }
-        if (hov) a.setHint("Gate step " + std::to_string(i + 1) + ": " + (on ? "on" : "off") + "   (click or drag to paint)");
+        if (hov) a.setHint(keycaps::fill(on ? i18n::N_("Gate step %s: on   (click or drag to paint)") : i18n::N_("Gate step %s: off   (click or drag to paint)"), {std::to_string(i + 1)}));
 
         const bool isPlay = (i == curPlayStep);
-        const ImU32 grpCol = ((i / 4) % 2 == 0) ? amber : C.accent;
-        const float r = cv.d(2.5f);
-        if (on) {
-          const ImU32 fillBg = theme::mix(C.fieldBg, isPlay ? cyan : grpCol, C.dark ? (gateEnabled ? 0.34f : 0.22f) : (gateEnabled ? 0.26f : 0.16f));
-          cv.dl->AddRectFilled(s0, s1, hov ? theme::mix(fillBg, C.text, 0.08f) : fillBg, r);
-          cv.dl->AddRect(s0, s1, isPlay ? cyan : theme::withAlpha(grpCol, gateEnabled ? 0.85f : 0.55f), r, 0, isPlay ? 1.5f : 1.0f);
-          cv.dl->AddRectFilled(ImVec2(s0.x + cv.d(2.0f), s1.y - cv.d(3.8f)), ImVec2(s1.x - cv.d(2.0f), s1.y - cv.d(1.4f)),
-                               isPlay ? cyan : theme::withAlpha(grpCol, gateEnabled ? 0.95f : 0.60f), cv.d(1.0f));
-        } else {
-          cv.dl->AddRectFilled(s0, s1, hov ? theme::mix(C.fieldBg, C.raisedTop, 0.25f) : C.fieldBg, r);
-          cv.dl->AddRect(s0, s1, isPlay ? cyan : C.fieldBorder, r, 0, isPlay ? 1.4f : 1.0f);
+        if (i == 0 || isPlay) {  // K-538 (--dev-input "dot tg.gate"): the lit step against the step the engine gates on
+          const ImVec2 mid[2] = {ImVec2(cv.p(348.0f, 0).x, (s0.y + s1.y) * 0.5f), ImVec2(cv.p(998.0f, 0).x, (s0.y + s1.y) * 0.5f)};
+          pui::devDotSet("tg.gate", ImVec2((s0.x + s1.x) * 0.5f, (s0.y + s1.y) * 0.5f), mid, 2, isPlay);
         }
+        const ImU32 grpCol = ((i / 4) % 2 == 0) ? amber : C.accent;
+        // K-633: the steps are one joined row cut into cells: an off step is the dark well (a field in Light), a lit one
+        // the clear tint of its beat (quieter while Step Gate is off). The playing step takes the playhead's colour, an
+        // empty one is lifted while it plays.
+        const ImU32 stepCol = isPlay ? cyan : gateEnabled ? grpCol : theme::mix(C.textFaint, grpCol, 0.8f);
+        const auto& TP = theme::pal();
+        cv.dl->AddRectFilled(s0, s1, theme::trackFill(TP), cv.d(2.5f));
+        ui::face::segment(cv.dl, s0, s1, cv.d(2.5f), on, hov || isPlay, false, false, stepCol, "K3Gb::gateStep");
+        if (const ImU32 e = theme::trackEdge(TP); e && !on) cv.dl->AddRect(s0, s1, e, cv.d(2.5f), 0, 1.0f);
+        togglelog::noteBox("K3Gb::gateStep", (std::to_string(i + 1) + (on ? " on" : " off")).c_str(), s0, s1);
 
         char nb[8];
         std::snprintf(nb, sizeof nb, "%d", i + 1);
@@ -1218,34 +1253,101 @@ void editorGrossBeat(App& a, const PluginTarget& t, float width) {
     dusk::valueBar(a, t, cv, TgSmooth, 348, 540, 212, 24, "Gate Smoothing", amber);
     dusk::valueBar(a, t, cv, TgMix, 570, 540, 212, 24, "Master Dry / Wet Mix", lime, fmtPctInt);
     {
-      const ImVec2 p0 = cv.p(792, 540), p1 = cv.p(998, 564);
-      const float r = cv.d(3.0f);
-      cv.dl->AddRectFilled(p0, p1, C.fieldBg, r);
-      cv.dl->AddRect(p0, p1, C.fieldBorder, r, 0, 1.0f);
-      const float frac = static_cast<float>(activeSteps) / static_cast<float>(kGateSteps);
-      if (frac > 0.01f) {
-        const float bx0 = p0.x + cv.d(2.0f), bx1 = p1.x - cv.d(2.0f);
-        cv.dl->AddRectFilled(ImVec2(bx0, p1.y - cv.d(3.0f)), ImVec2(bx0 + (bx1 - bx0) * frac, p1.y - cv.d(1.0f)),
-                             theme::withAlpha(cyan, 0.85f), 1.0f);
-      }
-      ImGui::PushFont(nullptr, cv.font(9.8f));
-      const float ly = theme::textTop(ImGui::GetFont(), cv.font(9.8f), p0.y, p1.y - p0.y - cv.d(2.0f));
-      cv.dl->AddText(ImVec2(p0.x + cv.d(7.0f), ly), C.textDim, "Active Steps");
-      ImGui::PopFont();
       char ab[40];
-      if (tPos >= 0.0f) std::snprintf(ab, sizeof ab, "%d / 16 \xC2\xB7 Beat %.2f", activeSteps, std::fmod(tPos, 4.0f) + 1.0f);
+      if (curPlayStep >= 0) std::snprintf(ab, sizeof ab, "%d / 16 \xC2\xB7 Beat %.2f", activeSteps, std::fmod(songBeat, 4.0) + 1.0);
       else std::snprintf(ab, sizeof ab, "%d / 16 \xC2\xB7 Ready", activeSteps);
-      ImGui::PushFont(app().fontMono, cv.font(9.4f));
-      const ImVec2 asz = ui::TextSizeExact(ab);
-      const float ay = theme::textTop(ImGui::GetFont(), cv.font(9.4f), p0.y, p1.y - p0.y - cv.d(2.0f));
-      cv.dl->AddText(ImVec2(p1.x - cv.d(7.0f) - asz.x, ay), cyan, ab);
-      ImGui::PopFont();
+      dusk::plainReadout(cv, 792, 540, 206, 24, "Active Steps", ab, cyan, 9.4f);
     }
 
-    ImGui::PushFont(nullptr, cv.font(9.1f));
-    cv.dl->AddText(cv.p(348, 574), C.textDim,
-                   "Quick Time Effect & 16-Step Gate process audio immediately when Time/Volume Slot is set to Off.");
-    ImGui::PopFont();
+    // K-504 (GitHub #49): Follow Kerf. The link writes volume slot 36 from a Kerf channel's regions
+    // (engine/ShuttleKerf.h): switching it on selects that slot; off keeps the last pattern.
+    {
+      const Song& song = a.doc.song();
+      const bool following = bval(st, TgFollowKerf);
+      const ObjectId kerfId = shuttlekerf::kerfOf(st);
+      const Channel* kc = song.channel(kerfId);
+      if (kc && kc->plugin.type != "gl.slicer") kc = nullptr;
+      std::vector<const Channel*> kerfs;
+      for (const Channel& c : song.channels)
+        if (c.plugin.type == "gl.slicer") kerfs.push_back(&c);
+      // One undo step: the switch (or the Kerf picked) and the pattern it gives.
+      auto commitFollow = [&](bool on, ObjectId kerf, const char* what) {
+        PluginState ns = st;
+        ns.params[static_cast<size_t>(TgFollowKerf)] = on ? 1.f : 0.f;
+        ns.params[static_cast<size_t>(TgKerfChannel)] = static_cast<float>(kerf);
+        const Channel* c = song.channel(kerf);
+        if (on && c && c->plugin.type == "gl.slicer") {
+          PluginState applied;
+          shuttlekerf::applyFollow(ns, shuttlekerf::kerfLoop(c->plugin, song.tempo, song.ppq, false), c->name, applied, true);
+          ns = applied;
+        }
+        setPluginState(a, t, ns, what);
+      };
+      cv.dl->AddLine(cv.p(348, 568), cv.p(998, 568), C.cardBorder, 1.0f);
+      // The row's four cells sit on the gate pad grid above: pads 1-4, 5-8, 9-12, 13-16 (same inner edges, same
+      // gaps); the outer two reach out to the row above (Gate Smoothing's left edge, Active Steps' right edge).
+      const float pw = (650.0f - 6.0f * 2.0f - 15.0f * 3.0f) / 16.0f;
+      const float cellW = 4.0f * pw + 3.0f * 3.0f;
+      auto cellX = [&](int g) { return 348.0f + 6.0f + static_cast<float>(g) * 4.0f * (pw + 3.0f); };
+      if (toneToggleState("tg_kerf", 348, 572, cellX(0) + cellW - 348.0f, 18, i18n::tr("Follow Kerf"), following, lime, true, true,
+                          i18n::tr("Follow Kerf: the gate opens on every region start of the chosen Kerf channel (volume slot 36)"))) {
+        ObjectId pick = kc ? kerfId : kNoId;
+        if (!following && pick == kNoId && !kerfs.empty()) pick = kerfs.front()->id;
+        commitFollow(!following, pick, following ? "stop following kerf" : "follow kerf");
+      }
+      std::string kname = kc ? kc->name : std::string(i18n::tr(kerfs.empty() ? "No Kerf channel" : "Choose"));
+      if (dropdownFace("tg_kerfpick", cellX(1), 572, cellW, 18, i18n::tr("Channel"), kname.c_str(), kc ? C.text : C.textDim,
+                       i18n::tr("The Kerf channel whose regions Shuttle follows"))) {
+        ImGui::OpenPopup("##tg_kerfp");
+      }
+      ImGui::SetNextWindowPos(cv.p(cellX(1), 592));
+      if (ImGui::BeginPopup("##tg_kerfp")) {
+        if (kerfs.empty()) ImGui::TextDisabled("%s", i18n::tr("Add a Kerf channel first"));
+        for (const Channel* c : kerfs) {
+          ImGui::PushID(static_cast<int>(c->id));
+          if (ImGui::MenuItem(c->name.c_str(), nullptr, c->id == kerfId) && c->id != kerfId) commitFollow(true, c->id, "follow kerf");
+          ImGui::PopID();
+        }
+        ImGui::EndPopup();
+      }
+      dusk::valueBar(a, t, cv, TgKerfOpen, cellX(2), 572, cellW, 18, "", lime, fmtPctInt);
+      {  // its label, on the value's baseline (the bar's own label sits half a pixel off the mono value at this height)
+        const ImVec2 p0 = cv.p(cellX(2), 572), p1 = cv.p(cellX(2) + cellW, 590);
+        const float sz = cv.font(10.2f), boxH = p1.y - p0.y - cv.d(2.0f);
+        ImFontBaked* mono = app().fontMono ? app().fontMono->GetFontBaked(sz) : nullptr;
+        const ImFontGlyph* mh = mono ? mono->FindGlyph('H') : nullptr;
+        ImGui::PushFont(nullptr, sz);
+        ImFontBaked* own = ImGui::GetFont()->GetFontBaked(sz);
+        const ImFontGlyph* oh = own ? own->FindGlyph('H') : nullptr;
+        const float base = mh ? theme::textTop(app().fontMono, sz, p0.y, boxH) + mh->Y1 : 0.0f;
+        const float ly = (mh && oh) ? base - oh->Y1 : theme::textTop(ImGui::GetFont(), sz, p0.y, boxH);
+        cv.dl->PushClipRect(ImVec2(p0.x + 2.0f, p0.y), ImVec2(p1.x - 2.0f, p1.y), true);
+        cv.dl->AddText(ImVec2(p0.x + cv.d(7.0f), ly), C.textDim, i18n::tr("Gate Open"));
+        cv.dl->PopClipRect();
+        ImGui::PopFont();
+      }
+      {  // what the link follows now
+        const ImVec2 p0 = cv.p(cellX(3), 572), p1 = cv.p(998, 590);
+        cv.dl->AddRectFilled(p0, p1, C.fieldBg, cv.d(3.0f));
+        cv.dl->AddRect(p0, p1, C.fieldBorder, cv.d(3.0f), 0, 1.0f);
+        char sb[64];
+        ImU32 col = C.textDim;
+        const shuttlekerf::KerfLoop kl = kc ? shuttlekerf::kerfLoop(kc->plugin, song.tempo, song.ppq, false) : shuttlekerf::KerfLoop{};
+        if (!kc) std::snprintf(sb, sizeof sb, "%s", i18n::tr("Not linked"));
+        else if (!kl.ok) std::snprintf(sb, sizeof sb, "%s", i18n::tr(kl.pending ? "Reading the loop" : "No regions yet"));
+        else {
+          std::snprintf(sb, sizeof sb, "%s \xC2\xB7 %s", i18n::plural(static_cast<long>(kl.starts.size()), "%d region", "%d regions").c_str(),
+                        i18n::plural(kl.bars, "%d bar", "%d bars").c_str());
+          col = following ? cyan : C.textDim;
+        }
+        ImGui::PushFont(nullptr, cv.font(9.2f));  // the picker's font and size: one baseline along the row
+        theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.2f), p0, p1, col, sb);
+        ImGui::PopFont();
+        if (ImGui::IsMouseHoveringRect(p0, p1))
+          a.setHint(following ? i18n::tr("Following: volume slot 36 opens on every region start; it keeps the last pattern when the link is off")
+                              : i18n::tr("Not following: the last pattern stays in volume slot 36"));
+      }
+    }
   }
 
   dusk::end(cv);

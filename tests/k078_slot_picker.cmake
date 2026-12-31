@@ -7,14 +7,14 @@
 #   * be at least as wide as its widest row needs (and never narrower than the slot);
 #   * have its scrollbar inside it, and scroll with the wheel;
 #   * put the effect in the slot when a row is clicked (searching by name first).
-# Cases: Studio's thin mixer column (the default workspace, a narrow track beside it), Studio's
-# wide mixer, Smooth's mixer with the slot at the window's right edge, and Smooth's mixer at the
-# bottom of the window (it opens above the slot).
+# Cases: Studio's thin mixer column (the default workspace, a narrow track beside it) and Studio's
+# wide mixer.
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P k078_slot_picker.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}/plugs/Wide.vst3" "${OUT}/plugs/Tape.vst3")
 set(ENV{SDL_AUDIODRIVER} "dummy")
+set(ENV{GRIDLINE_DEV_DISK_FREE_GB} "500")  # no "Versions paused" message over the slot, whatever the disk has
 set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
 
 function(klass uid name sub var)
@@ -176,12 +176,3 @@ endif()
 # 2. Studio's wide mixer (normal strips, the inspector beside them).
 open_case(studio_wide studio 1920x1080 "6 mixhide narrow 3\n" 1920 1080 --mixer-view rows1)
 
-# 3. Smooth's mixer, every track shown, the window narrow: the last whole free slot is near its
-#    right edge.
-open_case(smooth_edge logic 1000x800 "4 layout open Mixer\n6 mixhide smoothview 2\n8 mixhide narrow 3\n" 1000 800 "${OUT}/song.gridline")
-
-# 4. Smooth's mixer at the bottom of the window: the list opens above the slot.
-open_case(smooth_low logic 1440x900 "4 layout open Mixer\n" 1440 900)
-if(NOT smooth_low_up EQUAL 1)
-  fail("smooth_low: with no room below the slot the picker should open above it")
-endif()

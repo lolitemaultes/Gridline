@@ -1,0 +1,213 @@
+--- topic
+id: plugin[gl.imagesynth]
+kind: window
+title: Image Synth
+summary: Plays a picture as sound, reading it left to right as a spectrogram.
+keywords: [image, spectrogram, picture, synth]
+tags: [plugins, instruments]
+status: draft
+---
+The picture is a built-in pattern, an image file or the canvas, and its rows are pitches between Low and High. Red plays on the left and green on the right, with blue as an option, and Pixel sets how long each column lasts.
+
+--- topic
+id: plugin[gl.imagesynth]/params/source
+kind: pluginParam
+param: 0
+title: Source
+summary: Which picture plays: a built-in pattern, an image file, or the canvas.
+keywords: [source, image, picture]
+tags: [plugins, instruments]
+status: draft
+---
+A missing file or empty canvas plays the pattern instead.
+
+--- topic
+id: plugin[gl.imagesynth]/params/pattern
+kind: pluginParam
+param: 1
+title: Pattern
+summary: Which built-in picture plays.
+keywords: [pattern, picture]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the source set to pattern.
+
+--- topic
+id: plugin[gl.imagesynth]/params/low
+kind: pluginParam
+param: 2
+title: Low
+summary: The pitch of the bottom row of the picture, at C4.
+keywords: [low, frequency, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/high
+kind: pluginParam
+param: 3
+title: High
+summary: The pitch of the top row of the picture.
+keywords: [high, frequency, range]
+tags: [plugins, instruments]
+status: draft
+---
+The harmonic scale ignores it.
+
+--- topic
+id: plugin[gl.imagesynth]/params/scale
+kind: pluginParam
+param: 4
+title: Scale
+summary: How the rows are spread between low and high: by pitch, by Hz, or as harmonics.
+keywords: [scale, log, harmonic]
+tags: [plugins, instruments]
+status: draft
+---
+Harmonic places each row at a multiple of low.
+
+--- topic
+id: plugin[gl.imagesynth]/params/pixel
+kind: pluginParam
+param: 5
+title: Pixel
+summary: How long each column of the picture plays.
+keywords: [pixel, time, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/start
+kind: pluginParam
+param: 6
+title: Start
+summary: Where in the picture each note starts.
+keywords: [start, position]
+tags: [plugins, instruments]
+status: draft
+---
+With reverse on it counts from the right.
+
+--- topic
+id: plugin[gl.imagesynth]/params/loop
+kind: pluginParam
+param: 7
+title: Loop
+summary: Starts again at the end; off, the note ends with the picture.
+keywords: [loop]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/reverse
+kind: pluginParam
+param: 8
+title: Reverse
+summary: Plays the picture from right to left.
+keywords: [reverse]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/grainy
+kind: pluginParam
+param: 9
+title: Grainy
+summary: Adds a rough, flickering texture.
+keywords: [grainy, noise, texture]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/widen
+kind: pluginParam
+param: 10
+title: Widen
+summary: Detunes the right side slightly for a wider sound.
+keywords: [widen, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/useBlue
+kind: pluginParam
+param: 11
+title: Use blue
+summary: Plays the picture's blue as well; red is left and green is right.
+keywords: [blue, colour, channel]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/keyTrack
+kind: pluginParam
+param: 12
+title: Key track
+summary: Lets the keys change the pitch; off, every key plays alike.
+keywords: [key tracking, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/contrast
+kind: pluginParam
+param: 13
+title: Contrast
+summary: Above 1 quiets the softer parts of the picture; below 1 brings them up.
+keywords: [contrast, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/attack
+kind: pluginParam
+param: 14
+title: Attack
+summary: How long each note takes to fade in.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/release
+kind: pluginParam
+param: 15
+title: Release
+summary: How long each note fades after a key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/voices
+kind: pluginParam
+param: 16
+title: Voices
+summary: How many notes can play at once, up to 12.
+keywords: [voices, polyphony]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.imagesynth]/params/volume
+kind: pluginParam
+param: 17
+title: Volume
+summary: The output level.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---

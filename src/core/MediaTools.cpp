@@ -710,7 +710,7 @@ UpdateResult updateFfmpeg(const Net& net, const std::string& dir, const FfmpegRe
 // ---- both at once ----
 
 ToolsPlan planToolsUpdate(const Tool& yt, const Tool& ff, const std::string& installDir, const std::string& appVersion,
-                          const update::Target& target) {
+                          const update::Target& target, bool setupMissing) {
   ToolsPlan p;
   p.dir = installDir;
   p.target = target;
@@ -723,7 +723,18 @@ ToolsPlan planToolsUpdate(const Tool& yt, const Tool& ff, const std::string& ins
     p.ffmpeg = true;
     p.ffmpegNow = currentFfmpeg(ff, installDir, appVersion);
   }
+  // K-498: on the systems Gridline has the downloads for, a tool found nowhere is set up (the newest
+  // release into `installDir`, through the same checks as an update; no version known, so any is new).
+  if (setupMissing && !mediaToolsAsset("0", target).empty()) {
+    if (!yt.found() && !ytdlpAsset(target).empty()) p.ytdlp = p.setupYtdlp = true;
+    if (!ff.found()) p.ffmpeg = p.setupFfmpeg = true, p.ffmpegNow = FfmpegRecord{};
+  }
   return p;
+}
+
+bool startupDue(bool updateAuto, bool toolsAuto, int64_t lastCheck, int64_t now, bool disabled, bool setsUp) {
+  if (setsUp && updateAuto && toolsAuto && !disabled) return true;
+  return startupDue(updateAuto, toolsAuto, lastCheck, now, disabled);
 }
 
 bool ToolsResult::complete() const {
@@ -733,16 +744,20 @@ bool ToolsResult::complete() const {
 }
 
 std::string ToolsResult::summary() const {
-  const auto line = [](const char* name, const UpdateResult& u) {
+  const auto line = [](const char* name, const UpdateResult& u, bool setup) {
     const std::string n = name;
+    if (setup) {  // K-498: it was not there before
+      if (u.updated) return n + " set up (" + u.version + ").";
+      return n + " could not be set up: " + (u.error.empty() ? std::string("no newer download") : u.error) + ".";
+    }
     if (u.updated) return n + " updated to " + u.version + ".";
     if (u.checked && u.error.empty()) return n + " is up to date" + (u.version.empty() ? std::string() : " (" + u.version + ")") + ".";
     if (u.checked) return n + " could not be updated: " + u.error + ".";
     return "Could not check " + n + ": " + u.error + ".";
   };
   std::string s;
-  if (ranYtdlp) s += line("yt-dlp", ytdlp);
-  if (ranFfmpeg) s += (s.empty() ? "" : " ") + line("FFmpeg", ffmpeg);
+  if (ranYtdlp) s += line("yt-dlp", ytdlp, setupYtdlp);
+  if (ranFfmpeg) s += (s.empty() ? "" : " ") + line("FFmpeg", ffmpeg, setupFfmpeg);
   if (timedOut) s += (s.empty() ? "" : " ") + std::string("The check took too long and stopped; it runs again at the next start.");
   else if (cancelled) s += (s.empty() ? "" : " ") + std::string("Stopped.");
   if (s.empty()) s = "Nothing to update: the programs are not set up yet, or they are this computer's own.";
@@ -752,6 +767,7 @@ std::string ToolsResult::summary() const {
 ToolsResult updateTools(const Net& net, const ToolsPlan& plan, const std::atomic<bool>* cancel, const ToolsProgress& progress) {
   ToolsResult r;
   const auto stopped = [cancel] { return cancel && cancel->load(); };
+  r.setupYtdlp = plan.setupYtdlp, r.setupFfmpeg = plan.setupFfmpeg;
   if (plan.ytdlp && !stopped()) {
     r.ranYtdlp = true;
     r.ytdlp = updateYtdlp(net, plan.dir, plan.ytdlpVersion, cancel, plan.ytdlpAsset, [&](int64_t g, int64_t t) {

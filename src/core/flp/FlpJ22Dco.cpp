@@ -246,6 +246,7 @@ bool decodeKepler1(Context& c, const std::vector<Event>& evs, PluginMapping& m) 
   if (!b.has(at, 4 * static_cast<size_t>(count) + tail) || at + 4 * count + tail != b.n) return false;
   PluginState s = gen::base("gl.dcosynth");
   setp(s, dc::DcPanel, dc::PanelOne);
+  setp(s, dc::DcOutLevel, dc::kDcLevel079);  // the instrument's own volume curve
   for (uint32_t k = 0; k < count; ++k) {
     const float f = b.f32(at + 4 * k);
     if (!std::isfinite(f)) return false;
@@ -282,6 +283,7 @@ bool decodeKeplerExo(Context& c, const std::vector<Event>& evs, PluginMapping& m
   if (!b.has(at, 4 * static_cast<size_t>(count) + 8)) return false;
   PluginState s = gen::base("gl.dcosynth");
   setp(s, dc::DcPanel, dc::PanelTwo);
+  setp(s, dc::DcOutLevel, dc::kDcLevel079);  // the instrument's own volume curve
   for (uint32_t t = 0; t < count; ++t) {
     const float f = b.f32(at + 4 * t);
     if (!std::isfinite(f)) return false;
@@ -328,7 +330,8 @@ bool decodeKeplerExo(Context& c, const std::vector<Event>& evs, PluginMapping& m
   // The reference effects run as analysed (J-33); feedback filter type 3
   // ("off") reuses a filter object the analysis could not confirm, so it plays unfiltered.
   auto on = [&](int t) { return s.params[static_cast<size_t>(t)] >= 0.5f; };
-  const bool dlyType3 = on(dc::DcDlyOn) && std::trunc(3.0 * s.params[static_cast<size_t>(dc::DcDlyFbType)] + 0.5) >= 3;
+  // (K-535: the state holds the choice index, 3 = Off; read as a 0..1 position, High pass and Band pass were taken for Off)
+  const bool dlyType3 = on(dc::DcDlyOn) && std::lround(s.params[static_cast<size_t>(dc::DcDlyFbType)]) == 3;
   m.exact = !lost && !dlyType3 && !options;
   if (options) gen::note(c, "Kepler Exo", "option bytes of the newer state not mapped");
   if (lost) gen::note(c, "Kepler Exo", "unknown modulation matrix source / destination dropped");

@@ -1,5 +1,6 @@
 // Gridline — playlist track modes (PL-08). See TrackModes.h.
 #include "TrackModes.h"
+#include "ClipLock.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -412,7 +413,7 @@ void resetTrack(PlaylistTrack& t) {
 int freeTrack(const Song& s, int from) {
   for (int i = std::max(0, from); i < kMaxPlaylistTracks; ++i) {
     if (i >= static_cast<int>(s.tracks.size())) return i;
-    if (s.tracks[static_cast<size_t>(i)].mode == TrackMode::Unassigned && !trackHasClips(s, i)) return i;
+    if (s.tracks[static_cast<size_t>(i)].mode == TrackMode::Unassigned && !cliplock::locked(s, i) && !trackHasClips(s, i)) return i;
   }
   return -1;
 }
@@ -770,6 +771,8 @@ int placeNumberOf(const Song& s, const PlaylistTrack& t, std::string* kind) {
   return num;
 }
 
+}  // namespace
+
 // A new empty track at `at`, the tracks from there moving down one (their clips with them, a group
 // around it growing), as the arrangement's Insert track. The tracks named by their place are renamed
 // for their new place, as the reference numbers its unnamed tracks. False when the list is full.
@@ -793,6 +796,7 @@ bool insertTrackAt(Song& s, int at) {
   return true;
 }
 
+namespace {
 int addNamedTrack(Document& d, bool audio, int after) {
   int t = -1;
   runEdit(d, audio ? "new audio track" : "new MIDI track", [&](Song& s) {
@@ -840,7 +844,7 @@ bool makeNamedAudioTrack(Song& s, int t) {
   // N52-08: an empty MIDI track an audio file landed on is an audio track now, named as one.
   std::string kind;
   if (tr.name.empty() || tr.name == "Track " + std::to_string(t + 1) || (placeNumber(tr.name, &kind) > 0 && kind == "MIDI"))
-    tr.name = std::to_string(t + 1) + " Audio";
+    tr.name = std::to_string(t + 1) + " Audio";  // count-ok: a track number in a name
   if (tr.color == PlaylistTrack{}.color) tr.color = kTrackCycle[(usedTrackCount(s) - 1 + kTrackCycleN) % kTrackCycleN];
   if (!makeAudioTrack(s, t, kNoId, nullptr)) return false;
   const ObjectId mix = s.tracks[static_cast<size_t>(t)].mixer;
@@ -1869,7 +1873,7 @@ ObjectId recordArrangementAutomation(Song& s, ObjectId owner, uint32_t index, co
   for (const Clip& c : s.playlist) {
     if (c.kind != ClipKind::Automation || c.start < areaEnd || !isAutomationLane(s, c.track)) continue;
     if (const AutomationClip* ac = s.automation(c.source); ac && ac->owner == owner && ac->index == index) {
-      bool busy = false;
+      bool busy = cliplock::locked(s, c.track);  // K-581
       for (const Clip& o : s.playlist) busy = busy || (o.track == c.track && o.start < end && o.start + s.clipLength(o) > start);
       if (!busy) {
         lane = c.track;
@@ -1904,8 +1908,10 @@ void trimScenes(Song& s) {
     s.live.scenes.pop_back();
   }
 }
+}  // namespace
 // grid2-1118: the song-time marks after the live area move with the arrangement (the loop brace and the
-// Project End), so the arrangement keeps its loop when a scene is inserted or deleted.
+// Project End), so the arrangement keeps its loop when a scene is inserted or deleted. K-489: the chord lane
+// (key changes and chords) too.
 void shiftAfterArea(Song& s, Tick from, Tick shift) {
   if (shift == 0) {
     return;
@@ -1917,7 +1923,18 @@ void shiftAfterArea(Song& s, Tick from, Tick shift) {
   if (s.projectEnd > 0 && s.projectEnd >= from) {
     s.projectEnd = std::max<Tick>(0, s.projectEnd + shift);
   }
+  for (HarmonyKey& k : s.harmony.keys) {
+    if (k.pos >= from) {
+      k.pos = std::max<Tick>(0, k.pos + shift);
+    }
+  }
+  for (HarmonyChord& c : s.harmony.chords) {
+    if (c.start >= from) {
+      c.start = std::max<Tick>(0, c.start + shift);
+    }
+  }
 }
+namespace {
 // grid2-1118: the tracks' removed stop buttons stay with their scenes: from scene `k` on they move by `d`
 // (a deleted scene's go with it).
 void shiftNoStop(Song& s, int k, int d, int erase = -1) {

@@ -206,7 +206,7 @@ endfunction()
 
 # Expected orders (K-77 plan: analysis notes PLAN.md). Items between them are allowed.
 check(file
-      "New" "New from template" "New from loop starter..." "Open..." "Open recent" "Welcome screen" "Save" "Save as..." "Save new version" "Save as template..." "Save to a new project folder..." "Revert to last backup" "Import" "Export" "Locate missing samples..." "New collaborative project..." "Collaboration..." "Project info..." "Quit")
+      "New" "New from template" "New from loop starter..." "Open..." "Open recent" "Welcome screen" "Save" "Save as..." "Save new version" "Save as template..." "Save to a new project folder..." "Revert to last version" "Import" "Export" "Locate missing samples..." "New collaborative project..." "Collaboration..." "Project info..." "Quit")
 check(edit
       "Undo" "Redo" "Undo history" "Cut" "Copy" "Paste" "Duplicate" "Delete" "Select all" "Deselect" "Rename...")
 check(add
@@ -222,7 +222,7 @@ check(tools
 checkTree(tools
       "Composing > Piano roll selection >" "Composing > Open the last piano roll script again" "Composing > Save the note clipboard as a MIDI file" "Composing > Project scripts >"
       "Macros > Route every channel to its own mixer track" "Macros > Select unused channels" "Macros > Lock every playlist track" "Macros > Unlock every playlist track" "Macros > Prepare the live area" "Macros > Audio clip channels >" "Macros > Declicking of the selected channels >"
-      "Freeze and hibernate > Unfreeze all" "Freeze and hibernate > Hibernate unused plugins" "Freeze and hibernate > Wake all"
+      "Freeze and hibernate > Freeze selected channels" "Freeze and hibernate > Hibernate selected channels" "Freeze and hibernate > Render selected channels to audio clips" "Freeze and hibernate > Unfreeze all" "Freeze and hibernate > Hibernate unused plugins" "Freeze and hibernate > Wake all"
       "Clean up > Trim unused mixer tracks" "Clean up > Delete unused automation clips" "Clean up > Delete unused patterns")
 check(help
       "Keyboard shortcuts" "Load demo song" "Track Receipt..." "Show settings folder" "About Gridline")
@@ -240,7 +240,7 @@ checkTree(chsample
 check(rack
       "Add channel" "Clone selected" "Fill selected" "Transpose selected" "Colour selected" "Mute selected" "Unmute selected" "Zip selected" "Route selected to free mixer tracks" "Selected channels" "Move selected up" "Move selected down" "Delete selected" "Select all" "Select unused channels" "Sort by" "Unzip all" "All channels" "Auto scrolling in pattern editors")
 checkTree(rack
-      "Selected channels > Copy selected to a new pattern" "Selected channels > Move selected to a new pattern" "Selected channels > Create layer from selected" "Selected channels > Swing mix for selected >" "Selected channels > Swing mix for selected (type in)..." "Selected channels > Declicking of selected >" "Selected channels > Step loops >" "Selected channels > Truncate swung steps >" "Selected channels > Cut itself (selected)" "Selected channels > Freeze selected" "Selected channels > Hibernate selected" "Selected channels > Select their mixer tracks"
+      "Selected channels > Copy selected to a new pattern" "Selected channels > Move selected to a new pattern" "Selected channels > Create layer from selected" "Selected channels > Swing mix for selected >" "Selected channels > Swing mix for selected (type in)..." "Selected channels > Declicking of selected >" "Selected channels > Step loops >" "Selected channels > Truncate swung steps >" "Selected channels > Cut itself (selected)" "Selected channels > Freeze selected channels" "Selected channels > Hibernate selected channels" "Selected channels > Select their mixer tracks"
       "All channels > Audio clip channels >" "All channels > Automation clips in this pattern >")
 check(pattern
       "Insert one before" "Clone" "Rename..." "Colour" "Random colour" "Length" "Transpose" "Split by channel" "Select in playlist" "Automation clips" "Move up" "Move down" "Delete")
@@ -266,7 +266,7 @@ check(mixer
       "Insert one" "Insert multiple..." "Rename, colour and icon" "File" "Mute" "Solo" "Solo alone" "Disable track" "Arm for disk recording" "Record from" "Stereo and polarity" "Render selected tracks to wave files..." "Send to" "Route only to" "Routing" "Group" "Insert effect" "Effect chain" "Dock to" "CPU" "Move left" "Move right" "Reset track" "Trim unused tracks at the end" "Delete")
 checkTree(mixer
       "File > Open mixer track state..." "File > Save mixer track state as..." "File > Insert from state..."
-      "Stereo and polarity > Make mono" "Stereo and polarity > Swap left and right" "Stereo and polarity > Reverse polarity" "Stereo and polarity > Stereo separation >"
+      "Stereo and polarity > Make mono" "Stereo and polarity > Swap left and right" "Stereo and polarity > Reverse polarity" "Stereo and polarity > Width >"
       "Routing > Channel routing >" "Routing > Track routing >" "Routing > Select >" "Routing > Make an audio track for it" "Routing > Unroute tracks routed to this track" "Routing > Reset routing to master"
       "Group > Create group..." "Group > Add to group >" "Group > Remove from group" "Group > Auto colour group"
       "CPU > Freeze" "CPU > Hibernate" "CPU > Allow threaded processing" "CPU > Track latency >")
@@ -308,7 +308,11 @@ set(kGone "channel|Fill every step" "channel|Fill every 2 steps" "channel|Fill e
           "record|Name takes after the audio input" "record|Name takes after the mixer track"
           # renamed (0.7.8): the typing keyboard's Keyboard layout became My keys say (Same as my computer, QWERTY, ...)
           "options|Keyboard layout" "options|Follow the computer" "options|Standard (QWERTY)"
-          "typing|Keyboard layout" "typing|Follow the computer" "typing|Standard (QWERTY)")
+          "typing|Keyboard layout" "typing|Follow the computer" "typing|Standard (QWERTY)"
+          # K-534: the Clips and Smooth layouts are retired (Window layout lists Studio and Tracker)
+          "layouts|Clips" "layouts|Smooth" "view|Clips" "view|Smooth"
+          # K-479: renamed: Tools > Score logger > Listen to what I play (checked in menutree_studio.txt)
+          "tools|Log MIDI input notes")
 if(BEFORE AND EXISTS "${BEFORE}")
   file(STRINGS "${BEFORE}" before)
   set(cur "")

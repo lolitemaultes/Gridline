@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "../Hermetic.h"
 #include "core/PluginInfo.h"
 #include "engine/Generators.h"
 #include "packs/Packs.h"
@@ -13,10 +14,8 @@
 
 namespace pptest {
 
-inline std::string tmpPath(const std::string& name) {
-  const char* t = std::getenv("TMPDIR");
-  return std::string(t ? t : "/tmp") + "/" + name;
-}
+// A file in the test's own folder (Hermetic.h; "/tmp" is not there on Windows).
+inline std::string tmpPath(const std::string& name) { return gl::test::hermeticTestEnv("patchplayer") + "/tmp/" + name; }
 
 // Writes the bank to a file of its own and returns the path.
 inline std::string writeBank(const sf2t::Bank& b, const std::string& name) {
@@ -34,6 +33,8 @@ struct Rig {
     st = gl::defaultPluginState(gl::packs::samplers::kPatchPlayerType);
     gl::packs::samplers::setPatch(st, path, bank, program, "");
     st.params[gl::packs::samplers::PpVolume] = 0;  // 0 dB: levels read straight off the output
+    // Existing rig tests cover the To-mixer route (pre-K-499 behaviour); built-in route has its own tests.
+    st.params[gl::packs::samplers::PpRevRoute] = st.params[gl::packs::samplers::PpChoRoute] = static_cast<float>(gl::packs::samplers::PpRouteMixer);
     prepare();
     gen = gl::packs::createGenerator(gl::packs::samplers::kPatchPlayerType);
     ctx.sampleRate = 44100;

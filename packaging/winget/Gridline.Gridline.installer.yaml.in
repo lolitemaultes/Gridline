@@ -19,10 +19,10 @@ AppsAndFeaturesEntries:
     ProductCode: '{6E7B2B4C-6F3E-4C8D-9A1B-3D2C5E8F4A10}_is1'
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/lolitemaultes/Gridline/releases/download/v@VERSION@/Gridline-@VERSION@-windows-x64-setup.exe
-    InstallerSha256: '@SHA256UPPER:windows-x64-setup.exe@'
+    InstallerUrl: https://github.com/lolitemaultes/Gridline/releases/download/v@VERSION@/Gridline-@VERSION@-windows-x64-installer.exe
+    InstallerSha256: '@SHA256UPPER:windows-x64-installer.exe@'
   - Architecture: arm64
-    InstallerUrl: https://github.com/lolitemaultes/Gridline/releases/download/v@VERSION@/Gridline-@VERSION@-windows-arm64-setup.exe
-    InstallerSha256: '@SHA256UPPER:windows-arm64-setup.exe@'
+    InstallerUrl: https://github.com/lolitemaultes/Gridline/releases/download/v@VERSION@/Gridline-@VERSION@-windows-arm64-installer.exe
+    InstallerSha256: '@SHA256UPPER:windows-arm64-installer.exe@'
 ManifestType: installer
 ManifestVersion: 1.10.0

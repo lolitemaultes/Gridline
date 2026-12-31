@@ -1,0 +1,49 @@
+--- topic
+id: plugin[gl.fmduo]
+kind: window
+title: FM Duo
+summary: An FM synth with a sine carrier and two modulators side by side.
+keywords: [fm, synth, modulator, bell]
+tags: [plugins, instruments]
+status: draft
+---
+Each modulator has a ratio, a start level and a sustain level with its own timing, and a velocity amount. Waveform bends the carrier, Mod thru mixes in the modulators' own sound, and an LFO adds vibrato.
+
+--- topic
+id: plugin[gl.plucker]
+kind: window
+title: Pluck Model
+summary: A lean plucked string made from a tuned noise loop.
+keywords: [pluck, string, model, simple]
+tags: [plugins, instruments]
+status: draft
+---
+It has only a few controls: decay, colour, even decay across the keyboard, a gate that damps the string on release, and a widen switch that adds a detuned string on each side.
+
+--- topic
+id: plugin[gl.fmduo]/params/level
+kind: pluginParam
+param: 22
+type: knob.unipolar
+title: Level
+summary: The instrument's output level, from silent to twice as loud; 100 % plays as before.
+keywords: [level, volume, output, gain]
+tags: [instruments, mixing]
+status: draft
+---
+Scales everything FM Duo plays, after its envelopes. Presets use it to sit at a matching loudness;
+projects saved before it existed load at 100 %.
+
+--- topic
+id: plugin[gl.plucker]/params/level
+kind: pluginParam
+param: 5
+type: knob.unipolar
+title: Level
+summary: The instrument's output level, from silent to twice as loud; 100 % plays as before.
+keywords: [level, volume, output, gain]
+tags: [instruments, mixing]
+status: draft
+---
+Scales everything Pluck Model plays. Presets use it to sit at a matching loudness;
+projects saved before it existed load at 100 %.

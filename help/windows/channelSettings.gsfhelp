@@ -1,0 +1,246 @@
+--- topic
+id: channelSettings[#channel:*]/a
+kind: control
+title: Compare A
+summary: Compare: state A
+tags: [channels]
+status: draft
+---
+Switches to the A side of the compare: the plugin's settings swap with the ones kept on the other side, so
+you can hear two versions one after the other. Each switch is one undo step.
+
+The other side lives only while Gridline is open; it is not saved with the project.
+
+--- topic
+id: channelSettings[#channel:*]/b
+kind: control
+title: Compare B
+summary: Compare: state B
+tags: [channels]
+status: draft
+---
+Switches to the B side of the compare: the plugin's settings swap with the ones kept on the other side. Each
+switch is one undo step.
+
+The other side lives only while Gridline is open; it is not saved with the project.
+
+--- topic
+id: channelSettings[#channel:*]/color
+kind: control
+title: Colour
+summary: Channel colour
+tags: [channels]
+status: draft
+---
+Opens a palette of colours, with a custom colour editor at the end. The channel's colour shows in the rack,
+the playlist and the mixer.
+
+One undo step.
+
+--- topic
+id: channelSettings[#channel:*]/copyab
+kind: control
+title: Copy to the other slot
+summary: Copy the current state to the other compare slot
+tags: [channels]
+status: draft
+---
+Copies the current settings to the other compare side, so both start the same and you can change one of
+them.
+
+--- topic
+id: channelSettings[#channel:*]/inst
+kind: control
+title: Instrument
+summary: Instrument
+tags: [channels]
+status: draft
+---
+Replaces this channel's instrument with another one, picked by category. The new instrument starts from its
+defaults; a sample stays when the new instrument plays samples too. A channel still named after its instrument
+takes the new name.
+
+Links and smart controls made for the old instrument are removed. All of it is one undo step.
+
+--- topic
+id: channelSettings[#channel:*]/name
+kind: control
+title: Channel name
+summary: Channel name
+tags: [channels]
+status: draft
+---
+Type a new name and press Enter, or click away. The name shows everywhere the channel does.
+
+One undo step.
+
+--- topic
+id: channelSettings[#channel:*]/next
+kind: control
+title: Next preset
+summary: Next preset
+tags: [channels]
+status: draft
+---
+Loads the next preset; after the last one it goes back to the first. The list is the plugin's own factory presets followed by your preset library.
+
+Loading a preset is one undo step.
+
+--- topic
+id: channelSettings[#channel:*]/preset
+kind: control
+title: Preset
+summary: Factory sounds, your saved presets and imported libraries (type to search)
+tags: [channels]
+status: draft
+---
+Opens the preset list: Default (the plugin's own starting point), the factory presets, then your library
+in folders. Type to search the whole list.
+
+Loading a preset is one undo step.
+
+--- topic
+id: channelSettings[#channel:*]/prev
+kind: control
+title: Previous preset
+summary: Previous preset
+tags: [channels]
+status: draft
+---
+Loads the previous preset; before the first one it goes to the last. The list is the plugin's own factory presets followed by your preset library.
+
+Loading a preset is one undo step.
+
+--- topic
+id: channelSettings[#channel:*]/route
+kind: control
+title: Output mixer track
+summary: Mixer track this channel plays through
+tags: [channels]
+status: draft
+---
+Picks the mixer track this channel plays through: the master, any track, or a free track named and coloured
+after the channel.
+
+One undo step.
+
+--- topic
+id: channelSettings[#channel:*]/save
+kind: control
+title: Save preset
+summary: Save as a user preset
+tags: [channels]
+status: draft
+---
+Saves the plugin's current settings as a preset in your library, under a name you type. Samples Gridline made
+for it are kept with it.
+
+Presets belong to you on this computer and are not part of the project.
+
+--- topic
+id: channelSettings[#channel:*]/strip
+kind: control
+title: Channel strip
+summary: Show the channel strip (volume, pan, pitch, keyboard)
+tags: [channels]
+status: draft
+---
+Shows or hides the channel strip under the header: volume, pan, pitch and a small keyboard to try the sound.
+
+The strip starts hidden each time the window opens.
+
+--- topic
+id: channelSettings[#channel:*]/header/name
+kind: control
+title: Instrument name
+summary: The name of the instrument this window edits.
+tags: [channels]
+hint: runtime (the hint is the name itself)
+status: draft
+---
+Point at it to read the plugin's name and its one-line description.
+
+--- topic
+id: channelSettings
+kind: window
+title: Channel settings
+summary: The window of one channel: its instrument and its settings.
+tags: [channels]
+status: draft
+---
+
+Note effects, at the end of the Misc page, change this channel's notes before its instrument plays them: an arpeggiator,
+chords, a step sequencer, key zones and more, up to eight, in the order shown. Add one with the button or drag one there
+from the Browser. Click an effect to show its settings, drag it to another place to change the order, and use its power
+button to switch it off: the notes pass it by and its settings stay. An older Gridline version plays a switched-off effect as
+if it were on.
+
+--- topic
+id: channelSettings[#channel:*]/envelopeView
+kind: control
+title: Envelope view
+summary: Draws the instrument's envelopes over its sound.
+hint: runtime (each instrument names its own envelopes)
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/spectrumView
+kind: control
+title: Spectrum view
+summary: Wires: the noise filter with Tilt (blue); body: the two shell tones (amber)
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/hdrmenu
+kind: control
+title: Instrument menu
+summary: Instrument menu: presets, state, channel
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/keyboard
+kind: control
+title: Preview keyboard
+summary: Click a key to hear the instrument on that note.
+hint: runtime (names the key under the pointer)
+tags: [channels]
+status: draft
+---
+Where you click on a key sets how hard the note plays.
+
+--- topic
+id: channelSettings[#channel:*]/routefree
+kind: control
+title: Route to a free mixer track
+summary: Routes this channel to a free mixer track of its own.
+hint: runtime (state: Route to a free mixer track: the next unused one (a new one when none is left), named after this channel/This channel already has a mixer track of its own: click to name the track after the channel)
+tags: [channels, routing]
+status: draft
+---
+If the channel already has a track of its own, the button names that track after the channel instead.
+
+--- topic
+id: channelSettings[#channel:*]/winpages[#option:*]
+kind: control
+title: Window page choice
+summary: Switches the window between the instrument and its channel settings pages.
+hint: runtime (each page has its own hint)
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/zoomGrip
+kind: control
+title: Resize grip
+summary: Drag to resize the editor; its size is remembered for this plugin.
+hint: runtime (shows the size)
+tags: [channels]
+status: draft
+---

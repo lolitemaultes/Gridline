@@ -3,7 +3,8 @@
 // only how the plugins look. A state saved before the redesign (tests/fixtures/k401b_saved_states.json,
 // written by the parameter tables of 0.7.8) must load with every parameter value unchanged, and every
 // parameter must keep its name, kind, range, default and choices, so old projects, presets and
-// automation open and sound the same.
+// automation open and sound the same. Parameters a later feature appends after the 0.7.8 ones are
+// allowed only where kLater lists them by name, in order; a loaded old state holds their defaults.
 //   gridline_tests_k401_review_b_states            check against the fixture
 //   gridline_tests_k401_review_b_states --write F  write the fixture (only from a 0.7.8 tree)
 #include <cmath>
@@ -24,6 +25,20 @@ namespace {
 const char* const kTypes[] = {"gl.kick",    "gl.snare",    "gl.hat",     "gl.clap",     "gl.clipper",  "gl.stereo",
                               "gl.maximizer", "gl.autopan", "gl.pluck",  "gl.granular", "gl.timegate", "gl.lowlift",
                               "gl.geq",     "gl.freqshift", "gl.analyzer", "gl.tuner"};
+
+// Parameters appended after 0.7.8, per type, in order (nothing else may be added).
+struct Later {
+  const char* type;
+  std::vector<const char*> names;
+};
+const Later kLater[] = {
+    {"gl.timegate", {"Follow Kerf", "Kerf channel", "Gate open"}},  // K-504: Shuttle follows Kerf
+};
+const std::vector<const char*>* laterOf(const std::string& ty) {
+  for (const Later& l : kLater)
+    if (ty == l.type) return &l.names;
+  return nullptr;
+}
 
 // A value away from the default for every parameter, so a load that falls back to defaults is caught.
 float savedValue(const ParamDesc& d, size_t i) {
@@ -97,17 +112,25 @@ int main(int argc, char** argv) {
     const std::string ty = st.type;
     expect(info != nullptr, (ty + ": still registered").c_str());
     if (!info) continue;
-    expect(info->params.size() == jp->array.size(), (ty + ": same parameter count as 0.7.8").c_str());
+    const std::vector<const char*>* later = laterOf(ty);
+    const size_t added = later ? later->size() : 0;
+    expect(info->params.size() == jp->array.size() + added, (ty + ": same parameter count as 0.7.8").c_str());
+    bool laterOk = info->params.size() == jp->array.size() + added;
+    for (size_t k = 0; laterOk && k < added; ++k) {
+      const size_t i = jp->array.size() + k;
+      laterOk = info->params[i].name == (*later)[k] && st.params.size() > i && near(st.params[i], info->params[i].def);
+    }
+    if (later) expect(laterOk, (ty + ": the parameters added after 0.7.8 are the listed ones, at the end, at their defaults").c_str());
     expect(st.params.size() == info->params.size(), (ty + ": loaded state has every parameter").c_str());
     const Json* saved = js->find("params");
-    bool valuesSame = saved && saved->is(Json::Type::Array) && saved->array.size() == st.params.size();
-    bool descSame = info->params.size() == jp->array.size();
-    for (size_t i = 0; valuesSame && i < st.params.size(); ++i)
+    bool valuesSame = saved && saved->is(Json::Type::Array) && saved->array.size() + added == st.params.size();
+    bool descSame = info->params.size() == jp->array.size() + added;
+    for (size_t i = 0; valuesSame && i < saved->array.size(); ++i)
       if (!near(st.params[i], saved->array[i].number)) {
         std::printf("# %s param %zu: saved %g loaded %g\n", ty.c_str(), i, saved->array[i].number, static_cast<double>(st.params[i]));
         valuesSame = false;
       }
-    for (size_t i = 0; descSame && i < info->params.size(); ++i) {
+    for (size_t i = 0; descSame && i < jp->array.size(); ++i) {
       const ParamDesc& d = info->params[i];
       const Json& o = jp->array[i];
       bool same = o.text("name") == d.name && near(o.num("kind", -1), static_cast<int>(d.kind)) &&

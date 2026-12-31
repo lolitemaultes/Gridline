@@ -1,0 +1,477 @@
+--- topic
+id: aboutGridline
+kind: window
+title: About
+summary: Gridline's version, credits and licences.
+tags: [window]
+status: draft
+---
+
+--- topic
+id: autoEdit
+kind: window
+title: Automation clip editor
+summary: Edits the points and curves of one automation clip.
+tags: [automation]
+status: draft
+---
+It has tools to draw, select and delete points, an LFO tool and a library of shapes, and it can change what the clip controls.
+
+--- topic
+id: chat
+kind: window
+title: Collaboration chat
+summary: Messages between the people in a shared project.
+tags: [collaboration]
+status: draft
+---
+It shows only in a shared session.
+
+--- topic
+id: chop
+kind: window
+title: Chop page
+summary: The Seltmann instrument's Chop screen, as a page of the Tracker layout.
+tags: [samples]
+status: draft
+---
+
+--- topic
+id: chordProgression
+kind: window
+title: Chord progression editor
+summary: Writes a row of chords and places their notes in the piano roll.
+tags: [piano-roll, notes]
+status: draft
+---
+
+--- topic
+id: collaboration
+kind: window
+title: Collaboration panel
+summary: The people in a shared project: invite, reconnect or leave.
+tags: [collaboration]
+status: draft
+---
+What an installed plugin saves by itself is shared with the project, and can include file locations on your computer.
+
+When the project was imported from another program, the settings that only that program has stay with the person who imported it. For an exact copy, ask them to export it. A session started before 0.8.0 still holds these settings, and someone invited later gets them: start a new session to avoid that.
+
+--- topic
+id: deviceChain
+kind: window
+title: Device chain
+summary: The selected chain: the instrument, the track's effects and their editor.
+tags: [effects, mixer]
+status: draft
+---
+On the master it also shows the master chain. With enough room each card shows the whole plugin, otherwise its main knobs; Knobs and Plugin in a card's header choose for one card, and the menu of the chain for all of them.
+
+--- topic
+id: export
+kind: window
+title: Export
+summary: Renders the song to audio or MIDI files, with format, quality and destination.
+tags: [export]
+see: [docs/rendering.md#surround-files]
+status: draft
+---
+It can render the whole song, the pattern, marker areas, or each mixer track to its own file. A progress and summary window follows.
+
+On a project with surround on, a Surround row chooses what the files hold: the 5.1 or 7.1 speakers (WAV and FLAC carry every channel; MP3, Ogg, AAC and Opus get the stereo fold-down), Headphones (two ears) or the stereo fold-down. With the speakers chosen, Channels stays on Stereo: a mono choice is not used. Separate files (stems and the other parts) have the same channels as the full mix, so with the speakers chosen each part is a 6- or 8-channel file.
+
+--- topic
+id: files
+kind: window
+title: Files
+summary: The project's audio files, with missing ones marked.
+tags: [files, samples]
+status: draft
+---
+It lists the samples of the channels and the audio clips.
+
+--- topic
+id: grooveEditor
+kind: window
+title: Groove editor
+summary: Edits the song's swing and its swing presets.
+tags: [tempo]
+status: draft
+---
+
+--- topic
+id: guidedTour
+kind: window
+title: Guided tour
+summary: A tour of the app inside a real project, one window at a time.
+tags: [window]
+status: draft
+---
+A card points at each window in turn; the project stays usable while it runs.
+
+--- topic
+id: infoBox
+kind: window
+title: Info box
+summary: Names what the pointer is over, and the key that does it.
+tags: [view]
+status: draft
+---
+In layouts that show it in the status line it has no window of its own.
+
+--- topic
+id: inspector
+kind: window
+title: Inspector
+summary: The selected channel, mixer track and clips as cards.
+tags: [view]
+status: draft
+---
+Each card shows the name, colour, route, volume and pan, with buttons that open the editors.
+
+--- topic
+id: keyboardShortcuts
+kind: window
+title: Keyboard shortcuts
+summary: Lists every command with its keys, and lets you change them.
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: launcher
+kind: window
+title: Launcher
+summary: The start screen: recent projects, templates and a new project.
+tags: [files]
+status: draft
+---
+
+--- topic
+id: lfoBoard
+kind: window
+title: Modulation
+summary: A card for each LFO, envelope and other source of the song, to shape and link them.
+keywords: [lfo, modulation, envelope, link, macro, ring, keyboard, pick]
+tags: [lfo]
+status: draft
+---
+The board also holds Chaos, Random and Envelope sources. An Envelope follows the notes of one channel, or of every channel: its attack starts when a note starts, and its release starts when the last held note ends. A note the sustain pedal holds still counts as held while Gridline holds the notes ("Sustain holds notes (CC 64)", on by default); with that off, the release starts at key-up.
+
+To make a source move a control, drag the handle on its card onto any knob, fader or switch: every control that can take it shows a ring while you drag, and the tooltip says what the drop will do. Right-click a knob for Modulate, with a new or existing LFO, Envelope, Chaos or Random source; or use Add target on a card. Each is one undo step. A modulated control shows a ring: the reach of its links as a quiet band and the moving value as a dot. Point at the control to see each link's arc in its source's colour; Alt-drag an arc to change how far that link moves it.
+
+With the keys: Pick on screen in a card's Add target waits for a control. Press Tab to go through the controls that can take the source (hold Shift to go back), Enter to link the one marked, or Esc to cancel.
+
+Sources | Links on the toolbar switches to one list of every control something moves (LFOs, envelopes, chaos, random, macros, controller plugins and MIDI links), grouped by channel or mixer track. Click a link to choose it and press Delete to remove it; right-click a row for the knob's own menu. Point at a row and its control lights up wherever it is on screen. When nobody can see it, the row says Not in view and offers Show the knob.
+
+An installed plugin's own window: drop the handle on it, then move the control in the plugin; the next control you move gets the link.
+
+In a shared project the sources and links are shared, but each computer runs its own sources: an LFO locked to the song or restarting every bar moves the same on every computer, while a free-running LFO and an envelope played by live notes move by what happens on that computer.
+
+Assistants connected to Gridline can link and unlink sources too (modulate and unmodulate), each as one undo step.
+
+--- topic
+id: lfoDetail
+kind: window
+title: LFO detail
+summary: The selected LFO in full: its wave, speed and targets.
+tags: [lfo]
+status: draft
+---
+
+--- topic
+id: library
+kind: window
+title: Library
+summary: Instruments and effects by category; a click adds one.
+tags: [plugins]
+status: draft
+---
+An instrument becomes a new channel; an effect goes in the selected mixer track's first free slot.
+
+--- topic
+id: lists
+kind: window
+title: Lists
+summary: The song's markers, tempo and meter changes; a click moves there.
+tags: [arrangement]
+status: draft
+---
+
+--- topic
+id: livePads
+kind: window
+title: Live pads
+summary: A grid of pads that launch clips and patterns by hand.
+tags: [performance]
+status: draft
+---
+
+--- topic
+id: loupe
+kind: window
+title: Loupe
+summary: The audio editor for a sample or an audio clip.
+tags: [samples]
+status: draft
+---
+
+--- topic
+id: masterChain
+kind: window
+title: Master chain
+summary: The effects on the master track, in order.
+tags: [mixer, effects]
+status: draft
+---
+
+--- topic
+id: mcpActivity
+kind: window
+title: AI assistant activity
+summary: A log of what connected AI assistants did in the project.
+tags: [settings]
+status: draft
+---
+It lists the actions of assistants that use the local assistant server, which is off until you turn it on in the settings.
+
+--- topic
+id: mixRouting
+kind: window
+title: Mixer routing
+summary: An overview of which mixer tracks send to which.
+tags: [mixer, routing]
+status: draft
+---
+
+--- topic
+id: notes
+kind: window
+title: Notes
+summary: The project notes, shared with collaborators.
+tags: [files]
+status: draft
+---
+
+--- topic
+id: orderList
+kind: window
+title: Order list
+summary: The Tracker's list of patterns in the order the song plays them.
+tags: [patterns]
+status: draft
+---
+
+--- topic
+id: patternEditor
+kind: window
+title: Pattern editor
+summary: The Tracker's pattern view: rows of notes per channel, typed on the keyboard.
+tags: [patterns, notes]
+status: draft
+---
+
+--- topic
+id: performance
+kind: window
+title: Performance
+summary: Which parts of the project use the most processing, and the load.
+tags: [performance]
+status: draft
+---
+It also shows the processing threads and the delay compensation. In the Plugins tab, an installed plugin whose output is one channel says **Mono output: both sides play the same**.
+
+--- topic
+id: pluginManager
+kind: window
+title: Plugin manager
+summary: Every installed plugin, its formats, favourites and failed scans.
+tags: [plugins]
+status: draft
+---
+The left side has the scan status, the formats and the search folders; the right side lists the plugins with the details of the selected one.
+
+--- topic
+id: projectInfo
+kind: window
+title: Project info
+summary: The project's details and comments.
+tags: [files]
+status: draft
+---
+
+--- topic
+id: remoteControlSettings
+kind: window
+title: Remote control settings
+summary: The settings of one controller link: what it controls and how.
+keywords: [controller, link, midi]
+tags: [midi]
+status: draft
+---
+
+--- topic
+id: score
+kind: window
+title: Score
+summary: Shows and edits the notes as staff notation.
+tags: [notes]
+status: draft
+---
+
+--- topic
+id: sectionProbe
+kind: window
+title: Section probe
+summary: A developer window for checking how sections size themselves.
+tags: [window]
+status: draft
+---
+Developer tool; it is not part of normal use.
+
+--- topic
+id: seltmann
+kind: window
+title: Seltmann
+summary: The Seltmann instrument in a lower pane tab.
+tags: [samples]
+status: draft
+---
+
+--- topic
+id: setupWizard
+kind: window
+title: Setup wizard
+summary: First steps: layout, look, audio and plugins, then a project to start.
+tags: [settings]
+status: draft
+---
+Four steps; it can be opened again at any time from the Help menu.
+
+--- topic
+id: syncReview
+kind: window
+title: Sync review
+summary: Lets the host of a shared project review changes before they sync.
+tags: [collaboration]
+status: draft
+---
+It shows only in a shared session.
+
+--- topic
+id: trackReceipt
+kind: window
+title: Track Receipt
+summary: Lists which parts of which recordings the project uses.
+tags: [samples]
+status: draft
+---
+It helps fill in a sample licence. It has three pages: picking the files, measuring them and the receipt.
+
+**Timelines:** each original is drawn with its waveform, and the parts used on it by how they are known: solid when Gridline read them, hatched when you entered them, striped when not measured (the legend under them says which is which). Point at a part to see where it is used; click it to go there: the clip in the Playlist, or the channel in the Channel rack and its pattern.
+
+**Files:** the files page shows All, Licensed, Derived, Not measured or Missing files. A derived file shows its way back to the original under its name (Bounce 3.wav (render) ← Vox edit.wav (edit) ← the original).
+
+**Not measured and entries:** a sample played by an installed plugin (or by a stand-in for one) can't be measured, so it counts as the whole file. Each such use is listed under Not measured on its song, with how many notes its channel plays, for how long, and at most how much of the file that can be at the file's own speed. Type in a use's Used field the parts it plays (0:01-0:03, 0:10-0:12) or only a length in seconds (4.5). Parts go on the song's timeline marked as entered by you. A length is added on its own Entered length line. Leave the field empty to count the whole file again.
+
+**Used from the original and Plays in your song:** each song shows two figures. Used from the original is what the licence counts: the seconds of the original recording your song takes, each counted once however often it plays. Plays in your song is how long it sounds in the song, every play counted, with how much of that is two or more of its files at once. A 2 s loop played 32 times is 2 s used and 64 s played.
+
+**How it is played:** for each use, its pitch, speed, the share played backwards, chops and the average read length, and the effects on its way to the master. Recognisable is a rule of thumb from 100 down: 25 off for a pitch moved 7 semitones or more (15 for 3 or more), 15 for slower than 0.8 or faster than 1.25 times, 20 for more than half backwards, 20 for reads under 0.25 s on average (10 under 1 s), and 10 for each distortion, filter or pitch effect on the way (30 at most). 70 and up is high, 40 to 69 medium, under 40 low. It does not change what the licence needs.
+
+**Heard in the mix:** Measure what is heard plays the mix, then the mix without each song's samples. Where that makes a difference of -60 dB or more (in 10 ms steps), the song is heard there. What is heard is always part of what is read: a reverb tail after a read adds nothing, and a stem played under a louder stem of the same song is heard with it. The timeline draws what is heard as a line under the parts. Choose Licence based on what is heard to count only those seconds (the tier and the share follow); the floor can be -50, -60 or -70 dB. Samples played inside a plugin Gridline cannot look into, and sounds that are not audio clips or the sampler, keep counting what is read. When the mix does not repeat itself exactly (an effect with random movement), the floor is raised to 6 dB over that and the card says so. A project of patterns counts what is read. With a song based on what is heard, Calculate runs in two steps, each with its own progress.
+
+**Versions:** on the results page, Versions... > Keep this version keeps the figures in the project (the last 20). Compare with a kept version, or with a Track Receipt saved as JSON, to see what changed since: songs added or no longer used, seconds, a tier crossed in words ("now over 15 s: tier 60"), share, category, fee, the parts of an original newly used or no longer used, and files added, removed, renamed or counted as another song. A file renamed is still the same file: files are known by their content.
+
+**Listen for licensed samples:** off until you turn it on in Settings > General > Track Receipt and choose your folder of licensed samples. Gridline fingerprints that folder once (Rebuild index does it again; unchanged files are kept, files gone from the folder leave the index). While Calculate runs, it listens to the project's audio files of no known song: no Tracklib name, no origin of their own. A file that sounds like part of a licensed sample, also pitched, played faster or slower, quieter or under other sounds (at least 1.5 s of it, 80 % sure or more), shows on the Files page: "Sounds like X, 0:06-0:10, +2.0 semitones, 98 % sure". Use this counts that part of the licensed sample for the file; Not this turns it down, and it is not offered again. Nothing is counted until you choose. The project keeps the licensed file's name and SHA-256, never where it is. Everything stays on this computer.
+
+**Save as:** a spreadsheet for your licence (.xml), the results as a PDF, a CSV table, or a Track Receipt version as JSON (file names and their SHA-256, never where the files are), to compare with later or on another computer.
+
+--- topic
+id: trackScopes
+kind: window
+title: Track scopes
+summary: Every mixer track's level, live.
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: typingKeyboardHint
+kind: window
+title: Typing keyboard hint
+summary: Shows which computer keys play which notes.
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: undoHistory
+kind: window
+title: Undo history
+summary: Every edit you can undo; click one to go back to it.
+tags: [editing]
+status: draft
+---
+
+--- topic
+id: clipPanel
+kind: window
+title: Clip panel
+summary: The selected clips' source, track, start, length, loop and mute.
+tags: [clips, playlist]
+status: draft
+---
+
+--- topic
+id: fitToChords
+kind: window
+title: Fit to chords
+summary: Moves notes onto the song's chords: choose how, then Fit (one undo step).
+tags: [piano-roll]
+status: draft
+---
+Tab moves between the choices and the buttons, the arrow keys change a choice, Enter fits and Esc closes
+without changing anything. The mode you used last is kept.
+
+--- topic
+id: fitToChords/mode[#option:*]
+kind: control
+title: Fit mode
+summary: Keep passing notes, Nearest chord tone or Follow the root
+hint: runtime (each choice has its own hint)
+tags: [piano-roll]
+status: draft
+---
+Keep passing notes: notes on a beat move to the nearest chord tone; notes between beats only need to be in
+the key. Nearest chord tone: every note moves to the nearest tone of the chord over it. Follow the root: every
+note moves with the chord's root from the first chord, keeping the shape of a riff or bass line.
+
+--- topic
+id: fitToChords/copy[#option:*]
+kind: control
+title: Fit here or make a copy
+summary: Fit the pattern everywhere it plays, or a copy of it for this clip only
+hint: runtime (each choice has its own hint)
+tags: [piano-roll]
+status: draft
+---
+Shown only when the pattern plays in more than one place and the chords there differ. A copy is made for the
+clip the piano roll was opened from; the other clips keep the original. The copy and the fit are one undo step.
+
+--- topic
+id: fitToChords/fit
+kind: control
+title: Fit
+summary: Fit the notes (Enter): one undo step
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: fitToChords/cancel
+kind: control
+title: Cancel
+summary: Close without changing anything (Esc)
+tags: [piano-roll]
+status: draft
+---

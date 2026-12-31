@@ -1,5 +1,5 @@
 # Gridline - 0.7.9: response curves on mapping rows in the real app (hidden, isolated config and HOME,
-# SDL's dummy audio). In each of the four layouts:
+# SDL's dummy audio). In Studio and the Tracker:
 #   1. a macro target row shows its curve; a click on it opens the curve popover; a click on
 #      Exponential sets the curve (one undo step); undo takes it back;
 #   2. an LFO target row in the board's inspector shows its curve; the same with S curve;
@@ -88,14 +88,10 @@ endfunction()
 set(macroSetup "4 macros open 0\n6 macros link c 0 100 0\n12 curve reveal macro\n")
 set(lfoSetup "2 lfo new\n3 lfo link 1 20 1 0.4\n4 lfo open\n8 lfo popout\n10 lfo select 1\n")
 
-# Clips: the board is a short band there and the picked LFO's inspector shows in the device band.
-set(lfoSetupLive "${lfoSetup}11 lfo detail\n14 curve reveal lfo\n")
-foreach(lay studio live logic tracker)
+# The picked LFO's detail view (for a board too narrow for its inspector, below).
+set(lfoSetupDetail "${lfoSetup}11 lfo detail\n14 curve reveal lfo\n")
+foreach(lay studio tracker)
   set(L --layout ${lay} --size 1440x900)
-  set(lfoSetup0 "${lfoSetup}")
-  if(lay STREQUAL "live")
-    set(lfoSetup "${lfoSetupLive}")
-  endif()
   # ---- 1. a macro target row
   run(m1_${lay} 40 "${macroSetup}30 curve\n38 quit discard\n" ${L})
   rowAt(c macro)
@@ -128,7 +124,6 @@ foreach(lay studio live logic tracker)
   math(EXPR dv "${v0} - ${v1}")
   check("${lay}: a click on S curve sets the LFO target's curve (${q0}), one undo step (${dv})" q0 STREQUAL "S curve" AND dv EQUAL 1)
   check("${lay}: undo takes the LFO curve back (${q1})" q1 STREQUAL "Linear")
-  set(lfoSetup "${lfoSetup0}")
 endforeach()
 
 # ---- 3. a drawn curve (Studio): Drawn seeds a straight line, a click adds a point, undo
@@ -159,9 +154,9 @@ math(EXPR dw "${w1} - ${w0}")
 check("Drawn: a click in the editor adds a point (${e0_points} to ${e1_points}), one undo step (${dw})" e0_points EQUAL 2 AND e1_points EQUAL 3 AND dw EQUAL 1)
 check("Drawn: undo takes the point back (${e2_points} points, undo ${w2})" e2_points EQUAL 2 AND w2 EQUAL w0)
 
-# ---- 4. screenshots: the popovers in every layout, Dark and Light, 100% and 200%
+# ---- 4. screenshots: the popovers in Studio and the Tracker, Dark and Light, 100% and 200%
 if(SHOTS)
-  foreach(lay studio live logic tracker)
+  foreach(lay studio tracker)
     foreach(theme dark light)
       # The theme from the settings file (the menu's theme change asks to keep it, which closes popovers).
       if(theme STREQUAL "dark")
@@ -172,11 +167,7 @@ if(SHOTS)
       file(WRITE "${OUT}/cfg/gridline/settings.json"
            "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"theme.mode\": \"${theme}\", \"ui.darkTheme\": ${isDark}}}\n")
       foreach(scale 1 2)
-        if(lay STREQUAL "live")
-          set(lfoSetupShot "${lfoSetupLive}")
-        else()
-          set(lfoSetupShot "${lfoSetup}")
-        endif()
+        set(lfoSetupShot "${lfoSetup}")
         if(scale EQUAL 2)
           set(L --layout ${lay} --size 2048x1280 --ui-scale 2)
         else()
@@ -188,8 +179,8 @@ if(SHOTS)
         rowAt(c macro)
         run(p0l_${tag} 40 "${lfoSetupShot}30 curve\n38 quit discard\n" ${L})
         rowAt(r lfo)
-        if(NOT r_x GREATER 0)  # a board too narrow for its inspector (Smooth at 200%): the LFO detail view
-          set(lfoSetupShot "${lfoSetupLive}")
+        if(NOT r_x GREATER 0)  # a board too narrow for its inspector: the LFO detail view
+          set(lfoSetupShot "${lfoSetupDetail}")
           run(p0l_${tag} 40 "${lfoSetupShot}30 curve\n38 quit discard\n" ${L})
           rowAt(r lfo)
         endif()

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -351,6 +352,10 @@ void settingsSection(App& a) {
   if (a.now >= u.nextMeasure && !s.clearing.load()) {  // (while the page shows; on the worker)
     u.nextMeasure = a.now + 5.0;
     requestMeasure();
+    // (K-534 dev: GRIDLINE_DEV_STILL: the size is known before the page is drawn, so two test pictures and their texts
+    // never differ by how fast the worker was)
+    if (static const bool still = std::getenv("GRIDLINE_DEV_STILL") != nullptr; still)
+      for (int i = 0; i < 1000 && !s.measured.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   ui::BeginSection(i18n::tr("UNPACKED PROJECTS"));
   ImGui::PushTextWrapPos(0);

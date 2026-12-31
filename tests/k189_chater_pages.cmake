@@ -50,6 +50,15 @@ set(steps
   "click 495 23|dice"
   "click 934 23|settings"            # Settings replaces the dice
   "key escape|main"
+  # 0.8.0: each page's captions are drawn whole, and each preset name ends 8 before its card's edge
+  "click 255 473|whole"
+  "click 1069 339|main"
+  "click 525 473|whole"
+  "click 1069 339|main"
+  "click 660 473|whole"
+  "click 1069 339|main"
+  "click 930 473|whole"
+  "click 1069 339|main"
   "menu|menu"                        # the knob menu
   "click 600 640|main"               # a click outside closes it
   "menu|menu"
@@ -107,9 +116,11 @@ endif()
 # page numbers: 0 main, 2 glitter, 5 motion (chater_widgets.h Page)
 set(pat_main "page=0 settings=0 presets=0 dice=0 menu=0")
 set(pat_settings "page=[0-9]+ settings=1 presets=0 dice=0 menu=0")
-set(pat_glitter "page=2 settings=0 presets=0 dice=0 menu=0")
-set(pat_motion "page=5 settings=0 presets=0 dice=0 menu=0")
-set(pat_presets "settings=0 presets=1 dice=0 menu=0")
+# (macros=8: the seven cards and the open one's line; a page's own sections are Chater's blue)
+set(pat_glitter "page=2 settings=0 presets=0 dice=0 menu=0 tight=0 macros=8")
+set(pat_whole "page=[1-6] settings=0 presets=0 dice=0 menu=0 tight=0 macros=8")
+set(pat_motion "page=5 settings=0 presets=0 dice=0 menu=0 tight=0")
+set(pat_presets "settings=0 presets=1 dice=0 menu=0 tight=0")
 set(pat_dice "settings=0 presets=0 dice=1 menu=0")
 set(pat_menu "settings=0 presets=0 dice=0 menu=1")
 math(EXPR last "${n} - 1")
@@ -121,6 +132,24 @@ foreach(i RANGE ${last})
     message(FATAL_ERROR "FAIL: report ${i}: wanted ${w}, got \"${r}\"\nAll:\n${out}")
   endif()
   message(STATUS "ok - report ${i} (${w}): ${r}")
+endforeach()
+# The same pages in the other five languages: every chapter's subtitles show whole there too (one that does not fit is
+# left out and counts as tight, as a preset name too near its card's edge does).
+foreach(lang de es fr ja pt_BR)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env GRIDLINE_LANG=${lang} "${APP}" --hidden --no-ui-sounds --no-update-check --size 1600x1000
+                          --ui-scale 1 --plugin gl.chater --dev-input "${OUT}/a.txt"
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE outl ERROR_VARIABLE errl TIMEOUT 300)
+  string(REGEX MATCHALL "chater state: [^\n]*" rl "${outl}")
+  list(LENGTH rl nl)
+  if(NOT rc EQUAL 0 OR NOT nl EQUAL nw)
+    message(FATAL_ERROR "FAIL (${lang}): exit ${rc}, ${nl} state reports, expected ${nw}:\n${errl}\n${outl}")
+  endif()
+  foreach(r IN LISTS rl)
+    if(NOT r MATCHES "tight=0")
+      message(FATAL_ERROR "FAIL (${lang}): a caption does not fit: \"${r}\"\nAll:\n${outl}")
+    endif()
+  endforeach()
+  message(STATUS "ok - ${lang}: every page's subtitles and preset names fit")
 endforeach()
 # run 2: the project saved with Settings open loads back to a usable editor on the main page
 if(NOT EXISTS "${OUT}/saved.gridline")

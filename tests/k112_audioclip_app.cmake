@@ -1,8 +1,6 @@
-# Gridline - K-112: the Live clip band shows a selected audio clip as an audio clip view.
+# Gridline - K-112: Studio's piano roll never shows a selected audio clip as an audio clip view.
 # Runs the app hidden (isolated config, fixed frame time) on a copy of the test song with an audio clip
-# added, in the Live and Studio layouts, and checks:
-#   A. Live: with the audio clip selected (dev "clipsel"), the band draws the audio clip view;
-#   B. Live: with no clip selected, the band goes back to the notes editor;
+# added, in the Studio layout, and checks:
 #   C. Studio: the piano roll never shows the audio clip view.
 #   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -P k112_audioclip_app.cmake
 cmake_minimum_required(VERSION 3.16)
@@ -54,15 +52,6 @@ function(view out frame var)
   endif()
   set(${var} ${CMAKE_MATCH_1} PARENT_SCOPE)
 endfunction()
-
-# ---- A, B. Live: the audio clip selected, then none
-run(live live 40 "6 clipsel 70\n20 clipview\n22 clipsel\n30 clipview\n")
-set(last_out "${live_out}")
-check("Live: the selection names the audio clip" "${live_out}" MATCHES "clipsel frame 6: audio clip 70")
-view("${live_out}" 20 A)
-check("Live: the band draws the audio clip view (${A})" A EQUAL 1)
-view("${live_out}" 30 B)
-check("Live: with no clip selected the band shows the notes editor again (${B})" B EQUAL 0)
 
 # ---- C. Studio: never the audio clip view
 run(studio studio 40 "6 clipsel 70\n20 clipview\n")

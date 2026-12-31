@@ -7,7 +7,7 @@
 // computer: never saved, never shared in a collaboration (each person arms their own).
 //
 // Where it is set: the channel rack's row dot, the Studio playlist's instrument track headers, the
-// Tracker's track headers and Smooth's R buttons (logicplug). Clips arms its MIDI tracks itself
+// Tracker's track headers. Clips arms its MIDI tracks itself
 // (livelook), so there this module stays out of the way.
 #pragma once
 #include <vector>

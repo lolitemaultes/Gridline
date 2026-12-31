@@ -1,0 +1,50 @@
+--- topic
+id: settings/versions/freeFloorGB
+kind: setting
+title: Pause below free space
+summary: No new versions are kept while the disk has less free space than this.
+keywords: [versions, disk]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/versions/minutes
+kind: setting
+title: Keep a version every
+summary: How often a version is kept while the project changes, or only on saves.
+keywords: [versions, minutes]
+tags: [settings]
+status: draft
+---
+1, 2, 5, 10 or 15 minutes, or only on saves and big changes.
+
+--- topic
+id: settings/versions/projectFactor
+kind: setting
+title: Project versions size
+summary: Each project's versions may use this many times its size, or the MB limit if more.
+keywords: [versions, disk]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/versions/projectMB
+kind: setting
+title: Project versions minimum
+summary: Each project's versions may use at least this much disk.
+keywords: [versions, disk]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/versions/totalGB
+kind: setting
+title: All projects' versions
+summary: The disk all projects' versions may use together in the settings folder.
+keywords: [versions, disk]
+tags: [settings]
+status: draft
+---

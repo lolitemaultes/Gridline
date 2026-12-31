@@ -69,13 +69,23 @@ struct ExportReport {
   std::vector<Plugin> plugins;
   std::vector<std::string> files;  // J-80: samples rendered for the project
   bool cancelled = false;
+  int songFollow = 0;  // K-538: the settings songFollowLine() counts in `warnings` (0 = no such line)
+  unsigned songFollowNames = 0;  // K-570: which settings those are (SongFollow bits): the line names only them
   void warn(const std::string& w) { warnings.push_back(w); }
 };
 
 bool exportFlp(const Song& song, Bytes& out, ExportReport& rep, const ExportOptions& opt);
 // J-80: a song whose stand-ins applyStandIns (FlpStandIn.h) already made.
 struct StandInResult;
+// (the caller reports the original song's song-follow settings first: reportSongFollow)
 bool exportFlpWithStandIns(const Song& work, const StandInResult& standIns, Bytes& out, ExportReport& rep, const ExportOptions& opt);
+// K-477 H7: one report line counting the settings that follow the song's chords or key (Key from, an arpeggio's
+// notes from the chord lane, the lane chord, Key Remap's key source): FL Studio has none; they stay in the project.
+void reportSongFollow(const Song& song, ExportReport& rep);
+// That line for n settings, naming the ones in `names` (SongFollow bits): in English (the log, the command line; any thread) or in the interface language (the
+// report window; UI thread only).
+enum SongFollow : unsigned { kFollowKeyFrom = 1, kFollowNotesFrom = 2, kFollowLaneChord = 4, kFollowScribeKey = 8 };
+std::string songFollowLine(int n, unsigned names, bool translated = false);
 // The folder rendered samples go to for an .flp: "<its folder>/<its name>".
 std::string defaultSampleDir(const std::string& flpPath);
 bool exportFlpFile(const Song& song, const std::string& path, ExportReport& rep, const ExportOptions& opt, std::string* err);

@@ -7,6 +7,7 @@
 #include "ChordTools.h"
 #include "NoteTools.h"
 #include "PluginParams.h"
+#include "ClampSafe.h"
 
 namespace gl::loopstarter {
 
@@ -546,7 +547,7 @@ std::vector<Note> makeLead(const Settings& s, const Recipe& r, const Harmony& h,
       int si = it == sc.end() ? static_cast<int>(sc.size() / 2) : static_cast<int>(it - sc.begin());
       for (size_t i = 0; i < onsets.size(); ++i) {
         const int k = onsets[i];
-        si = std::clamp(si + mv[i], 0, static_cast<int>(sc.size()) - 1);
+        si = gl::clampSafe(si + mv[i], 0, static_cast<int>(sc.size()) - 1);
         int pitch = sc[static_cast<size_t>(si)];
         if (k % 4 == 0) pitch = nearestChordTone(pitch, cl, lo, hi);  // strong beats land on the chord
         const bool last = phraseEnd && i + 1 == onsets.size();
@@ -654,7 +655,7 @@ const std::vector<int>& scaleChoices() {
 
 Settings styleDefaults(int style, uint32_t seed) {
   Settings s;
-  s.style = std::clamp(style, 0, static_cast<int>(styles().size()) - 1);
+  s.style = gl::clampSafe(style, 0, static_cast<int>(styles().size()) - 1);
   const StyleInfo& st = styles()[static_cast<size_t>(s.style)];
   s.tempo = st.tempoDefault;
   s.key = st.defaultKey;
@@ -665,7 +666,7 @@ Settings styleDefaults(int style, uint32_t seed) {
 
 double effectiveTempo(const Settings& s) {
   if (s.tempo > 0) return std::clamp(s.tempo, 10.0, 522.0);
-  const int i = std::clamp(s.style, 0, static_cast<int>(styles().size()) - 1);
+  const int i = gl::clampSafe(s.style, 0, static_cast<int>(styles().size()) - 1);
   return styles()[static_cast<size_t>(i)].tempoDefault;
 }
 
@@ -688,7 +689,7 @@ std::vector<std::string> partChannels(int part) {
 }
 
 std::vector<Sound> soundOptions(int style, int part) {
-  const Recipe& r = recipes()[static_cast<size_t>(std::clamp(style, 0, static_cast<int>(recipes().size()) - 1))];
+  const Recipe& r = recipes()[static_cast<size_t>(gl::clampSafe(style, 0, static_cast<int>(recipes().size()) - 1))];
   std::vector<Sound> out;
   auto add = [&out](const Snd& x) { out.push_back(Sound{x.type, x.preset, x.gain}); };
   if (part == kDrums) {
@@ -703,7 +704,7 @@ std::vector<Sound> soundOptions(int style, int part) {
 
 std::vector<Sound> chosenSounds(const Settings& in, int part) {
   Settings s = in;
-  s.style = std::clamp(s.style, 0, static_cast<int>(recipes().size()) - 1);
+  s.style = gl::clampSafe(s.style, 0, static_cast<int>(recipes().size()) - 1);
   std::vector<Sound> all = soundOptions(s.style, part);
   if (part == kDrums || all.empty()) return all;
   Rng rng(partSeed(s, part, 0x50));
@@ -711,9 +712,9 @@ std::vector<Sound> chosenSounds(const Settings& in, int part) {
 }
 
 std::string describe(const Settings& s) {
-  const int si = std::clamp(s.style, 0, static_cast<int>(styles().size()) - 1);
+  const int si = gl::clampSafe(s.style, 0, static_cast<int>(styles().size()) - 1);
   const auto& sc = tools::scales();
-  const int scale = std::clamp(s.scale, 0, static_cast<int>(sc.size()) - 1);
+  const int scale = gl::clampSafe(s.scale, 0, static_cast<int>(sc.size()) - 1);
   char b[256];
   std::snprintf(b, sizeof b, "%s · %.0f BPM · %s %s · %s", styles()[static_cast<size_t>(si)].name, effectiveTempo(s),
                 chord::noteName(mod12(s.key)).c_str(), sc[static_cast<size_t>(scale)].name, formName(s.form));
@@ -722,7 +723,7 @@ std::string describe(const Settings& s) {
 
 Song generate(const Settings& in) {
   Settings s = in;
-  s.style = std::clamp(s.style, 0, static_cast<int>(styles().size()) - 1);
+  s.style = gl::clampSafe(s.style, 0, static_cast<int>(styles().size()) - 1);
   s.key = mod12(s.key);
   if (std::find(scaleChoices().begin(), scaleChoices().end(), s.scale) == scaleChoices().end()) s.scale = 2;
   s.energy = std::clamp(s.energy, 0.0, 1.0);

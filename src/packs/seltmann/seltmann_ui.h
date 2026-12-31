@@ -248,6 +248,7 @@ std::string loopsDir(App& a);
 std::string renderItem(App& a, const PluginTarget& t, Ed& e, const std::string& item, const std::string& label);
 void makeLoops(App& a, const PluginTarget& t, Ed& e);
 void sendToProject(App& a, const PluginTarget& t, Ed& e);
+void devSendToProject(App& a);  // K-581 (dev): of the first channel with it
 // Drag source for the last item: renders on the first frame of the drag and carries the file.
 void dragOut(App& a, const PluginTarget& t, Ed& e, const std::string& item, const std::string& label);
 LiveView live(App& a, const PluginTarget& t);

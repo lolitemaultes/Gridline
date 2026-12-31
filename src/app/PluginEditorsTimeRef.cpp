@@ -93,7 +93,7 @@ void boxBackground(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const RoomInk& c) {
   dl->AddRectFilledMultiColor(p0, p1, c.bgTop, c.bgTop, c.bgBot, c.bgBot);
 }
 void boxFrame(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const RoomInk& c) {
-  dl->AddRect(ImVec2(p0.x - 0.5f, p0.y - 0.5f), ImVec2(p1.x + 0.5f, p1.y + 0.5f), c.frame, 0, 0, 1.0f);
+  dl->AddRect(ImVec2(p0.x - 1, p0.y - 1), ImVec2(p1.x + 1, p1.y + 1), c.frame, 0, 0, 1.0f);
 }
 ImVec2 iv(const roomviz::Pt& p) { return ImVec2(p.x, p.y); }
 

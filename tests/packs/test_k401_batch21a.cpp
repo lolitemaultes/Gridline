@@ -39,7 +39,7 @@ namespace {
 constexpr int kN = 8;
 const char* const kTypes[kN] = {"gl.drumkit", "gl.kicksculpt", "gl.membranekit", "gl.membranepad",
                                 "gl.sweepkick", "gl.plucker", "gl.twinstring", "gl.stepbass"};
-const size_t kCounts[kN] = {329, 24, 720, 40, 8, 5, 115, 47};
+const size_t kCounts[kN] = {329, 24, 720, 40, 9, 6, 116, 47};
 
 struct Out {
   std::vector<float> L, R;
@@ -237,19 +237,21 @@ int main(int argc, char** argv) {
            (type + ": a state saved before the switch keeps the first engine").c_str());
     PluginState first = def;
     first.params[static_cast<size_t>(e.param)] = 0.0f;
+    // 0.8.0: such a state also keeps the low cut Twin String had then (test_c080_old_sound).
+    if (type == "gl.twinstring") first.params[packs::models::strs::TsOldLoCut] = 1.0f;
     const Out a = render(old, 12000, 256), b = render(first, 12000, 256), r = render(def, 12000, 256);
     expect(hashOf(a) == hashOf(b), (type + ": the old state sounds exactly as the first engine").c_str());
     expect(hashOf(r) != hashOf(b), (type + ": the two engines sound different").c_str());
   }
-  // Sweep Kick: the first three factory presets stay on the first engine; the two added ones are voiced for
-  // the reference engine. Every preset carries an explicit engine.
+  // Sweep Kick: the first three factory presets stay on the first engine; the 21 added ones (K-481 batch 21a
+  // and batch 11, bank of 24) are voiced for the reference engine.
   if (const PluginInfo* sk = findPlugin("gl.sweepkick")) {
     int firstEng = 0, refEng = 0;
     for (size_t k = 0; k < sk->presets.size(); ++k) {
       const PluginState st = presetState(*sk, k);
       (st.params[packs::models::dr::SkModel] >= 0.5f ? refEng : firstEng)++;
     }
-    expect(firstEng == 3 && refEng == 2, "gl.sweepkick: three presets on the first engine, two on the reference engine");
+    expect(firstEng == 3 && refEng == 21, "gl.sweepkick: three presets on the first engine, 21 on the reference engine (K-481 batch 11)");
   }
   return finish();
 }

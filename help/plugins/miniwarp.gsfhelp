@@ -1,0 +1,67 @@
+--- topic
+id: plugin[gl.miniwarp]
+kind: window
+title: Warp
+summary: A phase distortion in which the sound modulates its own delay.
+keywords: [phase distortion, distortion, warp, drive]
+tags: [plugins, effects]
+status: draft
+---
+Drive sets how strongly it warps, and Tone filters what drives the warp rather than the sound itself. Bias makes the warp lean one way, and Stereo warps the right side differently; at 50% the right side is not warped.
+
+--- topic
+id: plugin[gl.miniwarp]/params/drive
+kind: pluginParam
+param: 0
+title: Drive
+summary: How strongly the sound warps itself.
+keywords: [drive, warp, phase distortion]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniwarp]/params/tone
+kind: pluginParam
+param: 1
+title: Tone
+summary: How bright the warping is.
+keywords: [tone, brightness]
+tags: [plugins, effects]
+status: draft
+---
+It filters what drives the warp, not the sound itself.
+
+--- topic
+id: plugin[gl.miniwarp]/params/bias
+kind: pluginParam
+param: 2
+title: Bias
+summary: Makes the warp lean one way for a rougher, asymmetric sound.
+keywords: [bias, asymmetry]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniwarp]/params/stereo
+kind: pluginParam
+param: 3
+title: Stereo
+summary: Warps the right side differently from the left, up to the opposite way.
+keywords: [stereo, width]
+tags: [plugins, effects]
+status: draft
+---
+At 50% the right side is not warped.
+
+--- topic
+id: plugin[gl.miniwarp]/params/mix
+kind: pluginParam
+param: 4
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

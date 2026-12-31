@@ -61,8 +61,17 @@ wakes by itself when it is needed:
 A woken unit hibernates again 30 seconds after it was last needed (**Options > Woken plugins sleep
 again after**; **Never** keeps it awake). A hibernating mixer track that has not woken is silent.
 
-**Tools > Freeze and hibernate > Hibernate unused plugins** hibernates the channels without notes and the mixer
-tracks nothing plays into; **Options > Hibernate unused plugins automatically** keeps doing so.
+While the song is stopped, channels in the current pattern (pattern mode) or with notes near the song
+position stay loaded, so Play starts at once, and the selected channel is loaded too: hibernating them
+then frees no memory. **Options > Keep hibernating plugins asleep until Play** (off by default) keeps
+them unloaded while stopped; they load when you press Play, and the engine holds their first notes
+until they are loaded, so those notes can start a little late. To free a plugin's memory for good,
+**Freeze** it: its render plays in its place.
+
+**Tools > Freeze and hibernate** acts on the channels selected in the channel rack: **Freeze selected
+channels**, **Hibernate selected channels** and **Render selected channels to audio clips** (one clip each). The
+command palette (Ctrl+K) finds them too. **Hibernate unused plugins** there hibernates the channels
+without notes and the mixer tracks nothing plays into; **Options > Hibernate unused plugins automatically** keeps doing so.
 **Wake all** ends hibernation everywhere. Hibernation belongs to this computer: it is not an undo
 step and is not shared with collaborators.
 

@@ -1,6 +1,8 @@
 // Gridline — "mini" pack: motion and pitch families (Double, Crowd, Jet, Orbit,
 // Slide, Interval).
 #include "mini_rt.h"
+#include "../../core/ClampSafe.h"
+#include "../../engine/LoopHold.h"
 
 namespace gl::packs::mini::rt {
 
@@ -246,7 +248,7 @@ struct Hilbert {
   // about 90 degrees apart over most of the audio band.
   static constexpr double kA[4] = {0.6923878, 0.9360654322959, 0.9882295226860, 0.9987488452737};
   static constexpr double kB[4] = {0.4021921162426, 0.8561710882420, 0.9722909545651, 0.9952884791278};
-  double xa[4][2] = {}, ya[4][2] = {}, xb[4][2] = {}, yb[4][2] = {}, delayB = 0;
+  double xa[4][2] = {}, ya[4][2] = {}, xb[4][2] = {}, yb[4][2] = {}, late = 0;
   static double section(double a, double x, double (&xs)[2], double (&ys)[2]) {
     const double y = a * a * (x + ys[1]) - xs[1];
     xs[1] = xs[0];
@@ -255,15 +257,17 @@ struct Hilbert {
     ys[0] = flushd(y);
     return y;
   }
-  void process(double x, double& re, double& im) {
+  // K-611 `clean`: the one-sample delay belongs to the first cascade; on the second one the two drift apart towards
+  // the highs (as every Slide before 0.8.0 b18 plays, kept for them).
+  void process(double x, bool clean, double& re, double& im) {
     double a = x, b = x;
     for (int k = 0; k < 4; ++k) {
       a = section(kA[k], a, xa[k], ya[k]);
       b = section(kB[k], b, xb[k], yb[k]);
     }
-    re = a;
-    im = delayB;
-    delayB = b;
+    re = clean ? late : a;
+    im = clean ? b : late;
+    late = clean ? a : b;
   }
   void reset() { *this = Hilbert{}; }
 };
@@ -273,7 +277,7 @@ class Slide final : public MiniFx {
   bool movesAtRest() const override { return true; }
   bool settled() const override {
     for (const auto& h : h_) {
-      if (h.delayB != 0) return false;
+      if (h.late != 0) return false;
       for (int k = 0; k < 4; ++k)
         for (int j = 0; j < 2; ++j)
           if (h.xa[k][j] != 0 || h.ya[k][j] != 0 || h.xb[k][j] != 0 || h.yb[k][j] != 0) return false;
@@ -303,6 +307,7 @@ class Slide final : public MiniFx {
     sh_.init = mix_.init = false;
   }
   void run(const PluginState& s, const ProcessContext&, float* L, float* R, int n) override {
+    const bool clean = !s.data.empty() && s.data != slide::kBefore;
     const double shT = pv(s, slide::Shift), st = pv(s, slide::Stereo);
     const double fb = std::clamp(static_cast<double>(pv(s, slide::Feedback)), 0.0, 0.9), mT = pv(s, slide::Mix);
     for (int i = 0; i < n; ++i) {
@@ -312,10 +317,11 @@ class Slide final : public MiniFx {
         const double f = shift + (c == 0 ? -st : st);
         const double x = *io[c];
         double re, im;
-        h_[c].process(x + fb * fbv_[c], re, im);
+        h_[c].process(x + fb * fbv_[c], clean, re, im);
         const double y = re * std::cos(kTwoPi * ph_[c]) + im * std::sin(kTwoPi * ph_[c]);  // upper sideband
         ph_[c] = wrap01(ph_[c] + f / sr_);
-        fbv_[c] = flushd(y);
+        // K-693: its two halves add up to a little more than the input at some shifts: at 300 Hz and 86 % the loop grew without end
+        fbv_[c] = flushd(dsp::holdFeedback(y));
         *io[c] = static_cast<float>(x * (1.0 - wet) + y * wet);
       }
     }
@@ -330,7 +336,7 @@ class Interval final : public MiniFx {
   void clocks(const PluginState& s, const ProcessContext&, int n) override {
     const double ratio = std::pow(2.0, (pv(s, interval::Pitch) + pv(s, interval::Fine) / 100.0) / 12.0);
     const double maxG = (d_[0].maxDelay() - 4.0) / 1.5;
-    const double G = std::clamp(pv(s, interval::Grain) * 0.001 * sr_, 64.0, maxG);
+    const double G = gl::clampSafe(pv(s, interval::Grain) * 0.001 * sr_, 64.0, maxG);
     const double jit = std::clamp(static_cast<double>(pv(s, interval::Jitter)), 0.0, 1.0), mT = pv(s, interval::Mix);
     const double dp = (1.0 - ratio) / G;
     for (int i = 0; i < n; ++i) {
@@ -356,6 +362,12 @@ class Interval final : public MiniFx {
   Interval() {
     for (auto& d : d_) d.init(static_cast<size_t>(0.32 * kBufRate));
   }
+  // K-535: the grains read about half a grain back (the taps sit at 2 + G/2 in the line, written just before
+  // the read: 1 + G/2 samples of delay); the dry path waits as long, and that is what delay compensation is
+  // told (it was not delayed and not reported: Mix below 100 % combed).
+  int latencyFor(const PluginState& s, double sampleRate) const override {
+    return static_cast<int>(std::lround(1.0 + 0.5 * grainOf(s, sampleRate, maxGrain())));
+  }
 
  private:
   void clear() override {
@@ -367,10 +379,12 @@ class Interval final : public MiniFx {
     mix_.setRate(sr_);
     mix_.init = false;
   }
+  static double grainOf(const PluginState& s, double sr, double maxG) { return gl::clampSafe(pv(s, interval::Grain) * 0.001 * sr, 64.0, maxG); }
+  double maxGrain() const { return (d_[0].maxDelay() - 4.0) / 1.5; }
   void run(const PluginState& s, const ProcessContext&, float* L, float* R, int n) override {
     const double ratio = std::pow(2.0, (pv(s, interval::Pitch) + pv(s, interval::Fine) / 100.0) / 12.0);
-    const double maxG = (d_[0].maxDelay() - 4.0) / 1.5;
-    const double G = std::clamp(pv(s, interval::Grain) * 0.001 * sr_, 64.0, maxG);
+    const double G = grainOf(s, sr_, maxGrain());
+    const double dryAt = 2.0 + 0.5 * G;  // K-535: the dry path waits as long as the grains read back
     const double jit = std::clamp(static_cast<double>(pv(s, interval::Jitter)), 0.0, 1.0), mT = pv(s, interval::Mix);
     const double dp = (1.0 - ratio) / G;
     for (int i = 0; i < n; ++i) {
@@ -391,7 +405,8 @@ class Interval final : public MiniFx {
         // J-140: band-limited taps at the pitch ratio (were Hermite: aliased upward).
         const pitch::SincTable& tab = pitch::table(pitch::Quality::Compact);
         const double y = w1 * d_[c].band(2.0 + off_[0] + p_ * G, ratio, tab) + w2 * d_[c].band(2.0 + off_[1] + q * G, ratio, tab);
-        *io[c] = static_cast<float>(x * (1.0 - wet) + y * wet);
+        const double dry = d_[c].band(dryAt, 1.0, tab);  // (x itself is in the line now)
+        *io[c] = static_cast<float>(dry * (1.0 - wet) + y * wet);
       }
     }
   }

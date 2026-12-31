@@ -15,6 +15,7 @@
 #include "../core/SmoothSnap.h"
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "../core/ClampSafe.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -49,7 +50,11 @@ struct WinState {
   float expect[2] = {0, 0};  // the Scroll ImGui will compute from what we set
   float setTarget[2] = {FLT_MAX, FLT_MAX};
 };
-std::unordered_map<ImGuiID, WinState> gWins;
+// Per ImGui context: several plugin windows live in one process, with windows of the same names (K-620).
+std::unordered_map<ImGuiID, WinState>& wins() {
+  static std::unordered_map<ImGuiContext*, std::unordered_map<ImGuiID, WinState>> all;
+  return all[ImGui::GetCurrentContext()];
+}
 struct Pre {
   ImGuiWindow* w;
   ImVec2 target;
@@ -93,6 +98,7 @@ void configure(const Settings& s) {
   gSmoothSnap = m.smoothSnap;
   gSmoothZoom = m.smoothZoom;
   gAnimations = m.animations;
+  motion::setAnimations(m.animations);  // K-475 A1: the gate of every decorative clock
 }
 
 bool smoothSnap() { return gSmoothSnap; }
@@ -142,6 +148,7 @@ void afterNewFrame() {
   ImGuiContext& g = *ImGui::GetCurrentContext();
   gGlides.prune(ImGui::GetTime());
   const smoothscroll::Params& P = gParams;
+  auto& gWins = wins();
   // 1) Outside writes stop a glide: a scroll request made by the app last
   //    frame (SetScrollY, scroll to item), a scrollbar drag, resized content.
   for (const Pre& pr : gPre) {
@@ -188,7 +195,7 @@ void afterNewFrame() {
         continue;
       }
       const double out = st.ax[a].update(g.IO.DeltaTime, 0, w->ScrollMax[a], P);
-      const double in = std::clamp(out, 0.0, static_cast<double>(w->ScrollMax[a]));
+      const double in = gl::clampSafe(out, 0.0, static_cast<double>(w->ScrollMax[a]));
       const float over = std::round(static_cast<float>(out - in));
       w->ScrollTarget[a] = static_cast<float>(in);
       w->ScrollTargetCenterRatio[a] = 0;
@@ -216,7 +223,7 @@ void scrollWindow(ImGuiWindow* w, int a, float px, bool notch) {
     else ImGui::SetScrollY(w, w->Scroll.y + px);
     return;
   }
-  WinState& st = gWins[w->ID];
+  WinState& st = wins()[w->ID];
   if (!st.active[a]) {
     st.ax[a].reset(w->Scroll[a]);
     st.active[a] = true;
@@ -236,7 +243,7 @@ void step(smoothscroll::Axis& ax, float& v, float delta, bool notch, float lo, f
 void clampOuter(const smoothscroll::Axis& ax, float& v, float lo, float hi) {
   if (hi < lo) hi = lo;
   if (std::fabs(static_cast<double>(v) - ax.output()) <= 1e-3 && ax.animating()) return;  // its own overscroll / glide
-  v = std::clamp(v, lo, hi);
+  v = gl::clampSafe(v, lo, hi);
 }
 
 void stepUnits(smoothscroll::Axis& ax, double& v, double delta, bool notch, double lo, double hi, double unitsPerPx, bool elastic) {
@@ -248,7 +255,7 @@ void stepUnits(smoothscroll::Axis& ax, double& v, double delta, bool notch, doub
   ax.sync(v / unitsPerPx, 1e-6);
   if (delta != 0) ax.scroll(delta / unitsPerPx, notch, lo / unitsPerPx, hi / unitsPerPx, p);
   v = ax.update(ImGui::GetIO().DeltaTime, lo / unitsPerPx, hi / unitsPerPx, p) * unitsPerPx;
-  if (!p.elastic) v = std::clamp(v, lo, hi);
+  if (!p.elastic) v = gl::clampSafe(v, lo, hi);
 }
 
 }  // namespace gl::scrollui

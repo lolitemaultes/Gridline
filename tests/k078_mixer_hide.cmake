@@ -4,8 +4,6 @@
 #      strip; a group collapsed shows once as a slim strip; each change is one undo step; the
 #      toolbar's list shows everything again (Show all); the track menu offers Hide.
 #   2. The state is saved with the project and read back.
-#   3. Smooth: the same tracks are left out or slim in its mixer, and its bar counts them.
-#   4. Clips: a hidden track keeps its column with a stand-in; a click on it shows the strip.
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P k078_mixer_hide.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -170,62 +168,3 @@ expect("mixhide frame 6: hidden 3 " "the project reads its hidden tracks back")
 expect("mhtrack 2 hidden 1 narrow 0 folded 0 shown 0" "a hidden track stays hidden")
 expect("mhtrack 3 hidden 0 narrow 1 folded 0 shown 1" "a narrow track stays narrow")
 expect("mhtrack 5 hidden 0 narrow 0 folded 1 shown 0 group \\[Drums\\]" "a collapsed group stays collapsed")
-
-# 3. Smooth's mixer.
-settings(logic)
-run(smooth "4 layout open Mixer
-6 mixhide smoothview 2
-8 mixhide state
-10 mixhide hide 2
-12 mixhide narrow 3
-14 mixhide group Drums 4 5 6
-16 mixhide fold Drums
-20 mixhide state
-22 shot \"${OUT}/smooth-hidden.ppm\"
-24 sdlat mixhidden
-26 sdldown 0
-27 sdlup 0
-30 shot \"${OUT}/smooth-list.ppm\"
-32 sdlat mixshowall
-34 sdldown 0
-35 sdlup 0
-38 mixhide state
-40 quit discard
-")
-block_of(mixhide 8 b8)
-if(NOT b8 MATCHES "  cols [^\n]* 2:[0-9]+")
-  message(FATAL_ERROR "FAIL: Smooth: track 2 has a column at first\n${out}")
-endif()
-message(STATUS "ok: Smooth: track 2 has a column at first")
-block_of(mixhide 20 b20)
-string(REGEX MATCH "  cols ([^\n]*)" m "${b20}")
-set(c20 " ${CMAKE_MATCH_1} ")
-if(c20 MATCHES " 2:" OR c20 MATCHES " 5:" OR c20 MATCHES " 6:")
-  message(FATAL_ERROR "FAIL: Smooth: hidden and folded tracks have no column (${c20})\n${out}")
-endif()
-if(NOT c20 MATCHES " 3:3[0-9] " OR NOT c20 MATCHES " 4:3[0-9] ")
-  message(FATAL_ERROR "FAIL: Smooth: the narrow track and the collapsed group are slim columns (${c20})\n${out}")
-endif()
-message(STATUS "ok: Smooth leaves hidden tracks out and draws slim columns")
-expect("sdlat frame 24: mixhidden at " "Smooth: its bar counts the hidden tracks")
-expect("mixhide frame 38: hidden 0 " "Smooth: Show all brings them back")
-
-# 4. Clips (user 2026-11-21): a hidden track keeps its column in the session mixer, with a quiet
-# stand-in (the clip grid keeps its columns); a click on the stand-in shows the strip again. c080-clips-c: the
-# session mixer is the detail band's Mixer view (the strips under the grid are gone), opened first.
-settings(live)
-run(clips "2 layout open Mixer
-6 sdlat clipshiddenstrip
-8 mixhide hide 2
-12 sdlat clipshiddenstrip
-14 shot \"${OUT}/clips-hidden.ppm\"
-16 sdldown 0
-17 sdlup 0
-20 mixhide state
-22 sdlat clipshiddenstrip
-24 quit discard
-")
-expect("sdlat frame 6: clipshiddenstrip not shown" "Clips: no stand-in while nothing is hidden")
-expect("sdlat frame 12: clipshiddenstrip at " "Clips: a hidden track keeps its column, with a stand-in")
-expect("mixhide frame 20: hidden 0 " "Clips: a click on the stand-in shows the strip again")
-expect("sdlat frame 22: clipshiddenstrip not shown" "Clips: the stand-in goes with it")

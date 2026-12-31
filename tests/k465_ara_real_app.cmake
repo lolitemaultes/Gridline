@@ -4,7 +4,7 @@
 # plug-in, from a plugin cache the test binary writes by scanning it through a symlink in the run folder.
 # The song: a sampler channel (60) playing a synthetic sung phrase as an audio clip (70); the clip's menu
 # pinned open (--menu arrclip).
-#   1. In every layout (Studio, Clips, Smooth, Tracker): the clip menu offers "Edit in ARA plug-in" with the
+#   1. In Studio and the Tracker: the clip menu offers "Edit in ARA plug-in" with the
 #      plug-in; clicking "Edit in <plug-in>" links the clip, the document gets ready, the clip plays through
 #      the plug-in and its window opens by itself.
 #   2. Studio, the whole round: play and stop while it analyses; close the window, open it again; a layout
@@ -101,9 +101,9 @@ function(report var out tag)
 endfunction()
 
 string(REPLACE "+" "\\+" typeRe "${plugType}")
-set(kLayouts "studio;live;logic;tracker")
-set(kNames "Studio;Clips;Smooth;Tracker")
-foreach(li RANGE 3)
+set(kLayouts "studio;tracker")
+set(kNames "Studio;Tracker")
+foreach(li RANGE 1)
   list(GET kLayouts ${li} lay)
   list(GET kNames ${li} layName)
   set(song "${OUT}/${lay}.gridline.json")
@@ -156,7 +156,7 @@ foreach(li RANGE 3)
 128 ara state closed-project
 130 quit discard
 ")
-    run(${lay} ${lay} "${song}" yes "${script}" --menu arrclip --switch-layout live@50 --switch-layout studio@60)
+    run(${lay} ${lay} "${song}" yes "${script}" --menu arrclip --switch-layout tracker@50 --switch-layout studio@60)
   else()
     string(APPEND script "26 quit discard\n")
     run(${lay} ${lay} "${song}" yes "${script}" --menu arrclip)
@@ -192,7 +192,7 @@ if(b_closed MATCHES "ara window " OR NOT b_reopened MATCHES "ara window ${typeRe
   fail("Studio: the window does not close and open again:\n${b_closed}\n${b_reopened}")
 endif()
 if(NOT b_switched MATCHES "ara window ${typeRe} editor 1 " OR NOT b_switched MATCHES "plays-ara 1")
-  fail("Studio: a layout switch (Clips and back) lost the window or the link:\n${b_switched}")
+  fail("Studio: a layout switch (the Tracker and back) lost the window or the link:\n${b_switched}")
 endif()
 string(REGEX MATCH "archive ([0-9]+) hash ([0-9a-f]+)" _a "${b_saved}")
 set(savedHash "${CMAKE_MATCH_2}")

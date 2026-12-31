@@ -18,8 +18,6 @@ using theme::pal;
 
 Look look() {
   switch (layoutui::active()) {
-    case layout::Preset::Live: return Look::Clips;
-    case layout::Preset::Logic: return Look::Smooth;
     case layout::Preset::Tracker: return Look::Tracker;
     default: return Look::Studio;
   }

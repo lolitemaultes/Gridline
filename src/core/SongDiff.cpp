@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include "HeldFeatures.h"
 #include "PluginInfo.h"
 #include "Platform.h"
 
@@ -75,6 +76,17 @@ std::vector<std::string> songDiff(const Song& a, const Song& b, size_t maxLines)
     else L.add("Strict .xm channels " + std::to_string(a.xmChannels) + " -> " + std::to_string(b.xmChannels));
   }
   if (!(a.info == b.info)) L.add("Project info changed");
+  if (std::string v = held::video() ? video::difference(a.video, b.video) : std::string(); !v.empty()) {  // K-94
+    const VideoSource *va = a.video.shown(), *vb = b.video.shown();
+    v[0] = 'V';
+    if (!va && vb) v = "Video " + q(vb->name) + " added";
+    else if (va && !vb) v = "Video " + q(va->name) + " removed";
+    else if (va && vb && (va->name != vb->name || va->fingerprint != vb->fingerprint)) v = "Video " + q(va->name) + " -> " + q(vb->name);
+    else if (v == "Video settings") v += " changed";
+    L.add(v);
+  }
+  if (held::video() && a.timecode != b.timecode) L.add("Song timecode changed");
+  if (a.ownWords != b.ownWords) L.add("How words are sung changed");  // K-603
   // Channels.
   for (const Channel& c : a.channels)
     if (!b.channel(c.id)) L.add("Channel " + q(c.name) + " removed");
@@ -95,7 +107,7 @@ std::vector<std::string> songDiff(const Song& a, const Song& b, size_t maxLines)
     if (o->pan != c.pan) L.add("Channel " + q(c.name) + ": pan " + num(o->pan) + " -> " + num(c.pan));
     if (o->muted != c.muted) L.add("Channel " + q(c.name) + (c.muted ? ": muted" : ": unmuted"));
     if (o->mixerTrack != c.mixerTrack) L.add("Channel " + q(c.name) + ": routed to another mixer track");
-    if (o->noteFx != c.noteFx) L.add("Channel " + q(c.name) + ": note effects changed");
+    if (o->noteFx != c.noteFx || o->noteFxOff != c.noteFxOff) L.add("Channel " + q(c.name) + ": note effects changed");
   }
   // Mixer.
   for (const MixerTrack& m : a.mixer)

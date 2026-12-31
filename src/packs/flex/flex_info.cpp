@@ -1,6 +1,6 @@
 // Gridline — "flex" pack (J-53): the stand-in player for FL Studio preset-player
 // (FLEX) channels. Parameters 0..44 hold the FLEX controls exactly as FLEX
-// stores them (0..1), 45..48 the stand-in's own settings (core/FlexStandin.h).
+// stores them (0..1), 45..49 the stand-in's own settings (core/FlexStandin.h).
 #include "../../core/FlexStandin.h"
 #include "../Packs.h"
 
@@ -54,6 +54,9 @@ PluginInfo info() {
   q[PTone] = ParamDesc{"Stand-in tone", "", -1, 1, 0, ParamKind::Continuous, ParamScale::Linear, {}};
   q[PLevel] = ParamDesc{"Stand-in level", "dB", -24, 12, 0, ParamKind::Continuous, ParamScale::Linear, {}};
   q[POctave] = ParamDesc{"Stand-in octave", "", -2, 2, 0, ParamKind::Continuous, ParamScale::Linear, {}};
+  q[PPlainFx] = ParamDesc{"Effects as before 0.8", "", 0, 1, 0, ParamKind::Toggle, ParamScale::Linear, {}};
+  q[PPlainFx].hidden = true;  // no control: songs saved before 0.8.0 keep their sound
+  p.legacyDefaults.push_back({PPlainFx, 1.f});
   p.presets = {{"Automatic", {}},
                {"Pad stand-in", {{PTemplate, static_cast<float>(Pad)}}},
                {"Piano stand-in", {{PTemplate, static_cast<float>(Keys)}}},

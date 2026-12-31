@@ -30,6 +30,7 @@
 #include "../../engine/ChannelIns.h"
 #include "FlpGen.h"
 #include "FlpJ22.h"
+#include "../ClampSafe.h"
 
 namespace gl::packs::synths {
 bool pocketReferenceTables();  // pocket_dsp.cpp
@@ -179,7 +180,7 @@ bool decodePocket(Context& c, const std::vector<Event>& evs, PluginMapping& m) {
   const uint32_t L = b.u32(at + 4);
   if (!b.has(at + 8, L)) return false;
   PluginState s = gen::base("gl.pocketsynth");
-  for (int i = 0; i < pk::PkCount; ++i) {
+  for (int i = 0; i < pk::kPkRefCount; ++i) {
     if (L < 4 || static_cast<int64_t>(L) - 4 * i < 8) break;
     const float v = b.f32(at + 12 + 4 * static_cast<size_t>(i));
     if (!std::isfinite(v)) return false;
@@ -190,7 +191,7 @@ bool decodePocket(Context& c, const std::vector<Event>& evs, PluginMapping& m) {
   m.exact = at + 8 + L == b.n && gl::packs::synths::pocketReferenceTables();
   if (!gl::packs::synths::pocketReferenceTables()) gen::note(c, "MiniSynth", "wavetable data file not found (fitted spectrum used)");
   gen::ParamTable t;
-  for (int i = 0; i < pk::PkCount; ++i) t.lin(i, i, 0.0, 1.0);
+  for (int i = 0; i < pk::kPkRefCount; ++i) t.lin(i, i, 0.0, 1.0);
   t.install(m);
   return true;
 }
@@ -274,7 +275,7 @@ bool decodePixel(Context& c, const std::vector<Event>& evs, PluginMapping& m) {
   if (!b.has(at + 4, S)) return false;
   PluginState s = gen::base("gl.pixeltone");
   static const int lo[7] = {24, 0, 0, 0, 0, 0, 0}, hi[7] = {9600, 4096, 2, 1, 1, 1, 1};
-  for (int i = 0; i < 7; ++i) s.params[static_cast<size_t>(i)] = static_cast<float>(std::clamp(b.i32(4 + 4 * static_cast<size_t>(i)), lo[i], hi[i]));
+  for (int i = 0; i < 7; ++i) s.params[static_cast<size_t>(i)] = static_cast<float>(gl::clampSafe(b.i32(4 + 4 * static_cast<size_t>(i)), lo[i], hi[i]));
   const int maxH = std::clamp(b.i32(60), 3, 999);
   s.params[px::PxMaxHeight] = static_cast<float>(maxH);
   px::Picture pic;
@@ -345,7 +346,7 @@ bool decodeSampleKeys(Context& c, const std::vector<Event>& evs, PluginMapping& 
     const std::string name = b.pstr(4, &at);
     if (!b.has(at, 60)) return false;
     for (int i = 0; i < sk::SkCount; ++i)
-      s.params[static_cast<size_t>(i)] = static_cast<float>(std::clamp(b.i32(at + 4 * static_cast<size_t>(i)), sk::kSkMin[i], sk::kSkMax[i]));
+      s.params[static_cast<size_t>(i)] = static_cast<float>(gl::clampSafe(b.i32(at + 4 * static_cast<size_t>(i)), sk::kSkMin[i], sk::kSkMax[i]));
     s.data = name;
   }
   m.glType = "gl.samplekeys";

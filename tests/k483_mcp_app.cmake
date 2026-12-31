@@ -1,6 +1,6 @@
-# Gridline - an assistant builds a song over MCP inside the app, in each of the four window layouts.
-#   For Studio, Clips, Smooth and Tracker the app runs tool calls from its dev input and:
-#     - the layout tool names the layout on screen and marks Clips and Smooth as Beta;
+# Gridline - an assistant builds a song over MCP inside the app, in Studio and the Tracker.
+#   For Studio and Tracker the app runs tool calls from its dev input and:
+#     - the layout tool names the layout on screen;
 #     - chord_lane sets a key and types chords, notes writes a to-do and makes a reference,
 #       patch adds an LFO, moves the Pads crossfader, makes a clip grid area and names a scene,
 #       add_channel loads an audio file of the project folder into a Sampler, arrangement and
@@ -8,18 +8,16 @@
 #     - every palette row of that layout that would close, replace or reopen the project
 #       (new, open, recent, revert, welcome screen, demo song, quit, close, DAWproject import)
 #       is marked blocked by list_commands, and run_command refuses one;
-#     - the layout tool switches to the next layout.
+#     - patch cannot give a plugin a file outside the allowed folders, set_setting cannot choose a folder;
+#     - the layout tool switches to the other layout (Studio to the Tracker and back; K-534: Clips and
+#       Smooth, Studio's next before, and their Beta marks left with those layouts).
 #   cmake -DAPP=<gridline-app> -DDEMO=<song> -DSAMPLE=<wav> -DOUT=<dir> -P k483_mcp_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
 
-set(next_studio live)
-set(next_live logic)
-set(next_logic tracker)
+set(next_studio tracker)
 set(next_tracker studio)
 set(name_studio Studio)
-set(name_live Clips)
-set(name_logic Smooth)
 set(name_tracker Tracker)
 
 macro(reply tool n var)
@@ -40,7 +38,7 @@ macro(fine tool n)
   endif()
 endmacro()
 
-foreach(L studio live logic tracker)
+foreach(L studio tracker)
   set(D "${OUT}/${L}")
   file(MAKE_DIRECTORY "${D}/cfg/gridline" "${D}/cfg/home" "${D}/proj/Samples")
   set(ENV{SDL_AUDIODRIVER} "dummy")
@@ -52,6 +50,7 @@ foreach(L studio live logic tracker)
        "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layout\": \"${L}\", \"ui.menuStyle\": \"${L}\", \"keys.profile\": \"${L}\"}}\n")
   configure_file("${DEMO}" "${D}/proj/song.gridline.json" COPYONLY)
   configure_file("${SAMPLE}" "${D}/proj/Samples/hit.wav" COPYONLY)
+  configure_file("${SAMPLE}" "${D}/private/memo.wav" COPYONLY)
   set(N ${next_${L}})
   file(WRITE "${D}/input.txt"
        "5 toasts clear\n"
@@ -73,6 +72,12 @@ foreach(L studio live logic tracker)
        "23 mcp call arrangement {'action': 'add', 'name': 'Radio', 'copyCurrent': true}\n"
        "24 mcp call stage_room {'action': 'add', 'name': 'Hall'}\n"
        "25 mcp call run_command {'id': 'menu:Help/Load demo song'}\n"
+       "25 mcp call patch {'path': 'channel/1', 'set': {'plugin': {'type': 'gl.sampler', 'data': '${D}/private/memo.wav'}}}\n"
+       "25 mcp call set_setting {'key': 'export.clipsDir', 'value': '${D}/private'}\n"
+       "25 mcp call run_command {'id': 'menu:Help/Restart in safe mode...'}\n"
+       "25 mcp call run_command {'id': 'menu:Tools/Audio logger/Keep the last minutes of audio'}\n"
+       "25 mcp call set_setting {'key': 'capture.enabled', 'value': false}\n"
+       "25 mcp call get_settings {'prefix': 'logger.enabled'}\n"
        "26 mcp call save_project {}\n"
        "28 mcp call layout {'switch': '${N}'}\n"
        "34 mcp call layout {}\n"
@@ -86,9 +91,9 @@ foreach(L studio live logic tracker)
     continue()
   endif()
 
-  # The layout on screen, with its Beta marks.
+  # The layout on screen.
   reply(layout 0 lay)
-  if(NOT lay MATCHES "\"active\": *\"${L}\"" OR NOT lay MATCHES "\"beta\": *true")
+  if(NOT lay MATCHES "\"active\": *\"${L}\"")
     message(SEND_ERROR "FAIL ${L}: layout does not name the layout on screen: ${lay}")
   endif()
 
@@ -111,6 +116,32 @@ foreach(L studio live logic tracker)
     endif()
   endforeach()
 
+  # A file outside the project, the export folder and the library never becomes a plugin's, and folders stay the user's choice.
+  reply(patch 4 leak)
+  if(NOT leak MATCHES "\"isError\": *true" OR NOT leak MATCHES "outside the folders" OR saved MATCHES "private/memo")
+    message(SEND_ERROR "FAIL ${L}: a plugin was given a file outside the allowed folders: ${leak}")
+  endif()
+  reply(set_setting 0 folder)
+  if(NOT folder MATCHES "\"isError\": *true")
+    message(SEND_ERROR "FAIL ${L}: an assistant chose a folder: ${folder}")
+  endif()
+
+  # A restart closes Gridline, and what listens to the user's playing or keeps their audio is theirs to switch.
+  foreach(n IN ITEMS 1 2)
+    reply(run_command ${n} ran)
+    if(NOT ran MATCHES "\"isError\": *true" OR ran MATCHES "no command")
+      message(SEND_ERROR "FAIL ${L}: run_command ran what is the user's: ${ran}")
+    endif()
+  endforeach()
+  reply(set_setting 1 listen)
+  if(NOT listen MATCHES "\"isError\": *true")
+    message(SEND_ERROR "FAIL ${L}: an assistant switched listening: ${listen}")
+  endif()
+  reply(get_settings 0 logging)
+  if(NOT logging MATCHES "\"value\": *false")
+    message(SEND_ERROR "FAIL ${L}: the audio logger is on: ${logging}")
+  endif()
+
   # What would close, replace or reopen the project is blocked in this layout's menus.
   reply(list_commands 0 lc1)
   reply(list_commands 1 lc2)
@@ -120,7 +151,7 @@ foreach(L studio live logic tracker)
   string(REPLACE "\": true" "\":true" listed "${listed}")
   string(REGEX MATCHALL "ROW\t[^\n]*" rows "${out}")
   set(blocked 0)
-  set(rx "^(cmd:file\\.(new|open|quit|close|revert)|menu:(.*/)?(New|New project[^/]*|New from[^/]*|New collaborative[^/]*|Open\\.\\.\\.|Open recent[^/]*|Open collaborative[^/]*|Open project[^/]*|Revert[^/]*|Join collaborative[^/]*|Welcome screen[^/]*|Quit[^/]*|Exit|Close project[^/]*|Load demo song[^/]*|DAWproject file\\.\\.\\.|Recent projects[^/]*)(/.*)?)$")
+  set(rx "^(cmd:file\\.(new|open|quit|close|revert)|menu:(.*/)?(New|New project[^/]*|New from[^/]*|New collaborative[^/]*|Open\\.\\.\\.|Open recent[^/]*|Open collaborative[^/]*|Open project[^/]*|Revert[^/]*|Join collaborative[^/]*|Welcome screen[^/]*|Quit[^/]*|Exit|Restart [^/]*|Close project[^/]*|Load demo song[^/]*|DAWproject file\\.\\.\\.|Recent projects[^/]*)(/.*)?)$")
   foreach(r IN LISTS rows)
     string(REGEX REPLACE "^ROW\t[^\t]*\t([^\t]*)\t.*" "\\1" id "${r}")
     if(NOT id MATCHES "${rx}")

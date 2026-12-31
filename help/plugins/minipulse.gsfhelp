@@ -1,0 +1,88 @@
+--- topic
+id: plugin[gl.minipulse]
+kind: window
+title: Pulse
+summary: A 16-step gate that chops the sound in time with the song.
+keywords: [gate, rhythm, chop, steps]
+tags: [plugins, effects]
+status: draft
+---
+Steps are opened and closed in the display, and Rate sets each step's note value. Attack, Release, Floor and Swing shape the chop, and Mix sets how strongly it acts.
+
+--- topic
+id: plugin[gl.minipulse]/params/step{n}
+kind: pluginParam
+param: 0
+title: Step {n}
+summary: Whether the gate is open on step {n}.
+keywords: [step, gate, pattern]
+tags: [plugins, effects]
+status: draft
+---
+Click the step in the display.
+
+--- topic
+id: plugin[gl.minipulse]/params/rate
+kind: pluginParam
+param: 16
+title: Rate
+summary: How long each step lasts, as a note value.
+keywords: [rate, tempo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipulse]/params/attack
+kind: pluginParam
+param: 17
+title: Attack
+summary: How fast the gate opens on each step.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipulse]/params/release
+kind: pluginParam
+param: 18
+title: Release
+summary: How fast the gate closes.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipulse]/params/floor
+kind: pluginParam
+param: 19
+title: Floor
+summary: How far closed steps turn the sound down; at the bottom it is silent.
+keywords: [floor, depth]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipulse]/params/swing
+kind: pluginParam
+param: 20
+title: Swing
+summary: Lengthens every first step of a pair and shortens the second.
+keywords: [swing, groove]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipulse]/params/mix
+kind: pluginParam
+param: 21
+title: Mix
+summary: How strongly the gate acts.
+keywords: [mix, depth]
+tags: [plugins, effects]
+status: draft
+---

@@ -8,17 +8,21 @@
 //     handle: time sideways, output level up or down) and the tap's character (modulation, diffusion).
 // Row grid: cards 8 px apart; in a tap card the switch row sits at +28, the first knob or display row at +58, the
 // second at +120; every knob row is spread evenly across its card.
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <map>
 #include <string>
 #include <vector>
+#include "../../core/KeyCaps.h"  // K-475
 #include "../../core/TimeKnob.h"
 #include "hb2_row.h"
 #include "k401fx_ui.h"
 #include "sfx_flcurves.h"
 #include "spacefx.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::ed {
 double svfResponseDb(int mode, double cutoff, double reso01, double hz, double sr);  // app/PluginEditorsEq.cpp
@@ -75,7 +79,7 @@ void filterView(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool ref, int type, doub
   }
   cv.dl->AddLine(ImVec2(x0, Y(0)), ImVec2(x1, Y(0)), cv.c.gridLine, 1.0f);
   if (type <= 0) {
-    tag(cv, (p0.x + p1.x) * 0.5f / cv.s - cv.o.x / cv.s, (p0.y + p1.y) * 0.5f / cv.s - cv.o.y / cv.s - 6.0f, "off", cv.c.textDim, 0);
+    tag(cv, (p0.x + p1.x) * 0.5f / cv.s - cv.o.x / cv.s, (p0.y + p1.y) * 0.5f / cv.s - cv.o.y / cv.s - 6.0f, i18n::tr("off"), cv.c.textDim, 0);
     return;
   }
   const flc::Bq q = flc::mdDesign(type, cut, res, gain, stages, 48000.0);
@@ -98,7 +102,9 @@ void echoView(App& a, const PluginTarget& t, const Canvas& cv, const PluginState
   const double tempo = std::max(1.0, a.doc.song().tempo);
   const bool ref = refModel(st);
   const float x0 = p0.x + cv.d(26.0f), x1 = p1.x - cv.d(12.0f), top = p0.y + cv.d(24.0f), bot = p1.y - cv.d(18.0f);
-  const float mid = (top + bot) * 0.5f, laneH = (bot - top) * 0.5f - cv.d(3.0f);
+  // K-539: the L lane has the handles' headroom over it (a level up to 1.25 and the handle's radius), so a tap
+  // at full level stays under the caption: 1.25 lanes above the middle line, one under it
+  const float laneH = (bot - top - cv.d(8.0f)) / 2.25f, mid = bot - laneH;
   double tmax = 0.25;
   bool anyTempo = false;
   for (int k = 0; k < kTaps; ++k)
@@ -106,6 +112,11 @@ void echoView(App& a, const PluginTarget& t, const Canvas& cv, const PluginState
   const double beat = 60.0 / tempo;
   double span = std::clamp(tmax * 3.2, 0.5, 8.0);
   if (anyTempo) span = std::ceil(span / beat) * beat;
+  // K-538: the time axis fits the taps, but not while one is dragged (fitted every frame, a tap dragged later
+  // stretched the axis under it and ran away from the pointer); it fits again on release.
+  static std::map<ImGuiID, double> heldSpan;
+  const ImGuiID echoId = ImGui::GetID("##echoes");
+  if (const auto h = heldSpan.find(echoId); h != heldSpan.end()) span = h->second;
   auto X = [&](double sec) { return x0 + static_cast<float>(sec / span) * (x1 - x0); };
   // Grid: beats (tempo time) or tenths of a second, labelled under the lanes.
   ImGui::PushFont(app().fontMono, cv.font(9.0f));
@@ -114,12 +125,12 @@ void echoView(App& a, const PluginTarget& t, const Canvas& cv, const PluginState
     const float x = X(s);
     cv.dl->AddLine(ImVec2(x, top), ImVec2(x, bot), s == 0 ? cv.c.gridLine : cv.c.gridSub, 1.0f);
     char b[24];
-    if (anyTempo && s == 0) std::snprintf(b, sizeof b, "0 beats");
-    else if (anyTempo) std::snprintf(b, sizeof b, "%g", s / beat);
+    if (anyTempo) std::snprintf(b, sizeof b, "%g", s / beat);
     else std::snprintf(b, sizeof b, "%.0f ms", s * 1000.0);
-    const float tw = ui::TextSizeExact(b).x;
+    const char* const label = anyTempo && s == 0 ? i18n::tr("0 beats") : b;
+    const float tw = ui::TextSizeExact(label).x;
     const float lx = s == 0 ? x : std::min(x - tw * 0.5f, x1 - tw);  // the first label starts at its line
-    cv.dl->AddText(ImVec2(lx, bot + cv.d(3.0f)), cv.c.textDim, b);
+    cv.dl->AddText(ImVec2(lx, bot + cv.d(3.0f)), cv.c.textDim, label);
   }
   cv.dl->AddLine(ImVec2(x0, mid), ImVec2(x1, mid), cv.c.gridLine, 1.0f);
   cv.dl->AddText(ImVec2(p0.x + cv.d(10.0f), top), cv.c.textDim, "L");
@@ -161,9 +172,29 @@ void echoView(App& a, const PluginTarget& t, const Canvas& cv, const PluginState
         if (!alternate || !(e % 2)) stem(1, tr, amp * gr, col, wd);
         amp *= fb;
       }
-      handle[k] = ImVec2(X(sec), mid - static_cast<float>(std::min(1.0, out * gl)) * laneH);
+      // K-538: the handle sits at the level its drag sets (the output level, 0 .. 1.25 of the lane), not at the
+      // left lane's panned stem: with any pan or a level over 1 it stood away from the pointer that moved it.
+      handle[k] = ImVec2(X(sec), mid - static_cast<float>(std::clamp(out, 0.0, 1.25)) * laneH);
       has[k] = sec <= span;
     }
+  // K-539: taps at the same time and level would stack their numbered handles (the numbers over each other):
+  // one handle shows (and takes the pointer) there, the selected tap's, else the lowest number
+  int order[kTaps], n = 0;
+  if (u.sel >= 0 && u.sel < kTaps && has[u.sel]) order[n++] = u.sel;
+  for (int k = 0; k < kTaps; ++k)
+    if (has[k] && k != u.sel) order[n++] = k;
+  bool vis[kTaps] = {};
+  ImVec2 shown[kTaps];
+  int nShown = 0;
+  for (int i = 0; i < n; ++i) {
+    const int k = order[i];
+    bool hidden = false;
+    for (int j = 0; j < nShown; ++j)
+      if (std::hypot(handle[k].x - shown[j].x, handle[k].y - shown[j].y) < cv.d(18.0f)) hidden = true;
+    if (hidden) continue;
+    shown[nShown++] = handle[k];
+    vis[k] = true;
+  }
   // Handles: pick the nearest, drag time and level (one undo step per drag).
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##echoes", ImVec2(p1.x - p0.x, p1.y - p0.y));
@@ -171,12 +202,22 @@ void echoView(App& a, const PluginTarget& t, const Canvas& cv, const PluginState
   int hover = -1;
   float best = cv.d(11.0f);
   for (int k = 0; k < kTaps; ++k)
-    if (has[k]) {
+    if (vis[k]) {
       const float d = std::hypot(io.MousePos.x - handle[k].x, io.MousePos.y - handle[k].y);
       if (d < best || (d < cv.d(11.0f) && k == u.sel)) best = d, hover = k;
     }
   if (!ImGui::IsItemHovered() && !ImGui::IsItemActive()) hover = -1;
-  if (ImGui::IsItemActivated() && hover >= 0) u.drag = u.sel = hover;
+  if (ImGui::IsItemActivated() && hover >= 0) u.drag = u.sel = hover, heldSpan[echoId] = span;
+  if (!ImGui::IsItemActive()) heldSpan.erase(echoId);
+  {  // K-538 (--dev-input "sdlpt / pts / ptat md.taps"): the handles where they are drawn (x seconds, y level)
+    pui::DevPoints dp;
+    dp.x0 = x0, dp.x1 = x1, dp.y0 = mid - laneH, dp.y1 = mid, dp.span = span, dp.drag = u.drag, dp.hot = hover;
+    for (int k = 0; k < kTaps; ++k) {
+      dp.pts.push_back({tapSeconds(st, k, tempo), std::fabs(pv(st, mdParam(k, MdOutLevel))), has[k] ? 1.0 : 0.0});
+      dp.at.push_back(handle[k]);
+    }
+    pui::devPointsSet("md.taps", dp);
+  }
   if (ImGui::IsItemActive() && u.drag >= 0) {
     const double sec = std::clamp((io.MousePos.x - x0) / (x1 - x0), 0.0f, 1.0f) * span;
     if (tapTempo(st, u.drag)) a.doc.setParam(t.pid(mdParam(u.drag, MdSteps)), std::clamp(std::round(sec * tempo / 15.0 * 4) / 4, 0.25, 64.0), true);
@@ -189,7 +230,7 @@ void echoView(App& a, const PluginTarget& t, const Canvas& cv, const PluginState
   }
   ImGui::PushFont(app().fontMonoBold, cv.font(9.0f));
   for (int k = 0; k < kTaps; ++k) {
-    if (!has[k]) continue;
+    if (!vis[k]) continue;
     const bool hot = hover == k || u.drag == k, sel = k == u.sel;
     const float r = cv.d(hot ? 8.0f : 7.0f);
     cv.dl->AddCircleFilled(handle[k], r, cv.c.wellBg, 20);
@@ -201,9 +242,9 @@ void echoView(App& a, const PluginTarget& t, const Canvas& cv, const PluginState
   }
   ImGui::PopFont();
   if (hover >= 0) {
-    char b[120];
-    std::snprintf(b, sizeof b, "Tap %d: %.0f ms   (drag: time sideways, output level up or down)", hover + 1, tapSeconds(st, hover, tempo) * 1000.0);
-    a.setHint(b);
+    char b[24];
+    std::snprintf(b, sizeof b, "%.0f", tapSeconds(st, hover, tempo) * 1000.0);
+    a.setHint(keycaps::fill(i18n::N_("Tap %s: %s ms   (drag: time sideways, output level up or down)"), {std::to_string(hover + 1), b}));
   }
 }
 
@@ -252,7 +293,11 @@ void editorMultiDelayK401(App& a, const PluginTarget& t, float width) {
     const float bx = 24.0f + 48.0f * static_cast<float>(i);
     const ImVec2 b0 = cv.p(bx, 54), b1 = cv.p(bx + 40, 78);
     ImGui::SetCursorScreenPos(b0);
-    if (ImGui::InvisibleButton("##tap", ImVec2(b1.x - b0.x, b1.y - b0.y))) u.sel = i;
+    const bool tapHit = ImGui::InvisibleButton("##tap", ImVec2(b1.x - b0.x, b1.y - b0.y)); gsf::live::item(("taps/tap[#tap:" + std::to_string(i + 1) + "]").c_str()); if (tapHit) u.sel = i;
+    if (a11ytree::collecting()) {  // K-475 A8c: which tap's controls show (it reads its number)
+      a11ytree::node(a11y::Role::Radio, keycaps::fill(i18n::N_("Tap %s"), {std::to_string(i + 1)}));
+      if (i == u.sel) a11ytree::states(a11y::state::Checked);
+    }
     const bool hov = ImGui::IsItemHovered();
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
       PluginState ns = st;
@@ -263,8 +308,14 @@ void editorMultiDelayK401(App& a, const PluginTarget& t, float width) {
     char nb[4];
     std::snprintf(nb, sizeof nb, "%d", i + 1);
     dusk::segFace(cv, b0, b1, i == u.sel, hov, nb, 11.0f);
-    if (hov) a.setHint("Edit tap " + std::string(nb) + "   (right-click: solo it)");
-    lamp(a, t, cv, mdParam(i, MdOn), bx + 20, 92, tapCol(i), ("Tap " + std::string(nb)).c_str());
+    if (hov) a.setHint(keycaps::fill(i18n::N_("Edit tap %s   (right-click: solo it)"), {std::string(nb)}));
+    {  // K-542: the tap's switch is an [Off | On] pair under its number, in its colour (it was a lamp)
+      dusk::OnOffOpts oo;
+      oo.accent = tapCol(i), oo.fontPt = 8.6f;
+      const std::string nm = keycaps::fill(i18n::N_("Tap %s"), {std::string(nb)});
+      oo.name = nm.c_str();
+      dusk::onOff(a, t, cv, mdParam(i, MdOn), bx, 84, 40, 20, "", oo);
+    }
     // This tap feeds the next one: a small arrow between the buttons.
     if (i + 1 < kTaps && std::fabs(pv(st, mdParam(i, MdToNext))) > 1e-4f) {
       const ImVec2 c = cv.p(bx + 44, 66);
@@ -274,13 +325,14 @@ void editorMultiDelayK401(App& a, const PluginTarget& t, float width) {
     ImGui::PopID();
   }
   if (ref) {
+    const dusk::OnOffBlock column(424, 164, {"Oversample 2x", "Zero time at min"});  // K-545: one pair width down the column
     dusk::togglePill(a, t, cv, MdOversample, 424, 54, 164, 24, "Oversample 2x");
     dusk::togglePill(a, t, cv, MdZeroTime, 424, 84, 164, 24, "Zero time at min");
   } else {
     dusk::togglePill(a, t, cv, MdSync, 424, 69, 164, 24, "Tempo sync");
   }
   {
-    const KnobDef g[4] = {{MdInput, "Input", pct}, {MdFbScale, "Fb scale", pct}, {MdDry, "Dry", pct}, {MdWet, "Wet", pct}};
+    const KnobDef g[4] = {{MdInput, "Input", pct}, {MdFbScale, i18n::N_("Fb scale"), pct}, {MdDry, "Dry", pct}, {MdWet, "Wet", pct}};
     for (int i = 0; i < 4; ++i) knob(a, t, cv, g[i].param, cellX(600, 336, i, 4), 50, g[i].label, C.hot, 80, g[i].fmt);
   }
 
@@ -288,10 +340,8 @@ void editorMultiDelayK401(App& a, const PluginTarget& t, float width) {
   constexpr float y0 = 124, cardH = 186, rowA = y0 + 28, rowM = y0 + 58, rowK = y0 + 120;
   const float xs[6] = {12, 140, 348, 516, 724, 828};
   const float ws[6] = {120, 200, 160, 200, 96, 120};
-  char tapTitle[32];
   // Input: time readout or tempo switch, level, pan, time, offset.
-  std::snprintf(tapTitle, sizeof tapTitle, "INPUT \xC2\xB7 TAP %d", k + 1);
-  section(cv, xs[0], y0, ws[0], cardH, tapTitle, colTap);
+  section(cv, xs[0], y0, ws[0], cardH, keycaps::fill(i18n::N_("INPUT \xC2\xB7 TAP %s"), {std::to_string(k + 1)}).c_str(), colTap);
   const bool tempoTime = tapTempo(st, k);
   const int timeP = tempoTime ? P(MdSteps) : P(MdTimeMs);
   const auto tk = timeknob::forParam(kType, timeP);
@@ -300,23 +350,25 @@ void editorMultiDelayK401(App& a, const PluginTarget& t, float width) {
     return ms(v);
   };
   if (ref) {
-    dusk::togglePill(a, t, cv, E(MdxTempo), xs[0] + 10, rowA, ws[0] - 20, kRowH, "Tempo");
+    dusk::togglePill(a, t, cv, E(MdxTempo), xs[0] + 10, rowA, ws[0] - 20, kRowH, C_("tempo sync", "Tempo"));
   } else {
     char b[48];
     std::snprintf(b, sizeof b, "%.0f ms", tapSeconds(st, k, tempo) * 1000.0);
-    dusk::readout(cv, xs[0] + 10, rowA, ws[0] - 20, kRowH, "Time", b, 0, 0);
+    dusk::readout(cv, xs[0] + 10, rowA, ws[0] - 20, kRowH, C_("duration", "Time"), b, 0, 0);
   }
   knobRow(a, t, cv, {{P(MdInLevel), "Level", pct}, {P(MdInPan), "Pan"}}, xs[0] + 4, rowM, ws[0] - 8, colTap);
-  knobRow(a, t, cv, {{timeP, "Time", timeFmt}, {P(MdOffset), "Offset"}}, xs[0] + 4, rowK, ws[0] - 8, colTap);
+  knobRow(a, t, cv, {{timeP, C_("duration", "Time"), timeFmt}, {P(MdOffset), "Offset"}}, xs[0] + 4, rowK, ws[0] - 8, colTap);
 
   // Input filter / feedback filter: type (and post), response, cutoff, resonance, gain and stages.
   auto filterCard = [&](int ci, const char* title, int typeP, int cutP, int resP, int gainP, int stageP, int postP) {
     const float x = xs[ci], w = ws[ci];
     section(cv, x, y0, w, cardH, title, colFilt);
-    const int type = std::clamp(iv(st, typeP), 0, ref ? 7 : 3);
+    const int type = gl::clampSafe(iv(st, typeP), 0, ref ? 7 : 3);
     if (postP >= 0 && ref) {
-      combo(a, t, cv, typeP, x + 10, rowA, w - 94, kRowH);
-      dusk::togglePill(a, t, cv, postP, x + w - 76, rowA, 66, kRowH, "Post");
+      // K-544: before or after the delay is one of two: one [Pre | Post] segmented control, whole words
+      static const char* const kPrePost[2] = {"Pre", "Post"};
+      combo(a, t, cv, typeP, x + 10, rowA, w - 104, kRowH);
+      dusk::lg::seg(a, t, cv, postP, x + w - 86, rowA, 76, kRowH, kPrePost, 2, false, colFilt, false, "post", 10.0f);
     } else {
       combo(a, t, cv, typeP, x + 10, rowA, w - 20, kRowH, ref ? 0 : 4);  // the legacy engine has the first four types
     }
@@ -328,36 +380,36 @@ void editorMultiDelayK401(App& a, const PluginTarget& t, float width) {
     else
       knobRow(a, t, cv, {{cutP, "Cutoff", hz}, {resP, "Res", pct}}, x + 4, rowK, w - 8, colFilt);
   };
-  filterCard(1, "INPUT FILTER", P(MdInFType), P(MdInCut), P(MdInRes), E(MdxInGain), E(MdxInStages), E(MdxInPost));
+  filterCard(1, i18n::tr("INPUT FILTER"), P(MdInFType), P(MdInCut), P(MdInRes), E(MdxInGain), E(MdxInStages), E(MdxInPost));
 
   // Feedback: mode, amount, pan, stereo separation, leave the first echo (reference).
-  section(cv, xs[2], y0, ws[2], cardH, "FEEDBACK", colFb);
+  section(cv, xs[2], y0, ws[2], cardH, i18n::tr("FEEDBACK"), colFb);
   combo(a, t, cv, P(MdFbMode), xs[2] + 10, rowA, ws[2] - 20, kRowH, ref ? 0 : 3);  // the legacy engine has no Off mode
   knobRow(a, t, cv, {{P(MdFeedback), "Amount", pct}, {P(MdFbPan), "Pan"}}, xs[2] + 4, rowM, ws[2] - 8, colFb);
   if (ref) {
     knob(a, t, cv, P(MdSep), cellX(xs[2] + 4, ws[2] - 8, 0, 2), rowK, "Stereo", colFb, 76, pct);
-    cellToggle(a, t, cv, E(MdxLeaveFirst), cellX(xs[2] + 4, ws[2] - 8, 1, 2), rowK, 70, "1st dry");
+    cellToggle(a, t, cv, E(MdxLeaveFirst), cellX(xs[2] + 4, ws[2] - 8, 1, 2), rowK, 70, i18n::N_("1st dry"));
   } else {
     knobRow(a, t, cv, {{P(MdSep), "Stereo", pct}}, xs[2] + 4, rowK, ws[2] - 8, colFb);
   }
 
-  filterCard(3, "FEEDBACK FILTER", P(MdFbFType), P(MdFbCut), P(MdFbRes), E(MdxFbGain), E(MdxFbStages), -1);
+  filterCard(3, i18n::tr("FEEDBACK FILTER"), P(MdFbFType), P(MdFbCut), P(MdFbRes), E(MdxFbGain), E(MdxFbStages), -1);
 
   // Grain: the gate's slices per echo and their shape.
-  section(cv, xs[4], y0, ws[4], cardH, "GRAIN", colGrain);
+  section(cv, xs[4], y0, ws[4], cardH, i18n::tr("GRAIN"), colGrain);
   {
     const int div = iv(st, P(MdGateDiv));
     char b[24];
-    if (div <= 0) std::snprintf(b, sizeof b, "off");
+    if (div <= 0) std::snprintf(b, sizeof b, "%s", i18n::tr("off"));
     else std::snprintf(b, sizeof b, "\xC3\xB7%d", div);
     dusk::readout(cv, xs[4] + 10, rowA, ws[4] - 20, kRowH, "Gate", b, static_cast<float>(div) / 16.0f, colGrain);
   }
-  knobRow(a, t, cv, {{P(MdGateDiv), "Slices", [](double v) { return v < 0.5 ? std::string("off") : std::to_string(static_cast<int>(std::lround(v))); }}},
+  knobRow(a, t, cv, {{P(MdGateDiv), "Slices", [](double v) { return v < 0.5 ? std::string(i18n::tr("off")) : std::to_string(static_cast<int>(std::lround(v))); }}},
           xs[4] + 4, rowM, ws[4] - 8, colGrain);
   knobRow(a, t, cv, {{P(MdGateShape), "Shape", pct}}, xs[4] + 4, rowK, ws[4] - 8, colGrain);
 
   // Output: the tap's left / right gain (pan law of the echo view), level, pan, to the next tap.
-  section(cv, xs[5], y0, ws[5], cardH, "OUTPUT", colOut);
+  section(cv, xs[5], y0, ws[5], cardH, i18n::tr("OUTPUT"), colOut);
   {
     const double out = pv(st, P(MdOutLevel)), pan = pv(st, P(MdOutPan));
     const double gl = out * (pan > 0 ? 1 - pan : 1), gr = out * (pan < 0 ? 1 + pan : 1);
@@ -366,25 +418,25 @@ void editorMultiDelayK401(App& a, const PluginTarget& t, float width) {
     dusk::readout(cv, xs[5] + 10, rowA, ws[5] - 20, kRowH, "L / R", b, static_cast<float>(std::min(1.0, std::fabs(out) / 1.91)), colOut);
   }
   knobRow(a, t, cv, {{P(MdOutLevel), "Level", pct}, {P(MdOutPan), "Pan"}}, xs[5] + 4, rowM, ws[5] - 8, colOut);
-  if (k + 1 < kTaps) knobRow(a, t, cv, {{P(MdToNext), "To next", pct}}, xs[5] + 4, rowK, ws[5] - 8, colOut);  // the last tap feeds none
-  else tag(cv, xs[5] + ws[5] * 0.5f, rowK + 12, "last tap", C.textDim, 0);
+  if (k + 1 < kTaps) knobRow(a, t, cv, {{P(MdToNext), i18n::N_("To next"), pct}}, xs[5] + 4, rowK, ws[5] - 8, colOut);  // the last tap feeds none
+  else tag(cv, xs[5] + ws[5] * 0.5f, rowK + 12, i18n::tr("last tap"), C.textDim, 0);
 
   // ---- echo timeline (y 318..472) and character
   constexpr float yB = 318, hB = 154;
   {
     const float gw = kW - 2 * kPad - kGap - 232;
     auto [e0, e1] = dusk::well(cv, kPad, yB, gw, hB);
-    char b[64];
-    std::snprintf(b, sizeof b, "tap %d \xC2\xB7 %.0f ms \xC2\xB7 fb %.0f%%", k + 1, tapSeconds(st, k, tempo) * 1000.0,
-                  std::fabs(pv(st, P(MdFeedback)) * pv(st, MdFbScale)) * 100.0);
-    heading(cv, kPad + 10, yB + 8, gw - 20, "ECHOES \xC2\xB7 ALL TAPS, SELECTED BRIGHT", b, colTap);
+    char msText[24], fbText[24];
+    std::snprintf(msText, sizeof msText, "%.0f ms", tapSeconds(st, k, tempo) * 1000.0);
+    std::snprintf(fbText, sizeof fbText, "%.0f%%", std::fabs(pv(st, P(MdFeedback)) * pv(st, MdFbScale)) * 100.0);
+    const std::string now = keycaps::fill(i18n::N_("tap %s \xC2\xB7 %s \xC2\xB7 fb %s"), {std::to_string(k + 1), msText, fbText});
+    heading(cv, kPad + 10, yB + 8, gw - 20, i18n::tr("ECHOES \xC2\xB7 ALL TAPS, SELECTED BRIGHT"), now.c_str(), colTap);
     echoView(a, t, cv, st, u, e0, e1);
   }
   {
     const float x = kW - kPad - 232;
-    std::snprintf(tapTitle, sizeof tapTitle, "CHARACTER \xC2\xB7 TAP %d", k + 1);
-    section(cv, x, yB, 232, hB, tapTitle, colChar);
-    knobRow(a, t, cv, {{P(MdModRate), "Mod rate"}, {P(MdModDepth), "Mod depth", pct}, {P(MdDiffuse), "Diffuse", pct}}, x + 4, yB + 58, 224, colChar);
+    section(cv, x, yB, 232, hB, keycaps::fill(i18n::N_("CHARACTER \xC2\xB7 TAP %s"), {std::to_string(k + 1)}).c_str(), colChar);
+    knobRow(a, t, cv, {{P(MdModRate), i18n::N_("Mod rate")}, {P(MdModDepth), i18n::N_("Mod depth"), pct}, {P(MdDiffuse), i18n::N_("Diffuse"), pct}}, x + 4, yB + 58, 224, colChar);
   }
   dusk::end(cv);
   ImGui::PopID();

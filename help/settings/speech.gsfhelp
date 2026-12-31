@@ -1,0 +1,9 @@
+--- topic
+id: settings/speech/voice
+kind: setting
+title: Speech voice
+summary: The Speech window's last voice (New or Classic, and which one) and its settings.
+keywords: [speech, voice]
+tags: [settings]
+status: draft
+---

@@ -1,0 +1,308 @@
+--- topic
+id: plugin[gl.peakctl]
+kind: window
+title: Peak Follower
+summary: A controller that turns the input's level and an LFO into two modulation outputs.
+keywords: [peak, follower, lfo, envelope, modulation]
+tags: [plugins, controls]
+status: draft
+---
+One output follows the level of the incoming sound and the other is an LFO with five wave shapes that can be locked to the tempo. You can mute the audio passing through and the outputs still work. There are two engines, Legacy and Reference, and each one has its own set of controls.
+
+--- topic
+id: plugin[gl.peakctl]/params/peakBase
+kind: pluginParam
+param: 0
+title: Peak base
+summary: The lowest value the peak output sends.
+keywords: [peak, base, offset]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/peakAmount
+kind: pluginParam
+param: 1
+title: Peak amount
+summary: How far the input's level moves the peak output; negative turns it around.
+keywords: [peak, amount, depth]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/peakTension
+kind: pluginParam
+param: 2
+title: Peak tension
+summary: Bends the peak output's curve: positive starts slowly, negative starts fast.
+keywords: [peak, tension, curve]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/peakAttack
+kind: pluginParam
+param: 3
+title: Peak attack
+summary: How fast the peak output rises when the sound gets louder.
+keywords: [peak, attack]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/peakDecay
+kind: pluginParam
+param: 4
+title: Peak decay
+summary: How fast the peak output falls when the sound gets quieter.
+keywords: [peak, decay, release]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoBase
+kind: pluginParam
+param: 5
+title: LFO base
+summary: The lowest value the LFO output sends.
+keywords: [lfo, base, offset]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoAmount
+kind: pluginParam
+param: 6
+title: LFO amount
+summary: How far the LFO moves its output; negative turns it around.
+keywords: [lfo, amount, depth]
+tags: [plugins, effects]
+status: draft
+---
+At 0 the LFO output stays at its base. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoTension
+kind: pluginParam
+param: 7
+title: LFO tension
+summary: Bends the LFO's curve: positive starts slowly, negative starts fast.
+keywords: [lfo, tension, curve]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoShape
+kind: pluginParam
+param: 8
+title: LFO shape
+summary: The LFO's wave: sine, triangle, square, saw or random.
+keywords: [lfo, shape, wave]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoTempoSync
+kind: pluginParam
+param: 9
+title: LFO tempo sync
+summary: Locks the LFO to the song tempo, set by LFO length.
+keywords: [lfo, sync, tempo]
+tags: [plugins, effects]
+status: draft
+---
+While the song plays it follows the song position. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoRate
+kind: pluginParam
+param: 10
+title: LFO rate
+summary: How fast the LFO runs when it is not synced, up to 20 Hz.
+keywords: [lfo, rate, speed]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Speed. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoLength
+kind: pluginParam
+param: 11
+title: LFO length
+summary: How long one LFO cycle lasts when synced, as a note value.
+keywords: [lfo, length, tempo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoPhase
+kind: pluginParam
+param: 12
+title: LFO phase
+summary: Shifts where the LFO is in its cycle.
+keywords: [lfo, phase, offset]
+tags: [plugins, effects]
+status: draft
+---
+Shown in degrees. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/smoothOutput
+kind: pluginParam
+param: 13
+title: Smooth output
+summary: Smooths sudden jumps in the outputs.
+keywords: [smooth, output]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.peakctl]/params/muteAudio
+kind: pluginParam
+param: 14
+title: Mute audio
+summary: Silences the sound passing through; the outputs keep working.
+keywords: [mute, audio]
+tags: [plugins, effects]
+status: draft
+---
+Useful when it only listens to a sound to control something else.
+
+--- topic
+id: plugin[gl.peakctl]/params/engine
+kind: pluginParam
+param: 15
+title: Engine
+summary: Legacy or Reference: each engine uses its own set of controls.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.peakctl]/params/peakBaseRef
+kind: pluginParam
+param: 16
+title: Peak base (ref.)
+summary: The lowest value the peak output sends.
+keywords: [peak, base, offset]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/peakAmountRef
+kind: pluginParam
+param: 17
+title: Peak amount (ref.)
+summary: How far the input's level moves the peak output; negative turns it around.
+keywords: [peak, amount, depth]
+tags: [plugins, effects]
+status: draft
+---
+The default sends the level as it is. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/peakTensionRef
+kind: pluginParam
+param: 18
+title: Peak tension (ref.)
+summary: Bends the peak output's curve: negative starts slowly, positive starts fast.
+keywords: [peak, tension, curve]
+tags: [plugins, effects]
+status: draft
+---
+The direction is the opposite of the Legacy control. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/peakDecayRef
+kind: pluginParam
+param: 19
+title: Peak decay (ref.)
+summary: How fast the peak output falls after a peak, in time with the tempo.
+keywords: [peak, decay, fall]
+tags: [plugins, effects]
+status: draft
+---
+The read-out shows the fall time at the song tempo. The peak itself rises at once. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoBaseRef
+kind: pluginParam
+param: 20
+title: LFO base (ref.)
+summary: The lowest value the LFO output sends.
+keywords: [lfo, base, offset]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoAmountRef
+kind: pluginParam
+param: 21
+title: LFO amount (ref.)
+summary: How far the LFO moves its output; negative turns it around.
+keywords: [lfo, amount, depth]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoTensionRef
+kind: pluginParam
+param: 22
+title: LFO tension (ref.)
+summary: Bends the LFO's curve: negative starts slowly, positive starts fast.
+keywords: [lfo, tension, curve]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoSpeedRef
+kind: pluginParam
+param: 23
+title: LFO speed (ref.)
+summary: How long one LFO cycle lasts, in beats and bars, up to 32 bars.
+keywords: [lfo, speed, tempo]
+tags: [plugins, effects]
+status: draft
+---
+For random, it is the time between new values. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.peakctl]/params/lfoPhaseRef
+kind: pluginParam
+param: 24
+title: LFO phase (ref.)
+summary: Shifts where the LFO is in its cycle when playback starts.
+keywords: [lfo, phase, offset]
+tags: [plugins, effects]
+status: draft
+---
+Shown in degrees. Only the Reference engine uses it.

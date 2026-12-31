@@ -1,4 +1,8 @@
 #include "Arrangements.h"
+
+#include "I18n.h"
+#include "ClampSafe.h"
+#include "../engine/CompVersions.h"
 #include <algorithm>
 #include <utility>
 
@@ -14,7 +18,7 @@ std::string arrangementName(const Song& s, int index) {
 
 void ensureArrangementList(Song& s) {
   if (!s.arrangements.empty()) {
-    s.currentArrangement = std::clamp(s.currentArrangement, 0, static_cast<int>(s.arrangements.size()) - 1);
+    s.currentArrangement = gl::clampSafe(s.currentArrangement, 0, static_cast<int>(s.arrangements.size()) - 1);
     return;
   }
   s.arrangements.push_back(Arrangement{});
@@ -64,6 +68,7 @@ int addArrangement(Song& s, const std::string& name, bool copyCurrent) {
   a.name = name.empty() ? uniqueArrangementName(s, "Arrangement") : name;
   if (copyCurrent) {
     a.playlist = s.playlist;
+    comps::copyGroups(s, a.playlist);                  // K-358: the copied takes keep their own comp versions
     for (auto& c : a.playlist) c.id = s.allocateId();  // ids stay unique project-wide
     a.tracks = s.tracks;
     a.markers = s.markers;
@@ -196,45 +201,45 @@ Tick launchGridTicks(const Song& s, LaunchGrid g, Tick clipLength) {
 
 const char* launchGridName(LaunchGrid g) {
   switch (g) {
-    case LaunchGrid::Now: return "Immediately";
-    case LaunchGrid::Step: return "Next step";
-    case LaunchGrid::HalfBeat: return "Next half beat";
-    case LaunchGrid::Beat: return "Next beat";
-    case LaunchGrid::TwoBeats: return "Next 2 beats";
-    case LaunchGrid::FourBeats: return "Next 4 beats";
-    case LaunchGrid::ClipLength: return "Next clip length";
-    case LaunchGrid::Bar: return "Next bar";
-    case LaunchGrid::TwoBars: return "Next 2 bars";
-    case LaunchGrid::FourBars: return "Next 4 bars";
-    case LaunchGrid::EightBars: return "Next 8 bars";
-    case LaunchGrid::ThirtySecond: return "Next 1/32";  // grid2-1118
-    case LaunchGrid::SixteenthT: return "Next 1/16 triplet";
-    case LaunchGrid::EighthT: return "Next 1/8 triplet";
-    case LaunchGrid::QuarterT: return "Next 1/4 triplet";
-    case LaunchGrid::HalfT: return "Next 1/2 triplet";
+    case LaunchGrid::Now: return i18n::N_("Immediately");
+    case LaunchGrid::Step: return i18n::N_("Next step");
+    case LaunchGrid::HalfBeat: return i18n::N_("Next half beat");
+    case LaunchGrid::Beat: return i18n::N_("Next beat");
+    case LaunchGrid::TwoBeats: return i18n::N_("Next 2 beats");
+    case LaunchGrid::FourBeats: return i18n::N_("Next 4 beats");
+    case LaunchGrid::ClipLength: return i18n::N_("Next clip length");
+    case LaunchGrid::Bar: return i18n::N_("Next bar");
+    case LaunchGrid::TwoBars: return i18n::N_("Next 2 bars");
+    case LaunchGrid::FourBars: return i18n::N_("Next 4 bars");
+    case LaunchGrid::EightBars: return i18n::N_("Next 8 bars");
+    case LaunchGrid::ThirtySecond: return i18n::N_("Next 1/32");  // grid2-1118
+    case LaunchGrid::SixteenthT: return i18n::N_("Next 1/16 triplet");
+    case LaunchGrid::EighthT: return i18n::N_("Next 1/8 triplet");
+    case LaunchGrid::QuarterT: return i18n::N_("Next 1/4 triplet");
+    case LaunchGrid::HalfT: return i18n::N_("Next 1/2 triplet");
     default: return "?";
   }
 }
 
 const char* padModeName(PadMode m) {
   switch (m) {
-    case PadMode::Trigger: return "Trigger";
-    case PadMode::Gate: return "Gate (while held)";
-    case PadMode::Toggle: return "Toggle";
-    case PadMode::Repeat: return "Repeat (while held)";
+    case PadMode::Trigger: return i18n::N_("Trigger");
+    case PadMode::Gate: return i18n::N_("Gate (while held)");
+    case PadMode::Toggle: return i18n::N_("Toggle");
+    case PadMode::Repeat: return i18n::N_("Repeat (while held)");
     default: return "?";
   }
 }
 
 const char* followModeName(FollowMode m) {
   switch (m) {
-    case FollowMode::Loop: return "Loop";
-    case FollowMode::Once: return "Play once";
-    case FollowMode::Next: return "Next clip";
-    case FollowMode::NextHold: return "Next, hold last";
-    case FollowMode::NextStop: return "Next, stop after last";
-    case FollowMode::Random: return "Random clip";
-    case FollowMode::Shuffle: return "Random other clip";
+    case FollowMode::Loop: return i18n::N_("Loop");
+    case FollowMode::Once: return i18n::N_("Play once");
+    case FollowMode::Next: return i18n::N_("Next clip");
+    case FollowMode::NextHold: return i18n::N_("Next, hold last");
+    case FollowMode::NextStop: return i18n::N_("Next, stop after last");
+    case FollowMode::Random: return i18n::N_("Random clip");
+    case FollowMode::Shuffle: return i18n::N_("Random other clip");
     default: return "?";
   }
 }

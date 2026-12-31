@@ -6,6 +6,7 @@
 #include <map>
 #include <mutex>
 #include "TimeStretch.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -33,7 +34,7 @@ SamplePtr renderWarpedSample(const Sample& in, const std::vector<WarpMarker>& m)
   st.pitch = 1.0;
   stretch::processMapped(src, mono ? 1 : 2, n, dst, outLen, rate, st, [&](int64_t j) {
     const double w = base + static_cast<double>(j) / rate;
-    return std::clamp(warpSourceAt(p, w) * rate, 0.0, static_cast<double>(n - 1));
+    return gl::clampSafe(warpSourceAt(p, w) * rate, 0.0, static_cast<double>(n - 1));
   });
   if (mono) out->setMono();
   else out->right = std::move(rbuf);

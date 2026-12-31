@@ -1,0 +1,180 @@
+--- topic
+id: cmd:rack.clone
+kind: command
+title: Clone selected channels
+summary: Duplicates the selected channels with their notes and steps.
+keywords: [clone, duplicate]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.cloneEmpty
+kind: command
+title: Clone selected channels without their notes
+summary: Duplicates the selected channels' sound and settings, without notes or steps.
+keywords: [clone, empty]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.copy
+kind: command
+title: Copy
+summary: Copies the focused channel's steps and notes in the current pattern.
+keywords: [copy, steps]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.cut
+kind: command
+title: Cut
+summary: Copies the focused channel's steps and notes, then clears the selected channels.
+keywords: [cut, steps]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.delete
+kind: command
+title: Delete selected channels
+summary: Deletes the selected channels with their notes, steps, automation and routing.
+keywords: [delete, channels]
+tags: [channels]
+status: draft
+---
+It asks first when more than one is selected.
+
+--- topic
+id: cmd:rack.deleteStep
+kind: command
+title: Remove a step
+summary: Removes the step under the pointer and moves the later steps left.
+keywords: [step, remove]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.graphEditor
+kind: command
+title: Graph editor (step velocities)
+summary: Shows or hides the rack's graph editor for the selected channel's steps.
+keywords: [graph, velocity]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.insertStep
+kind: command
+title: Insert a step
+summary: Inserts an empty step under the pointer and moves the later steps right.
+keywords: [step, insert]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.moveDown
+kind: command
+title: Move selected channels down
+summary: Moves the selected channels one place down the rack.
+keywords: [move, channels]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.moveUp
+kind: command
+title: Move selected channels up
+summary: Moves the selected channels one place up the rack.
+keywords: [move, channels]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.paste
+kind: command
+title: Paste
+summary: Replaces the selected channels' steps and notes with the copied ones.
+keywords: [paste, steps]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.randomColours
+kind: command
+title: Random colours for selected channels
+summary: Gives each selected channel its own random colour.
+keywords: [colour, random]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.rotateLeft
+kind: command
+title: Rotate steps left
+summary: Shifts the focused channel's steps and notes one step earlier, wrapping round.
+keywords: [rotate, steps]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.rotateRight
+kind: command
+title: Rotate steps right
+summary: Shifts the focused channel's steps and notes one step later, wrapping round.
+keywords: [rotate, steps]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.routeFree
+kind: command
+title: Route selected channels to free mixer tracks
+summary: Routes each selected channel to its own free mixer track.
+keywords: [route, mixer]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.selectAll
+kind: command
+title: Select all channels
+summary: Selects every channel the rack shows.
+keywords: [select, channels]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.unzipAll
+kind: command
+title: Unzip all channels
+summary: Opens every zipped channel row back to full size.
+keywords: [zip, unzip]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: cmd:rack.zip
+kind: command
+title: Zip selected channels
+summary: Folds the selected channel rows into thin strips.
+keywords: [zip, fold]
+tags: [channels]
+status: draft
+---

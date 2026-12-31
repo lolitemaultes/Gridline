@@ -1,5 +1,5 @@
 # Gridline: the Export audio dialog in the real app (hidden, isolated config and HOME, dummy audio
-# driver). For each layout (Studio, Clips, Smooth, Tracker) on a song with three markers:
+# driver). In Studio and Tracker on a song with three markers:
 #   - File > Export audio (render) opens the one dialog on the whole song; Export marker areas opens
 #     the same dialog with Marker areas chosen;
 #   - the scope cards (song, selection, marker range, areas, pattern) switch what is exported;
@@ -25,7 +25,7 @@ function(expect_line out what regex)
   endif()
 endfunction()
 
-foreach(L studio live logic tracker)
+foreach(L studio tracker)
   set(cfg "${OUT}/cfg_${L}")
   file(MAKE_DIRECTORY "${cfg}/gridline" "${cfg}/home")
   file(WRITE "${cfg}/gridline/settings.json"

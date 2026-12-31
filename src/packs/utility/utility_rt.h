@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include "../../core/Automation.h"
+#include "../../core/Meter.h"
 #include "../../engine/Effects.h"
 #include "utility.h"
 
@@ -56,6 +58,14 @@ class StereoRing {
       return;
     }
     readAt(w, L, R, n);
+  }
+  // For a picture fed in hops: where the last column ended (`last`; 0 = none yet), moved on when the frames its next column
+  // needs (n of them, ending a hop later) are gone or the ring started over.
+  static uint64_t resume(uint64_t last, uint64_t w, size_t n, size_t hop) {
+    if (last == 0 || w < last) return w > hop ? w - hop : 0;
+    // K-660: after a slow frame, on to the oldest columns the ring still holds in full (4096: what may be written meanwhile)
+    const uint64_t held = kSize - std::min(n + 4096, kSize - hop);
+    return w - last > held ? w - held : last;
   }
 
  private:
@@ -149,7 +159,22 @@ struct TransportState {
   std::atomic<int> ppq{96};
   std::atomic<bool> playing{false};
   std::atomic<int64_t> playedSamples{0};  // samples since the transport last started
+  std::atomic<double> playedTicks{0};     // K-535: song ticks played since then, each block at its own tempo
 };
+
+// K-535: the Clock's song position: seconds through the tempo map and bar / beat through the meter map (they
+// were worked out at the current tempo and the base meter, wrong once either changes in the song).
+struct ClockPos {
+  double seconds = 0;
+  int64_t bar = 1, beat = 1, tick = 0;  // 1-based bar and beat, ticks into the beat
+};
+inline ClockPos clockSongPos(double tick, const TempoMap& tempo, const MeterMap& meter) {
+  ClockPos p;
+  p.seconds = tempo.secondsAt(std::max(0.0, tick));
+  const MeterMap::Bbt b = meter.toBbt(static_cast<Tick>(std::floor(std::max(0.0, tick) + 1e-6)));
+  p.bar = b.bar + 1, p.beat = b.beat + 1, p.tick = b.tick;
+  return p;
+}
 
 // Per-band input energy of the Morph EQ, captured while the editor's analyse
 // button is held (UI sets capture / reset; the audio thread accumulates).

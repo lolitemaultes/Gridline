@@ -1,0 +1,100 @@
+--- topic
+id: plugin[gl.hwinsert]
+kind: window
+title: Hardware Insert
+summary: Sends the track out to outboard gear and brings it back in, with latency made up.
+keywords: [hardware, outboard, insert, latency]
+tags: [plugins, effects]
+status: draft
+---
+Send and Return pick the device's output and input pairs, and Round trip holds the measured delay. With Send set to none it is only an audio return. In an export, or when its outputs or inputs are missing, it passes the sound unchanged.
+
+--- topic
+id: plugin[gl.hwinsert]/params/send
+kind: pluginParam
+param: 0
+title: Send
+summary: Which output pair the sound is sent out of, or none.
+keywords: [send, output, hardware]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hwinsert]/params/return
+kind: pluginParam
+param: 1
+title: Return
+summary: Which input pair the sound comes back on.
+keywords: [return, input, hardware]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hwinsert]/params/returnMono
+kind: pluginParam
+param: 2
+title: Return mono
+summary: Uses the left input for both sides.
+keywords: [mono, return]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hwinsert]/params/sendLevel
+kind: pluginParam
+param: 3
+title: Send level
+summary: Boosts or cuts what is sent out.
+keywords: [send, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hwinsert]/params/returnLevel
+kind: pluginParam
+param: 4
+title: Return level
+summary: Boosts or cuts what comes back.
+keywords: [return, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hwinsert]/params/mix
+kind: pluginParam
+param: 5
+title: Mix
+summary: How much of the returned sound is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hwinsert]/params/roundTrip
+kind: pluginParam
+param: 6
+title: Round trip
+summary: How many samples the hardware delays the sound by.
+keywords: [latency, round trip]
+tags: [plugins, effects]
+status: draft
+---
+Ping measures it for you.
+
+--- topic
+id: plugin[gl.hwinsert]/params/roundTripOffset
+kind: pluginParam
+param: 7
+title: Round trip offset
+summary: Fine-tunes the round trip, in samples.
+keywords: [offset, latency]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Offset.

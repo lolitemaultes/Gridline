@@ -1,5 +1,5 @@
 # Gridline - the redrawn dynamics and multi-effect editors (Crest, Loudness, Pedal Rack, Multi FX) in the real app
-# (hidden, isolated config and HOME, SDL's dummy audio), in each layout (Studio, Clips, Smooth, Tracker):
+# (hidden, isolated config and HOME, SDL's dummy audio), in Studio and the Tracker:
 #   1. a right-click on one of the editor's switches and on one of its knobs opens the parameter menu;
 #   2. a real pointer drag on the knob changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch flips it;
@@ -63,14 +63,13 @@ function(plugv frame k)
   endif()
 endfunction()
 
-# <type> <window filter> <switch parameter> <knob parameter> (an effect window is "...###fxeditor" in every layout;
-# Smooth names it after the track). The knobs start away from their maximum so that an upward drag moves them.
+# <type> <window filter> <switch parameter> <knob parameter> (an effect window is "...###fxeditor" in every layout). The knobs start away from their maximum so that an upward drag moves them.
 set(editors
   "gl.master fxeditor 258 241"
   "gl.emphasis fxeditor 17 0"
   "gl.amprack fxeditor 2 6"
   "gl.effector fxeditor 13 23")
-set(layouts studio live logic tracker)
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)

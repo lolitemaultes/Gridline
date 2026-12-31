@@ -1,0 +1,102 @@
+# Gridline: `cmake --install` works whether the plugin suites were built or not (K-503), under K-484's
+# self-contained packaging (user 12-17, B1: Gridline and its packages carry no plugins for other programs;
+# the app downloads the ticked plugins as single files). Runs this build's own install script for the
+# `suite` component, its plugin folder pointed at a folder of the test's: empty (not built), then holding
+# small stand-ins of every bundle the build makes (built). Neither installs a suite bundle or a single
+# plugin file, neither fails, neither leaves an empty plugin folder.
+#   cmake -DBIN=<build dir> -DOUT=<dir> -P k503_install_without_suite.cmake
+cmake_minimum_required(VERSION 3.16)
+file(REMOVE_RECURSE "${OUT}")
+file(MAKE_DIRECTORY "${OUT}")
+set(failures 0)
+macro(fail what)
+  message(SEND_ERROR "FAIL: ${what}")
+  math(EXPR failures "${failures} + 1")
+endmacro()
+
+file(READ "${BIN}/cmake_install.cmake" script)
+string(FIND "${script}" "${BIN}/plugins/" at)
+if(at EQUAL -1)
+  message(FATAL_ERROR "the install script names no plugin under ${BIN}/plugins/")
+endif()
+# Every bundle and single file this build makes (stand-ins of them below).
+file(GLOB made RELATIVE "${BIN}/plugins" "${BIN}/plugins/*")
+list(REMOVE_ITEM made singles)
+file(GLOB singles RELATIVE "${BIN}/plugins/singles" "${BIN}/plugins/singles/*")
+list(LENGTH made nMade)
+if(nMade EQUAL 0)
+  message(FATAL_ERROR "no plugin bundles in ${BIN}/plugins: build the gridline_suite_gridline target first")
+endif()
+
+# 1. No component of the install script installs a suite bundle or a single plugin file (K-484 B1).
+foreach(p "${BIN}/plugins/Gridline Suite" "${BIN}/plugins/singles")
+  string(FIND "${script}" "${p}" at)
+  if(NOT at EQUAL -1)
+    fail("the install script installs ${p}* (K-484: no plugins for other programs in the install)")
+  endif()
+endforeach()
+if(failures EQUAL 0)
+  message(STATUS "ok - the install script names no suite bundle and no single plugin file")
+endif()
+
+function(install_with tag pluginDir)
+  string(REPLACE "${BIN}/plugins/" "${pluginDir}/" s "${script}")
+  file(WRITE "${OUT}/${tag}-install.cmake" "${s}")
+  execute_process(COMMAND ${CMAKE_COMMAND} -DCMAKE_INSTALL_PREFIX=${OUT}/${tag}-prefix -DCMAKE_INSTALL_COMPONENT=suite -P "${OUT}/${tag}-install.cmake"
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+  file(WRITE "${OUT}/${tag}.log" "rc ${rc}\n${out}\n---\n${err}")
+  set(rc "${rc}" PARENT_SCOPE)
+  set(out "${out}${err}" PARENT_SCOPE)
+endfunction()
+
+function(no_empty_plugin_folders tag)
+  foreach(d lib/vst3 lib/clap plugins plugins/VST3 plugins/CLAP Library/Audio/Plug-Ins)
+    if(EXISTS "${OUT}/${tag}-prefix/${d}")
+      file(GLOB inside "${OUT}/${tag}-prefix/${d}/*")
+      if(NOT inside)
+        fail("${tag}: an empty ${d} folder is left")
+      endif()
+    endif()
+  endforeach()
+endfunction()
+
+# 2. Not built: the install goes through and leaves no empty plugin folders.
+file(MAKE_DIRECTORY "${OUT}/none")
+install_with(none "${OUT}/none")
+if(NOT rc EQUAL 0)
+  fail("not built: the suite install ends with ${rc}: ${out}")
+else()
+  message(STATUS "ok - not built: the suite install goes through")
+endif()
+no_empty_plugin_folders(none)
+
+# 3. Built: stand-ins of every bundle and single file; the install goes through and installs none of them.
+set(fakeDir "${OUT}/built")
+foreach(name ${made})
+  if(IS_DIRECTORY "${BIN}/plugins/${name}")
+    file(WRITE "${fakeDir}/${name}/stand-in.txt" "stand-in\n")
+  else()
+    file(WRITE "${fakeDir}/${name}" "stand-in\n")
+  endif()
+endforeach()
+foreach(name ${singles})
+  file(WRITE "${fakeDir}/singles/${name}/stand-in.txt" "stand-in\n")
+endforeach()
+install_with(built "${fakeDir}")
+if(NOT rc EQUAL 0)
+  fail("built: the suite install ends with ${rc}: ${out}")
+endif()
+file(GLOB_RECURSE got RELATIVE "${OUT}/built-prefix" "${OUT}/built-prefix/*")
+foreach(g ${got})
+  if(g MATCHES "Gridline Suite|stand-in")
+    fail("built: ${g} is installed (K-484: plugins come as single downloads, never with the install)")
+  endif()
+endforeach()
+no_empty_plugin_folders(built)
+if(failures EQUAL 0)
+  message(STATUS "ok - built: no suite bundle and no single plugin file is installed (${nMade} bundles made)")
+endif()
+
+if(failures GREATER 0)
+  message(FATAL_ERROR "${failures} failure(s)")
+endif()

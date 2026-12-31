@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include "hex.h"
 
 namespace gl::packs::synths::hex::law {
 
@@ -64,3 +65,14 @@ inline double syncDivisor(int code) {
 inline double fltCutoffHz(double x) { return std::pow(2.0, 5.0 + 9.0 * std::clamp(x, 0.0, 1.0)); }
 
 }  // namespace gl::packs::synths::hex::law
+
+namespace gl::packs::synths::hex {
+// K-535: a filter-row knob with nothing to do (the editor dims it): with the filter off, all but the
+// envelope's pitch amount, and the envelope stages while that amount bends the pitch.
+inline bool filterKnobIdle(int filterType, int param, double envToPitch) {
+  if (filterType != FtOff) return false;
+  if (param == HxEnvToPitch) return false;
+  const bool stage = param >= HxFltA && param <= HxFltR;
+  return !(stage && law::transpose(envToPitch) != 0);
+}
+}  // namespace gl::packs::synths::hex

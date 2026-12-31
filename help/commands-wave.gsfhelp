@@ -1,0 +1,20 @@
+--- topic
+id: cmd:wave.spectrum
+kind: command
+title: Spectrum view (Loupe, audio clip editor)
+summary: Turns the spectrum view on or off in the audio editor under the pointer.
+keywords: [spectrum]
+tags: [samples]
+status: draft
+---
+
+--- topic
+id: cmd:wave.warpMode
+kind: command
+title: Warp mode
+summary: Turns warp mode on or off in the waveform under the pointer.
+keywords: [warp]
+tags: [samples]
+status: draft
+---
+Works in the audio clip editor, the sampler, Kerf, the pads and Loupe. In the audio clip editor it switches between the warp tool and the pointer tool.

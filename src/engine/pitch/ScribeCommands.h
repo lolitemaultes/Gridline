@@ -8,6 +8,9 @@
 //   channel  the channel rack number of a Scribe instrument (1 = first)    |
 //   op       list | set_pitch | move_pitch | centre | correct | quantize | even_levels | humanize | set | transition |
 //            border | split | join | copy_edits | delete | restore | reset | set_scale | set_reference
+//            K-470 K6: analyse (mode melody | chords: the sound read again in that mode; its notes go, one undo step) |
+//            update_engine (the first call starts "Update the note engine", later calls say how far it is, the call that
+//            finds it done applies it, one undo step) | status (read only: phase, percent, mode, versions, chords hint)
 //   notes    note numbers (1 = first, in time order) or note ids; empty or missing = every note
 //            (split, join, transition and border take the first one)
 //   value    set_pitch: MIDI pitch; set: the field's value
@@ -33,7 +36,8 @@
 //   scale    set_scale: major | minor | harmonic minor | melodic minor | dorian | phrygian | lydian | mixolydian |
 //            major pentatonic | minor pentatonic | blues | chromatic
 // The result (data) lists the notes after the call: number, id, on, pitch, orig, start / end seconds
-// (of the source audio), drift, vibrato, level, formant; and the key and scale.
+// (of the source audio), drift, vibrato, level, formant (K-470 K6, when the analysis is held: confidence, doubt, and in
+// chords and parts voice and doubled); the key and scale; mode (melody | chords), analyser, renderer, engine_outdated.
 #pragma once
 #include <string>
 #include "../../core/Json.h"

@@ -1,7 +1,6 @@
 # Gridline - K-112: a run whose layout never asks for the system menu bar never starts it.
-# Studio (its menus stay in its top bar) and a test run of Live (test runs keep the in-window row)
-# run a while, choosing menu items and switching layouts; the system menu's status line must say
-# the bus worker was never started (Linux: no thread, no libdbus, nothing on the session bus).
+# Studio (its menus stay in its top bar) runs a while, dumping its menus; the system menu's status
+# line must say the bus worker was never started (Linux: no thread, no libdbus, nothing on the session bus).
 # Only Linux has a bus worker: on macOS and Windows "bus" is always 0, so there the test checks
 # no more than that the system menu stays uninstalled; it means something on Linux.
 #   cmake -DAPP=<gridline-app> -DDEMO=<song> -DOUT=<dir> -P k112_sysmenu_idle_app.cmake
@@ -39,8 +38,6 @@ endfunction()
 
 set(script "5 toasts clear\n20 menutree dump\n30 sysmenu dump\n60 sysmenu status\n")
 run(studio "\"ui.layoutChosen\": true" "${script}")
-run(live "\"ui.layoutChosen\": true, \"ui.layoutDev\": true, \"ui.systemMenuBar\": true" "${script}" --switch-layout live@3
-    --switch-layout logic@40)
 
 if(failures GREATER 0)
   message(FATAL_ERROR "${failures} failure(s)")

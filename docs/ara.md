@@ -9,8 +9,8 @@ plugin's edits.
 ## Editing a clip
 
 Right-click an audio clip (or open its menu from the arrow on its name) and choose **Edit in ARA
-plug-in**, then **Edit in** *plugin name*. The menu is the same in Studio, Smooth, the Tracker and
-Clips. It lists every installed plugin that offers ARA 2; with none installed it says **No ARA
+plug-in**, then **Edit in** *plugin name*. The menu is the same in Studio and the Tracker. It
+lists every installed plugin that offers ARA 2; with none installed it says **No ARA
 plug-ins installed**.
 
 The plugin starts a document for the song, reads the clip and opens its own window (titled with the
@@ -26,7 +26,7 @@ A greyed-out plugin in the list shows the reason on hover. A clip cannot be edit
 
 - it plays reversed (ARA plays audio forwards);
 - it has warp markers (remove them first);
-- it sits in the Clips grid (those clips are launched by hand; ARA edits arrangement clips);
+- it sits in the clip grid (those clips are launched by hand; ARA edits arrangement clips);
 - its audio is missing.
 
 ## How the clip plays

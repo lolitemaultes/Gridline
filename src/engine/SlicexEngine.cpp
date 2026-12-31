@@ -10,6 +10,7 @@
 #include <sstream>
 #include "../core/PluginParams.h"
 #include "Sample.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::slicex {
 
@@ -661,7 +662,7 @@ void Engine::noteOn(uint32_t id, double pitch, float velocity, const NoteProps& 
       x = static_cast<double>(c % n) / std::max(1, n - 1);
       ++c;
     }
-    const int sel = std::clamp(static_cast<int>(std::nearbyint(n * x - 0.5)), 0, n - 1);
+    const int sel = gl::clampSafe(static_cast<int>(std::nearbyint(n * x - 0.5)), 0, n - 1);
     for (int i = 0; i < m; ++i) {
       if (xf == 0) {
         gain[static_cast<size_t>(i)] = i == sel ? 1.0 : 0.0;
@@ -710,11 +711,11 @@ void Engine::startVoice(int deck, int region, double layerGain, double tune, flo
     if (e >= 0) endF = static_cast<int64_t>(std::llround(e * static_cast<double>(smp->frames())));
   }
   const int64_t frames = static_cast<int64_t>(smp->frames());
-  int64_t s0 = std::clamp<int64_t>(rg.start, 0, frames - 1), e0;
+  int64_t s0 = gl::clampSafe<int64_t>(rg.start, 0, frames - 1), e0;
   if (endF >= 0) e0 = endF;
   else if (rg.length >= 0) e0 = s0 + rg.length;
   else e0 = static_cast<size_t>(region + 1) < dk.regions.size() ? dk.regions[static_cast<size_t>(region + 1)].start : frames;
-  e0 = std::clamp<int64_t>(e0, s0 + 1, frames);
+  e0 = gl::clampSafe<int64_t>(e0, s0 + 1, frames);
   // Cut groups stop the voices of the group (short declick).
   if (cut > 0)
     for (auto& v : voices_)
@@ -787,7 +788,7 @@ void Engine::startVoice(int deck, int region, double layerGain, double tune, flo
     if (sOfs > 0) {
       const double len = v.end - v.start;
       const double off = md.opt(OStartWhole) ? std::min(sOfs, 1.0) * len : sOfs * std::min(len, 0.1 * smp->sampleRate);
-      v.pos = std::clamp(v.start + off, v.start, v.end - 1);
+      v.pos = gl::clampSafe(v.start + off, v.start, v.end - 1);
     } else {
       v.pos = v.start;
     }
@@ -1004,7 +1005,7 @@ void Engine::render(float* L, float* R, int n) {
       run.at(x);
       int64_t i0 = static_cast<int64_t>(std::floor(x));
       const double fr = x - static_cast<double>(i0);
-      i0 = std::clamp<int64_t>(i0, 0, frames - 1);
+      i0 = gl::clampSafe<int64_t>(i0, 0, frames - 1);
       double l, r;
       if (fr < 1e-9 && std::fabs(v.rate) <= 1.000001) {  // exact unless reading faster
         l = sl[i0], r = sr[i0];

@@ -20,6 +20,7 @@
 #include "../Packs.h"
 #include "../../core/TrackerStream.h"
 #include "tracker.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::trackerpack {
 
@@ -453,7 +454,7 @@ class TrackerGen final : public Generator {
       // cp18: a part of the sample (the Tracker's Range and View plays): from `from` to `to`.
       trk::SampleDef& ps = previewDef_.samples[static_cast<size_t>(slot)];
       const int32_t to = au.to.load(std::memory_order_acquire);
-      previewFrom_ = std::clamp(au.from.load(std::memory_order_acquire), 0, std::max(0, ps.length - 1));
+      previewFrom_ = gl::clampSafe(au.from.load(std::memory_order_acquire), 0, std::max(0, ps.length - 1));
       if (ps.reverse) {
         // 0.7.8: backwards: the part from its end down to its start (counted in the mirrored sample).
         const int32_t full = ps.length, end = to > previewFrom_ && to < full ? to : full;
@@ -880,7 +881,7 @@ class TrackerGen final : public Generator {
       if (!v.ending && !held) {
         // The first frame whose span reaches the boundary (see due()).
         const double d = (boundary(v) + kDueEps * v.tps - v.rel) / v.tps;
-        seg = std::clamp(static_cast<int>(std::floor(d)), 1, n - i);
+        seg = gl::clampSafe(static_cast<int>(std::floor(d)), 1, n - i);
       }
       if (v.skipFrame) {
         v.skipFrame = false;
@@ -947,7 +948,7 @@ class TrackerGen final : public Generator {
     if (pos < e.count && t > e.x[pos % trk::kEnvPoints]) {
       t = e.x[pos % trk::kEnvPoints];
     }
-    t = std::clamp(t, 0, std::min(last, 0xFFFE));
+    t = gl::clampSafe(t, 0, std::min(last, 0xFFFE));
     return static_cast<uint32_t>(t + 1);
   }
   // cp18: the voices sounding now into the play tap (end of every block; nothing allocated, no lock).
@@ -967,7 +968,7 @@ class TrackerGen final : public Generator {
                                       : static_cast<int64_t>(v.mix.pos);
       // Backwards: the frame of the sample that mirrored frame is (the line runs right to left).
       const int64_t real = v.mix.rev ? static_cast<int64_t>(v.mix.revTop) - read : read;
-      const int32_t at = static_cast<int32_t>(std::clamp<int64_t>(real, 0, std::max<int64_t>(0, static_cast<int64_t>(v.mix.rev ? v.mix.revTop + 1 : v.mix.length) - 1)));
+      const int32_t at = static_cast<int32_t>(gl::clampSafe<int64_t>(real, 0, std::max<int64_t>(0, static_cast<int64_t>(v.mix.rev ? v.mix.revTop + 1 : v.mix.length) - 1)));
       pk[static_cast<size_t>(n++)] = (uint64_t{1} << 63) | (static_cast<uint64_t>(note & 0xFF) << 48) | (static_cast<uint64_t>(v.ch.s.smpNum & 15) << 40) |
                                      static_cast<uint32_t>(at);
     }
@@ -1035,7 +1036,7 @@ std::shared_ptr<const InstrumentAux> instrumentFor(const PluginState& state) {
   const int sound = state.params.size() > static_cast<size_t>(trk::PSound)
                         ? std::clamp(static_cast<int>(std::lround(state.params[static_cast<size_t>(trk::PSound)])), 0, kSoundCount)
                         : 0;
-  const std::string key = state.data + '\x01' + static_cast<char>('0' + sound);
+  const std::string key = state.data + '\x01' + static_cast<char>('0' + sound) + sampleCache().foldKey();
   const uint64_t gen = sampleCache().generation();
   {
     std::lock_guard<std::mutex> lk(cacheMu());
@@ -1065,12 +1066,12 @@ std::shared_ptr<const InstrumentAux> instrumentFor(const PluginState& state) {
     const auto frames = static_cast<int32_t>(std::min<size_t>(sp->frames(), 0x3FFFFFFF));
     if (sd.length == 0) tuneForRate(sd, sp->sampleRate);  // pitch from the file's rate: C-4 plays it at that rate
     // The sample's start and end in its file (K-120); loop points are file frames.
-    const int32_t c0 = std::clamp(e.cuts.start[static_cast<size_t>(k)], 0, frames - 1);
-    const int32_t c1 = e.cuts.end[static_cast<size_t>(k)] > 0 ? std::clamp(e.cuts.end[static_cast<size_t>(k)], c0 + 1, frames) : frames;
+    const int32_t c0 = gl::clampSafe(e.cuts.start[static_cast<size_t>(k)], 0, frames - 1);
+    const int32_t c1 = e.cuts.end[static_cast<size_t>(k)] > 0 ? gl::clampSafe(e.cuts.end[static_cast<size_t>(k)], c0 + 1, frames) : frames;
     if (c0 > 0 || c1 < frames) {
       const int32_t len = c1 - c0;
-      const int32_t ls = std::clamp(sd.loopStart - c0, 0, len);
-      const int32_t le = std::clamp(sd.loopStart + sd.loopLength - c0, ls, len);
+      const int32_t ls = gl::clampSafe(sd.loopStart - c0, 0, len);
+      const int32_t le = gl::clampSafe(sd.loopStart + sd.loopLength - c0, ls, len);
       sd.loopStart = ls;
       sd.loopLength = le - ls;
     }

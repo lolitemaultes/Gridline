@@ -7,8 +7,10 @@
 #include "../../core/PluginInfo.h"
 #include "../../engine/Effects.h"
 #include "../Packs.h"
+#include "../edison/edison.h"
 #include "tracker.h"
 #include "tracker_session.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::trackerpack {
 
@@ -94,7 +96,7 @@ bool waveEffects(Wave& w, Span r0, const std::vector<FxStep>& chain, double tail
   if (r.empty()) return false;
   const double rate = w.rate > 0 ? w.rate : 44100.0;
   const int32_t len = r.b - r.a;
-  const auto tail = static_cast<int32_t>(std::clamp(std::lround(std::max(0.0, tailSeconds) * rate), 0L, static_cast<long>(rate * kMaxEffectTail)));
+  const auto tail = static_cast<int32_t>(gl::clampSafe(std::lround(std::max(0.0, tailSeconds) * rate), 0L, static_cast<long>(rate * kMaxEffectTail)));
   const size_t n = static_cast<size_t>(len) + static_cast<size_t>(tail);
   std::vector<float> L(n, 0.0f), R(n, 0.0f);
   for (int32_t i = 0; i < len; ++i) {
@@ -115,7 +117,7 @@ bool waveEffects(Wave& w, Span r0, const std::vector<FxStep>& chain, double tail
     fx->reset();
     // The effect's own delay (look-ahead, linear phase): its output is taken that much later, so the
     // sound stays where it was in the sample.
-    const int lat = std::clamp(fx->latencyFor(st, rate), 0, static_cast<int>(rate * 2));
+    const int lat = gl::clampSafe(fx->latencyFor(st, rate), 0, static_cast<int>(rate * 2));
     std::vector<float> xl(n + static_cast<size_t>(lat), 0.0f), xr(n + static_cast<size_t>(lat), 0.0f);
     std::copy(L.begin(), L.end(), xl.begin());
     std::copy(R.begin(), R.end(), xr.begin());
@@ -169,6 +171,9 @@ bool waveEffects(Wave& w, Span r0, const std::vector<FxStep>& chain, double tail
     }
   }
   if (w.frames() > before && w.cutB >= before) w.cutB = 0;  // (a sample that played to its end still does)
+  // K-321d: the sound stays where it was; a tail past the old end is the effects' own (it reads no
+  // other second of the file).
+  if (w.prov) w.prov = edison::layerTrails({{w.prov, static_cast<double>(before) / rate, 0.0}}, static_cast<double>(w.frames()) / rate, "Effects");
   return true;
 }
 

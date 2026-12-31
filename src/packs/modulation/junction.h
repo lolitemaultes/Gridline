@@ -111,6 +111,26 @@ bool isJunction3(const std::string& data);
 bool parseJunction(const std::string& data, JGraph& out);
 std::string serializeJunction(const JGraph& g);
 
+// K-688: makes the change `from` -> `to` in `onto`, a later state of the same Junction, part by part: a
+// module's value, its plugin's state, name, place, mode ..., a cable, a module there or not. Parts the change
+// does not touch stay as `onto` has them. `strict`: a part is only changed where `onto` still has it exactly as
+// `from` (undo and redo in a collaborative project never write over someone's later edit); else it is changed
+// whatever it holds. False, `out` untouched: one of the three is no version 3 graph, or `onto` holds
+// something this version does not know.
+struct JCarry {
+  int made = 0;  // parts changed
+  int left = 0;  // parts left as they are: changed otherwise since
+};
+bool junctionCarry(const std::string& from, const std::string& to, const std::string& onto, bool strict, std::string& out, JCarry& n);
+// K-699: a change read once and made in many states later (strict): of a change in modules alone, those modules. False:
+// one of the two holds something this version does not know.
+struct JChange {
+  JGraph from, to;
+};
+bool junctionChange(const std::string& from, const std::string& to, JChange& out);
+bool junctionCarryAll(const std::vector<const JChange*>& changes, std::string& onto);  // in order; one parse
+uint64_t junctionParses();  // (tests) how often a graph was read from its text
+
 // Any host state (default, version 1, 2 or 3) as a graph.
 JGraph junctionOf(const PluginState& state);
 // Stores one module's plugin state; the data keeps its version (chain, FL patch or graph).
@@ -228,6 +248,7 @@ class JRuntime {
   void prepareHosted(const PluginState& host, double sampleRate);
   Generator* hostedGenerator(uint32_t node) const;
   Effect* hostedEffect(uint32_t node) const;
+  int hostedHeld() const;  // (tests) how many of them the audio side points at
   int latency(const JGraph& g, double sampleRate) const;  // with the installed plugins' own (UI thread)
   // How the Program builds reached this graph (UI thread): prepared anew, values sent to the
   // running graph, or nothing changed.

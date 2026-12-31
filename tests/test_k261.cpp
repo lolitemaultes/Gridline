@@ -7,6 +7,7 @@
 //  * new instances use the current engine.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -71,7 +72,35 @@ float moved(const ParamDesc& d, float v) {
 }
 }  // namespace
 
+// K-535: Lo-fi rate's top (48 kHz, the default) is "no rate reduction" at every sample rate: at 88.2 / 96 kHz the
+// Reference engine compared it with the sample rate and held every echo to 48 kHz (a 30 kHz tone aliased to 18 kHz).
+double toneAt(const std::vector<float>& x, size_t from, double hz, double sr) {
+  double re = 0, im = 0;
+  for (size_t i = from; i < x.size(); ++i) re += x[i] * std::cos(2 * M_PI * hz * static_cast<double>(i) / sr), im += x[i] * std::sin(2 * M_PI * hz * static_cast<double>(i) / sr);
+  return 2.0 * std::hypot(re, im) / static_cast<double>(x.size() - from);
+}
+void testLofiRateTop() {
+  for (double sr : {88200.0, 96000.0}) {
+    PluginState s = defaultPluginState("gl.delay");
+    s.params[DlyModel] = 1, s.params[DlyDry] = 0, s.params[DlyWet] = 1, s.params[DlyFeedback] = 0;
+    const size_t n = static_cast<size_t>(sr * 1.0);
+    Buf b;
+    b.L.resize(n), b.R.resize(n);
+    for (size_t i = 0; i < n; ++i) b.L[i] = b.R[i] = static_cast<float>(0.5 * std::sin(2 * M_PI * 30000.0 * static_cast<double>(i) / sr));
+    auto fx = createEffect(s.type);
+    ProcessContext ctx;
+    ctx.sampleRate = sr;
+    ctx.tempo = 120;
+    for (size_t i = 0; i < n; i += 256) fx->process(s, ctx, b.L.data() + i, b.R.data() + i, static_cast<int>(std::min<size_t>(256, n - i)));
+    const size_t from = n / 2;
+    const double alias = toneAt(b.L, from, 48000.0 - 30000.0, sr), tone = toneAt(b.L, from, 30000.0, sr);
+    std::printf("# K-535 lo-fi top at %.0f Hz: 18 kHz alias %.4f, 30 kHz %.4f\n", sr, alias, tone);
+    expect(alias < 0.005, ("Tracer: the default lo-fi rate does not hold the echoes to 48 kHz at " + std::to_string(static_cast<int>(sr)) + " Hz").c_str());
+  }
+}
+
 int main() {
+  testLofiRateTop();
   const PluginInfo* info = findPlugin("gl.delay");
   expect(info != nullptr, "Tracer is registered");
   if (!info) return finish();

@@ -1,0 +1,45 @@
+--- topic
+id: plugin[gl.bussend]
+kind: window
+title: Bus Send
+summary: Sends the sound to one of eight audio buses.
+keywords: [bus, send, routing]
+tags: [plugins, effects]
+status: draft
+---
+Send level sets how much goes to the bus (up to 125%), and Dry level sets how much stays on this track. A Bus Return on another track picks the bus up.
+
+--- topic
+id: plugin[gl.bussend]/params/bus
+kind: pluginParam
+param: 0
+title: Bus
+summary: Which of the 8 buses the sound is sent to.
+keywords: [bus, route]
+tags: [plugins, effects]
+status: draft
+---
+Pick up the bus with a Bus Return on another track.
+
+--- topic
+id: plugin[gl.bussend]/params/sendLevel
+kind: pluginParam
+param: 1
+title: Send level
+summary: How much of the sound goes to the bus, up to 125%.
+keywords: [send, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bussend]/params/dryLevel
+kind: pluginParam
+param: 2
+title: Dry level
+summary: How much of the sound stays on this track.
+keywords: [dry, level]
+tags: [plugins, effects]
+status: draft
+---
+At 0 the sound moves to the bus instead of being copied.

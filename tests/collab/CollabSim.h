@@ -123,6 +123,7 @@ inline Session::Config config(const std::string& folder, const crypto::Identity&
   c.identity = id;
   c.profile.name = name;
   c.appVersion = "0.7.0";
+  c.placesDir = folder + "_places";
   c.durable = false;
   if (clock) c.wallMs = [clock] { return clock->ms; };
   return c;

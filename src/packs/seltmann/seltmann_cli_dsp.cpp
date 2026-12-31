@@ -22,6 +22,7 @@
 #include <vector>
 #include "../../engine/TimeStretch.h"
 #include "seltmann.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::seltmann {
 
@@ -187,7 +188,7 @@ std::string analyseOne(const std::string& path, bool json, bool presets, bool& o
                   "\"decodeMs\":%.1f,\"analysisMs\":%.1f,\"presets\":%d,\"presetDegenerate\":%d,\"missingRefs\":%d,\"renders\":%d,"
                   "\"clicks\":%d,\"starts\":%d,\"onTransient\":%d,\"onsetRate\":%.3f,\"tonality\":%.3f}",
                   jsonEsc(path).c_str(), secs, s->sampleRate, a.bpm, h.bpm, h.strong ? 1 : 0, a.confidence, a.beatsPerBar, a.bar1,
-                  a.beats.empty() ? 0.0 : a.beats[static_cast<size_t>(std::clamp(a.bar1, 0, static_cast<int>(a.beats.size()) - 1))] / s->sampleRate,
+                  a.beats.empty() ? 0.0 : a.beats[static_cast<size_t>(gl::clampSafe(a.bar1, 0, static_cast<int>(a.beats.size()) - 1))] / s->sampleRate,
                   kindName(a.kind), static_cast<double>(a.contentStart) / s->sampleRate, m.chop.mode, m.chop.division, st.count, st.degenerate,
                   st.cv, st.firstRatio, st.minRatio, static_cast<double>(m.regionStart) / s->sampleRate,
                   static_cast<double>(m.regionEnd) / s->sampleRate, regionBars, fileBars, a.loopFit ? 1 : 0, a.key, a.minor ? 1 : 0, h.key,

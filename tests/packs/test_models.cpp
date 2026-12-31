@@ -123,7 +123,18 @@ int main() {
     expect(info != nullptr, (n + ": in catalogue").c_str());
     if (!info) continue;
     expect(info->kind == PluginKind::Generator, (n + ": is an instrument").c_str());
-    expect(info->presets.size() >= 6 && info->presets.size() <= 12, (n + ": 6-12 factory presets").c_str());
+    constexpr size_t kAdditivePresets = 48;  // K-481 batch 6 (target 48): the count changes only with its bank batch
+    constexpr size_t kStringPresets = 32;  // K-481 batch 8 (target 32)
+    if (n == "gl.additive")
+      expect(info->presets.size() == kAdditivePresets, (n + ": 48 factory presets (K-481 batch 6)").c_str());
+    else if (n == "gl.string")
+      expect(info->presets.size() == kStringPresets, (n + ": 32 factory presets (K-481 batch 8)").c_str());
+    else if (n == "gl.imagesynth")
+      expect(info->presets.size() == 24, (n + ": 24 factory presets (K-481 batch 9)").c_str());
+    else if (n == "gl.drumkit")
+      expect(info->presets.size() == 24, (n + ": 24 factory presets (K-481 batch 11)").c_str());
+    else
+      expect(info->presets.size() >= 6 && info->presets.size() <= 12, (n + ": 6-12 factory presets").c_str());
     expect(info->editorWidth > 0, (n + ": editor width set").c_str());
     bool defaultsOk = true;
     for (const auto& d : info->params)

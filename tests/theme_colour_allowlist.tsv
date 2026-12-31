@@ -4,7 +4,7 @@
 # The palette itself
 src/app/Theme.cpp	23	the palette definition: the stock dark and light role colours, paper, contrast text
 # Brand assets (logo guide: Paper on 950, fixed by the brand, not the theme)
-src/app/Dialogs.cpp	4	About window: brand lockup and its fixed Paper / grey text on the brand black
+src/app/Dialogs.cpp	3	About window: brand lockup and its fixed Paper / grey text on the brand black
 src/app/Splash.cpp	1	splash screen: brand lockup in Paper on the brand black
 src/app/TrackerFrame.cpp	5	Tracker wordmark strip: the fixed brand orange with its light top edge, whatever the theme; the About screen's fixed dark starfield (its version and credit inks); valueInk(), the value colour stepped toward black or white until it reads on the field
 # Pointer

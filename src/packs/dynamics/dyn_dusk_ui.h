@@ -2,6 +2,7 @@
 // Built on app/DuskGridUi.h; every colour from theme::pal() and theme roles. Kept in the pack (not in the shared
 // kit) so parallel editor tracks do not collide; the title band follows the plugin header standard.
 #pragma once
+#include "../hdr_band_check.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -10,6 +11,8 @@
 #include "../../app/DuskGridUi.h"
 #include "../../core/PluginBrand.h"
 #include "dyn_widgets.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::dynamics::dk {
 
@@ -19,6 +22,10 @@ using dusk::Canvas;
 // dim) when there is room for it next to a right slot of `rightSlotW`. No fill, no rule. Returns y + 40.
 inline float titleBand(App& a, const Canvas& cv, const char* type, float x, float y, float w, float rightSlotW = 0) {
   pui::noteBand(type, rightSlotW);
+  // K-543 gate (tests, GL_HEADER_CHECK): a band that keeps the editor's own controls under the plugin header is a
+  // second top row (k543_header_one_row_app counts these lines; shrink-only)
+  if (static const bool chk = std::getenv("GL_HEADER_CHECK") != nullptr; chk && rightSlotW > 0 && pui::hostShowsName())
+    packs::hdrband::report(type, rightSlotW);
   if (pui::hostShowsName()) return y + 40.0f;  // B2: the plugin header names it (the band is cropped, or is the strip)
   const ImVec2 at = cv.p(x + 8.0f, y + 8.0f);
   float nameW = pui::wordmarkAt(cv.dl, type, ImVec2(std::round(at.x), std::round(at.y)), std::round(cv.d(24.0f)));
@@ -61,16 +68,14 @@ inline float tagWidth(const Canvas& cv, const char* text) {
   return w;
 }
 
-// Read-only plate with a coloured rim (a stage, a state).
+// Read-only word (a stage, a state) on the shared flat plate: lit in its colour, else quiet; no rim (K-536).
 inline void badge(const Canvas& cv, float x, float y, float w, float h, const char* text, ImU32 col, bool lit = true) {
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   const float r = cv.d(3.0f);
-  const ImU32 c = lit ? col : cv.c.textDim;
-  cv.dl->AddRectFilled(p0, p1, lit ? theme::withAlpha(col, cv.c.dark ? 0.16f : 0.12f) : cv.c.fieldBg, r);
-  cv.dl->AddRect(p0, p1, theme::withAlpha(c, cv.c.dark ? 0.50f : 0.60f), r, 0, 1.0f);
+  gl::ui::face::plate(cv.dl, p0, p1, r);
   const float fsz = cv.font(9.4f);
   ImGui::PushFont(app().fontMonoBold, fsz);
-  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, lit ? col : cv.c.textDim, text);
+  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, gl::dusk::plateInk(cv, lit ? col : cv.c.textDim), text);
   ImGui::PopFont();
 }
 
@@ -88,25 +93,18 @@ inline void cardHead(const Canvas& cv, float x, float y, float w, float h, const
   if (right && *right) tag(cv, x + w - 10, y + 12, right, rightCol ? rightCol : tone, true);
 }
 
-// Faces of a lit control in a role colour, and of an unlit one.
-inline void litFace(const Canvas& cv, ImVec2 p0, ImVec2 p1, ImU32 tone) {
-  const auto& P = theme::pal();
-  const float r = cv.d(3.0f);
-  dusk::vgradRect(cv.dl, p0, p1, theme::mix(P.surface800, tone, P.dark ? 0.24f : 0.16f), theme::mix(P.surface900, tone, P.dark ? 0.15f : 0.10f), r);
-  cv.dl->AddRect(p0, p1, theme::withAlpha(tone, P.dark ? 0.68f : 0.80f), r, 0, 1.0f);
-  cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(3.5f), p1.y - cv.d(2.2f)), ImVec2(p1.x - cv.d(3.5f), p1.y - cv.d(0.5f)), tone, 1.0f);
+// Faces of a lit control in a role colour, and of an unlit one. K-542 (batch 4): the shared toggle face, the soft tint
+// of the tone when on, no lit border, no underline; the look's `text` is the label's ink.
+inline theme::FaceLook litFace(const Canvas& cv, ImVec2 p0, ImVec2 p1, ImU32 tone, bool hov = false, bool held = false) {
+  return gl::ui::face::toggle(cv.dl, p0, p1, cv.d(3.0f), true, hov, held, false, tone, "dk::litFace");
 }
-inline void plainFace(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool hov) {
-  const float r = cv.d(3.0f);
-  dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(cv.c.raisedTop, cv.c.text, 0.08f) : cv.c.raisedTop, cv.c.raisedBot, r);
-  cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), cv.c.cardSheen, 1.0f);
-  cv.dl->AddRect(p0, p1, cv.c.raisedBorder, r, 0, 1.0f);
+inline theme::FaceLook plainFace(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool hov, bool held = false) {
+  return gl::ui::face::toggle(cv.dl, p0, p1, cv.d(3.0f), false, hov, held, false, 0, "dk::plainFace");
 }
-inline void faceText(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool on, bool hov, ImU32 tone, const char* text, float pt) {
+inline void faceText(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool on, ImU32 ink, const char* text, float pt) {
   const float fsz = cv.font(std::max(9.0f, pt));
   ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
-  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (on ? cv.d(2.0f) : 0.0f)), on ? tone : hov ? cv.c.text : cv.c.textDim,
-                    text);
+  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, ink, text);
   ImGui::PopFont();
 }
 
@@ -137,46 +135,80 @@ inline bool segCells(App& a, const PluginTarget& t, const Canvas& cv, int param,
   const ImU32 tc = tone ? tone : cv.c.hot;
   rows = std::max(1, rows);
   const int cols = (n + rows - 1) / rows;
-  const float gap = 3.0f, cw = (w - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols),
-              ch = (h - gap * static_cast<float>(rows - 1)) / static_cast<float>(rows);
+  // K-544 (batch 4): one of n is one control: one track over the block, the cells whole and touching inside it, each
+  // face inset 2 px from the track's edge and 1 px from a joint (the cells were separate boxes 3 px apart)
+  const ImVec2 ta = cv.p(x, y), tb = cv.p(x + w, y + h);
+  dusk::segTrack(cv, ta, tb);
+  const float cw = w / static_cast<float>(cols), ch = h / static_cast<float>(rows);
   bool changed = false, anyHov = false;
   ImGui::PushID(param);
   for (int i = 0; i < n; ++i) {
-    const float sx = x + (cw + gap) * static_cast<float>(i % cols), sy = y + (ch + gap) * static_cast<float>(i / cols);
+    const int col = i % cols, row = i / cols;
+    const float sx = x + cw * static_cast<float>(col), sy = y + ch * static_cast<float>(row);
     const ImVec2 p0 = cv.p(sx, sy), p1 = cv.p(sx + cw, sy + ch);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##dkseg", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) setValue(a, t, param, valueOf(i), built), changed = true;
-    const bool hov = ImGui::IsItemHovered(), on = i == cur;
+    const bool segHit = ImGui::InvisibleButton("##dkseg", ImVec2(p1.x - p0.x, p1.y - p0.y));
+    pui::nameParamItem(t.pid(param), i);  // K-482 H1
+    if (segHit && i != cur) setValue(a, t, param, valueOf(i), built), changed = true;
+    const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive(), on = i == cur;
     anyHov = anyHov || hov;
     if (i == 0) {
       audit::bindControl(pid);
       pui::devItemHere(pid);
     }
     pui::paramMenuItem(a, pid, *desc);
-    if (on) litFace(cv, p0, p1, tc);
-    else plainFace(cv, p0, p1, hov);
-    faceText(cv, p0, p1, on, hov, tc, labels[i], pt);
-    if (hov) a.setHint(desc->name + ": " + (hints ? std::string(hints[i]) : std::string(labels[i])) + "   (click or scroll)");
+    const ImVec2 f0(p0.x + (col == 0 ? cv.d(2.0f) : cv.d(1.0f)), p0.y + (row == 0 ? cv.d(2.0f) : cv.d(1.0f)));
+    const ImVec2 f1(p1.x - (col == cols - 1 ? cv.d(2.0f) : cv.d(1.0f)), p1.y - (row == rows - 1 ? cv.d(2.0f) : cv.d(1.0f)));
+    const theme::FaceLook l = gl::ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), on, hov, held, false, tc, "dk::segCells");
+    faceText(cv, f0, f1, on, l.text, labels[i], pt);
+    if (hov) a.setHint(keycaps::fill(i18n::N_("%s: %s   (click or scroll)"), {i18n::trParam(desc->name), hints ? std::string(hints[i]) : std::string(labels[i])}));
     ImGui::PopID();
   }
   if (anyHov && ImGui::GetIO().MouseWheel != 0.0f) {
-    const int next = std::clamp(cur + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, n - 1);
+    const int next = gl::clampSafe(cur + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, n - 1);
     if (next != cur) setValue(a, t, param, valueOf(next), built), changed = true;
   }
   ImGui::PopID();
   return changed;
 }
 
+// K-544 (batch 4): one of n on editor state (no parameter), or a read-only display of one (`id` null): one track, the
+// chosen cell the soft tint. Returns the clicked cell, or -1.
+inline int segUi(const Canvas& cv, const char* id, float x, float y, float w, float h, const char* const* labels, int n, int cur, ImU32 tone,
+                 const char* who, float pt = 9.6f) {
+  const ImVec2 ta = cv.p(x, y), tb = cv.p(x + w, y + h);
+  dusk::segTrack(cv, ta, tb);
+  int hit = -1;
+  for (int i = 0; i < n; ++i) {
+    bool hov = false, held = false;
+    if (id) {
+      const float cw = (tb.x - ta.x) / static_cast<float>(n);
+      ImGui::PushID(id);
+      ImGui::PushID(i);
+      ImGui::SetCursorScreenPos(ImVec2(ta.x + cw * static_cast<float>(i), ta.y));
+      if (ImGui::InvisibleButton("##dkui", ImVec2(cw, tb.y - ta.y))) hit = i;
+      a11ytree::node(a11y::Role::Radio, i18n::tr(labels[i]));  // K-475
+      a11ytree::states(i == cur ? a11y::state::Selected : 0);
+      hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+      ImGui::PopID();
+      ImGui::PopID();
+    }
+    dusk::segInTrack(cv, ta, tb, n, i, i == cur, hov, held, false, tone ? tone : cv.c.hot, labels[i], pt, who);
+  }
+  return hit;
+}
+
 // The same for a choice parameter (value = index).
 inline bool segTone(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h, const char* const* labels, int n,
                     ImU32 tone, float pt = 9.6f, int rows = 1, bool built = false) {
   const PluginState* sp = t.state(a.doc.song());
-  const int cur = sp ? std::clamp(ui::ival(*sp, param), 0, std::max(0, n - 1)) : 0;
+  const int cur = sp ? gl::clampSafe(ui::ival(*sp, param), 0, std::max(0, n - 1)) : 0;
   return segCells(a, t, cv, param, x, y, w, h, labels, n, cur, [](int i) { return static_cast<double>(i); }, tone, pt, rows, built);
 }
 
-// Illuminated toggle pill (optional LED) in a role colour; `invert` lights it while the parameter is 0.
+// A parameter's switch in a role colour: a worded face, or with `withLed` its name beside an [Off | On] pair;
+// `invert` lights it while the parameter is 0.
 inline bool toggleTone(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h, const char* label, bool withLed,
                        ImU32 tone, bool built = false, bool invert = false, float pt = 9.6f) {
   const Song& s = a.doc.song();
@@ -185,6 +217,24 @@ inline bool toggleTone(App& a, const PluginTarget& t, const Canvas& cv, int para
   if (!desc) return false;
   const bool raw = getParam(s, pid).value_or(0.0) >= 0.5;
   const bool on = raw != invert;
+  if (withLed) {  // K-542 (user 2026-12-17): no LED-dot switch: an [Off | On] pair beside the name, in the section's colour
+    dusk::OnOffOpts o;
+    o.accent = tone, o.fontPt = std::max(9.0f, pt);
+    bool first = true;
+    const int pick = dusk::onOffDraw(cv, ("##dkonoff" + std::to_string(param)).c_str(), x, y, w, h, label ? label : desc->name.c_str(), on, o,
+                                     [&](int side) {
+                                       if (side < 0) pui::nameParamItem(pid);
+                                       else pui::nameParamItem(pid, side);
+                                       if (first && (side < 0 || side == (on ? 0 : 1))) {  // aim: the name, else the side that switches it
+                                         audit::bindControl(pid), pui::devItemHere(pid);
+                                         first = false;
+                                       }
+                                       pui::paramMenuItem(a, pid, *desc);
+                                       if (ImGui::IsItemHovered()) a.setHint(keycaps::fill(on ? i18n::N_("%s: on   (click Off or On)") : i18n::N_("%s: off   (click Off or On)"), {i18n::trParam(desc->name)}));
+                                     });
+    if (pick >= 0) setValue(a, t, param, (pick == 1) != invert ? 1.0 : 0.0, built);
+    return pick >= 0;
+  }
   const ImU32 tc = tone ? tone : cv.c.hot;
   ImGui::PushID(param);
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
@@ -195,29 +245,14 @@ inline bool toggleTone(App& a, const PluginTarget& t, const Canvas& cv, int para
   pui::devItemHere(pid);
   if (clicked) setValue(a, t, param, raw ? 0.0 : 1.0, built);
   pui::paramMenuItem(a, pid, *desc);
-  if (on) litFace(cv, p0, p1, tc);
-  else plainFace(cv, p0, p1, hov);
+  const theme::FaceLook look = on ? litFace(cv, p0, p1, tc, hov) : plainFace(cv, p0, p1, hov);
   const float fsz = cv.font(std::max(9.0f, pt));
   ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
-  if (withLed) {
-    const ImVec2 lc(p0.x + cv.d(9.0f), (p0.y + p1.y) * 0.5f - (on ? cv.d(0.6f) : 0.0f));
-    const float lr = cv.d(2.8f);
-    if (on) {
-      if (cv.c.dark) cv.dl->AddCircleFilled(lc, lr * 2.0f, theme::withAlpha(tc, 0.25f), 14);
-      cv.dl->AddCircleFilled(lc, lr, tc, 14);
-    } else {
-      cv.dl->AddCircleFilled(lc, lr, cv.c.fieldBg, 14);
-      cv.dl->AddCircle(lc, lr, cv.c.textFaint, 14, 1.0f);
-    }
-    const float ty = theme::textTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y - (on ? cv.d(2.0f) : 0.0f));
-    const float tx0 = p0.x + cv.d(17.0f);
-    theme::textEllipsis(cv.dl, ImGui::GetFont(), fsz, ImVec2(tx0, ty), std::max(4.0f, p1.x - cv.d(4.0f) - tx0),
-                        on ? cv.c.textHi : hov ? cv.c.text : cv.c.textDim, label);
-  } else {
-    theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (on ? cv.d(2.0f) : 0.0f)), on ? tc : hov ? cv.c.text : cv.c.textDim, label);
-  }
+  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, look.text, label);
   ImGui::PopFont();
-  if (hov) a.setHint(desc->name + ": " + (raw ? "on" : "off") + "   (click to switch, right-click for the parameter menu)");
+  if (hov) a.setHint(keycaps::fill(raw ? i18n::N_("%s: on   (click to switch, right-click for the parameter menu)")
+                               : i18n::N_("%s: off   (click to switch, right-click for the parameter menu)"),
+                           {desc->name}));
   ImGui::PopID();
   return clicked;
 }
@@ -230,7 +265,7 @@ inline bool listField(App& a, const PluginTarget& t, const Canvas& cv, int param
   const ParamId pid = t.pid(param);
   auto desc = describeParam(s, pid);
   if (!desc || n <= 0) return false;
-  const int cur = std::clamp(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))) - first, 0, n - 1);
+  const int cur = gl::clampSafe(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))) - first, 0, n - 1);
   bool changed = false;
   ImGui::PushID(param);
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
@@ -241,10 +276,10 @@ inline bool listField(App& a, const PluginTarget& t, const Canvas& cv, int param
   pui::devItemHere(pid);
   pui::paramMenuItem(a, pid, *desc);
   if (hov && ImGui::GetIO().MouseWheel != 0.0f) {
-    const int next = std::clamp(cur + (ImGui::GetIO().MouseWheel > 0 ? -1 : 1), 0, n - 1);
+    const int next = gl::clampSafe(cur + (ImGui::GetIO().MouseWheel > 0 ? -1 : 1), 0, n - 1);
     if (next != cur) setValue(a, t, param, next + first, built), changed = true;
   }
-  if (hov) a.setHint(desc->name + ": " + names[cur] + "   (click or scroll to change)");
+  if (hov) a.setHint(keycaps::fill(i18n::N_("%s: %s   (click or scroll to change)"), {i18n::trParam(desc->name), names[cur]}));
   const float r = cv.d(3.0f);
   cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f) : cv.c.fieldBg, r);
   cv.dl->AddRect(p0, p1, hov ? cv.c.onBorder : cv.c.fieldBorder, r, 0, 1.0f);
@@ -276,14 +311,19 @@ inline bool button(App& a, const Canvas& cv, const char* id, float x, float y, f
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y)) && enabled;
+  if (a11ytree::collecting()) {  // K-475 A8g
+    a11ytree::node(a11y::Role::Button, a11y::buttonName(label, hint ? i18n::tr(hint) : nullptr));
+    a11ytree::states(static_cast<uint16_t>((on ? a11y::state::Pressed : 0) | (enabled ? 0 : a11y::state::Disabled)));
+    a11ytree::hint(hint);
+  }
   const bool hov = ImGui::IsItemHovered() && enabled;
-  if (on) litFace(cv, p0, p1, tone ? tone : cv.c.hot);
-  else if (enabled) plainFace(cv, p0, p1, hov);
+  ImU32 ink = cv.c.textDim;
+  if (on) ink = litFace(cv, p0, p1, tone ? tone : cv.c.hot, hov).text;
+  else if (enabled) ink = plainFace(cv, p0, p1, hov).text;
   else cv.dl->AddRect(p0, p1, cv.c.fieldBorder, cv.d(3.0f), 0, 1.0f);  // not available now: an outline only, the label still readable
   const float fsz = cv.font(9.6f);
   ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
-  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (on ? cv.d(2.0f) : 0.0f)),
-                    on ? (tone ? tone : cv.c.hot) : hov ? cv.c.text : cv.c.textDim, label);
+  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, ink, label);
   ImGui::PopFont();
   if (hint && ImGui::IsItemHovered()) a.setHint(hint);
   return clicked;

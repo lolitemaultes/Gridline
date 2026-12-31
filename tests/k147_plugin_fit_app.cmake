@@ -163,11 +163,11 @@ function(sweep tag ui size)
   message(STATUS "${tag}: ${n} plugin windows checked in ${took} s, ${nbad} do not fit")
 endfunction()
 
-# cleanup-079: in each layout (Studio, Smooth, Clips, Tracker) at 1440x900 and 1920x1080, at the default size,
+# cleanup-079: in Studio and Tracker at 1440x900 and 1920x1080, at the default size,
 # every plugin window opens at its design size unless the room does not hold it: an editor drawn smaller
 # than 100 % fills the room it was sized in (its height or its width, within 16 px), and a window scrolls
-# only at the smallest fit size (60 %). (Clips' room above its band made every taller editor 60 % and
-# scroll; the effect window's macro strip at the design width made reduced effects scroll sideways.)
+# only at the smallest fit size (60 %). (The effect window's macro strip at the design width made reduced
+# effects scroll sideways.)
 function(roomsweep layout win)
   set(tag room_${layout}_${win})
   file(MAKE_DIRECTORY "${OUT}/cfg_${tag}/gridline" "${OUT}/cfg_${tag}/home")
@@ -188,7 +188,7 @@ function(roomsweep layout win)
   string(REGEX MATCHALL "edzoom [a-z]+: type [^ ]+ zoom [0-9.]+ design [0-9]+x[0-9]+ origin [-0-9.,]+ window [-0-9.,]+ [0-9.]+x[0-9.]+ hovered [01] scroll [01] area [0-9]+x[0-9]+ overband [01]"
          lines "${out}")
   list(LENGTH lines got)
-  # (a plugin a layout shows in a view of its own has no plugin window there: Smooth's Seltmann)
+  # (a plugin a layout shows in a view of its own has no plugin window there)
   string(REGEX MATCHALL "edzoom [a-z]+: not drawn" elsewhere "${out}")
   list(LENGTH elsewhere nelse)
   math(EXPR got "${got} + ${nelse}")
@@ -229,7 +229,7 @@ function(roomsweep layout win)
 endfunction()
 
 if(ROOM)
-  foreach(layout studio logic live tracker)
+  foreach(layout studio tracker)
     foreach(win 1440x900 1920x1080)
       roomsweep(${layout} ${win})
     endforeach()

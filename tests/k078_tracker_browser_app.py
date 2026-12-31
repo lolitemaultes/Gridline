@@ -99,7 +99,7 @@ def row(out, path):
 START = '5 toasts clear\n8 layout open Browser\n10 browser addtab %s\n' % LIB
 
 # ---- the look is the Tracker's in the Tracker only ----
-for lay in ("studio", "live", "logic", "tracker"):
+for lay in ("studio", "tracker"):
     out = run("look_" + lay, lay, START + "30 browser look\n40 quit discard\n", 60)
     lk = look(out, 30)
     ok(lk is not None and lk[0] == (lay == "tracker"), "%s: the Tracker look is %s" % (lay, "on" if lay == "tracker" else "off"))

@@ -268,7 +268,16 @@ void Exporter::writeArrangements() {
         // PL-13: FL's per-clip pitch (f32 semitones @60, "Set pitch...",
         // clamped to +-12 by FL); the channel's pitch knob carries the rest.
         const auto cents = audioCents.find(c.source);
-        const double clipSemis = (c.pitch - static_cast<float>(cents == audioCents.end() ? 0 : cents->second)) / 100.0;
+        // K-535 (A6): the channel's root note and fine tune move the clip (K-444: it plays as its channel plays
+        // C5); FL's audio clip channel does not carry them back, so they go out in the clip's own pitch.
+        double keyCents = 0;
+        if (const Channel* kc = s.channel(c.source); kc && kc->plugin.type == "gl.sampler") {
+          const auto& kp = kc->plugin.params;
+          const double root = kp.size() > static_cast<size_t>(pp::SmpRoot) ? static_cast<double>(kp[pp::SmpRoot]) : kClipReferenceKey;
+          const double fine = kp.size() > static_cast<size_t>(pp::SmpFine) ? static_cast<double>(kp[pp::SmpFine]) : 0.0;
+          if (std::isfinite(root) && std::isfinite(fine)) keyCents = (kClipReferenceKey - root) * 100.0 + fine;
+        }
+        const double clipSemis = (c.pitch + keyCents - static_cast<float>(cents == audioCents.end() ? 0 : cents->second)) / 100.0;
         if (std::fabs(clipSemis) > 12.0 + 1e-6) rep.counts["audio clips: clip pitch beyond 12 semitones clamped"]++;
         keepF(60, std::clamp(clipSemis, -12.0, 12.0), 1.0, 1e-6);
         // J-164: FL resamples the whole pitch (it sets the speed too); a
@@ -328,6 +337,8 @@ void Exporter::writeArrangements() {
       if (kind == 0 && m.action == MarkerAction::Pause) kind = 3;
       if (kind == 0 && m.action == MarkerAction::SongLoop) kind = 4;  // J-85: FL's loop marker
       if (m.action == MarkerAction::Stop) rep.counts["marker actions without FL kind (stop)"]++;
+      if (m.location > 0) rep.counts["markers: location numbers left out"]++;  // K-574
+      if (m.isRange()) rep.counts["markers: location ranges written as their start only"]++;
       const uint32_t v = (kind << 24) | static_cast<uint32_t>(m.pos & 0x00FFFFFF);
       w.dword(148, v);
       const EventList* extra = nullptr;
@@ -590,7 +601,7 @@ void Exporter::writeMixer() {
       w.raw(e);
       if (e.id == 236 && !slotsDone) {
         slotsDone = true;
-        for (int k = 0; k < kEffectSlots; ++k) {
+        for (int k = 0; k < kFlSlots; ++k) {
           const PluginState* sp = t && static_cast<size_t>(k) < t->slots.size() ? &t->slots[static_cast<size_t>(k)].plugin : nullptr;
           if (sp && sp->empty())  // J-205: an instrument the import took out of this slot goes back in
             for (const Channel& ch : s.channels)
@@ -630,7 +641,7 @@ void Exporter::writeMixer() {
     };
     if (tr.empty() || !same) {
       if (tr.empty()) {
-        for (int k = 0; k < kEffectSlots; ++k) set(0, 31, k, 1), set(1, 31, k, 12800);
+        for (int k = 0; k < kFlSlots; ++k) set(0, 31, k, 1), set(1, 31, k, 12800);
         set(192, 31, 0, 12800);
         set(193, 31, 0, 0);
         set(194, 31, 0, 0);
@@ -640,7 +651,7 @@ void Exporter::writeMixer() {
         for (int b = 0; b < 3; ++b) set(static_cast<uint8_t>(224 + b), 31, 0, 17500);
       }
       if (t && !same) {
-        for (int k = 0; k < kEffectSlots && static_cast<size_t>(k) < t->slots.size(); ++k) {
+        for (int k = 0; k < kFlSlots && static_cast<size_t>(k) < t->slots.size(); ++k) {
           const EffectSlot& sl = t->slots[static_cast<size_t>(k)];
           set(0, 31, k, sl.enabled ? 1 : 0);
           int32_t* m = find(1, 31, k);

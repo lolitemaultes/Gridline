@@ -67,6 +67,10 @@ inline Span block(float a, float b, float dpp, float insetA = 1.0f, float insetB
 // gap reads narrower). 0 for a 1 px rim. Pass it to both corners: AddRect(p0 + in, p1 - in, ...).
 inline float strokeIn(float thick) { return std::max(0.0f, thick * 0.5f - 0.5f); }
 
+// K-648: how strong a 1 px outline is drawn: `thin` where it is one device px (it used to smear over two, so at full
+// strength it would shout), `full` from a scale of 1.5 up.
+inline float hairline(float full, float thin) { return frameScale() < 1.5f ? thin : full; }
+
 // A grid line for position `x`: `thick` logical px (whole device px) starting at x's snapped edge,
 // to fill as a rectangle (no anti-aliasing, so it stays one crisp column at every scale).
 inline Span line(float x, float dpp, float thick = 1.0f) {

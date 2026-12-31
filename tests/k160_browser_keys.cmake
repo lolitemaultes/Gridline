@@ -186,7 +186,8 @@ expect_nav(124 "another window focused" "focused 0 ")
 check("the keys leave the browser alone then (${m124} ${m130})" m124 STREQUAL "${m130}")
 
 # End: the last row is in view (the tree holds far more rows than fit).
-string(REGEX MATCH "browserrows frame 140: [0-9]+\n(  row [^\n]*\n)*" blk "${out}")
+# (a row takes two lines: where it stands, and what it shows)
+string(REGEX MATCH "browserrows frame 140: [0-9]+\n(  row [^\n]*\n|    shows [^\n]*\n)*" blk "${out}")
 string(REGEX MATCH "y ([0-9.]+) ([0-9.]+) path [^\n]*/lib/Z49.wav\n" _ "${blk}")
 set(y1 "${CMAKE_MATCH_2}")
 string(REGEX REPLACE "\\..*" "" y1 "${y1}")

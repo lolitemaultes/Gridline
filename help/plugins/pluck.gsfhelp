@@ -1,0 +1,111 @@
+--- topic
+id: plugin[gl.pluck]
+kind: window
+title: Pluck
+summary: A plucked-string synth that uses two slightly detuned strings for stereo.
+keywords: [pluck, string, karplus, synth]
+tags: [plugins, instruments]
+status: draft
+---
+You control the decay, damping, brightness and where the string is plucked. It can give every note the same ring time and damp the string when a key is let go.
+
+--- topic
+id: plugin[gl.pluck]/params/decay
+kind: pluginParam
+param: 0
+title: Decay
+summary: How long the string rings, up to 20 seconds.
+keywords: [decay, ring, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+Damping shortens it further.
+
+--- topic
+id: plugin[gl.pluck]/params/damping
+kind: pluginParam
+param: 1
+title: Damping
+summary: How fast the string's high tones die away.
+keywords: [damping, brightness]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pluck]/params/brightness
+kind: pluginParam
+param: 2
+title: Brightness
+summary: How bright the pluck is.
+keywords: [brightness, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pluck]/params/pickPosition
+kind: pluginParam
+param: 3
+title: Pick position
+summary: Where along the string it is plucked; near the end is thinner.
+keywords: [pick, position]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pluck]/params/stereoWidth
+kind: pluginParam
+param: 4
+title: Stereo width
+summary: Detunes the left and right strings slightly for a wider sound.
+keywords: [stereo, width, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pluck]/params/release
+kind: pluginParam
+param: 5
+title: Release
+summary: How long the note fades after a key is let go.
+keywords: [release]
+tags: [plugins, instruments]
+status: draft
+---
+It needs gate on release.
+
+--- topic
+id: plugin[gl.pluck]/params/volume
+kind: pluginParam
+param: 6
+title: Volume
+summary: The output level.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pluck]/params/normalizeDecay
+kind: pluginParam
+param: 7
+title: Normalize decay
+summary: Makes every note ring for the same time; off, low notes ring longer.
+keywords: [decay, normalize]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pluck]/params/gateDampOnRelease
+kind: pluginParam
+param: 8
+title: Gate (damp on release)
+summary: Damps the string when the key is let go; off, it rings out.
+keywords: [gate, release, damp]
+tags: [plugins, instruments]
+status: draft
+---

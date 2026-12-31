@@ -1,5 +1,6 @@
 // Gridline — Q-13 interface icons on screen (see IconTexture.h).
 #include "IconTexture.h"
+#include "Prewarm.h"
 #include <algorithm>
 #include <chrono>
 #include <array>
@@ -36,10 +37,26 @@ std::unordered_map<ImGuiContext*, std::unique_ptr<State>>& states() {
 
 bool glyphHook(ImDrawList* dl, int glyph, ImVec2 inkMin, ImVec2 inkMax, ImU32 col);
 
+// The context goes (a plugin window closed): its atlas and page textures go with it. The renderer's own copies are gone by
+// then (its shutdown comes first).
+void contextGone(ImGuiContext* ctx, ImGuiContextHook*) {
+  auto it = states().find(ctx);
+  if (it == states().end()) return;
+  for (ImTextureData* t : it->second->tex) {
+    if (ctx->UserTextures.contains(t)) ImGui::UnregisterUserTexture(t);
+    IM_DELETE(t);
+  }
+  states().erase(it);
+}
+
 State& state() {
   auto& p = states()[ImGui::GetCurrentContext()];
   if (!p) {
     p = std::make_unique<State>();
+    ImGuiContextHook gone;
+    gone.Type = ImGuiContextHookType_Shutdown;
+    gone.Callback = contextGone;
+    ImGui::AddContextHook(ImGui::GetCurrentContext(), &gone);
     ImGui::GetCurrentContext()->GlyphHook = glyphHook;  // ImGui's own arrows, checks, crosses: SVG too
   }
   return *p;
@@ -52,17 +69,6 @@ bool glyphHook(ImDrawList* dl, int glyph, ImVec2 inkMin, ImVec2 inkMax, ImU32 co
   if (glyph < 0 || glyph >= static_cast<int>(sizeof(kNames) / sizeof(kNames[0]))) return false;
   const int idx = state().atlas.indexOf(kNames[glyph]);
   if (idx < 0) return false;
-  if (glyph == 6 || glyph == 7) {  // step "-" / "+": the box is the font glyph's cell; take its ink
-    ImFont* f = ImGui::GetFont();
-    const float size = ImGui::GetFontSize();
-    ImFontBaked* baked = f ? f->GetFontBaked(size) : nullptr;
-    const ImWchar ch = glyph == 6 ? '-' : '+';
-    const ImFontGlyph* g = baked ? baked->FindGlyph(ch) : nullptr;
-    if (g) {  // RenderText's position, snapped to whole pixels as it draws
-      const ImVec2 pos(inkMin.x - g->X0 * size / baked->Size, inkMin.y - g->Y0 * size / baked->Size);
-      glyphInk(f, size, ch, ImVec2(static_cast<float>(static_cast<int>(pos.x)), static_cast<float>(static_cast<int>(pos.y))), &inkMin, &inkMax);
-    }
-  }
   return drawFit(dl, idx, inkMin, inkMax, col, true);  // too small for the icon: ImGui draws its own
 }
 
@@ -78,7 +84,7 @@ void sync(State& st) {
   }
   for (size_t i = 0; i < pages.size(); ++i) {
     ImTextureData* t = st.tex[i];
-    if (!g.UserTextures.contains(t)) {  // a new context at this address, or first use: (re)create
+    if (!g.UserTextures.contains(t)) {  // first use
       t->SetTexID(ImTextureID_Invalid);
       t->BackendUserData = nullptr;
       t->Status = ImTextureStatus_WantCreate;
@@ -162,6 +168,21 @@ void draw(ImDrawList* dl, const char* svgName, ImVec2 c, float logicalPx, ImU32 
   if (svgName) draw(dl, state().atlas.indexOf(svgName), c, logicalPx, col);
 }
 
+void drawTrue(ImDrawList* dl, const char* svgName, ImVec2 c, float logicalPx, ImU32 col) {
+  if (!dl || !svgName || (col & IM_COL32_A_MASK) == 0) return;
+  State& st = state();
+  const float s = ImGui::GetIO().DisplayFramebufferScale.x, d = s > 0 ? s : 1.0f;
+  st.atlas.setDensity(d);
+  const float px = static_cast<float>(st.atlas.devicePx(logicalPx));
+  const Atlas::Rect* r = st.atlas.get(st.atlas.indexOf(svgName), logicalPx, px / 12.0f);  // (12: the grid's 2-unit stroke)
+  if (!r) return;
+  sync(st);
+  const float n = static_cast<float>(r->size), inv = 1.0f / static_cast<float>(Atlas::kPage);
+  const float x0 = std::round(c.x * d - static_cast<float>(r->inkX0 + r->inkX1) * 0.5f) / d, y0 = std::round(c.y * d - static_cast<float>(r->inkY0 + r->inkY1) * 0.5f) / d;
+  const ImVec2 uv0(static_cast<float>(r->x) * inv, static_cast<float>(r->y) * inv);
+  dl->AddImage(st.tex[static_cast<size_t>(r->page)]->GetTexRef(), ImVec2(x0, y0), ImVec2(x0 + n / d, y0 + n / d), uv0, ImVec2(uv0.x + n * inv, uv0.y + n * inv), col);
+}
+
 namespace {
 // The largest box whose ink fits `tw` x `th` device px (the search rasterises the icon at the
 // sizes it tries: costly the first time an icon is asked for at a new size).
@@ -174,7 +195,17 @@ State::Fit computeFit(State& st, int svgIndex, int tw, int th, float d) {
     const SvgSource* src = embeddedSvgs(&n);
     std::vector<uint8_t> a;
     float fx = 1, fy = 1;
-    if (svgIndex < n && rasterize(src[svgIndex].svg, 48, strokePx(48, 1), a)) {
+    bool made = false;
+    if (svgIndex >= 0 && svgIndex < n) {  // K-471 P6: a worker's raster when finished (Atlas::get)
+      const float stroke = strokePx(48, 1);
+      made = prewarm::take(svgIndex, 48, stroke, a);
+      if (!made) {
+        prewarm::countInterfaceRaster();
+        made = rasterize(src[svgIndex].svg, 48, stroke, a);
+      }
+      prewarm::note(svgIndex, 48, stroke);
+    }
+    if (made) {
       int x0 = 48, y0 = 48, x1 = 0, y1 = 0;
       for (int y = 0; y < 48; ++y)
         for (int x = 0; x < 48; ++x)

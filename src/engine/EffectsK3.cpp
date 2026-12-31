@@ -17,6 +17,7 @@
 #include "GrossBeatRef.h"
 #include "TimeGateSlots.h"
 #include "pitch/Kernel.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -189,7 +190,7 @@ class TimeGateK3 final : public Effect {
         D += -scratch * spb;
         if (comp) D += attMs * 0.001 * sr_;
         double maxBack = static_cast<double>(N) - 32 - (static_cast<double>(wc_) - live);
-        D = std::clamp(D, 0.0, std::max(0.0, maxBack));
+        D = gl::clampSafe(D, 0.0, std::max(0.0, maxBack));
         const bool flat = std::fabs(slope) < 1e-9 && (static_cast<double>(wc_) == live || holdOn_);
         double rp = live - D;
         if (flat) rp = std::round(rp);
@@ -348,7 +349,7 @@ class TimeGateK3 final : public Effect {
       return;
     }
     const tg::Slot& sl = slotOf(b, k);
-    double S = tg::kSyncBeats[std::clamp(sl.pos, 0, 5)];
+    double S = tg::posSyncBeats(sl);
     // Position sync: the envelope starts at the current sync-grid line (position = beat mod S);
     // off restarts it at the trigger.
     st.start = S > 0 ? beat - std::fmod(beat, S) : beat;
@@ -360,7 +361,7 @@ class TimeGateK3 final : public Effect {
     if (b == 0 && sl.link) {  // the volume bank follows
       bs_[1].cur = k;
       const tg::Slot& vs = slotOf(1, k);
-      double Sv = tg::kSyncBeats[std::clamp(vs.pos, 0, 5)];
+      double Sv = tg::posSyncBeats(vs);
       bs_[1].start = Sv > 0 ? beat - std::fmod(beat, Sv) : beat;
     }
   }

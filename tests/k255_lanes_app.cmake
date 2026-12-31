@@ -2,8 +2,8 @@
 #   - A pattern with lanes shows each row's grid chip and length handle (the Hat on 12 a bar, the
 #     Snare on 20 a bar with a length of 7 that runs on, the Clap with a length of 3 that restarts).
 #   - Dragging the Snare's handle changes its length in one undo step; undo brings back 7.
-#   - The same rows in the Smooth and Clips layouts (screenshots), and a song without lanes shows no
-#     lane column (no chip, no handle).
+#   - The same rows in the Tracker (a screenshot), and a song without lanes shows no lane column (no
+#     chip, no handle).
 #   cmake -DAPP=<gridline-app> -DLANES=<k255_lanes.gridline.json> -DPLAIN=<song without lanes> -DOUT=<dir> -P k255_lanes_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -148,9 +148,8 @@ if(NOT l_chip_x1 STREQUAL "0.0" OR NOT l_hx1 STREQUAL "0.0")
   fail(plain "a song without lanes shows a lane chip or handle")
 endif()
 
-# ---- the other layouts draw the same rows (screenshots for review) ----
-# (logic is Smooth, live is Clips)
-foreach(layout logic live tracker)
+# ---- the Tracker draws the same rows (a screenshot for review) ----
+foreach(layout tracker)
   run(shot_${layout} 40 "5 toasts clear
 6 closeplugins
 10 playmode pattern

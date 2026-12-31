@@ -234,7 +234,35 @@ void diffList(const Node& n, const Stamp& anc, Path& path, const Json& arr, Diff
     }
     if (!keyed) std::fill(newToOld.begin(), newToOld.end(), -1);
   }
-  if (!keyed) {
+  // Q-18: a channel's notes in a pattern (objects without ids): an element equal to one already there is that one, wherever
+  // it now is (a move, never a rewrite of others' elements): the order here may differ from the list's (two lists of
+  // notes made at the same moment interleave by element id), and rewriting fields of elements a collaborator changes at
+  // the same time made duplicates. The rest pair in order (an element edited in place).
+  const size_t pn = path.size();
+  bool objects = !keyed && on > 0 && nn > 0 && pn >= 4 && path[pn - 2] == "notes" && path[pn - 4] == "patterns";
+  for (size_t i = 0; objects && i < nn; ++i) objects = arr.array[i].is(Json::Type::Object);
+  for (size_t i = 0; objects && i < on; ++i) objects = old[i].second->kind == Node::Kind::Map;
+  if (objects) {
+    newIds.assign(nn, std::string());
+    std::map<std::string, std::vector<int>> byText;  // content -> old positions (in order)
+    for (size_t i = on; i-- > 0;) byText[jsonCompact(materializeNode(*old[i].second, a))].push_back(static_cast<int>(i));
+    std::vector<bool> used(on, false);
+    for (size_t k = 0; k < nn; ++k) {
+      auto it = byText.find(jsonCompact(arr.array[k]));
+      if (it == byText.end() || it->second.empty()) continue;
+      newToOld[k] = it->second.back();
+      used[static_cast<size_t>(it->second.back())] = true;
+      it->second.pop_back();
+    }
+    size_t o = 0;
+    for (size_t k = 0; k < nn; ++k) {
+      if (newToOld[k] >= 0) continue;
+      while (o < on && used[o]) ++o;
+      if (o >= on) break;
+      newToOld[k] = static_cast<int>(o);
+      used[o] = true;
+    }
+  } else if (!keyed) {
     newIds.assign(nn, std::string());
     size_t p = 0;
     while (p < on && p < nn && nodeEqJson(*old[p].second, a, arr.array[p])) {
@@ -349,6 +377,41 @@ void diffList(const Node& n, const Stamp& anc, Path& path, const Json& arr, Diff
   }
 }
 
+// K-106 (Q-18): a channel's notes in a pattern ("patterns/<id>/notes/<channel>"), made where there were none. Two
+// collaborators adding the first notes at the same moment each made the list, and an insert clears older content: the
+// later one hid the other's notes. So the list is made empty at the lowest stamp that shows it (just past what hides
+// it now: the pattern's notes, or the list's own removal), the same on every peer that makes it, and each note goes in
+// as its own element: a list made at the same moment elsewhere keeps its notes, and one made again after a removal
+// still clears what was there before. Older peers apply these as ever (the merge rules are unchanged). The list's op
+// comes after ops with later stamps: Session::makeLocalBatch sends such ops first, in a batch of their own.
+bool isNoteList(const Path& path, const Json& v) {
+  const size_t n = path.size();
+  return v.is(Json::Type::Array) && !v.array.empty() && n >= 4 && path[n - 2] == "notes" && path[n - 4] == "patterns";
+}
+
+void emitNoteList(const Node* old, const Stamp& anc, Path& path, const Json& arr, DiffCtx& c) {
+  uint64_t t = anc.t;
+  if (old) t = std::max({t, old->presS.t, old->clearS.t, old->kindS.t});
+  Op make;
+  make.kind = OpKind::Ins;
+  make.t = t + 1;
+  make.path = path;
+  make.value = Json::makeArray();
+  c.out.push_back(std::move(make));
+  (void)c.next();  // (room: the notes' stamps stay above the list's, also when the sender raises it to keep a batch in order)
+  const auto keys = keysBetween("", "", arr.array.size());
+  for (size_t i = 0; i < arr.array.size(); ++i) {
+    Op op;
+    op.kind = OpKind::Ins;
+    op.t = c.next();
+    op.path = path;
+    op.path.push_back(elementId(Stamp{op.t, c.site}));
+    op.value = arr.array[i];
+    op.pos = keys[i];
+    c.out.push_back(std::move(op));
+  }
+}
+
 void diffNode(const Node& n, const Stamp& anc, Path& path, const Json& j, DiffCtx& c) {
   if (n.kind != kindOf(j)) {
     emitIns(path, j, std::string(), c);
@@ -381,7 +444,8 @@ void diffNode(const Node& n, const Stamp& anc, Path& path, const Json& j, DiffCt
         auto it = n.kids.find(k);
         if (it != n.kids.end() && nodeVisible(*it->second, a)) continue;
         path.push_back(k);
-        emitIns(path, v, std::string(), c);
+        if (isNoteList(path, v)) emitNoteList(it != n.kids.end() ? it->second.get() : nullptr, a, path, v, c);
+        else emitIns(path, v, std::string(), c);
         path.pop_back();
       }
       break;

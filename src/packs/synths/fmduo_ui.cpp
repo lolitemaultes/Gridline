@@ -10,6 +10,7 @@
 // Graphs follow the laws in fmduo_dsp.cpp (carrier rise e^(8a-8) s, fall e^(8d-5) s, held above 0.98,
 // release e^(5r-5) s; modulator init to sustain over e^(7t-6) s, release e^(8r-5) s, index 12 level^2),
 // over two seconds with the key let go at 1.2 s.
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -84,24 +85,26 @@ void drawFmDuoEditor(App& a, const PluginTarget& t, float width) {
   auto cellX = [&](int c, int k) { return colX(c) + 10.0f + cell * (static_cast<float>(k) + 0.5f); };
   constexpr float row1 = 72, graphY = 176, graphH = 70, row3 = 256;
 
-  // ---- tone (column 0, y 44..140)
+  // ---- tone (column 0, y 44..140): five cells of 44 (K-481: Level is the fifth)
+  auto toneX = [&](int k) { return colX(0) + 10.0f + 44.0f * (static_cast<float>(k) + 0.5f); };
   b16::block(cv, colX(0), 44, colW, 96, colCar, "TONE");
-  duskx::knobCompact(a, t, cv, FdWaveform, cellX(0, 0), row1, kd, "Wave", cell - 4, 0, false, false, b16::pct0);
-  duskx::knobCompact(a, t, cv, FdOctave, cellX(0, 1), row1, kd, "Octave", cell - 4, 0, false, false, [](double v) {
+  duskx::knobCompact(a, t, cv, FdWaveform, toneX(0), row1, kd, "Wave", 40, 0, false, false, b16::pct0);
+  duskx::knobCompact(a, t, cv, FdOctave, toneX(1), row1, kd, "Octave", 40, 0, false, false, [](double v) {
     char b[16];
     std::snprintf(b, sizeof b, "%+d", static_cast<int>(std::lround(v)));
     return std::string(b);
   });
-  duskx::knobCompact(a, t, cv, FdLfoRate, cellX(0, 2), row1, kd, "LFO rate", cell - 4, 0, false, false, [](double v) {
+  duskx::knobCompact(a, t, cv, FdLfoRate, toneX(2), row1, kd, "LFO rate", 40, 0, false, false, [](double v) {
     char b[16];
     std::snprintf(b, sizeof b, "%.1f Hz", 25.0 * v * v);
     return std::string(b);
   });
-  duskx::knobCompact(a, t, cv, FdVibrato, cellX(0, 3), row1, kd, "Vibrato", cell - 4, 0, false, false, [](double v) {
+  duskx::knobCompact(a, t, cv, FdVibrato, toneX(3), row1, kd, "Vibrato", 40, 0, false, false, [](double v) {
     char b[16];
     std::snprintf(b, sizeof b, "%.0f ct", 50.0 * v * v);
     return std::string(b);
   });
+  duskx::knobCompact(a, t, cv, FdLevel, toneX(4), row1, kd, "Level", 40, 0, false, false, b16::pct0);
 
   // ---- carrier (column 0, y 148..322)
   b16::block(cv, colX(0), 148, colW, 174, colCar, "CARRIER", "amplitude");
@@ -166,6 +169,7 @@ void drawFmDuoEditor(App& a, const PluginTarget& t, float width) {
         return 12.0 * lv * lv;
       }, 12.0 * std::max({init, sus, 0.05}) * std::max({init, sus, 0.05}));  // scaled to the envelope's own peak
       dusk::graphDrag(a, t, "##modgraph", w0, w1, b + 3, b + 2, "Index envelope: drag sideways for time, up or down for init");
+      gsf::live::item(("modulators/modulator[#modulator:" + std::to_string(m + 1) + "]/graph").c_str());
     }
     duskx::knobCompact(a, t, cv, b + 2, cellX(c, 0), row3, kd, "Init", cell - 4, col, false, false, b16::pct0);
     duskx::knobCompact(a, t, cv, b + 3, cellX(c, 1), row3, kd, "Time", cell - 4, col, false, false,

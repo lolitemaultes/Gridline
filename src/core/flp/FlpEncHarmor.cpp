@@ -30,6 +30,7 @@
 #include "FlpGen.h"
 #include "../PluginInfo.h"
 #include "../../packs/models/harmor.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::enc {
 
@@ -41,7 +42,7 @@ float pv(const PluginState& s, int k) {
   return k >= 0 && static_cast<size_t>(k) < s.params.size() ? s.params[static_cast<size_t>(k)] : std::numeric_limits<float>::quiet_NaN();
 }
 int32_t geti(const Bytes& b, size_t at) { return static_cast<int32_t>(getU32(b, at)); }
-double clampd(double v, double lo, double hi) { return std::isfinite(v) ? std::clamp(v, lo, hi) : lo; }
+double clampd(double v, double lo, double hi) { return std::isfinite(v) ? gl::clampSafe(v, lo, hi) : lo; }
 
 // ------------------------------------------------------------ J-34 fields
 
@@ -734,7 +735,7 @@ void applyPart(const PluginState& g, const hm::PartData& want, int p, int ver, H
     if ((A.hdr[0] < 0.5f) != W.bipolar) A.hdr[0] = W.bipolar ? 0.f : 1.f;
     if (!sameCurve(curveOf(A.env), W.env)) putCurve(A.env, W.env);
     auto scale = [](int32_t& raw, float w, float lo, float hi) {
-      raw = solveInt(raw, -2147483647.0, 2147483647.0, w, [=](int32_t r) { return std::clamp(r / 128.0f, lo, hi); });
+      raw = solveInt(raw, -2147483647.0, 2147483647.0, w, [=](int32_t r) { return gl::clampSafe(r / 128.0f, lo, hi); });
     };
     scale(A.adsr[0], W.att, 0.f, 4.f), scale(A.adsr[1], W.dec, 0.f, 4.f), scale(A.adsr[2], W.sus, -1.f, 1.f), scale(A.adsr[3], W.rel, 0.f, 4.f);
     if (!sameCurve(curveOf(A.lfo), W.lfo)) putCurve(A.lfo, W.lfo);

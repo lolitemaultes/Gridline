@@ -111,6 +111,14 @@ int main() {
     expect(!L.constantBetween(300, 400), "along a ramp");
     expect(L.constantBetween(576, 900) && L.constantBetween(960, 5000), "after the last point and past the clip's end");
     expect(L.constantBetween(900, 576), "either order");
+    {  // K-684: all points on one tick: the first one's value up to there, the last one's after it
+      Song j = s;
+      j.automations[0].points = {{96, 0.2f}, {96, 0.8f}};
+      const AutomationLane J = automationLanes(j)[0];
+      expect(J.valueAt(288) != J.valueAt(289), "a jump on one tick");
+      expect(!J.constantBetween(288, 300) && !J.constantBetween(280, 288.5), "across a jump on one tick");
+      expect(J.constantBetween(200, 288) && J.constantBetween(288.5, 400), "up to the jump and after it");
+    }
     s.automations[0].loop = 384;
     s.playlist[0].loop = true;
     expect(!automationLanes(s)[0].constantBetween(700, 900), "a looping clip is never treated as held");

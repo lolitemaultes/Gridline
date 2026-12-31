@@ -1,6 +1,7 @@
 // Gridline — J-195: route a channel to a free mixer track (see ChannelRoute.h).
 #include "ChannelRoute.h"
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include "../core/I18n.h"
 #include "../core/MenuOps.h"
@@ -8,6 +9,7 @@
 #include "App.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::chanroute {
 
@@ -88,6 +90,39 @@ bool box(App& a, ObjectId channel, const char* id, float width, const char* dev)
   }
   ui::Hint("Mixer track this channel plays through");
   return free;
+}
+
+namespace {
+// The wheel run under way (one channel at a time: the pointer is over one number): its notches not yet a
+// whole step. (The undo step is the app's wheel turn: Document joins a turn's edits into one step.)
+struct WheelRun {
+  ObjectId channel = kNoId;
+  double at = 0;      // the time of its last notch (the interface clock: a script's frames keep their pace on a slow machine)
+  float notches = 0;  // notches not yet a whole step
+} gRun;
+constexpr double kRunRest = 0.4;  // seconds without a notch that start a new run (as the app's wheel turn)
+// The route edits' merge key: the rack's drag of the number uses the same one.
+uint64_t mergeKey(ObjectId channel) { return 0x4D54000000000000ull ^ channel; }
+}  // namespace
+
+bool wheel(App& a, ObjectId channel, float notches) {
+  const Song& s = a.doc.song();
+  const Channel* c = s.channel(channel);
+  if (!c || s.mixer.empty() || notches == 0.0f) return false;
+  // A new run (another channel, or after a rest): its own undo step, never merged into an earlier one.
+  if (gRun.channel != channel || ImGui::GetTime() - gRun.at > kRunRest) {
+    a.doc.endGesture();
+    gRun = {channel, ImGui::GetTime(), 0.0f};
+  }
+  gRun.at = ImGui::GetTime();
+  gRun.notches += notches;  // a trackpad's small notches add up to whole steps
+  const int k = static_cast<int>(std::trunc(gRun.notches + (gRun.notches > 0 ? 1e-4f : -1e-4f)));
+  gRun.notches -= static_cast<float>(k);
+  const int mi = std::max(0, s.mixerIndex(c->mixerTrack));
+  const int ni = gl::clampSafe(mi + k, 0, static_cast<int>(s.mixer.size()) - 1);
+  if (ni == mi) return false;
+  const ObjectId to = s.mixer[static_cast<size_t>(ni)].id;
+  return a.doc.editChannel(channel, "route channel to mixer track", [to](Channel& ch) { ch.mixerTrack = to; }, mergeKey(channel));
 }
 
 }  // namespace gl::chanroute

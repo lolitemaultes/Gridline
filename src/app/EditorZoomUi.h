@@ -75,8 +75,13 @@ void sizeMenu(App& a, const std::string& type, const char* key);
 // Main loop, after every mouse event of the frame is queued and before ImGui::NewFrame():
 // pointer positions over a magnified editor are mapped to its design coordinates.
 void mapPointer();
+// Main loop, right after ImGui::NewFrame(): over a magnified editor the pointer keeps its exact design position (ImGui
+// rounds it to whole pixels, which there are design pixels: a dragged point could not follow to a screen pixel).
+void restorePointer();
 // Main loop, right after ImGui::Render(): the magnified regions' draw lists are scaled.
 void afterRender();
+// K-615: the current Dear ImGui context is about to go (a plugin window closes): nothing of it is kept.
+void windowGone();
 
 // K-404: inline scaled editor regions (multiple editors side by side inside a container such as
 // Studio's Device chain). The caller supplies the height-fitted scale `z` and screen clip rect
@@ -87,9 +92,21 @@ void endInline(const std::string& key);
 // LayoutAudit helper: when `w` is a child window inside an active scaled region this frame (before
 // afterRender() scales its draw list), returns true and fills its origin, scale and screen clip.
 bool pendingWindowTransform(const void* imguiWindow, ImVec2& origin, float& z, ImVec2& clipMin, ImVec2& clipMax);
-// Dev (the item hooks, while the frame is drawn): when `imguiWindow` is inside a magnified editor this
-// frame, its child windows and the popups it opened alike, `p` (design coordinates) becomes where it
-// shows on screen; false (and `p` unchanged) elsewhere.
+// Where the picture of a magnified or reduced editor shows, for one of its windows (its child windows and the popups it
+// opened alike): K-475, the accessibility tree and the keyboard's focus ring stand where the control does.
+struct Shown {
+  const void* region = nullptr;  // the editor's own window (all in it is in design coordinates)
+  void* host = nullptr;          // the window that holds the picture
+  ImVec2 origin{0, 0};
+  float z = 1;
+  bool clipped = false;          // shows only inside clipMin..clipMax (screen); a popup shows whole
+  ImVec2 clipMin{0, 0}, clipMax{0, 0};
+};
+// False where nothing is scaled. `lastFrame`: as last drawn, for the start of a frame, before its windows begin.
+bool shownAt(const void* imguiWindow, Shown& out, bool lastFrame = false);
+ImVec2 toScreen(const Shown& at, ImVec2 p);  // design coordinates to the screen
+// Dev (the item hooks, while the frame is drawn): `p` of `imguiWindow` becomes where it shows on screen; false (and `p`
+// unchanged) where nothing is scaled.
 bool devToScreen(const void* imguiWindow, ImVec2& p);
 
 // Dev checks (--dev-input "edzoom"): the zoom drawn last frame for `key` (0 = not drawn),

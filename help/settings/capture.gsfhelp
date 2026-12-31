@@ -1,0 +1,35 @@
+--- topic
+id: settings/capture/enabled
+kind: setting
+title: Keep my playing
+summary: Gridline keeps everything you play for a while, so a phrase can become notes later.
+keywords: [capture, played, listen, score logger, midi]
+tags: [settings]
+status: draft
+---
+Shown as "Listen to what I play" in Capture's options and in Tools > Score logger. What you play stays on this
+computer: it is never saved in the project or sent to collaborators. An AI assistant may switch it off, never on.
+
+
+--- topic
+id: settings/capture/keepMinutes
+kind: setting
+title: Playing kept for
+summary: How long your playing is kept, from 2 to 60 minutes (less uses less memory).
+keywords: [capture, played, keep, minutes, score logger]
+tags: [settings]
+status: draft
+---
+Shown as "Keep for" in Capture's options. "Forget what I played" empties it at once.
+
+
+--- topic
+id: settings/capture/keepExpression
+kind: setting
+title: Keep expression
+summary: Pitch bend, pressure and controllers are kept with the notes you play.
+keywords: [capture, expression, pitch bend, pressure, mpe]
+tags: [settings]
+status: draft
+---
+With it off, Capture keeps only the notes and the sustain pedal.

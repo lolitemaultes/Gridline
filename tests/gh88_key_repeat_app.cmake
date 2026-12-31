@@ -1,8 +1,8 @@
 # Gridline: GitHub #88, a held typing-keyboard key is one note however long it is held, in the real app
-# (hidden, isolated config and HOME, SDL's dummy audio driver), in all four layouts. Each check holds a
+# (hidden, isolated config and HOME, SDL's dummy audio driver), in Studio and the Tracker. Each check holds a
 # note key: a key-down, several key repeats (as the system's auto-repeat sends them, each in a batch of
 # events of its own), then the key-up, and counts the engine's live note-ons and note-offs: exactly one
-# of each. Checked with the typing keyboard playing in each layout, with the piano roll in front, in the
+# of each. Checked with the typing keyboard playing in each of them, with the piano roll in front, in the
 # Tracker's pattern editor (edit mode off and on: in edit mode the repeats still move down the rows, as a
 # tracker's key repeat does, but the note is auditioned once) and its Instrument screen. Each hold runs twice:
 # with the system's marked repeats, and with every repeat sent as a release and a new press at once. A focus loss
@@ -16,7 +16,7 @@ function(fail what)
 endfunction()
 
 # layout id, the first note key, the shortcut set
-foreach(run "studio;z;studio" "live;a;live" "logic;a;logic" "tracker;z;tracker")
+foreach(run "studio;z;studio" "tracker;z;tracker")
   list(GET run 0 lay)
   list(GET run 1 key)
   list(GET run 2 keyset)
@@ -161,4 +161,4 @@ foreach(run "studio;z;studio" "live;a;live" "logic;a;logic" "tracker;z;tracker")
   file(REMOVE_RECURSE "${dir}")
 endforeach()
 file(REMOVE_RECURSE "${OUT}")
-message(STATUS "GitHub #88: every held key made one note-on and one note-off in every layout")
+message(STATUS "GitHub #88: every held key made one note-on and one note-off in Studio and the Tracker")

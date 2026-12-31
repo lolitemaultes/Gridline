@@ -107,7 +107,8 @@ int main() {
   expect(info != nullptr, "catalogue entry");
   if (!info) return finish();
   expect(static_cast<int>(info->params.size()) == HmParamCount, "parameter count");
-  expect(info->presets.size() >= 2 && info->presets.size() <= 6, "2-6 factory presets");
+  constexpr size_t kHarmorPresets = 48;  // K-481 batch 6 (target 48): the count changes only with its bank batch
+  expect(info->presets.size() == kHarmorPresets, "48 factory presets (K-481 batch 6)");
   bool sane = true;
   for (const auto& p : info->params) sane = sane && !p.name.empty() && p.def >= p.min && p.def <= p.max;
   expect(sane, "every parameter named, defaults in range");

@@ -212,8 +212,16 @@ static bool has_nonnumeric_server_hostnames(const juice_config_t *config) {
 
 static thread_return_t THREAD_CALL resolver_thread_entry(void *arg) {
 	thread_set_name_self("juice resolver");
-	agent_resolve_servers((juice_agent_t *)arg);
+	juice_agent_t *agent = (juice_agent_t *)arg;
+	agent_resolve_servers(agent);
+	atomic_store(&agent->resolver_thread_done, true); // Gridline change (K-839)
 	return (thread_return_t)0;
+}
+
+// Gridline change (K-839): true while the resolver thread runs, so while agent_destroy() would
+// wait for it. Called on the thread that gathers and destroys.
+bool agent_is_resolving(juice_agent_t *agent) {
+	return agent->resolver_thread_started && !atomic_load(&agent->resolver_thread_done);
 }
 
 int agent_gather_candidates(juice_agent_t *agent) {

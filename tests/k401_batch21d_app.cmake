@@ -1,6 +1,6 @@
 # Gridline - the redrawn effect editors of round 21, part four (Pinch, Reverb, Hit Repeater, Pocket FX, Band Splitter,
 # Stereo Matrix, Mute) in the real app (hidden, isolated config and HOME, SDL's dummy audio):
-#   in each layout (Studio, Clips, Smooth, Tracker):
+#   in Studio and Tracker:
 #   1. a right-click on one of the editor's switches and on one of its knobs or faders opens the parameter menu;
 #   2. a real pointer drag on that control changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch flips it;
@@ -80,7 +80,7 @@ function(pval frame k)
 endfunction()
 
 # <type> <switch parameter> <x offset on it, logical px> <knob or fader parameter> (the effect editor window is "fxeditor").
-# Reverb's model switch: its second segment (Plate); Band Splitter: Link (near the top, inside the Clips device chain).
+# Reverb's model switch: its second segment (Plate); Band Splitter: Link (near the top).
 set(editors
   "gl.squeeze 16 0 1"
   "gl.reverb 21 40 9"
@@ -89,7 +89,7 @@ set(editors
   "gl.splitter 33 0 2"
   "gl.stereomatrix 9 0 1"
   "gl.mute 0 0 2")
-set(layouts studio live logic tracker)
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)

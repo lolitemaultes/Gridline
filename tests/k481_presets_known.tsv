@@ -1,0 +1,6 @@
+# K-481: factory presets that fail preset-check today (engine/PresetCheck.h rules). K-481 step 2 (the audit of the
+# existing presets) fixes them and removes their lines. The list may only shrink: a listed preset that passes, or
+# no longer exists, fails the k481_presets_check gate until its line is removed. Never add a line to pass the gate.
+# type	preset	what fails (2026-12-11)
+gl.minitrim	Up 6 dB	true peak +3.05 dBTP
+gl.patcherfx	Macros centred	true peak +2.06 dBTP

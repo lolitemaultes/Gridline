@@ -115,7 +115,7 @@ parts:
       esac
       python3 tools/release/fetch-media-tools.py --target "$target" --out "$CRAFT_PART_BUILD/media/tools" --work "$CRAFT_PART_BUILD/media/work"
       cmake -S . -B "$CRAFT_PART_BUILD/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
-        -DGRIDLINE_DEV_ASSETS=OFF -DGRIDLINE_GUI_TESTS=OFF "-DGRIDLINE_MEDIA_TOOLS_DIR=$CRAFT_PART_BUILD/media/tools"
+        -DGRIDLINE_DEV_ASSETS=OFF -DGRIDLINE_BUILD_TESTS=OFF "-DGRIDLINE_MEDIA_TOOLS_DIR=$CRAFT_PART_BUILD/media/tools"
       cmake --build "$CRAFT_PART_BUILD/build" -j"$CRAFT_PARALLEL_BUILD_COUNT" --target gridline gridline-app
       # The programs, assets, desktop entry, icons and Import from URL's programs (not the Gridline
       # Suite plugins: hosts outside the snap could not load them).

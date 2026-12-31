@@ -105,7 +105,7 @@ std::string ago(int64_t then, int64_t now) {
     case recents::AgeUnit::Minutes: return fmtN(tr("%lld min ago"), g.count);
     case recents::AgeUnit::Hours: return fmtN(tr("%lld h ago"), g.count);
     case recents::AgeUnit::Yesterday: return tr("yesterday");
-    case recents::AgeUnit::Days: return fmtN(tr("%lld days ago"), g.count);
+    case recents::AgeUnit::Days: return i18n::plural(static_cast<long>(g.count), "%d day ago", "%d days ago");
     case recents::AgeUnit::Date: {
       const std::time_t t = static_cast<std::time_t>(then);
       std::tm tmv{};
@@ -258,7 +258,7 @@ void refresh(App& a, const char* search) {
   // entries: Start (actions), the projects, the settings
   const bool searching = search && *search;
   if (!searching) {
-    m.entries.push_back({Kind::Section, -1, tr("Start")});
+    m.entries.push_back({Kind::Section, -1, tr(C_("begin", "Start"))});
     m.entries.push_back({Kind::Join, -1, ""});
     m.entries.push_back({Kind::New, -1, ""});
     if (!m.openName.empty()) m.entries.push_back({Kind::Share, -1, ""});
@@ -294,7 +294,7 @@ Status statusOf(const ListRow& r, const Look& C) {
   if (r.state == St::Missing) return {tr("Folder not found. Moved or renamed?"), theme::withAlpha(C.danger, 0.95f), 0, false};
   if (!r.needVersion.empty()) return {fmtS(tr("Needs Gridline %s"), r.needVersion), theme::lit(P.hot), P.hot, false};
   if (r.review > 0 && r.admin)
-    return {r.review == 1 ? std::string(tr("1 change to review")) : fmtN(tr("%lld changes to review"), static_cast<long long>(r.review)), theme::lit(P.hot), P.hot,
+    return {i18n::plural(static_cast<long>(r.review), "%d change to review", "%d changes to review"), theme::lit(P.hot), P.hot,
             false};
   if (!r.workingNow.empty()) {
     // (an empty name: this user on another computer)
@@ -302,18 +302,18 @@ Status statusOf(const ListRow& r, const Look& C) {
     std::vector<std::string> who = r.workingNow;
     for (std::string& n : who)
       if (n.empty()) n = tr("you on another computer");
-    const std::string names = joinNames(who, tr("and"), tr("%d others"));
-    return {fmtS(r.workingNow.size() == 1 ? tr("%s is working on it now") : tr("%s are working on it now"), names), C.text, P.led, true};
+    const std::string names = joinNames(who, tr("and"), who.size() > 3 ? i18n::plural(static_cast<long>(who.size()) - 2, "%d other", "%d others") : std::string());
+    return {i18n::plural(static_cast<long>(r.workingNow.size()), "%s is working on it now", "%s are working on it now", names), C.text, P.led, true};
   }
   if (r.openHere) return {tr("Open here"), C.dim, C.accent, false};
   if (r.pending > 0)
-    return {r.pending == 1 ? std::string(tr("1 change not sent yet")) : fmtN(tr("%lld changes not sent yet"), static_cast<long long>(r.pending)), C.dim, 0,
+    return {i18n::plural(static_cast<long>(r.pending), "%d change not sent yet", "%d changes not sent yet"), C.dim, 0,
             false};
   if (r.lastSeenAt > 0) return {fmtS(tr("Someone was here %s"), ago(r.lastSeenAt, now)), C.dim, 0, false};
   if (r.unreachable) return {tr("Nobody reachable right now"), C.faint, 0, false};
   if (r.lastSyncMs > 0) return {fmtS(tr("Synced %s"), ago(static_cast<int64_t>(r.lastSyncMs / 1000), now)), C.dim, 0, false};
   if (!r.hasCard) return {tr("Open it once to see its members"), C.faint, 0, false};
-  return {r.members.size() == 1 ? std::string(tr("Only you so far")) : fmtN(tr("%lld members"), static_cast<long long>(r.members.size())), C.dim, 0, false};
+  return {r.members.size() == 1 ? std::string(tr("Only you so far")) : i18n::plural(static_cast<long>(r.members.size()), "%d member", "%d members"), C.dim, 0, false};
 }
 
 std::string memberLine(const ListRow& r, const ListMember& m) {
@@ -488,7 +488,7 @@ TileFrame beginTile(App& a, int i, ImVec2 p, const launcher::Layout& L, const Lo
   else if (!f.hov && M().tipId == ImGui::GetItemID()) M().tipId = 0;
   f.tip = f.hov && a.now - M().tipSince >= 0.45;
   f.ht = animate(ImGui::GetID("##hov"), f.hov || (focused && keyNav));
-  f.r = theme::kRadiusLg + 2;
+  f.r = theme::radiusLg() + 2;
   ImDrawList* dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(f.p0, f.p1, theme::mix(C.card, C.cardHover, f.ht), f.r);
   f.t0 = ImVec2(p.x + 1, p.y + 1);
@@ -673,7 +673,7 @@ bool drawProject(App& a, int i, const ListRow& r, ImVec2 p, const launcher::Layo
       x -= 6;
     };
     if (!gone && r.pending > 0)
-      chip(fmtN(tr("%lld UNSENT"), static_cast<long long>(r.pending)), C.dim, C.line);
+      chip(i18n::plural(static_cast<long>(r.pending), "%d UNSENT", "%d UNSENT"), C.dim, C.line);
     if (!gone && r.review > 0 && r.admin) chip(fmtN(tr("%lld TO REVIEW"), static_cast<long long>(r.review)), theme::lit(P.hot), theme::withAlpha(P.hot, 0.5f));
   }
   // members, bottom left of the thumbnail
@@ -715,7 +715,7 @@ bool drawProject(App& a, int i, const ListRow& r, ImVec2 p, const launcher::Layo
     if (ImGui::InvisibleButton("##more", ImVec2(bs, bs))) openMenuFor(r);
     const bool mh = ImGui::IsItemHovered();
     if (mh) ImGui::SetTooltip("%s", tr("More"));
-    dl->AddRectFilled(m0, ImVec2(m0.x + bs, m0.y + bs), theme::withAlpha(mh ? C.cardHover : C.card, 0.92f), theme::kRadius + 1);
+    dl->AddRectFilled(m0, ImVec2(m0.x + bs, m0.y + bs), theme::withAlpha(mh ? C.cardHover : C.card, 0.92f), theme::radius() + 1);
     ui::drawIcon(dl, ui::Icon::More, ImVec2(m0.x + bs * 0.5f, m0.y + bs * 0.5f), 14, mh ? C.text : C.dim);
     bool fh = false;
     if (!fav && !r.id.empty()) {
@@ -724,7 +724,7 @@ bool drawProject(App& a, int i, const ListRow& r, ImVec2 p, const launcher::Layo
       if (ImGui::InvisibleButton("##fav", ImVec2(bs, bs))) setFavourite(a, r.id, true);
       fh = ImGui::IsItemHovered();
       if (fh) ImGui::SetTooltip("%s", tr("Add to favourites"));
-      dl->AddRectFilled(f0, ImVec2(f0.x + bs, f0.y + bs), theme::withAlpha(fh ? C.cardHover : C.card, 0.92f), theme::kRadius + 1);
+      dl->AddRectFilled(f0, ImVec2(f0.x + bs, f0.y + bs), theme::withAlpha(fh ? C.cardHover : C.card, 0.92f), theme::radius() + 1);
       ui::drawIcon(dl, fh ? ui::Icon::HeartFilled : ui::Icon::Heart, ImVec2(f0.x + bs * 0.5f, f0.y + bs * 0.5f + 0.5f), 14, fh ? C.heart : C.dim);
     }
     overMenu = mh || fh;
@@ -747,7 +747,7 @@ bool drawProject(App& a, int i, const ListRow& r, ImVec2 p, const launcher::Layo
 
 void drawSection(App& a, ImDrawList* dl, ImVec2 p, const launcher::Rect& r, const std::string& name, const Look& C) {
   std::string up = name;
-  for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  up = i18n::upper(up);
   const float y = std::round(p.y + r.h - 22);
   const float upW = measure(a.fontMono, theme::kFontLabel, up.c_str()).x;
   dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(std::round(p.x + 2), y), C.faint, up.c_str());
@@ -846,7 +846,7 @@ const char* noteText() {
   return "";
 }
 
-std::string liveText() { return M().live == 1 ? std::string(tr("1 LIVE")) : fmtN(tr("%lld LIVE"), static_cast<long long>(M().live)); }
+std::string liveText() { return i18n::plural(static_cast<long>(M().live), "%d LIVE", "%d LIVE"); }
 
 }  // namespace
 

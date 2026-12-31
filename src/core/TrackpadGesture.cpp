@@ -1,5 +1,6 @@
 // Gridline — K-410: platform-agnostic trackpad gesture bus (see TrackpadGesture.h).
 #include "TrackpadGesture.h"
+#include "ClampSafe.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -128,13 +129,13 @@ bool GestureState::consumePan2D(bool hovered, float x0, float y0, float x1, floa
 void SmartZoomTimeline::toggle(const Song& s, float& pxPerTick, float& scrollX, float anchorPx, float fitPxPerTick, float fitScrollX,
                                float minScrollX, double zoomMul) {
   if (!(pxPerTick > 0.0f) || !std::isfinite(pxPerTick)) return;
-  const float safeFit = static_cast<float>(timeline::clampZoom(s, fitPxPerTick > 0.0f ? fitPxPerTick : pxPerTick));
+  const float safeFit = static_cast<float>(timeline::clampZoom(s, fitPxPerTick > 0.0f ? fitPxPerTick : pxPerTick, farPxPerTick));
   const float safeFitScroll = std::max(minScrollX, std::isfinite(fitScrollX) ? fitScrollX : minScrollX);
 
   if (hasSaved && savedPx > 0.0f && targetPx > 0.0f) {
     const double drift = std::fabs(std::log(static_cast<double>(pxPerTick) / static_cast<double>(targetPx)));
     if (drift < 0.25) {
-      pxPerTick = static_cast<float>(timeline::clampZoom(s, savedPx));
+      pxPerTick = static_cast<float>(timeline::clampZoom(s, savedPx, farPxPerTick));
       scrollX = std::max(minScrollX, savedScroll);
       hasSaved = false;
       zoomedIn = false;
@@ -157,7 +158,7 @@ void SmartZoomTimeline::toggle(const Song& s, float& pxPerTick, float& scrollX, 
 
   // Otherwise zoom in smoothly around the pointer's tick and remember where we came from.
   const double mul = std::max(1.25, zoomMul);
-  timeline::zoomAt(s, pxPerTick, scrollX, mul, anchorPx);
+  timeline::zoomAt(s, pxPerTick, scrollX, mul, anchorPx, farPxPerTick);
   scrollX = std::max(minScrollX, scrollX);
   targetPx = pxPerTick;
   zoomedIn = true;
@@ -170,8 +171,8 @@ void SmartZoomRange::toggle(double& viewStart, double& viewLen, double totalFram
   if (hasSaved && savedLen > 0.0 && targetLen > 0.0) {
     const double drift = std::fabs(std::log(viewLen / targetLen));
     if (drift < 0.25) {
-      viewLen = std::clamp(savedLen, 16.0, n * 1.02);
-      viewStart = std::clamp(savedStart, 0.0, std::max(0.0, n - viewLen));
+      viewLen = gl::clampSafe(savedLen, 16.0, n * 1.02);
+      viewStart = gl::clampSafe(savedStart, 0.0, std::max(0.0, n - viewLen));
       hasSaved = false;
       zoomedIn = false;
       return;
@@ -191,9 +192,9 @@ void SmartZoomRange::toggle(double& viewStart, double& viewLen, double totalFram
   }
 
   const double mul = std::max(1.25, zoomMul);
-  const double nextLen = std::clamp(viewLen / mul, 16.0, n * 1.02);
+  const double nextLen = gl::clampSafe(viewLen / mul, 16.0, n * 1.02);
   const double t = std::clamp((anchorFrame - viewStart) / viewLen, 0.0, 1.0);
-  viewStart = std::clamp(anchorFrame - t * nextLen, 0.0, std::max(0.0, n - nextLen));
+  viewStart = gl::clampSafe(anchorFrame - t * nextLen, 0.0, std::max(0.0, n - nextLen));
   viewLen = nextLen;
   targetLen = nextLen;
   zoomedIn = true;

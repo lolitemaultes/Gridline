@@ -117,9 +117,8 @@ the song's key.
 
 ## Layouts
 
-The keyboard works the same in every layout (Studio, Clips, Smooth and Tracker): it drives the
-song's channels, mixer and patterns, which every layout has, even where Clips shows them as tracks
-and clips instead of a channel rack.
+The keyboard works the same in both layouts (Studio and Tracker): it drives the song's channels,
+mixer and patterns, which both layouts have.
 
 ## Collaboration and undo
 

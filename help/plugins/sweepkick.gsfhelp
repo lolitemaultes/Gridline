@@ -1,0 +1,113 @@
+--- topic
+id: plugin[gl.sweepkick]
+kind: window
+title: Sweep Kick
+summary: A kick drum made from a sine that sweeps down, with click and distortion.
+keywords: [kick, drum, sweep, sine]
+tags: [plugins, instruments]
+status: draft
+---
+You set the start and end pitch, how fast the pitch falls, the amp decay, the click and the distortion. There are First and Reference engines. The Seed setting is kept for FL projects; neither engine uses it.
+
+--- topic
+id: plugin[gl.sweepkick]/params/maxFreq
+kind: pluginParam
+param: 0
+title: Max freq
+summary: The pitch the kick starts at, in cents.
+keywords: [pitch, start, sweep]
+tags: [plugins, instruments]
+status: draft
+---
+In Reference, higher keys start higher.
+
+--- topic
+id: plugin[gl.sweepkick]/params/minFreq
+kind: pluginParam
+param: 1
+title: Min freq
+summary: The pitch the kick falls to, in cents.
+keywords: [pitch, end, sweep]
+tags: [plugins, instruments]
+status: draft
+---
+In Reference it does not follow the key.
+
+--- topic
+id: plugin[gl.sweepkick]/params/freqDecay
+kind: pluginParam
+param: 2
+title: Freq decay
+summary: How fast the pitch falls from max to min.
+keywords: [pitch, decay, sweep]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sweepkick]/params/ampDecay
+kind: pluginParam
+param: 3
+title: Amp decay
+summary: How long the kick rings.
+keywords: [decay, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sweepkick]/params/click
+kind: pluginParam
+param: 4
+title: Click
+summary: Adds a click to the start of the kick.
+keywords: [click, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sweepkick]/params/distortion
+kind: pluginParam
+param: 5
+title: Distortion
+summary: Adds grit and drive.
+keywords: [distortion, drive]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sweepkick]/params/seed
+kind: pluginParam
+param: 6
+title: Seed
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [seed, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Neither engine has a random element, so the seed has nothing to change; the value is written back unchanged on export.
+
+--- topic
+id: plugin[gl.sweepkick]/params/engine
+kind: pluginParam
+param: 7
+title: Engine
+summary: The First or Reference engine.
+keywords: [engine, reference]
+tags: [plugins, instruments]
+status: draft
+---
+New instances use Reference. In Reference, letting go of the key fades the kick out unless the channel's volume envelope is on.
+
+--- topic
+id: plugin[gl.sweepkick]/params/level
+kind: pluginParam
+param: 8
+title: Level
+summary: The kick's output level.
+keywords: [level, volume]
+tags: [plugins, instruments]
+status: draft
+---

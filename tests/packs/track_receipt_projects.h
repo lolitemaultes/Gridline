@@ -369,6 +369,6 @@ void runProjectTests(const std::string& dir) {
 
 }  // namespace prj
 
-void runProjectTests(const std::string& dir) { prj::runProjectTests(dir); }
+[[maybe_unused]] void runProjectTests(const std::string& dir) { prj::runProjectTests(dir); }
 
 }  // namespace

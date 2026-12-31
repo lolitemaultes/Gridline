@@ -1,6 +1,7 @@
 // Gridline — "modulation" pack: Chord Generator editor (gl.chord), round 22 option B "Chord families and strum
 // graph", 600 x 560.
-//   Chord: the eighteen shapes in family rows (triads; sixths and sevenths; ninths; stacks);
+//   Chord: the eighteen shapes in family rows (triads; sixths and sevenths; ninths; stacks), then "Lane chord"
+//          (K-477 H4: the chord lane's chord, voiced from the key; previewed with the chord at the playhead);
 //   Voicing: the keyboard (C3..B5) with the voiced notes lit for a played C4 and an interval tag over each
 //            (chordVoicing: inversions, Drop 2 / Open / Wide, the bass octave), then Inversion, Voicing, Bass;
 //   Strum and level: Strum, Vel spread, Transpose, the strum order, and a graph of when and how hard each
@@ -9,9 +10,11 @@
 //            steps the order.
 #include <algorithm>
 #include <cmath>
+#include "../../core/Harmony.h"
 #include "modulation_dsp.h"
 #include "modulation_ui.h"
 #include "notefx_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation {
 
@@ -28,7 +31,7 @@ struct Family {
 const Family kFamilies[4] = {{"Triads", {0, 1, 5, 6, 7, 8}, 6},
                              {"Sixths, sevenths", {9, 10, 2, 3, 4, 0}, 5},
                              {"Ninths", {11, 12, 13, 0, 0, 0}, 3},
-                             {"Stacks", {14, 15, 16, 17, 0, 0}, 4}};
+                             {"Stacks", {14, 15, 16, 17, kChLaneChord, 0}, 5}};
 
 // The interval's name from the root: by pitch class, a ninth or eleventh where the shape reaches past the octave.
 std::string intervalTag(int v, const ChordShape& sh) {
@@ -49,9 +52,26 @@ void chordEditorB(EditTarget& e) {
   const PluginTarget t = nfx::target(e);
   const PluginState st = *e.st;
   const auto& shapes = chordShapes();
-  const int cur = std::clamp(e.ip(ChType), 0, static_cast<int>(shapes.size()) - 1);
+  const int cur = gl::clampSafe(e.ip(ChType), 0, kChLaneChord);
+  const bool laneChord = cur == kChLaneChord;
   float iv[8];
-  const int n = chordVoicing(st, iv);
+  int n = chordVoicing(st, iv);
+  // K-477 H4: "Lane chord" previews the lane's chord at the playhead (else the lane's first chord) from C4.
+  const HarmonyChord* laneAt = nullptr;
+  if (laneChord) {
+    const Harmony& hh = a.doc.song().harmony;
+    laneAt = harmony::chordAt(hh, static_cast<Tick>(a.engine.position()));
+    if (!laneAt && !hh.chords.empty()) laneAt = &*std::min_element(hh.chords.begin(), hh.chords.end(), [](const HarmonyChord& x, const HarmonyChord& y) { return x.start < y.start; });
+    if (laneAt) {
+      const auto pc = harmony::pitchClasses(laneAt->spell);
+      uint16_t mask = 0;
+      for (int k = 0; k < 12; ++k)
+        if (pc[static_cast<size_t>(k)]) mask = static_cast<uint16_t>(mask | (1u << k));
+      const int bass = ((laneAt->spell.bass >= 0 ? laneAt->spell.bass : laneAt->spell.root) % 12 + 12) % 12;
+      n = std::max(1, laneChordVoicing(st, 60, mask, bass, iv));
+    }
+  }
+  const char* const curName = laneChord ? "Lane chord" : shapes[static_cast<size_t>(cur)].name;
   const int tr = e.ip(ChTranspose);
   ImGui::PushID(kType);
   dusk::Canvas cv = nfx::begin(e, kH);
@@ -63,7 +83,10 @@ void chordEditorB(EditTarget& e) {
   float y = nfx::kTop;
   {
     char note[64];
-    std::snprintf(note, sizeof note, "%s  \xC2\xB7  %d %s", i18n::tr(shapes[static_cast<size_t>(cur)].name), n, i18n::tr("notes"));
+    if (laneChord)
+      std::snprintf(note, sizeof note, "%s  \xC2\xB7  %s", i18n::tr(curName), i18n::tr(laneAt ? "from the song" : "the song has no chords"));
+    else
+      std::snprintf(note, sizeof note, "%s  \xC2\xB7  %s", i18n::tr(curName), i18n::plural(n, "%d note", "%d notes").c_str());
     nfx::card(cv, "chord", x0, y, W, 158, "Chord", note);
     const float lw = 118, gap = 4, bh = 24, bw = (W - 2 * in - lw - gap * 5) / 6.0f;
     ImGui::PushID(ChType + 104729);
@@ -72,8 +95,9 @@ void chordEditorB(EditTarget& e) {
       nfx::caption(cv, x0 + in, yy + 7, kFamilies[r].name);
       for (int j = 0; j < kFamilies[r].n; ++j) {
         const int i = kFamilies[r].idx[j];
-        lg::segment(a, t, cv, ChType, i, static_cast<int>(shapes.size()), cur, x0 + in + lw + j * (bw + gap), yy, bw, bh,
-                    shapes[static_cast<size_t>(i)].name, false, hot, "chord", lg::kFValue);
+        audit::nextGridCell();  // K-544: the chords are a grid of cells, not a button row
+        lg::segment(a, t, cv, ChType, i, kChLaneChord + 1, cur, x0 + in + lw + j * (bw + gap), yy, bw, bh,
+                    i == kChLaneChord ? "Lane chord" : shapes[static_cast<size_t>(i)].name, false, hot, "chord", lg::kFValue);
       }
     }
     ImGui::PopID();
@@ -92,11 +116,11 @@ void chordEditorB(EditTarget& e) {
       const int k = static_cast<int>(std::lround(60 + tr + iv[i]));
       if (k >= 0 && k < 128) lit[k] = true;
       if (k < lo || k > hi) continue;
-      const std::string tag = intervalTag(static_cast<int>(std::lround(iv[i])), shapes[static_cast<size_t>(cur)]);
+      const std::string tag =
+          laneChord ? std::string(nfx::noteNameOf(k)) : intervalTag(static_cast<int>(std::lround(iv[i])), shapes[static_cast<size_t>(cur)]);
       const float tw = lg::textW(cv, app().fontMonoBold, 10.0f, tag.c_str()) + 10.0f, cx = g.cx(k);
       const ImVec2 t0 = cv.p(cx - tw * 0.5f, y + 34), t1 = cv.p(cx + tw * 0.5f, y + 50);
-      cv.dl->AddRectFilled(t0, t1, theme::withAlpha(hot, 0.20f), cv.d(8.0f));
-      cv.dl->AddRect(t0, t1, theme::withAlpha(hot, 0.70f), cv.d(8.0f), 0, 1.0f);
+      gl::ui::face::tag(cv.dl, t0, t1, cv.d(3.0f));  // K-536: read-only, no lit rim
       ImGui::PushFont(app().fontMonoBold, cv.font(10.0f));
       theme::centreText(cv.dl, ImGui::GetFont(), cv.font(10.0f), t0, t1, hot, tag.c_str());
       ImGui::PopFont();
@@ -111,7 +135,8 @@ void chordEditorB(EditTarget& e) {
     nfx::caption(cv, x0 + 224, yy, "Voicing");
     lg::seg(a, t, cv, ChSpread, x0 + 224, yy + 18, 200, nfx::kCtl, kSpr, 4, false, hot, false, "voicing", lg::kFValue);
     nfx::caption(cv, x0 + 436, yy, "Bass");
-    lg::toggle(a, t, cv, ChBass, x0 + 436, yy + 18, W - in - 436, nfx::kCtl, "Octave below", hot);
+    // (a switch's name starts 2 px in: this puts it under the title)
+    lg::toggle(a, t, cv, ChBass, x0 + 434, yy + 18, W - in - 434, nfx::kCtl, "Octave below", hot);
   }
 
   // ---- Strum and level

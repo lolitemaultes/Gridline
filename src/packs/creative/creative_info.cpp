@@ -80,14 +80,25 @@ PluginInfo octaFilter() {
   auto U = [](int u, int f) { return unitParam(u, f); };
   p.presets = {
       {"Multimode low", {}},
-      {"Low pass 24 drive", {{U(0, UType), 11.f}, {U(0, UCut), 0.55f}, {U(0, URes), 0.35f}, {U(0, ULow), 0.6f}}},
+      {"Low pass 24 drive", {{U(0, UType), 11.f}, {U(0, UCut), 0.55f}, {U(0, URes), 0.35f}, {U(0, ULow), 0.6f}, {U(0, UOut), 1.1f}}},
       {"Two-stage band", {{U(0, UType), 4.f}, {U(0, UOrder), 2.f}, {U(0, UNext), 1.f}, {U(1, UEnabled), 1.f}, {U(1, UType), 4.f},
                           {U(1, UCut), 0.7f}, {U(1, UIn), 0.f}}},
       {"Split highs and lows", {{U(0, UType), 3.f}, {U(0, UCut), 0.45f}, {U(0, URes), 0.1f}, {U(0, UPan), -0.6f}, {U(1, UEnabled), 1.f},
-                                {U(1, UType), 6.f}, {U(1, UCut), 0.45f}, {U(1, URes), 0.1f}, {U(1, UPan), 0.6f}}},
-      {"Driven shaper", {{U(0, UOrder), 0.f}, {U(0, UWsOn), 1.f}, {U(0, UWsPre), 1.5f}, {U(0, UOut), 0.9f}}},
+                                {U(1, UType), 6.f}, {U(1, UCut), 0.45f}, {U(1, URes), 0.1f}, {U(1, UPan), 0.6f},
+                                {U(0, UOut), 1.12f}, {U(1, UOut), 1.12f}}},
+      {"Driven shaper", {{U(0, UOrder), 0.f}, {U(0, UWsOn), 1.f}, {U(0, UWsPre), 1.5f}, {U(0, UOut), 0.46f}}},
       {"Peaking comb", {{U(0, UType), 9.f}, {U(0, UOrder), 3.f}, {U(0, UOut), 0.3f}, {U(1, UEnabled), 1.f}, {U(1, UType), 9.f}, {U(1, UOrder), 3.f},
                         {U(1, UCut), 0.65f}, {U(1, UOut), 0.3f}, {OfMaster, 0.5f}}},
+      {"Warm low pass", {{U(0, UType), 3.f}, {U(0, UCut), 0.7f}, {U(0, URes), 0.1f}}},
+      {"Gentle high pass", {{U(0, UType), 6.f}, {U(0, UCut), 0.05f}, {U(0, URes), 0.1f}}},
+      {"Resonant low pass", {{U(0, UType), 3.f}, {U(0, UCut), 0.5f}, {U(0, URes), 0.7f}}},
+      {"Ladder squelch", {{U(0, UType), 11.f}, {U(0, UCut), 0.45f}, {U(0, URes), 0.75f}, {U(0, ULow), 0.8f}, {U(0, UOut), 0.8f}}},
+      {"Steep low pass", {{U(0, UType), 3.f}, {U(0, UOrder), 3.f}, {U(0, UCut), 0.6f}, {U(0, URes), 0.2f}}},
+      {"Stereo tone split", {{U(0, UType), 3.f}, {U(0, UCut), 0.55f}, {U(0, URes), 0.1f}, {U(0, UPan), -0.5f}, {U(0, UOut), 0.85f}, {U(1, UEnabled), 1.f}, {U(1, UType), 3.f}, {U(1, UCut), 0.8f}, {U(1, URes), 0.1f}, {U(1, UPan), 0.5f}, {U(1, UOut), 0.85f}}},
+      {"Band stop", {{U(0, UType), 5.f}, {U(0, UCut), 0.55f}, {U(0, URes), 0.5f}}},
+      {"Low shelf lift", {{U(0, UType), 8.f}, {U(0, UCut), 0.3f}, {U(0, ULow), 0.55f}}},
+      {"High shelf air", {{U(0, UType), 10.f}, {U(0, UCut), 0.75f}, {U(0, ULow), 0.58f}}},
+      {"Band limit", {{U(0, UType), 6.f}, {U(0, UCut), 0.15f}, {U(0, URes), 0.1f}, {U(0, UNext), 1.f}, {U(1, UEnabled), 1.f}, {U(1, UType), 3.f}, {U(1, UCut), 0.75f}, {U(1, URes), 0.1f}, {U(1, UIn), 0.f}}},
   };
   p.params[OfModel] = ch("Engine", {"Legacy", "Reference"}, 1);
   p.legacyModelParam = OfModel;

@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
   gl::test::hermeticTestEnv("patchplayer");
   const PluginInfo* info = findPlugin(kPatchPlayerType);
   expect(info && info->params.size() == PpCount && info->kind == PluginKind::Generator && info->usesSample, "patch player in the catalogue");
-  expect(info && info->name == "Patch Player" && info->presets.size() >= 2 && info->presets.size() <= 6 && info->editorWidth > 0,
+  expect(info && info->name == "Patch Player" && info->presets.size() == 16 && info->editorWidth > 0,
          "name, presets, editor width");
   expect(info && info->params[PpPatch].choices.size() == 129 && info->params[PpBank].choices.size() == 130, "patch and bank are stepped choices");
   {

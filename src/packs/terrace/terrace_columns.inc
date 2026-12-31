@@ -51,8 +51,37 @@ void card(Ctx& c, const char* n, float x, float y, float w, float h, ImU32 strip
 }
 std::string caps(const char* s) {
   std::string up = tr(s);
-  for (char& ch : up) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+  up = i18n::upper(up);
   return up;
+}
+// K-545: a band's and a route target's name in the interface language (terrace_info.cpp keeps the English ones).
+const char* bandText(int band, int bands) {
+  static const char* const four[kBands] = {C_("frequency band", "Low"), C_("frequency band", "Low mid"), C_("frequency band", "High mid"), C_("frequency band", "High")};
+  if (bands == 3 && band == 1) return tr(C_("frequency band", "Mid"));
+  if (bands == 3 && band == 2) band = 3;
+  return tr(four[std::clamp(band, 0, kBands - 1)]);
+}
+std::string bandCapsText(int band, int bands) { return i18n::upper(bandText(band, bands)); }
+std::string targetBand(int target, int bands) {
+  const int b = (target - TgBand0) / TbCount;
+  char four[32];
+  std::snprintf(four, sizeof four, tr("Band %d"), 4);
+  return bands == 3 && b == 3 ? std::string(four) : std::string(bandText(b, bands));
+}
+const char* targetWords(int k) {
+  static const char* const w[TbCount] = {i18n::N_("%s depth"), i18n::N_("%s cutoff depth"), i18n::N_("%s pan depth"), i18n::N_("%s step size"),
+                                         i18n::N_("%s swing"), i18n::N_("%s gain"),         i18n::N_("%s cutoff"),    i18n::N_("%s pan")};
+  return w[k];
+}
+std::string targetText(int target, int bands) {
+  if (target <= TgNone || target >= TgCount || target >= TgSplit1) return tr(targetName(target, bands).c_str());
+  return keycaps::fill(targetWords((target - TgBand0) % TbCount), {targetBand(target, bands)});
+}
+// What the route moves, without its band ("cutoff depth"): the band stands on a line of its own.
+std::string targetPart(int target) {
+  std::string s = keycaps::fill(targetWords((target - TgBand0) % TbCount), {std::string()});
+  s.erase(0, s.find_first_not_of(" :\xC2\xA0"));
+  return s;
 }
 // A caps caption vertically centred in [y, y + h); returns its width.
 float cap(Ctx& c, float x, float y, float h, const char* s, ImU32 col = 0) {
@@ -68,9 +97,23 @@ void title(Ctx& c, float x, float y, const char* t, const char* note = nullptr, 
 
 // A switch face of the family (lit: tinted, bottom bar in `tone`).
 bool sw(Ctx& c, const char* id, float x, float y, float w, float h, const char* label, bool on, ImU32 tone = 0, const char* hint = nullptr, bool led = false,
-        float pt = kFB) {
+        float pt = kFB, ParamId pid = {}) {
+  if (led) {  // K-542 (user 2026-12-17): an [Off | On] pair beside the name, no LED dot (true: the caller flips the state)
+    dusk::OnOffOpts o;
+    o.accent = tone ? tone : c.L.acc, o.fontPt = pt * kTextScale;
+    o.textTop = &rowTopPx;  // the name and the words on the row's baseline (textV's rule)
+    const bool hasPid = pid.owner != kNoId;
+    const int pick = dusk::onOffDraw(cvOf(c), id, x, y, w, h, label, on, o, [&](int side) {
+      // every item of the pair keeps a path: the name the parameter's own, each side its option (as dusk::onOff)
+      if (hasPid) side < 0 ? pui::nameParamItem(pid) : pui::nameParamItem(pid, side);
+      else if (side < 0) gsf::live::autoItem(id);
+      if (ImGui::IsItemHovered() && hint) app().setHint(i18n::tr(hint));
+    });
+    return pick >= 0;
+  }
   bool hov = false;
   const bool clicked = hit(c, id, x, y, w, h, &hov);
+  if (pid.owner != kNoId) pui::nameParamItem(pid);  // (k482: a parameter's face keeps the parameter's path)
   const dusk::Canvas cv = cvOf(c);
   const ImU32 tn = tone ? tone : c.L.acc;
   const ImVec2 p0 = c.p(x, y), p1 = c.p(x + w, y + h);
@@ -86,36 +129,61 @@ bool sw(Ctx& c, const char* id, float x, float y, float w, float h, const char* 
   return clicked;
 }
 // A segmented choice; returns the clicked index or -1.
-int segs(Ctx& c, const char* id, float x, float y, float w, float h, const char* const* labels, int n, int cur, ImU32 tone = 0, const char* hint = nullptr) {
+int segs(Ctx& c, const char* id, float x, float y, float w, float h, const char* const* labels, int n, int cur, ImU32 tone = 0, const char* hint = nullptr,
+         bool fit = false) {
   int out = -1;
   ImGui::PushID(id);
-  const float cw = (w - 2.0f * static_cast<float>(n - 1)) / static_cast<float>(n);
+  // `fit` (K-544, Q-16): each cell as wide as its own word (bold) and 8 px each side, the room left shared equally;
+  // otherwise equal cells
+  float cws[16], left = w - 2.0f * static_cast<float>(n - 1);
+  for (int i = 0; i < n && i < 16; ++i) cws[i] = fit ? textSize(c, fBold(), kFB, labels[i]).x + 16.0f : 0.0f, left -= cws[i];
+  float cx = x;
   for (int i = 0; i < n; ++i) {
+    const float cw = (i < 16 ? cws[i] : 0.0f) + std::max(0.0f, left) / static_cast<float>(n);
     ImGui::PushID(i);
-    if (sw(c, "##s", x + (cw + 2) * static_cast<float>(i), y, cw, h, labels[i], i == cur, tone, hint) && i != cur) out = i;
+    const bool segHit = sw(c, "##s", cx, y, cw, h, labels[i], i == cur, tone, hint);
+    cx += cw + 2;
+    gsf::live::autoItem(id, {}, "#option:" + std::to_string(i));  // K-482 H1: <id>[#option:k]
+    a11yName(a11y::Role::Radio, labels[i], {}, i == cur ? a11y::state::Selected : 0);
+    if (segHit && i != cur) out = i;
     ImGui::PopID();
   }
   ImGui::PopID();
   return out;
 }
-void segP(Ctx& c, int k, float x, float y, float w, float h, const char* const* labels, int n, ImU32 tone = 0) {
+void segP(Ctx& c, int k, float x, float y, float w, float h, const char* const* labels, int n, ImU32 tone = 0, bool fit = false) {
   char id[16];
   std::snprintf(id, sizeof id, "sp%d", k);
-  const int p = segs(c, id, x, y, w, h, labels, n, ival(c, k), tone);
+  const int p = segs(c, id, x, y, w, h, labels, n, ival(c, k), tone, nullptr, fit);
   if (p >= 0) setParam(c, k, p);
 }
 // A field face (dark field, text, chevron), optional caps caption inside on the left. True on a click.
 bool field(Ctx& c, const char* id, float x, float y, float w, float h, const char* value, const char* inCap = nullptr, bool mono = true, ImU32 dot = 0) {
   bool hov = false;
   const bool clicked = hit(c, id, x, y, w, h, &hov);
+  if (inCap) a11yName(a11y::Role::ComboBox, tr(inCap), value ? value : "");  // K-475 A8f: a list, its choice as the value
   const dusk::Palette D = dusk::colors();
   rect(c, x, y, w, h, hov ? theme::mix(D.fieldBg, D.text, 0.05f) : D.fieldBg, 4);
   rectLine(c, x, y, w, h, hov ? D.onBorder : D.fieldBorder, 4);
   float tx = x + 8;
   if (dot) c.dl->AddCircleFilled(c.p(x + 11, y + h * 0.5f), c.s(3.5f), dot, 12), tx = x + 20;
   if (inCap) tx += cap(c, tx, y, h, inCap) + 7;
+  // K-539: a value wider than the field ends in an ellipsis (it was cut off mid-letter)
+  ImFont* vf = mono ? fMono() : fReg();
+  const float vs = mono ? 11.5f : kFB, room = x + w - 20 - tx;
+  std::string shown = value ? value : "";
+  if (textSize(c, vf, vs, shown.c_str()).x > room) {
+    const char* ell = "\xE2\x80\xA6";
+    while (!shown.empty() && textSize(c, vf, vs, (shown + ell).c_str()).x > room) {
+      shown.pop_back();
+      while (!shown.empty() && (static_cast<unsigned char>(shown.back()) & 0xC0) == 0x80) shown.pop_back();  // (whole UTF-8 letters)
+      if (!shown.empty() && (static_cast<unsigned char>(shown.back()) & 0xC0) == 0xC0) shown.pop_back();
+    }
+    while (!shown.empty() && shown.back() == ' ') shown.pop_back();
+    shown += ell;
+  }
   c.dl->PushClipRect(c.p(x, y), c.p(x + w - 18, y + h), true);
-  textV(c, mono ? fMono() : fReg(), mono ? 11.5f : kFB, tx, y, h, D.textHi, value, 0, kFB);
+  textV(c, vf, vs, tx, y, h, D.textHi, shown.c_str(), 0, kFB);
   c.dl->PopClipRect();
   dusk::chevronDown(c.dl, c.p(x + w - 10, y + h * 0.5f + 0.5f), c.s(3.2f), D.textDim);
   return clicked;
@@ -124,6 +192,7 @@ bool field(Ctx& c, const char* id, float x, float y, float w, float h, const cha
 bool chip2(Ctx& c, const char* id, float x, float y, float w, float h, const char* label, ImU32 dot, int src) {
   bool hov = false;
   const bool clicked = hit(c, id, x, y, w, h, &hov);
+  a11yName(a11y::Role::Button, label);  // K-475 A8f: a modulation source (dragged onto a knob)
   dragSource(c, src, label);
   if (hov) c.a.setHint(tr("Drag onto a knob, the size box, the gain or a split to route this source there"));
   const dusk::Palette D = dusk::colors();
@@ -185,8 +254,11 @@ void knob2(Ctx& c, int k, float cx, float y, float diam, ImU32 tone, const char*
     const std::string vs = display(c, k, v);
     const float lb = y + diam + 4 + ascent(c, fReg(), kFK);
     c.dl->PushClipRect(c.p(cx - cellW * 0.5f, y + diam), c.p(cx + cellW * 0.5f, y + diam + 36), true);
-    textB(c, fReg(), kFK, cx - textSize(c, fReg(), kFK, label).x * 0.5f, lb, act ? c.L.acc : D.textDim, label);
-    textB(c, fMono(), kFV, cx - textSize(c, fMono(), kFV, vs.c_str()).x * 0.5f, lb + 14, act ? D.textHi : D.text, vs.c_str());
+    // K-545: a name or value longer than its cell in the interface language is set a little smaller (pt "Quantidade")
+    const auto fit = [&](ImFont* f, float fs, const char* t) { return fs * std::clamp((cellW - 3.0f) / std::max(1.0f, textSize(c, f, fs, t).x), 0.85f, 1.0f); };
+    const float fk = fit(fReg(), kFK, label), fv = fit(fMono(), kFV, vs.c_str());
+    textB(c, fReg(), fk, cx - textSize(c, fReg(), fk, label).x * 0.5f, lb, act ? c.L.acc : D.textDim, label);
+    textB(c, fMono(), fv, cx - textSize(c, fMono(), fv, vs.c_str()).x * 0.5f, lb + 14, act ? D.textHi : D.text, vs.c_str());
     c.dl->PopClipRect();
   }
 }
@@ -240,6 +312,7 @@ void presetPopup(Ctx& c, float px, float py) {
   ImGui::SetNextItemWidth(170);
   if (c.u.saveName[0] == 0) std::snprintf(c.u.saveName, sizeof c.u.saveName, "%s", name.c_str());
   const bool enter = ImGui::InputText("##tsave", c.u.saveName, sizeof c.u.saveName, ImGuiInputTextFlags_EnterReturnsTrue);
+  if (a11ytree::collecting()) a11ytree::nodeFor(ImGui::GetID("##tsave"), a11y::Role::TextField, i18n::tr("Preset name"), c.u.saveName);  // K-475
   ImGui::SameLine();
   if (ImGui::Button(tr("Save preset")) || enter) {
     const std::string clean = safePresetName(c.u.saveName);
@@ -300,10 +373,11 @@ void presetBox(Ctx& c, float x0) {
   const float px = x0, pw = kPresetW, py = 12;
   rect(c, px, py, pw, kCtl, D.fieldBg, 4);
   rectLine(c, px, py, pw, kCtl, D.fieldBorder, 4);
+  gl::audit::track(c.p(px, py), c.p(px + pw, py + kCtl));  // K-544: <, the name and > are one box (crowd::joined)
   bool hl = false, hr = false, hm = false;
-  if (hit(c, "##pprev", px, py, 28, kCtl, &hl)) loadFactory(c, ((c.u.lastPreset < 0 ? 0 : c.u.lastPreset) - 1 + np) % np);
-  if (hit(c, "##pnext", px + pw - 28, py, 28, kCtl, &hr)) loadFactory(c, (c.u.lastPreset + 1) % np);
-  if (hit(c, "##pname", px + 28, py, pw - 56, kCtl, &hm) || gDev.presetList) ImGui::OpenPopup("##presets"), gDev.presetList = false;
+  const bool pprevHit = hit(c, "##pprev", px, py, 28, kCtl, &hl); gsf::live::item("previousPreset"); a11yName(a11y::Role::Button, tr("Previous preset")); if (pprevHit) loadFactory(c, ((c.u.lastPreset < 0 ? 0 : c.u.lastPreset) - 1 + np) % np);
+  const bool pnextHit = hit(c, "##pnext", px + pw - 28, py, 28, kCtl, &hr); gsf::live::item("nextPreset"); a11yName(a11y::Role::Button, tr("Next preset")); if (pnextHit) loadFactory(c, (c.u.lastPreset + 1) % np);
+  const bool pnameHit = hit(c, "##pname", px + 28, py, pw - 56, kCtl, &hm); gsf::live::item("presetName"); a11yName(a11y::Role::ComboBox, tr("Preset"), c.u.presetName.empty() ? std::string(tr("Init")) : c.u.presetName); if (pnameHit || gDev.presetList) ImGui::OpenPopup("##presets"), gDev.presetList = false;
   ui::drawIcon(c.dl, ui::Icon::ChevronLeft, c.p(px + 14, py + kCtl * 0.5f), c.s(12), hl ? D.textHi : D.textDim);
   ui::drawIcon(c.dl, ui::Icon::Chevron, c.p(px + pw - 14, py + kCtl * 0.5f), c.s(12), hr ? D.textHi : D.textDim);
   c.dl->AddLine(c.p(px + 28, py + 5), c.p(px + 28, py + kCtl - 5), D.fieldBorder, 1.0f);
@@ -324,18 +398,18 @@ void ownSwitches(Ctx& c, float x0) {
   float x = x0 + switchesW(c) - 116;
   dragField(c, TrMix, x, py, 116, kCtl, "Mix", true);
   x -= kIn + 76;
-  if (sw(c, "##undo", x, py, 76, kCtl, tr("Undo"), false, 0, tr("Undo the last edit"))) c.a.doc.undo();
+  const bool undoHit = sw(c, "##undo", x, py, 76, kCtl, tr("Undo"), false, 0, tr("Undo the last edit")); gsf::live::item("undo"); a11yName(a11y::Role::Button, tr("Undo")); if (undoHit) c.a.doc.undo();
   {  // Smooth and Output live in the bar, beside Mix
     x -= 18 + 132;
     dragField(c, TrOutput, x, py, 132, kCtl, "Output", false);
     x -= kIn + 132;
-    dragField(c, TrSmooth, x, py, 132, kCtl, "Smooth", false);
+    dragField(c, TrSmooth, x, py, 132, kCtl, C_("smoothing", "Smooth"), false);
   }
   x -= 18 + 80;
   static const char* const bl[2] = {"3", "4"};
   segP(c, TrBands, x, py, 80, kCtl, bl, 2);
   x -= 8 + capW(c, "Bands");
-  cap(c, x, py, kCtl, "Bands");
+  cap(c, x, py, kCtl, i18n::N_("Bands"));
 }
 
 void topBar(Ctx& c) {
@@ -348,6 +422,13 @@ void topBar(Ctx& c) {
 }
 
 // ------------------------------------------------------------------ the crossover
+// The bands' edges as the sound has them (terrace_dsp.cpp): a split stands at least a third of an octave above the one
+// before it, whatever automation or a preset sets.
+void bandEdges(const Ctx& c, double edge[5]) {
+  edge[0] = 20;
+  for (int k = 0; k < 3; ++k) edge[k + 1] = std::min(20000.0, std::max(val(c, TrSplit1 + k), k > 0 ? edge[k] * 1.26 : 20.0));
+  for (int b = c.bands; b < 5; ++b) edge[b] = 20000;
+}
 void xover(Ctx& c, float px, float py, float pw, float ph) {
   const Look& L = c.L;
   const dusk::Palette D = dusk::colors();
@@ -365,7 +446,7 @@ void xover(Ctx& c, float px, float py, float pw, float ph) {
     pui::spectrum(c.t.tap(c.a), c.t.key() ^ 0x5452ull, N, db, c.a.engine.sampleRate());
     ImVec2 pts[N];
     for (int i = 0; i < N; ++i) {
-      const float yy = std::clamp(h * (-std::max(-120.0f, db[i]) / 60.0f), 4.0f, h);
+      const float yy = gl::clampSafe(h * (-std::max(-120.0f, db[i]) / 60.0f), 4.0f, h);
       pts[i] = c.p(x0 + w * static_cast<float>(i) / (N - 1), y0 + yy);
     }
     for (int i = 0; i + 1 < N; ++i) {
@@ -375,47 +456,111 @@ void xover(Ctx& c, float px, float py, float pw, float ph) {
     c.dl->AddPolyline(pts, N, theme::withAlpha(L.text, 0.40f), 0, std::max(1.0f, c.s(1)));
   }
   const int bands = c.bands;
-  double edge[5] = {20, val(c, TrSplit1), val(c, TrSplit2), val(c, TrSplit3), 20000};
-  if (bands == 3) edge[3] = 20000;
+  double edge[5];
+  bandEdges(c, edge);
   for (int b = 0; b < bands; ++b) {
     const float bx0 = freqX(edge[b], x0, w), bx1 = freqX(edge[b + 1], x0, w);
     rect(c, bx0, y0, bx1 - bx0, h, theme::withAlpha(L.band[b], b == c.u.sel ? (L.dark ? 0.17f : 0.20f) : (L.dark ? 0.06f : 0.08f)));
     rect(c, bx0 + 1, y0 + h - 4, bx1 - bx0 - 2, 4, L.band[b]);
-    textC(c, fBold(), 11.0f, (bx0 + bx1) * 0.5f, y0 + 8, b == c.u.sel ? D.textHi : L.band[b], tr(bandCaps(b, bands)), 1.0f);
+    // (a band too narrow for its name shows none: it ran over the split lines and out of the graph)
+    if (textSize(c, fBold(), 11.0f, bandCapsText(b, bands).c_str(), 1.0f).x + 8 <= bx1 - bx0)
+      textC(c, fBold(), 11.0f, (bx0 + bx1) * 0.5f, y0 + 8, b == c.u.sel ? D.textHi : L.band[b], bandCapsText(b, bands).c_str(), 1.0f);
   }
   c.dl->PopClipRect();
+  // The tags stay whole inside the graph and never lie on each other: near an end the line stands off its tag's middle.
+  float tagX[3] = {}, tagW[3] = {};
+  for (int k = 0; k < bands - 1; ++k) {
+    tagW[k] = std::max(36.0f, textSize(c, fMonoBold(), 10.5f, fmtHz(edge[k + 1]).c_str()).x + 12);
+    tagX[k] = std::max(freqX(edge[k + 1], x0, w) - tagW[k] * 0.5f, k == 0 ? x0 + 4 : tagX[k - 1] + tagW[k - 1] + 2);
+  }
+  for (int k = bands - 2; k >= 0; --k) tagX[k] = std::min(tagX[k], (k == bands - 2 ? x0 + w - 4 : tagX[k + 1] - 2) - tagW[k]);
+  auto range = [&](int k, double* lo, double* hi) {  // where split k can go between its neighbours; false: it cannot move
+    *lo = k == 0 ? 20.0 : edge[k] * 1.26, *hi = k == bands - 2 ? 20000.0 : edge[k + 2] / 1.26;
+    return *lo < *hi;
+  };
+  // Each tag takes its own split, down to the graph's edge; the line's area ends above the tags, a band's beside them, so no
+  // two areas lie on each other. Round a line, the nearest split; of lines on one place, the first that can move.
+  const float tagY = y0 + h - 26;
+  bool tagHov[3] = {}, tagAct[3] = {}, tagEnd[3] = {};
   for (int k = 0; k < bands - 1; ++k) {
     const int pk = TrSplit1 + k;
     const float sx = freqX(edge[k + 1], x0, w);
-    ImGui::PushID(pk);
-    ImGui::SetCursorScreenPos(c.p(sx - 16, y0));
-    ImGui::InvisibleButton("##split", ImVec2(c.s(32), c.s(h)));
-    const bool act = ImGui::IsItemActive(), hov = ImGui::IsItemHovered();
-    if (act && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0)) {
-      const float mx = (ImGui::GetIO().MousePos.x - c.F.o.x) / c.F.s;
-      const double lo = k == 0 ? 20.0 : edge[k] * 1.26, hi = k == bands - 2 ? 20000.0 : edge[k + 2] / 1.26;
-      setParam(c, pk, std::clamp(xFreq(mx, x0, w), lo, hi), true);
+    double lo = 0, hi = 0;
+    const bool free = range(k, &lo, &hi);
+    float zone0 = sx - 16, zone1 = sx + 16;
+    for (int o = 0; o < bands - 1; ++o) {
+      const float ox = freqX(edge[o + 1], x0, w);
+      if (o == k || std::fabs(ox - sx) >= 32) continue;
+      double l2 = 0, h2 = 0;
+      const bool oFree = range(o, &l2, &h2);
+      if (std::fabs(ox - sx) < 1) {
+        if ((oFree && !free) || (oFree == free && o < k)) zone1 = zone0;  // the other one has the line
+      } else if (ox > sx) {
+        zone1 = std::min(zone1, (sx + ox) * 0.5f);
+      } else {
+        zone0 = std::max(zone0, (sx + ox) * 0.5f);
+      }
     }
-    if (ImGui::IsItemDeactivated()) c.a.doc.endGesture();
+    const bool line = zone1 > zone0 + 1;
+    ImGui::PushID(pk);
+    if (line) {
+      ImGui::SetCursorScreenPos(c.p(tagX[k], tagY));
+      ImGui::InvisibleButton("##tag", ImVec2(c.s(tagW[k]), c.s(26)));
+      gsf::live::item(("splits/split[#split:" + std::to_string(k + 1) + "]/tag").c_str());  // K-482: each split's own tag
+      a11ytree::mouseOnly();  // the split's own area below is the control: one name, one Tab stop
+      tagHov[k] = ImGui::IsItemHovered(), tagAct[k] = ImGui::IsItemActive(), tagEnd[k] = ImGui::IsItemDeactivated();
+      dropTarget(c, TgSplit1 + k);
+    }
+    bool overTag = false;
+    for (int o = 0; o < bands - 1; ++o) overTag = overTag || (tagX[o] < zone1 && tagX[o] + tagW[o] > zone0);
+    ImGui::SetCursorScreenPos(line ? c.p(zone0, y0) : c.p(tagX[k], tagY));
+    ImGui::InvisibleButton("##split", line ? ImVec2(c.s(zone1 - zone0), c.s(overTag ? h - 26 : h)) : ImVec2(c.s(tagW[k]), c.s(26)));
+    gsf::live::item(("splits/split[#split:" + std::to_string(k + 1) + "]").c_str());
+    a11yName(a11y::Role::Slider, keycaps::fill(i18n::N_("Split %s"), {std::to_string(k + 1)}), display(c, pk, edge[k + 1]));  // K-475 A8f
+    const bool act = ImGui::IsItemActive() || tagAct[k], hov = ImGui::IsItemHovered() || tagHov[k];
+    if (act && free && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0)) {
+      const float mx = (ImGui::GetIO().MousePos.x - c.F.o.x) / c.F.s;
+      setParam(c, pk, gl::clampSafe(xFreq(mx, x0, w), lo, hi), true);
+    }
+    if (ImGui::IsItemDeactivated() || tagEnd[k]) c.a.doc.endGesture();
     if (hov || act) {
       ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-      c.a.setHint(std::string(tr("Split")) + " " + std::to_string(k + 1) + ": " + fmtHz(edge[k + 1]) + (edge[k + 1] < 1000 ? " Hz" : "Hz"));
+      c.a.setHint(keycaps::fill(edge[k + 1] < 1000 ? i18n::N_("Split %s: %s Hz") : i18n::N_("Split %s: %sHz"), {std::to_string(k + 1), fmtHz(edge[k + 1])}));
     }
     dropTarget(c, TgSplit1 + k);
     ImGui::PopID();
     c.dl->AddLine(c.p(sx, y0), c.p(sx, y0 + h), theme::withAlpha(D.textHi, hov || act ? 1.0f : 0.7f), std::max(1.0f, c.s(1.3f)));
     const std::string lab = fmtHz(edge[k + 1]);
-    const float lw = std::max(36.0f, textSize(c, fMonoBold(), 10.5f, lab.c_str()).x + 12);
-    rect(c, sx - lw * 0.5f, y0 + h - 26, lw, 18, hov || act ? L.acc : D.cardTop, 4);
-    rectLine(c, sx - lw * 0.5f, y0 + h - 26, lw, 18, hov || act ? L.acc : D.cardBorder, 4);
-    textC(c, fMonoBold(), 10.5f, sx, y0 + h - 25.5f, hov || act ? L.accInk : D.textHi, lab.c_str());
+    const float lx = tagX[k], lw = tagW[k], ly = y0 + h - 26, lh = 18;
+    rect(c, lx, ly, lw, lh, hov || act ? L.acc : D.cardTop, 4);
+    rectLine(c, lx, ly, lw, lh, hov || act ? L.acc : D.cardBorder, 4);
+    // the digits' own height in the middle, not the line's
+    const ImFontGlyph* g0 = fMonoBold()->GetFontBaked(c.s(10.5f * kTextScale))->FindGlyph('0');
+    const float inkM = g0 ? (g0->Y0 + g0->Y1) * 0.5f / c.F.s : 0.0f;
+    const float ty = g0 ? ly + lh * 0.5f - inkM : y0 + h - 25.5f;
+    textC(c, fMonoBold(), 10.5f, lx + lw * 0.5f, ty, hov || act ? L.accInk : D.textHi, lab.c_str());
+    if (dusk::lg::tracing()) {
+      const ImVec2 t0 = c.p(lx, ly), t1 = c.p(lx + lw, ly + lh), g1 = c.p(wx, wy), g2 = c.p(wx + ww, wy + wh);
+      const float iy = std::round(c.p(0, ty).y) + inkM * c.F.s;
+      std::fprintf(stderr, "terracetag %d %.1f %.1f %.1f %.1f graph %.1f %.1f line %.1f ink %.2f scale %.3f hot %d\n", k, t0.x, t0.y, t1.x, t1.y, g1.x, g2.x,
+                   c.p(sx, 0).x, iy, c.F.s, hov || act ? 1 : 0);
+    }
   }
   for (int b = 0; b < bands; ++b) {
     const float bx0 = freqX(edge[b], x0, w), bx1 = freqX(edge[b + 1], x0, w);
     char id[16];
     std::snprintf(id, sizeof id, "##xb%d", b);
-    const float hx0 = b > 0 ? bx0 + 16 : bx0, hx1 = b < bands - 1 ? bx1 - 16 : bx1;
-    if (hx1 > hx0 + 1 && hit(c, id, hx0, y0, hx1 - hx0, h)) c.u.sel = b;
+    float hx0 = b > 0 ? bx0 + 16 : bx0, hx1 = b < bands - 1 ? bx1 - 16 : bx1, hh = h;
+    float in0 = hx0, in1 = hx1;
+    for (int k = 0; k < bands - 1; ++k) {
+      if (tagX[k] >= hx1 || tagX[k] + tagW[k] <= hx0) continue;
+      if (tagX[k] + tagW[k] * 0.5f < (hx0 + hx1) * 0.5f) in0 = std::max(in0, tagX[k] + tagW[k]);
+      else in1 = std::min(in1, tagX[k]);
+    }
+    if (in1 - in0 >= (hx1 - hx0) * 0.75f) hx0 = in0, hx1 = in1;
+    else hh = h - 26;  // (tags over most of a narrow band: its area ends above them)
+    const bool xbHit = hx1 > hx0 + 1 && hit(c, id, hx0, y0, hx1 - hx0, hh); if (hx1 > hx0 + 1) gsf::live::item(("bands/band[#band:" + std::to_string(b + 1) + "]/select").c_str()), a11yName(a11y::Role::Radio, bandText(b, bands), {}, b == c.u.sel ? a11y::state::Selected : 0); if (xbHit) c.u.sel = b;
+    if (hx1 > hx0 + 1 && ImGui::IsItemHovered()) c.a.setHint(bandText(b, bands));  // (a narrow band shows no name in the graph)
   }
 }
 
@@ -446,6 +591,8 @@ void lane2(Ctx& c, int b, int li, float x, float y, float w, float h, int pat, b
   ImGui::PushID(b * 16 + li * 4 + mode + 4000);
   ImGui::SetCursorScreenPos(c.p(x, y));
   ImGui::InvisibleButton("##steps", ImVec2(c.s(w), c.s(h)));
+  gsf::live::item(("bands/band[#band:" + std::to_string(b + 1) + "]/lanes/lane[#lane:" + std::to_string(li + 1) + "]/steps").c_str());
+  a11yName(a11y::Role::Image, tr("Steps"), std::string(bandText(b, c.bands)) + ", " + i18n::plural(steps, "%d step", "%d steps"));  // K-475 A8f: pointer edits
   const ImGuiID id = ImGui::GetItemID();
   const bool active = ImGui::IsItemActive(), hovered = ImGui::IsItemHovered();
   {
@@ -458,7 +605,7 @@ void lane2(Ctx& c, int b, int li, float x, float y, float w, float h, int pat, b
   }
   const ImGuiIO& io = ImGui::GetIO();
   const ImVec2 q0 = c.p(ix, iy), q1 = c.p(ix + iw, iy + ih);
-  const int under = std::clamp(static_cast<int>((io.MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x) * static_cast<float>(cols)), 0, std::max(0, steps - 1));
+  const int under = gl::clampSafe(static_cast<int>((io.MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x) * static_cast<float>(cols)), 0, std::max(0, steps - 1));
   const bool overSteps = hovered && io.MousePos.y >= q0.y;
   c.dl->PushClipRect(c.p(x, y), c.p(x + w, y + h), true);
   const double spanBeats = cols * stepBeats;
@@ -517,17 +664,6 @@ void lane2(Ctx& c, int b, int li, float x, float y, float w, float h, int pat, b
     const float ry = y + 1;
     rect(c, ix, ry, iw, rh, theme::withAlpha(D.cardBot, 0.85f), 3, ImDrawFlags_RoundCornersTop);
     c.dl->AddLine(c.p(ix, ry + rh), c.p(ix + iw, ry + rh), D.wellBorder, 1.0f);
-    for (int bt = 0; bt < spanBeats - 1e-6; ++bt) {
-      const float bx = beatX(bt);
-      if (bt % 4 == 0) {
-        char t[16];
-        std::snprintf(t, sizeof t, "%d", bt / 4 + 1);
-        c.dl->AddLine(c.p(bx, ry + 3), c.p(bx, ry + rh), theme::withAlpha(L.text, 0.35f), std::max(1.0f, c.s(1)));
-        textV(c, fMonoBold(), 9.5f, bx + 4, ry, rh, D.textDim, t, 0, 9.5f);
-      } else {
-        c.dl->AddLine(c.p(bx, ry + rh - 5), c.p(bx, ry + rh), theme::withAlpha(L.text, 0.25f), std::max(1.0f, c.s(1)));
-      }
-    }
     std::string rd = laneReadout(c, b, li);
     if (overSteps) {  // the step under the pointer and its value
       char t[64];
@@ -539,7 +675,20 @@ void lane2(Ctx& c, int b, int li, float x, float y, float w, float h, int pat, b
       rd = t;
     }
     const float tw0 = textSize(c, fMono(), 9.5f, rd.c_str()).x;
-    rect(c, ix + iw - tw0 - 14, ry, tw0 + 14, rh, theme::withAlpha(D.cardBot, 0.95f), 3, ImDrawFlags_RoundCornersTopRight);
+    // K-539: a bar number reaching under the readout's tag is left out (bar-long steps number every step)
+    const float tagX = ix + iw - tw0 - 14;
+    for (int bt = 0; bt < spanBeats - 1e-6; ++bt) {
+      const float bx = beatX(bt);
+      if (bt % 4 == 0) {
+        char t[16];
+        std::snprintf(t, sizeof t, "%d", bt / 4 + 1);
+        c.dl->AddLine(c.p(bx, ry + 3), c.p(bx, ry + rh), theme::withAlpha(L.text, 0.35f), std::max(1.0f, c.s(1)));
+        if (bx + 4 + textSize(c, fMonoBold(), 9.5f, t).x <= tagX - 3) textV(c, fMonoBold(), 9.5f, bx + 4, ry, rh, D.textDim, t, 0, 9.5f);
+      } else {
+        c.dl->AddLine(c.p(bx, ry + rh - 5), c.p(bx, ry + rh), theme::withAlpha(L.text, 0.25f), std::max(1.0f, c.s(1)));
+      }
+    }
+    rect(c, tagX, ry, tw0 + 14, rh, theme::withAlpha(D.cardBot, 0.95f), 3, ImDrawFlags_RoundCornersTopRight);
     textV(c, fMono(), 9.5f, ix + iw - tw0 - 7, ry, rh, overSteps ? col : D.textDim, rd.c_str(), 0, 9.5f);
     ++c.readouts;
   }
@@ -626,7 +775,7 @@ void stepsSize(Ctx& c, int b, int li, float x, float y, float w, float h) {
     char t[16];
     std::snprintf(t, sizeof t, "%d", ival(c, k) + 1);
     ImGui::PushID(k);
-    if (field(c, "##steps", x, y, fw, h, t, "Steps")) ImGui::OpenPopup("##stepsp");
+    const bool stepsOpen = field(c, "##steps", x, y, fw, h, t, "Steps"); pui::nameParamItem(c.t.pid(k)); if (stepsOpen) ImGui::OpenPopup("##stepsp");  // GSF: the lane's Steps field by its parameter, as the Size field beside it
     if (ImGui::IsItemHovered()) {
       const std::string tip = std::string(tr("Steps in this lane before it loops")) + ": " + laneReadout(c, b, li);
       ui::Tooltip(tip.c_str());
@@ -640,7 +789,8 @@ void stepsSize(Ctx& c, int b, int li, float x, float y, float w, float h) {
     const ParamDesc& d = info()->params[static_cast<size_t>(k)];
     const int sz = ival(c, k);
     ImGui::PushID(k);
-    const bool open = field(c, "##size", x + fw + kIn, y, fw, h, d.choices[static_cast<size_t>(sz)].c_str(), "Size");
+    const bool open = field(c, "##size", x + fw + kIn, y, fw, h, d.choices[static_cast<size_t>(sz)].c_str(), C_("step length", "Size"));
+    pui::nameParamItem(c.t.pid(k));
     if (ImGui::IsItemHovered()) {
       char tip[160];
       const std::string per = perBarText(sz);
@@ -683,7 +833,7 @@ void gain2(Ctx& c, int b, float x, float y, float w, float h) {
 }
 void soloMute(Ctx& c, int b, float x, float y, float h) {
   const bool solo = ival(c, bandParam(b, BpSolo)) != 0, mute = ival(c, bandParam(b, BpMute)) != 0;
-  if (sw(c, "##solo", x, y, 30, h, "S", solo, theme::pal().solo, tr("Solo this band"))) setParam(c, bandParam(b, BpSolo), solo ? 0 : 1);
+  const bool soloHit = sw(c, "##solo", x, y, 30, h, "S", solo, theme::pal().solo, tr("Solo this band")); pui::nameParamItem(c.t.pid(bandParam(b, BpSolo))); if (soloHit) setParam(c, bandParam(b, BpSolo), solo ? 0 : 1);
   {
     pui::DevPoints d;
     const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
@@ -693,10 +843,10 @@ void soloMute(Ctx& c, int b, float x, float y, float h) {
     std::snprintf(nm, sizeof nm, "terrace.solo.%d", b);
     pui::devPointsSet(nm, d);
   }
-  if (sw(c, "##mute", x + 30 + kIn, y, 30, h, "M", mute, theme::pal().led, tr("Mute this band"))) setParam(c, bandParam(b, BpMute), mute ? 0 : 1);
+  const bool muteHit = sw(c, "##mute", x + 30 + kIn, y, 30, h, "M", mute, theme::pal().led, tr("Mute this band")); pui::nameParamItem(c.t.pid(bandParam(b, BpMute))); if (muteHit) setParam(c, bandParam(b, BpMute), mute ? 0 : 1);
 }
 void laneTabs(Ctx& c, int b, float x, float y, float w, float h) {
-  static const char* const ln[kLanes] = {i18n::N_("Vol"), i18n::N_("Cut"), i18n::N_("Pan")};
+  static const char* const ln[kLanes] = {i18n::N_("Vol"), C_("cutoff", "Cut"), i18n::N_("Pan")};
   const char* l3[3] = {tr(ln[0]), tr(ln[1]), tr(ln[2])};
   char id[16];
   std::snprintf(id, sizeof id, "lt%d", b);
@@ -706,10 +856,21 @@ void laneTabs(Ctx& c, int b, float x, float y, float w, float h) {
 // The band's name and its range on one line.
 void bandLabel(Ctx& c, int b, float x, float y, float h, float maxW) {
   const int bands = c.bands;
-  textV(c, fBold(), 12.5f, x, y, h, c.L.band[b], tr(bandCaps(b, bands)), 1.0f, kFB);
-  const float nw = textSize(c, fBold(), 12.5f, tr(bandCaps(b, bands)), 1.0f).x;
-  const double edge[5] = {20, val(c, TrSplit1), val(c, TrSplit2), bands == 3 ? 20000 : val(c, TrSplit3), 20000};
-  const std::string rng = rangeText(edge[b], b == bands - 1 ? 20000.0 : edge[b + 1]);
+  textV(c, fBold(), 12.5f, x, y, h, c.L.band[b], bandCapsText(b, bands).c_str(), 1.0f, kFB);
+  const float nw = textSize(c, fBold(), 12.5f, bandCapsText(b, bands).c_str(), 1.0f).x;
+  double edge[5];
+  bandEdges(c, edge);
+  // K-545: where one band's name leaves too little room, every band's "900 Hz - 5 k" is "900-5k", then two digits.
+  auto range = [&](int k, int form) {
+    const double lo = edge[k], hi = k == bands - 1 ? 20000.0 : edge[k + 1];
+    return form == 0 ? rangeText(lo, hi) : rangeShort(lo, hi, form == 1 ? 3 : 2);
+  };
+  int form = 0;
+  for (int k = 0; k < bands; ++k) {
+    const float room = maxW - 10 - textSize(c, fBold(), 12.5f, bandCapsText(k, bands).c_str(), 1.0f).x;
+    while (form < 2 && textSize(c, fMono(), 10.5f, range(k, form).c_str()).x > room) ++form;
+  }
+  const std::string rng = range(b, form);
   c.dl->PushClipRect(c.p(x, y), c.p(x + maxW, y + h), true);
   textV(c, fMono(), 10.5f, x + nw + 10, y, h, c.L.faint, rng.c_str(), 0, kFB);
   c.dl->PopClipRect();
@@ -722,47 +883,53 @@ void lfoWave(Ctx& c, int i, float x, float y, float w, float h) {
   const int shape = ival(c, lfoParam(i, LfShape));
   const double phase = val(c, lfoParam(i, LfPhase)) / 360.0;
   constexpr int np = 160;
-  ImVec2 pts[np + 1];
-  for (int k = 0; k <= np; ++k) {
-    const double cyc = 2.0 * k / np + phase;
+  // Two cycles: the shape at x (0 .. 2 cycles) is read at x + Phase.
+  auto valueAt = [&](double u) {
+    const double cyc = u + phase;
     const double fl = std::floor(cyc), p = cyc - fl;
-    double v;
     switch (shape) {
-      case ShSine: v = std::sin(2 * kPi * p); break;
-      case ShTriangle: v = p < 0.25 ? 4 * p : p < 0.75 ? 2 - 4 * p : 4 * p - 4; break;
-      case ShSawUp: v = 2 * p - 1; break;
-      case ShSawDown: v = 1 - 2 * p; break;
-      case ShSquare: v = p < 0.5 ? 1 : -1; break;
+      case ShSine: return std::sin(2 * kPi * p);
+      case ShTriangle: return p < 0.25 ? 4 * p : p < 0.75 ? 2 - 4 * p : 4 * p - 4;
+      case ShSawUp: return 2 * p - 1;
+      case ShSawDown: return 1 - 2 * p;
+      case ShSquare: return p < 0.5 ? 1.0 : -1.0;
       default: {
         static const double r[4] = {0.6, -0.5, 0.15, -0.85};
         const double a = r[static_cast<int>(fl) & 3], bb = r[(static_cast<int>(fl) + 1) & 3];
-        v = shape == ShRandom ? a : a + (bb - a) * (0.5 - 0.5 * std::cos(kPi * p));
+        return shape == ShRandom ? a : a + (bb - a) * (0.5 - 0.5 * std::cos(kPi * p));
       }
     }
-    pts[k] = c.p(x + 1 + (w - 2) * k / np, y + h * 0.5f - static_cast<float>(v) * (h * 0.5f - 5));
-  }
+  };
+  auto at = [&](double u) { return c.p(x + 1 + (w - 2) * static_cast<float>(u * 0.5), y + h * 0.5f - static_cast<float>(valueAt(u)) * (h * 0.5f - 5)); };
+  ImVec2 pts[np + 1];
+  for (int k = 0; k <= np; ++k) pts[k] = at(2.0 * k / np);
   dusk::fillUnder(c.dl, pts, np + 1, c.p(0, y + h * 0.5f).y, c.L.lfo[i], 0.18f, 0.02f, c.p(0, y).y);
   c.dl->AddPolyline(pts, np + 1, c.L.lfo[i], 0, std::max(1.0f, c.s(1.8f)));
   if (c.hasLive && c.live.playing) {
-    const float vy = y + h * 0.5f - c.live.lfo[i] * (h * 0.5f - 5);
-    c.dl->AddCircleFilled(c.p(x + w - 7, vy), c.s(3.5f), c.L.lfo[i], 12);
+    // K-538: the dot rides the drawn wave at the cycle the engine reads (it sat at the right edge as a level meter).
+    const ImVec2 d = at(std::clamp(static_cast<double>(c.live.lfoAt[i]), 0.0, 2.0));
+    c.dl->AddCircleFilled(d, c.s(3.5f), c.L.lfo[i], 12);
+    pui::devDotSet("terrace.lfo" + std::to_string(i), d, pts, np + 1, true);
   }
 }
 // The head row of an LFO: chip (a source), Restart, Sync / Hz.
 void lfoHead(Ctx& c, int i, float x, float y, float w) {
-  char nm[16], id[16];
+  char nm[24], id[24];  // (room for any int)
   std::snprintf(nm, sizeof nm, "LFO %d", i + 1);
   std::snprintf(id, sizeof id, "##lfo%d", i);
   const float cw = chipW(c, nm);
   chip2(c, id, x, y + 2, cw, kCtl - 4, nm, c.L.lfo[i], SrcLfo1 + i);
+  gsf::live::item(("lfos/lfo[#lfo:" + std::to_string(i + 1) + "]/source").c_str());
   const bool rs = ival(c, lfoParam(i, LfRetrig)) == 1;
   std::snprintf(id, sizeof id, "##rst%d", i);
-  if (sw(c, id, x + cw + kIn, y, 88, kCtl, tr("Restart"), rs, c.L.lfo[i], tr("Restart: the LFO starts again with each pattern (and each note that restarts the lanes)"), true))
+  // K-542 (coordinator 12-17): a worded switch face; beside an Off | On pair its name was cut to "Re…"
+  const bool rstHit = sw(c, id, x + cw + kIn, y, 88, kCtl, tr("Restart"), rs, c.L.lfo[i], tr("Restart: the LFO starts again with each pattern (and each note that restarts the lanes)"), false, kFB, c.t.pid(lfoParam(i, LfRetrig))); if (rstHit)
     setParam(c, lfoParam(i, LfRetrig), rs ? 0 : 1);
   static const char* const sh[2] = {i18n::N_("Sync"), i18n::N_("Hz")};
   const char* sl[2] = {tr(sh[0]), tr(sh[1])};
   std::snprintf(id, sizeof id, "sync%d", i);
-  const int p = segs(c, id, x + w - 96, y, 96, kCtl, sl, 2, ival(c, lfoParam(i, LfSync)) ? 0 : 1, c.L.lfo[i]);
+  const int p = segs(c, id, x + w - 96, y, 96, kCtl, sl, 2, ival(c, lfoParam(i, LfSync)) ? 0 : 1, c.L.lfo[i], nullptr,
+                     textSize(c, fBold(), kFB, sl[0]).x + 12.0f > 47.0f);  // K-545: a longer word than its half of the pair takes the room it needs
   if (p >= 0) setParam(c, lfoParam(i, LfSync), p == 0 ? 1 : 0);
 }
 void lfoKnobs(Ctx& c, int i, float x, float y, float w, float diam) {
@@ -778,15 +945,15 @@ void folHead(Ctx& c, float x, float y, float w) {
   chip2(c, "##fol", x, y + 2, chipW(c, fn), kCtl - 4, fn, c.L.fol, SrcFollower);
   static const char* const srcN[1] = {i18n::N_("Input")};
   const int fs = ival(c, TrFolSource);
-  const std::string cur = fs == 0 ? std::string(tr(srcN[0])) : std::string(tr(bandName(fs - 1, c.bands)));
+  const std::string cur = fs == 0 ? std::string(tr(srcN[0])) : std::string(bandText(std::min(fs, c.bands) - 1, c.bands));  // K-535: Band 4 of 3 hears the top band
   const float fw = 124;
-  if (field(c, "##folsrc", x + w - fw, y, fw, kCtl, cur.c_str(), "Hears", false)) ImGui::OpenPopup("##folsrcp");
+  const bool folsrcHit = field(c, "##folsrc", x + w - fw, y, fw, kCtl, cur.c_str(), i18n::N_("Hears"), false); pui::nameParamItem(c.t.pid(TrFolSource)); if (folsrcHit) ImGui::OpenPopup("##folsrcp");
   if (ImGui::IsItemHovered()) c.a.setHint(tr("What the follower listens to: the input or one band"));
   ImGui::SetNextWindowPos(c.p(x + w - fw, y + kCtl + 2));
   if (ImGui::BeginPopup("##folsrcp")) {
     if (ImGui::Selectable(tr("Input"), fs == 0)) setParam(c, TrFolSource, 0);
     for (int b = 0; b < c.bands; ++b)
-      if (ImGui::Selectable(tr(bandName(b, c.bands)), fs == b + 1)) setParam(c, TrFolSource, b + 1);
+      if (ImGui::Selectable(bandText(b, c.bands), std::min(fs, c.bands) == b + 1)) setParam(c, TrFolSource, b + 1);
     ImGui::EndPopup();
   }
   if (c.hasLive && c.live.follower > 0.01f) {
@@ -813,22 +980,34 @@ void routeRows(Ctx& c, float x, float y, float w, int rows, float rh, float barX
     if (ival(c, routeParam(r, RtSource)) != SrcOff) used[n++] = r;
   const int all = n + (n < kRoutes ? 1 : 0);
   const int span = offset ? rows * 2 : rows;  // (two columns: the first one's call clamps for both)
-  if (!offset) c.u.routeTop = std::clamp(c.u.routeTop, 0, std::max(0, all - span));
+  if (!offset) c.u.routeTop = gl::clampSafe(c.u.routeTop, 0, std::max(0, all - span));
   if (!offset && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseHoveringRect(c.p(x, y), c.p(x + w, y + rh * rows)) && ImGui::GetIO().MouseWheel != 0)
-    c.u.routeTop = std::clamp(c.u.routeTop - static_cast<int>(ImGui::GetIO().MouseWheel), 0, std::max(0, all - span));
+    c.u.routeTop = gl::clampSafe(c.u.routeTop - static_cast<int>(ImGui::GetIO().MouseWheel), 0, std::max(0, all - span));
   const int first = c.u.routeTop + offset;
+  // K-545: the source column is as wide as its widest name, the rest is the target's. A target whose name does not fit
+  // on one line stands on two in every row (the band over what is moved), so no name is cut and the rows stay alike.
+  const float amW = 62;
+  float sw0 = 0;
+  bool twoLines = false;
+  for (int row = 0; row < n; ++row) sw0 = std::max(sw0, 21 + textSize(c, fBold(), kFB, tr(sourceName(ival(c, routeParam(used[row], RtSource))))).x + 6);
+  const float tW = w - sw0 - 12 - amW - 8;
+  for (int row = 0; row < n; ++row)
+    twoLines |= textSize(c, fReg(), kFB, targetText(ival(c, routeParam(used[row], RtTarget)), c.bands).c_str()).x > tW;
   for (int row = first; row < std::min(all, first + rows); ++row) {
     const float ry = y + rh * static_cast<float>(row - first);
     const float h = rh - 4;
     ImGui::PushID(row);
     if (row == n) {
       const char* al = tr("Add route");
-      if (sw(c, "##add", x, ry, textSize(c, fReg(), kFB, al).x + 40, h, "", false, 0,
-             tr("Add a route from LFO 1 to the selected band's depth (then pick the source, the target and the amount)")))
+      const bool addHit = sw(c, "##add", x, ry, textSize(c, fReg(), kFB, al).x + 40, h, "", false, 0,  tr("Add a route from LFO 1 to the selected band's depth (then pick the source, the target and the amount)")); gsf::live::item("addRoute"); a11yName(a11y::Role::Button, al); if (addHit)
         addRoute(c, SrcLfo1, bandTarget(c.u.sel, TbVolDepth), 0.5);
       ui::drawIcon(c.dl, ui::Icon::Plus, c.p(x + 14, ry + h * 0.5f), c.s(11), D.textDim);
       textV(c, fReg(), kFB, x + 26, ry, h, D.text, al, 0, kFB);
-      if (n == 0) textV(c, fReg(), 11.0f, x + textSize(c, fReg(), kFB, al).x + 52, ry, h, L.faint, tr("or drag a source onto a knob"), 0, kFB);
+      if (n == 0) {  // K-545: a longer sentence is set a little smaller, to end inside the card's margin (pt)
+        const char* how = tr("or drag a source onto a knob");
+        const float hx = x + textSize(c, fReg(), kFB, al).x + 52, room = x + w - hx;
+        textV(c, fReg(), 11.0f * std::clamp(room / std::max(1.0f, textSize(c, fReg(), 11.0f, how).x), 0.82f, 1.0f), hx, ry, h, L.faint, how, 0, kFB);
+      }
       ImGui::PopID();
       continue;
     }
@@ -837,9 +1016,8 @@ void routeRows(Ctx& c, float x, float y, float w, int rows, float rh, float barX
     const ImU32 sc = sourceColour(L, src);
     rect(c, x, ry, w, h, theme::mix(D.fieldBg, sc, 0.05f), 4);
     rectLine(c, x, ry, w, h, D.fieldBorder, 4);
-    const float sw0 = 96;
     bool hs = false;
-    if (hit(c, "##src", x, ry, sw0, h, &hs)) ImGui::OpenPopup("##srcp");
+    const bool srcHit = hit(c, "##src", x, ry, sw0, h, &hs); gsf::live::item(("routes/route[~route:" + std::to_string(row + 1) + "]/source").c_str()); a11yName(a11y::Role::ComboBox, tr("Source"), tr(sourceName(src))); if (srcHit) ImGui::OpenPopup("##srcp");
     c.dl->AddCircleFilled(c.p(x + 11, ry + h * 0.5f), c.s(4), sc, 12);
     textV(c, fBold(), kFB, x + 21, ry, h, hs ? D.textHi : D.text, tr(sourceName(src)), 0, kFB);
     ImGui::SetNextWindowPos(c.p(x, ry + h + 2));
@@ -851,28 +1029,35 @@ void routeRows(Ctx& c, float x, float y, float w, int rows, float rh, float barX
       ImGui::EndPopup();
     }
     ui::drawIcon(c.dl, ui::Icon::Chevron, c.p(x + sw0 + 2, ry + h * 0.5f), c.s(10), L.faint);
-    const float amW = 62;
-    const float tx = x + sw0 + 12, tW = w - sw0 - 12 - amW - 8;
+    const float tx = x + sw0 + 12;
     bool ht = false;
-    const std::string tn = targetName(tgt, c.bands);
-    if (hit(c, "##tgt", tx, ry, tW, h, &ht)) ImGui::OpenPopup("##tgtp");
-    c.dl->PushClipRect(c.p(tx, ry), c.p(tx + tW, ry + h), true);
-    textV(c, fReg(), kFB, tx, ry, h, ht ? L.acc : D.text, tn.c_str(), 0, kFB);
+    const std::string tn = targetText(tgt, c.bands);
+    const bool tgtHit = hit(c, "##tgt", tx, ry, tW - 4, h, &ht);  // (the amount starts 4 px earlier than tW: 8 px between the two)
+    a11yName(a11y::Role::ComboBox, tr("Target"), tn); if (tgtHit) ImGui::OpenPopup("##tgtp");
+    c.dl->PushClipRect(c.p(tx - 2, ry), c.p(tx + tW + 2, ry + h), true);
+    if (twoLines && tgt >= TgBand0 && tgt < TgSplit1) {
+      const std::string what = targetPart(tgt);
+      const float pt = 11.0f * std::clamp(tW / std::max(1.0f, textSize(c, fReg(), 11.0f, what.c_str()).x), 0.86f, 1.0f);
+      textV(c, fReg(), 9.5f, tx, ry + 0.5f, h * 0.5f, D.textDim, targetBand(tgt, c.bands).c_str(), 0, 9.5f);
+      textV(c, fReg(), pt, tx, ry + h * 0.5f - 2.5f, h * 0.5f, ht ? L.acc : D.text, what.c_str(), 0, 11.0f);
+    } else {
+      textV(c, fReg(), kFB, tx, ry, h, ht ? L.acc : D.text, tn.c_str(), 0, kFB);
+    }
     c.dl->PopClipRect();
     if (ht) c.a.setHint(std::string(tr("Target")) + ": " + tn);
     ImGui::SetNextWindowPos(c.p(tx, ry + h + 2));
     if (ImGui::BeginPopup("##tgtp")) {
       for (int b = 0; b < c.bands; ++b)
-        if (ImGui::BeginMenu(tr(bandName(b, c.bands)))) {
+        if (ImGui::BeginMenu(bandText(b, c.bands))) {
           for (int k = 0; k < TbCount; ++k) {
             const int tt = bandTarget(b, k);
-            if (ImGui::MenuItem(targetName(tt, c.bands).c_str(), nullptr, tt == tgt)) setParam(c, routeParam(r, RtTarget), tt);
+            if (ImGui::MenuItem(targetText(tt, c.bands).c_str(), nullptr, tt == tgt)) setParam(c, routeParam(r, RtTarget), tt);
           }
           ImGui::EndMenu();
         }
       for (int tt = TgSplit1; tt < TgCount; ++tt) {
         if (c.bands == 3 && tt == TgSplit3) continue;
-        if (ImGui::MenuItem(targetName(tt, c.bands).c_str(), nullptr, tt == tgt)) setParam(c, routeParam(r, RtTarget), tt);
+        if (ImGui::MenuItem(targetText(tt, c.bands).c_str(), nullptr, tt == tgt)) setParam(c, routeParam(r, RtTarget), tt);
       }
       ImGui::EndPopup();
     }
@@ -928,10 +1113,11 @@ std::string scPreview(Ctx& c) {
     const int port = ival(c, TrNotePort);
     notes = port < 0 ? std::string(tr("any MIDI Out port")) : std::string(tr("MIDI Out port")) + " " + std::to_string(port);
   }
-  if (listen == LsLevel) return level.empty() ? std::string(tr("Pick a track")) : level + " " + tr("(track level)");
-  if (listen == LsNotes) return notes.empty() ? std::string(tr("Pick a channel")) : notes + " " + tr("(notes)");
+  if (listen == LsLevel) return level.empty() ? std::string(tr(C_("short label", "Pick a track"))) : level + " " + tr("(track level)");
+  if (listen == LsNotes) return notes.empty() ? std::string(tr(C_("short label", "Pick a channel"))) : notes + " " + tr("(notes)");
   return (level.empty() ? std::string(tr("no track")) : level) + " + " + (notes.empty() ? std::string(tr("no notes")) : notes);
 }
+ImVec2 gSourceListSize(0, 0);  // the open list's size, measured in its first (hidden) frame
 void scSourceList(Ctx& c) {
   const Song& s = c.a.doc.song();
   const int listen = ival(c, TrScListen), scIn = ival(c, TrScIn), nsrc = ival(c, TrNoteSrc);
@@ -959,7 +1145,7 @@ void scSourceList(Ctx& c) {
       }
       ImGui::Separator();
     }
-    ImGui::TextDisabled("%s", tr("Notes"));
+    ImGui::TextDisabled("%s", tr(C_("musical notes", "Notes")));
     if (ImGui::Selectable(tr("Any MIDI Out port"), nsrc == NsPorts && ival(c, TrNotePort) < 0 && listen != LsLevel)) setNoteSource(c.a.doc, c.t.owner, c.t.slot, NsPorts, -1);
     if (ImGui::Selectable(tr("MIDI input (controllers)"), nsrc == NsInput && listen != LsLevel)) setNoteSource(c.a.doc, c.t.owner, c.t.slot, NsInput);
     ImGui::Separator();
@@ -968,19 +1154,23 @@ void scSourceList(Ctx& c) {
     const std::string npl = std::string(tr("Notes pick patterns")) + " (" + base + " " + tr("and up") + ")";
     if (ImGui::MenuItem(npl.c_str(), nullptr, np)) setParam(c, TrNotePatterns, np ? 0 : 1);
     int nb = ival(c, TrNoteBase);
-    ImGui::SetNextItemWidth(160);
+    ImGui::SetNextItemWidth(218);  // K-570 g: the track keeps its old length beside the number
     if (ImGui::SliderInt(tr("First pattern note"), &nb, 0, 120, base.c_str())) setParam(c, TrNoteBase, nb, true);
     if (ImGui::IsItemDeactivatedAfterEdit()) c.a.doc.endGesture();
   }
+  gSourceListSize = ImGui::GetWindowSize();
   ImGui::EndPopup();
 }
 void scSource(Ctx& c, float x, float y, float w);
 void scHead(Ctx& c, float x, float y, float w, bool withSource = true) {
   const char* sn = tr("Sidechain");
   chip2(c, "##scsrc", x, y + 2, chipW(c, sn), kCtl - 4, sn, c.L.sc, SrcSidechain);
-  if (withSource) scSource(c, x + chipW(c, sn) + kIn, y, w - chipW(c, sn) - kIn - 92 - kIn);
+  // K-542 (coordinator 12-17): Retrig a worded switch face as wide as its word ("Ret…" beside a pair), the source box
+  // takes the room it gave up ("Pick a tra…")
+  const float rw = std::max(56.0f, std::ceil(textSize(c, fBold(), kFB, tr(C_("short label", "Retrig"))).x) + 20.0f);
+  if (withSource) scSource(c, x + chipW(c, sn) + kIn, y, w - chipW(c, sn) - kIn - rw - kIn);
   const bool on = ival(c, TrScRetrig) != 0;
-  if (sw(c, "##retrig", x + w - 92, y, 92, kCtl, tr("Retrig"), on, c.L.sc, tr("Retrig: each note restarts the lanes"), true)) setParam(c, TrScRetrig, on ? 0 : 1);
+  const bool retrigHit = sw(c, "##retrig", x + w - rw, y, rw, kCtl, tr(C_("short label", "Retrig")), on, c.L.sc, tr("Retrig: each note restarts the lanes"), false, kFB, c.t.pid(TrScRetrig)); if (retrigHit) setParam(c, TrScRetrig, on ? 0 : 1);
   if (!withSource && c.hasLive && c.live.sidechain > 0.01f) {
     const float lv = std::clamp(c.live.sidechain, 0.0f, 1.0f), mx = x + chipW(c, sn) + 10;
     rect(c, mx, y + kCtl * 0.5f - 2, 60, 4, theme::withAlpha(c.L.sc, 0.18f), 2);
@@ -990,7 +1180,7 @@ void scHead(Ctx& c, float x, float y, float w, bool withSource = true) {
 void scSource(Ctx& c, float x, float y, float w) {
   const std::string preview = scPreview(c);
   ImGui::PushID("scsrcbox");
-  if (field(c, "##src", x, y, w, kCtl, preview.c_str(), w > 200 ? "Source" : nullptr, false)) ImGui::OpenPopup("##srcl");
+  const bool srcOpen = field(c, "##src", x, y, w, kCtl, preview.c_str(), w > 200 ? "Source" : nullptr, false); gsf::live::item("sidechainInput"); a11yName(a11y::Role::ComboBox, tr("Sidechain"), preview); if (srcOpen) ImGui::OpenPopup("##srcl");  // GSF: what the sidechain listens to (the drag chip is sidechainSource)
   if (ImGui::IsItemHovered()) c.a.setHint(tr("What the sidechain listens to: a mixer track or a channel's level (routed here as a sidechain), or a channel's notes"));
   {
     pui::DevPoints d;
@@ -999,14 +1189,23 @@ void scSource(Ctx& c, float x, float y, float w) {
     d.pts.push_back({static_cast<double>(ival(c, TrScListen)), static_cast<double>(ival(c, TrScIn)), static_cast<double>(noteChannel(c.st.data))});
     pui::devPointsSet("terrace.source", d);
   }
-  ImGui::SetNextWindowPos(c.p(x, y + kCtl + 2));
+  {  // under its field, but whole on the window: moved left or up where it would run past the edge, scrolling when taller
+    const ImGuiViewport* vp = ImGui::GetWindowViewport();
+    const float m = 8.0f;
+    const ImVec2 hi(vp->WorkPos.x + vp->WorkSize.x - m, vp->WorkPos.y + vp->WorkSize.y - m);
+    ImVec2 at = c.p(x, y + kCtl + 2);
+    at.x = std::max(vp->WorkPos.x + m, std::min(at.x, hi.x - gSourceListSize.x));
+    at.y = std::max(vp->WorkPos.y + m, std::min(at.y, hi.y - gSourceListSize.y));
+    ImGui::SetNextWindowPos(at);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(vp->WorkSize.x - 2 * m, vp->WorkSize.y - 2 * m));
+  }
   scSourceList(c);
   ImGui::PopID();
 }
 void scListen(Ctx& c, float x, float y, float w) {
-  static const char* const ll[3] = {i18n::N_("Level"), i18n::N_("Notes"), i18n::N_("Both")};
+  static const char* const ll[3] = {i18n::N_("Level"), C_("musical notes", "Notes"), i18n::N_("Both")};
   const char* l3[3] = {tr(ll[0]), tr(ll[1]), tr(ll[2])};
-  const float cw = cap(c, x, y, kCtl, "Listen") + 10;
+  const float cw = cap(c, x, y, kCtl, C_("what it listens to", "Listen")) + 10;
   segP(c, TrScListen, x + cw, y, w - cw, kCtl, l3, 3, c.L.sc);
 }
 void scKnobs(Ctx& c, float x, float y, float w, float diam) {
@@ -1018,11 +1217,11 @@ void scKnobs(Ctx& c, float x, float y, float w, float diam) {
 
 // ------------------------------------------------------------------ patterns, chain, global
 void patternKey(Ctx& c, int k, int pat, float x, float y, float w, float h) {
-  char b[4], id[16];
+  char b[12], id[24];  // (room for any int)
   std::snprintf(b, sizeof b, "%d", k + 1);
   std::snprintf(id, sizeof id, "##pat%d", k);
   const int playing = c.hasLive && c.live.playing ? c.live.pattern : -1;
-  if (sw(c, id, x, y, w, h, b, k == pat, 0, tr("Pattern: click to show and play it; right-click to copy, paste or clear it"))) setParam(c, TrPattern, k);
+  const bool patHit = sw(c, id, x, y, w, h, b, k == pat, 0, tr("Pattern: click to show and play it; right-click to copy, paste or clear it")); pui::nameParamItem(c.t.pid(TrPattern), k); if (patHit) setParam(c, TrPattern, k);
   if (k == playing && k != pat) rectLine(c, x - 1.5f, y - 1.5f, w + 3, h + 3, c.L.acc, 5, 1.5f);
   ImGui::PushID(k);
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##patm");
@@ -1043,6 +1242,9 @@ void chainSlot(Ctx& c, int k, float x, float y, float w, float h) {
   std::snprintf(id, sizeof id, "##ch%d", k);
   bool hov = false;
   const bool clicked = hit(c, id, x, y, w, h, &hov);
+  gsf::live::item(("chain/slot[#slot:" + std::to_string(k + 1) + "]").c_str());
+  a11yName(a11y::Role::Button, keycaps::fill(i18n::N_("Chain slot %s"), {std::to_string(k + 1)}),  // K-475 A8f: a click picks the next pattern
+           v >= 0 ? keycaps::fill(i18n::N_("Pattern %s"), {std::to_string(v + 1)}) : std::string(tr("Empty")));
   const bool now = c.hasLive && c.live.playing && chainOn && c.live.chainSlot == k;
   rect(c, x, y, w, h, now ? theme::withAlpha(c.L.acc, 0.3f) : hov ? theme::mix(D.fieldBg, D.text, 0.06f) : D.fieldBg, 4);
   rectLine(c, x, y, w, h, v >= 0 ? theme::withAlpha(c.L.acc, chainOn ? 0.85f : 0.45f) : D.fieldBorder, 4);
@@ -1061,20 +1263,37 @@ void chainSlot(Ctx& c, int k, float x, float y, float w, float h) {
 }
 bool chainSwitch(Ctx& c, float x, float y, float w) {
   const bool chainOn = ival(c, TrChain) != 0;
-  if (sw(c, "##chain", x, y, w, kCtl, tr("Chain"), chainOn, 0, tr("Chain: play the slots in turn, one Length each"), true)) setParam(c, TrChain, chainOn ? 0 : 1);
+  // K-542 (coordinator 12-17): a worded switch face; beside an Off | On pair its name was cut to "C…"
+  const bool chainHit = sw(c, "##chain", x, y, w, kCtl, tr("Chain"), chainOn, 0, tr("Chain: play the slots in turn, one Length each"), false, kFB, c.t.pid(TrChain)); if (chainHit) setParam(c, TrChain, chainOn ? 0 : 1);
   return chainOn;
 }
+// K-544 (Q-16 pt_BR "1 compasso / 2 / 4 compassos"): the width a row of segments needs for its words, in bold (the
+// chosen one), each with 8 px inside it each side, the 2 px gaps between them (segs' fit cells).
+float segNeed(const Ctx& c, const char* const* labels, int n) {
+  float need = 2.0f * static_cast<float>(n - 1);
+  for (int i = 0; i < n; ++i) need += textSize(c, fBold(), kFB, labels[i]).x + 16.0f;
+  return need;
+}
+const char* const kLengthUi[4] = {i18n::N_("1/2"), i18n::N_("1 bar"), i18n::N_("2 bars"), i18n::N_("4 bars")};
+const char* const kDrawUi[3] = {i18n::N_("Level"), i18n::N_("Chance"), i18n::N_("Repeats")};
+float lengthNeed(const Ctx& c) {
+  const char* l4[4] = {tr(kLengthUi[0]), tr(kLengthUi[1]), tr(kLengthUi[2]), tr(kLengthUi[3])};
+  return segNeed(c, l4, 4);
+}
+float drawNeed(const Ctx& c) {
+  const char* m3[3] = {tr(kDrawUi[0]), tr(kDrawUi[1]), tr(kDrawUi[2])};
+  return segNeed(c, m3, 3);
+}
 void drawMode(Ctx& c, float x, float y, float w) {
-  static const char* const ml[3] = {i18n::N_("Level"), i18n::N_("Chance"), i18n::N_("Repeats")};
-  const char* m3[3] = {tr(ml[0]), tr(ml[1]), tr(ml[2])};
+  const char* m3[3] = {tr(kDrawUi[0]), tr(kDrawUi[1]), tr(kDrawUi[2])};
   const int p = segs(c, "drawmode", x, y, w, kCtl, m3, 3, c.u.mode, 0,
-                     tr("What dragging across a lane draws: each step's level, its chance to play, or its repeats (one step split into 2 to 4 hits)"));
+                     tr("What dragging across a lane draws: each step's level, its chance to play, or its repeats (one step split into 2 to 4 hits)"),
+                     true);
   if (p >= 0) c.u.mode = p;
 }
 void lengthSeg(Ctx& c, float x, float y, float w) {
-  static const char* const ll[4] = {i18n::N_("1/2"), i18n::N_("1 bar"), i18n::N_("2 bars"), i18n::N_("4 bars")};
-  const char* l4[4] = {tr(ll[0]), tr(ll[1]), tr(ll[2]), tr(ll[3])};
-  segP(c, TrLength, x, y, w, kCtl, l4, 4);
+  const char* l4[4] = {tr(kLengthUi[0]), tr(kLengthUi[1]), tr(kLengthUi[2]), tr(kLengthUi[3])};
+  segP(c, TrLength, x, y, w, kCtl, l4, 4, 0, true);  // (fit cells: "1/2" short, the bar lengths long in some languages)
 }
 void slopeSeg(Ctx& c, float x, float y, float w) {
   static const char* const sl[3] = {"12 dB", "24 dB", "48 dB"};
@@ -1101,7 +1320,7 @@ void columns(Ctx& c, int pat) {
     // on the bottom and S / M / Gain one inner gap above it; the lane spans the rows; Steps and Size
     // share the name row and the knobs start on the S / M row.
     const float pad = 9, rowBot = y + h - pad - kCtl, rowMid = rowBot - kIn - kCtl;
-    if (hit(c, "##selrow", lx + 4, y, 176, pad + kCtl)) c.u.sel = b;
+    const bool selrowHit = hit(c, "##selrow", lx + 4, y, 176, pad + kCtl); gsf::live::item(("bands/band[#band:" + std::to_string(b + 1) + "]/name").c_str()); a11yName(a11y::Role::Radio, bandText(b, c.bands), {}, b == c.u.sel ? a11y::state::Selected : 0); if (selrowHit) c.u.sel = b;
     const float hx = lx + 16, hw = 172;
     bandLabel(c, b, hx, y + pad, kCtl, hw);
     soloMute(c, b, hx, rowMid, kCtl);
@@ -1158,7 +1377,7 @@ void columns(Ctx& c, int pat) {
     // the two rows share one caption column, so the keys and the Draw choice start on one edge
     const float capCol = lx + kM + std::max(capW(c, "Patterns"), capW(c, "Draw")) + 10;
     float y = y0 + 14, x = capCol;
-    cap(c, lx + kM, y, kCtl, "Patterns");
+    cap(c, lx + kM, y, kCtl, i18n::N_("Patterns"));
     const float pw = 34;
     for (int k = 0; k < kPatterns; ++k) patternKey(c, k, pat, x + (pw + 4) * k, y, pw, kCtl);
     x += (pw + 4) * kPatterns + 14;
@@ -1167,14 +1386,17 @@ void columns(Ctx& c, int pat) {
     const float sw0 = (lx + lw - kM - x - 15 * 4) / 16;
     for (int k = 0; k < kChain; ++k) chainSlot(c, k, x + (sw0 + 4) * k, y, sw0, kCtl);
     y += kCtl + 16;
-    cap(c, lx + kM, y, kCtl, "Draw");
+    cap(c, lx + kM, y, kCtl, i18n::N_("Draw"));
     x = capCol;
-    drawMode(c, x, y, 252);
-    x += 252 + 28;
-    x = labelled(c, x, y, "Length");
-    lengthSeg(c, x, y, 252);
-    x += 252 + 28;
-    x = labelled(c, x, y, "Slope");
+    // K-544 (Q-16): each choice as wide as its words need in the language shown (at least the English 252 px); the
+    // slope takes the rest
+    const float dw = std::max(252.0f, std::ceil(drawNeed(c))), lw4 = std::max(252.0f, std::ceil(lengthNeed(c)));
+    drawMode(c, x, y, dw);
+    x += dw + 28;
+    x = labelled(c, x, y, i18n::N_("Length"));
+    lengthSeg(c, x, y, lw4);
+    x += lw4 + 28;
+    x = labelled(c, x, y, i18n::N_("Slope"));
     slopeSeg(c, x, y, lx + lw - kM - x);
   }
 }

@@ -43,6 +43,9 @@
 
 namespace gl {
 class Settings;
+namespace browse {
+class Index;
+}
 }
 
 namespace gl::mcp {
@@ -112,11 +115,15 @@ class RateLimiter {
 };
 
 // ---- tool results -------------------------------------------------------------------
+struct Environment;
 struct ToolResult {
   Json data;              // structured result (an object)
   std::string error;      // non-empty: the call failed (isError result)
   bool changed = false;   // wrote a file (project edits are detected from the undo stack)
   std::string summary;    // for the activity log
+  // K-483: a job that ends in a change of the project: run once on the calling thread when the work is done, in one undo step;
+  // its result takes this one's place. Not run after an error or a cancel, or when changes were switched off meanwhile.
+  std::function<ToolResult(Environment&)> apply;
 };
 
 // ---- background jobs (J-61) -----------------------------------------------------------
@@ -224,9 +231,45 @@ struct AppBridge {
     int key = -1;
     bool minor = false;
     std::vector<std::string> tags;
+    // K-478 L5: the library's facts ("" / -1 / -144: not known yet) and, with a fits: filter, the fit.
+    std::string sound;      // the finer type (kick, 808, pad, lead, riser ...)
+    float soundConf = 0;    // 0..1
+    std::string shot;       // "oneshot", "loop", "long"
+    int root = -1;          // MIDI note of a pitched one-shot (C4 = 60)
+    float tone = -1;        // brightness 0..1
+    float lufs = -144, peak = -144;
+    bool keyHeard = false, bpmHeard = false;  // only heard in the audio (else said by the name or the file)
+    bool hasFit = false;
+    float fit = 0;
+    int transpose = 0;
+    std::string why;
   };
   std::function<std::vector<LibraryFile>(const std::string& query, size_t limit)> browse;
+  // K-478 L5: "more like this" for a file of the library (nearest first) and the indexer's state.
+  std::function<std::vector<LibraryFile>(const std::string& path, size_t count, bool samePack, bool anyType)> similar;
+  std::function<Json()> libraryStatus;
   std::function<std::vector<std::string>()> libraryRoots;
+  // K-472: the open project's versions (Versions.h), newest first (id, time, reason, lastEdit, bytes,
+  // pinned), and restoring one as one undo step. `keepCurrent` false: no version of the state before
+  // is written (a proposal measured and taken back). false + err when refused (a shared project's
+  // non-admin, a damaged version).
+  std::function<Json()> versions;
+  // K-479 P6b: Capture what I just played (the app's played log, never sent): action "capture" (take, bars,
+  // quantise_starts, include_undone: one undo step), "state" (counts, time range, tempo, channels, inputs; listen false /
+  // keep_minutes change the user's settings), "use_tempo", "forget". A null Json and `err` when refused.
+  std::function<Json(const std::string& action, const Json& args, std::string& err)> capture;
+  std::function<bool(const std::string& id, bool keepCurrent, std::string& err)> restoreVersion;
+  // K-483: keeps a version of the project as it is now, never thinned out, with a note; its id ("" and err: not kept).
+  std::function<std::string(const std::string& note, std::string& err)> keepVersion;
+  // K-473: the plugin report of the running engine (host/PluginReport.h toJson: live CPU readings).
+  std::function<Json()> pluginReport;
+  // GSF G7 (K-530): the GSF controls of the app's last frame by path. action "list" (path prefix, limit: {controls:
+  // [{path, kind, name, value, text, min, max, options?, project}]}) or "set" (path, value | option; "proposing" true at
+  // the Propose level: view-only controls refused): {path, value, text, view?}. A null Json and `err` when refused.
+  std::function<Json(const std::string& action, const Json& args, std::string& err)> ui;
+  // K-475 A6: the accessibility tree of the interface as drawn (app/A11yTree.h uiTree: args window, interactive,
+  // unnamed, limit). A null Json and `err` when no tree was collected yet.
+  std::function<Json(const Json& args, std::string& err)> uiTree;
   bool available() const { return static_cast<bool>(commands); }
 };
 
@@ -252,12 +295,20 @@ struct ChatLine {
 };
 
 // ---- what the tools work on --------------------------------------------------------
+// K-478 L5: the library tools' shared half (McpLibrary.cpp): the app's bridge and the tests call these.
+// librarySearch fills the fit fields when the query has fits: (against the index's song context).
+std::vector<AppBridge::LibraryFile> librarySearch(const browse::Index& ix, const std::string& query, size_t limit);
+std::vector<AppBridge::LibraryFile> librarySimilar(const browse::Index& ix, const std::string& path, size_t count, bool samePack, bool anyType);
+Json libraryStatus(const browse::Index& ix, const std::vector<std::string>& roots);
+
 struct Environment {
   Environment(Document& d, script::ProjectHost& h) : doc(d), host(h) {}
   Document& doc;
   script::ProjectHost& host;      // project scripts (selection / transport)
   std::string projectPath;        // the project file ("" = not saved yet)
   std::string exportDir;          // the user's export folder ("" = none)
+  std::string renderedDir;        // K-483: where render_in_place writes ("" = Rendered, beside the project)
+  int renderRate = 0;             // K-483: the rate the song plays at (0 = 44100)
   std::string presetRoot;         // user preset library ("" = factory presets only)
   std::string factoryData;        // FL Studio data folder for FLP export ("" = detect)
   bool allowEdits = true;         // tools that change the project / write files

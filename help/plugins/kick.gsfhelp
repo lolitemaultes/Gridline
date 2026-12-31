@@ -1,0 +1,205 @@
+--- topic
+id: plugin[gl.kick]
+kind: window
+title: Kick
+summary: A synthesised kick drum: a falling sine with click, noise and drive.
+keywords: [kick, drum, percussion, sub]
+tags: [plugins, instruments]
+status: draft
+---
+The pitch falls from Start to End over the Sweep time, and Decay sets how long the body rings. A sub, a click, a noise burst, drive and a tone filter shape the sound, and Variation changes each hit a little.
+
+--- topic
+id: plugin[gl.kick]/params/startPitch
+kind: pluginParam
+param: 0
+title: Start pitch
+summary: The pitch the kick starts at, before it falls to the end pitch.
+keywords: [pitch, start, sweep, kick]
+tags: [plugins, instruments]
+status: draft
+---
+Variation changes it a little on each hit.
+
+--- topic
+id: plugin[gl.kick]/params/endPitch
+kind: pluginParam
+param: 1
+title: End pitch
+summary: The pitch the kick falls to: its body note.
+keywords: [pitch, end, body, kick]
+tags: [plugins, instruments]
+status: draft
+---
+The sub plays an octave below it.
+
+--- topic
+id: plugin[gl.kick]/params/sweep
+kind: pluginParam
+param: 2
+title: Sweep
+summary: How fast the pitch falls from start to end, from 5 ms to 0.5 s.
+keywords: [sweep, pitch, time, kick]
+tags: [plugins, instruments]
+status: draft
+---
+With a linear sweep curve the end pitch is reached at three times this time.
+
+--- topic
+id: plugin[gl.kick]/params/decay
+kind: pluginParam
+param: 3
+title: Decay
+summary: How long the kick's body rings, from 50 ms to 2 s.
+keywords: [decay, length, body, kick]
+tags: [plugins, instruments]
+status: draft
+---
+The sub fades with it, and the hit ends when it has faded.
+
+--- topic
+id: plugin[gl.kick]/params/click
+kind: pluginParam
+param: 4
+title: Click
+summary: The level of the short noise click at the start of each hit.
+keywords: [click, transient, attack, kick]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kick]/params/drive
+kind: pluginParam
+param: 5
+title: Drive
+summary: Saturates the whole kick for more weight and harmonics.
+keywords: [drive, saturation, distortion, kick]
+tags: [plugins, instruments]
+status: draft
+---
+It shapes the click, noise and sub too.
+
+--- topic
+id: plugin[gl.kick]/params/volume
+kind: pluginParam
+param: 6
+title: Volume
+summary: The kick's output level; velocity scales it too.
+keywords: [volume, level, kick]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kick]/params/keyTracking
+kind: pluginParam
+param: 7
+title: Key tracking
+summary: Makes the kick follow the note played; off, every key plays the same kick.
+keywords: [key tracking, pitch, note, kick]
+tags: [plugins, instruments]
+status: draft
+---
+Middle C plays it at its own pitch. Glide works only while this is on.
+
+--- topic
+id: plugin[gl.kick]/params/sub
+kind: pluginParam
+param: 8
+title: Sub
+summary: Adds a sine an octave under the end pitch, for low end.
+keywords: [sub, bass, low end, kick]
+tags: [plugins, instruments]
+status: draft
+---
+It does not sweep, and fades with the body.
+
+--- topic
+id: plugin[gl.kick]/params/clickTone
+kind: pluginParam
+param: 9
+title: Click tone
+summary: The brightness of the click, from 1 to 12 kHz.
+keywords: [click, tone, frequency, kick]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kick]/params/clickLength
+kind: pluginParam
+param: 10
+title: Click length
+summary: How long the click lasts, from 1 to 20 ms.
+keywords: [click, length, kick]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kick]/params/attack
+kind: pluginParam
+param: 11
+title: Attack
+summary: Fades the body in over up to 20 ms, for a softer start.
+keywords: [attack, fade, kick]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kick]/params/tone
+kind: pluginParam
+param: 12
+title: Tone
+summary: A low-pass filter after the drive; at its top it is off.
+keywords: [tone, filter, low pass, kick]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kick]/params/variation
+kind: pluginParam
+param: 13
+title: Variation
+summary: Changes the start pitch and sweep a little on every hit, so repeats differ.
+keywords: [variation, random, humanize, kick]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kick]/params/noise
+kind: pluginParam
+param: 14
+title: Noise
+summary: Adds a burst of noise to each hit.
+keywords: [noise, kick]
+tags: [plugins, instruments]
+status: draft
+---
+It fades with Noise decay, but stops when the body has faded.
+
+--- topic
+id: plugin[gl.kick]/params/noiseDecay
+kind: pluginParam
+param: 15
+title: Noise decay
+summary: How long the noise layer takes to fade, from 5 ms to 1 s.
+keywords: [noise, decay, kick]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kick]/params/sweepCurve
+kind: pluginParam
+param: 16
+title: Sweep curve
+summary: The shape of the pitch fall: exponential (fast, then slow) or linear.
+keywords: [sweep, curve, pitch, kick]
+tags: [plugins, instruments]
+status: draft
+---

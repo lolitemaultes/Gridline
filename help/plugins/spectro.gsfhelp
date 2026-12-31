@@ -1,0 +1,94 @@
+--- topic
+id: plugin[gl.spectro]
+kind: window
+title: Spectrogram
+summary: A display of the sound's frequencies as bars, lines or a scrolling sonogram.
+keywords: [spectrum, sonogram, analyser, display]
+tags: [plugins, effects]
+status: draft
+---
+It can draw a peak line, use a logarithmic frequency axis and show left and right separately.
+
+--- topic
+id: plugin[gl.spectro]/params/mode
+kind: pluginParam
+param: 0
+title: Mode
+summary: Shows bars, lines or a sonogram.
+keywords: [mode, display]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.spectro]/params/amp
+kind: pluginParam
+param: 1
+title: Amp
+summary: Raises or lowers the display.
+keywords: [amp, gain, display]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.spectro]/params/logScale
+kind: pluginParam
+param: 2
+title: Log scale
+summary: Bends the frequency axis from linear to logarithmic.
+keywords: [log, scale, axis]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.spectro]/params/peaks
+kind: pluginParam
+param: 3
+title: Peaks
+summary: Shows a peak line.
+keywords: [peaks]
+tags: [plugins, effects]
+status: draft
+---
+The sonogram ignores it. It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.spectro]/params/window
+kind: pluginParam
+param: 4
+title: Window
+summary: Smooths the analysis for cleaner bars and lines.
+keywords: [window, analysis]
+tags: [plugins, effects]
+status: draft
+---
+The sonogram ignores it. It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.spectro]/params/stereo
+kind: pluginParam
+param: 5
+title: Stereo
+summary: Shows left and right separately.
+keywords: [stereo]
+tags: [plugins, effects]
+status: draft
+---
+The sonogram ignores it. It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.spectro]/params/speed
+kind: pluginParam
+param: 6
+title: Speed
+summary: How fast the display moves.
+keywords: [speed]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.

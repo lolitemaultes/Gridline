@@ -1,5 +1,5 @@
 # Gridline - 0.7.9 cleanup: the mouse wheel over the pads of the X-Y Pad, the X-Y-Z Pad and the Control Deck,
-# in the real app (hidden, isolated config and HOME, SDL's dummy audio), in each layout:
+# in the real app (hidden, isolated config and HOME, SDL's dummy audio), in Studio and Tracker:
 #   1. two wheel notches up over the X-Y Pad raise Y and leave X, as one undo step;
 #   2. Shift + two notches raise X and leave Y, one undo step; a sideways wheel moves X too;
 #   3. the X-Y-Z Pad's pad: the wheel raises Y, Shift + wheel raises X (Z unchanged);
@@ -105,7 +105,7 @@ function(wheelcase tag layout type px py)
   set(failures ${failures} PARENT_SCOPE)
 endfunction()
 
-foreach(layout studio live logic tracker)
+foreach(layout studio tracker)
   wheelcase(xy_${layout} ${layout} gl.xyctl 0 1)
   wheelcase(xyz_${layout} ${layout} gl.xyzctl 0 1)
   wheelcase(deck_${layout} ${layout} gl.surface 14 15)

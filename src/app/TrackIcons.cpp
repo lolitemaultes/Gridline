@@ -18,9 +18,17 @@
 
 namespace gl::trackicons {
 
+namespace {
+// K-545i: an icon's name as shown. "Triangle" is the instrument here; the plain msgid is the wave shape, so the
+// icon shows its "instrument" sense (the stored English name stays plain: the guesser and imports match on it).
+const char* shownName(const trackicon::Info& i) {
+  return std::strcmp(i.name, "Triangle") == 0 ? i18n::tr(C_("instrument", "Triangle")) : i18n::tr(i.name);
+}
+}  // namespace
+
 const char* name(int icon) {
   const trackicon::Info* i = trackicon::info(icon);
-  return i ? i18n::tr(i->name) : i18n::tr("None");
+  return i ? shownName(*i) : i18n::tr("None");
 }
 
 void draw(ImDrawList* dl, int icon, ImVec2 c, float box, ImU32 col) {
@@ -47,7 +55,7 @@ std::string lower(const char* s) {
 
 bool matches(const trackicon::Info& i, const std::string& q) {
   if (q.empty()) return true;
-  for (const char* s : {i.name, i18n::tr(i.name), i.keywords, trackicon::categoryName(i.category), i18n::tr(trackicon::categoryName(i.category))})
+  for (const char* s : {i.name, shownName(i), i.keywords, trackicon::categoryName(i.category), i18n::tr(trackicon::categoryName(i.category))})
     if (lower(s).find(q) != std::string::npos) return true;
   return false;
 }
@@ -122,8 +130,8 @@ bool picker(int current, int* out) {
     if (ImGui::InvisibleButton("ic", ImVec2(cell, cell))) pick(i.id);
     const bool h = ImGui::IsItemHovered();
     if (h) hov = i.id;
-    dl->AddRectFilled(p, ImVec2(p.x + cell, p.y + cell), i.id == current ? P.surface600 : h ? P.surface700 : P.field, theme::kRadiusSm);
-    if (i.id == current) dl->AddRect(p, ImVec2(p.x + cell, p.y + cell), P.hot, theme::kRadiusSm);
+    dl->AddRectFilled(p, ImVec2(p.x + cell, p.y + cell), i.id == current ? P.surface600 : h ? P.surface700 : P.field, theme::radiusSm());
+    if (i.id == current) dl->AddRect(p, ImVec2(p.x + cell, p.y + cell), P.hot, theme::radiusSm());
     draw(dl, i.id, ImVec2(p.x + cell * 0.5f, p.y + cell * 0.5f), 20.0f, h || i.id == current ? P.text : P.textDim);
     ImGui::PopID();
   }
@@ -137,7 +145,7 @@ bool picker(int current, int* out) {
   const trackicon::Info* si = trackicon::info(show);
   char line[160];
   if (si)
-    std::snprintf(line, sizeof line, "%s  \xC2\xB7  %s", i18n::tr(si->name), i18n::tr(trackicon::categoryName(si->category)));
+    std::snprintf(line, sizeof line, "%s  \xC2\xB7  %s", shownName(*si), i18n::tr(trackicon::categoryName(si->category)));
   else
     std::snprintf(line, sizeof line, "%s", i18n::tr("No icon"));
   ImGui::TextColored(theme::vec(hovered ? P.text : P.textDim), "%s", line);

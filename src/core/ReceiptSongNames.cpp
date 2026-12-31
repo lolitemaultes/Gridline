@@ -157,7 +157,7 @@ std::string stripExt(const std::string& name) {
 
 SongIdentity songIdentity(const std::string& pathOrName) {
   SongIdentity id;
-  std::vector<Word> w = split(stripExt(baseName(pathOrName)));
+  std::vector<Word> w = split(stripExt(composeAccents(baseName(pathOrName))));  // (K-321o: NFD names as NFC)
   const size_t n = w.size();
   auto out = [&](size_t i, const char* why) {
     if (i < n && !w[i].why) w[i].why = why;

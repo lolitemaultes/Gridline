@@ -58,7 +58,12 @@ float thumbScroll(const Drag& d, const Layout& L, ImVec2 m);
 // at edgePx: scroll = edgeUnits * zoom - edgePx.
 double endZoom(const Drag& d, ImVec2 m, float minThumb, float maxLen);
 
-// The rail and the thumb; the grips while `hot` (hovered or held), the end `lit` filled.
-void draw(ImDrawList* dl, const Layout& L, bool hot, Part lit);
+// The rail and the thumb; the grips while `hot` (hovered or held), the end `lit` filled. `strong`: the thumb in the
+// colours of the windows' own scrollbars, for a bar that lies on the well (in Light the other one hardly shows there).
+void draw(ImDrawList* dl, const Layout& L, bool hot, Part lit, bool strong = false);
+// The thumb's face on such a scroller's rail (the Playlist draws its own with it): in Light the standard scrollbar's grey
+// (the panel grey it had was 1.1:1 on the rail).
+ImU32 thumbFace(bool hot);
+ImU32 markInk(ImU32 col);  // a note's or clip's mark on the thumb and the rail: darker in Light, where the plain colour is as bright as the thumb
 
 }  // namespace gl::scrollbarui

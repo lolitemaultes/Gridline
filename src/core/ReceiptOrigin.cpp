@@ -10,6 +10,9 @@
 #include <set>
 #include <sstream>
 #include "Json.h"
+#include "ClampSafe.h"
+#include "ProjectInterop.h"
+#include "Song.h"
 
 namespace gl::receipt {
 
@@ -59,7 +62,20 @@ bool readText(const std::string& path, std::string& out) {
 void beside(std::string& p, const std::string& baseDir) {
   if (p.empty() || baseDir.empty() || p.rfind("sha256:", 0) == 0) return;
   const fs::path f = fs::u8path(p);
-  if (!f.is_absolute()) p = (fs::u8path(baseDir) / f).lexically_normal().u8string();
+  if (f.is_absolute()) return;
+  fs::path at = (fs::u8path(baseDir) / f).lexically_normal();
+#ifndef _WIN32
+  // K-321o: a package made on Windows names its sources with backslashes (Samples\a.wav): when
+  // that is no file here, the same path with folder separators is (what resolved before stays as it was).
+  std::error_code ec;
+  if (p.find('\\') != std::string::npos && !fs::exists(at, ec)) {
+    std::string q = p;
+    std::replace(q.begin(), q.end(), '\\', '/');
+    const fs::path alt = (fs::u8path(baseDir) / fs::u8path(q)).lexically_normal();
+    if (fs::exists(alt, ec)) at = alt;
+  }
+#endif
+  p = at.u8string();
 }
 
 // The v1 fields of a sidecar object, exactly as 0.7.7 reads them.
@@ -116,7 +132,7 @@ bool mapThrough(const std::vector<Origin>& chain, double fileSeconds, Ranges& r)
     Ranges m;
     for (const Range& x : r) {
       Range y = o.reverse ? Range{end - x.b * o.speed, end - x.a * o.speed} : Range{o.start + x.a * o.speed, o.start + x.b * o.speed};
-      y.a = std::clamp(y.a, o.start, end), y.b = std::clamp(y.b, o.start, end);
+      y.a = gl::clampSafe(y.a, o.start, end), y.b = gl::clampSafe(y.b, o.start, end);
       if (y.b > y.a) m.push_back(y);
     }
     r = unite(m);
@@ -159,7 +175,7 @@ std::vector<Seg> expand(const SourceMap& m) {
   std::vector<Seg> out = m.segs;
   const int n = static_cast<int>(m.segs.size());
   for (const SourceMap::Rep& r : m.rep) {
-    const int i0 = std::clamp(r.i0, 0, n), i1 = std::clamp(r.i1, i0, n);
+    const int i0 = gl::clampSafe(r.i0, 0, n), i1 = gl::clampSafe(r.i1, i0, n);
     for (int k = 1; k <= std::min(r.count, 1 << 20); ++k)
       for (int i = i0; i < i1; ++i) {
         Seg g = m.segs[static_cast<size_t>(i)];
@@ -528,8 +544,13 @@ bool rememberOrigins(Saved& s, const Measurement& m) {
   std::set<std::string> live;
   for (const FileIn& f : m.files)
     if (!f.hash.empty()) hashOf[f.path] = f.hash, live.insert(f.hash);
-  const auto named = [&](std::string& p) {
+  // A source the project uses: by its hash. K-321o: any other keeps only its file name (by its hash
+  // where the map knows it): the project names files, never where they are on this computer.
+  const auto named = [&](std::string& p, const std::string& knownHash = {}) {
+    if (p.empty() || p.rfind("sha256:", 0) == 0) return;
     if (auto it = hashOf.find(p); it != hashOf.end()) p = "sha256:" + it->second;
+    else if (!knownHash.empty()) p = "sha256:" + knownHash;
+    else p = baseName(p);
   };
   bool changed = false;
   for (const FileIn& f : m.files) {
@@ -551,11 +572,26 @@ bool rememberOrigins(Saved& s, const Measurement& m) {
     for (std::string& x : o.v1.sources) named(x);
     for (SourceMap& mp : o.maps) {
       if (auto it = hashOf.find(mp.source); it != hashOf.end() && mp.sourceHash.empty()) mp.sourceHash = it->second;
-      named(mp.source);
+      if (mp.sourceName.empty() && mp.source.rfind("sha256:", 0) != 0) mp.sourceName = mp.source;
+      mp.sourceName = baseName(mp.sourceName);
+      named(mp.source, mp.sourceHash);
     }
     if (o.hash.empty() && o.version >= 2) o.hash = f.hash;
     const std::string text = tableOrigin(o);
     if (s.origins[f.hash] != text) s.origins[f.hash] = text, changed = true;
+  }
+  // K-321 c: the sources on a kept trail stay too (a bounce whose original left the project
+  // still traces to it by its hash and name).
+  for (std::vector<std::string> todo(live.begin(), live.end()); !todo.empty();) {
+    const std::string h = todo.back();
+    todo.pop_back();
+    OriginV2 o;
+    if (!tableFind(s, h, o)) continue;
+    for (const SourceMap& mp : o.maps) {
+      std::string sh = mp.sourceHash;
+      if (sh.empty() && mp.source.rfind("sha256:", 0) == 0) sh = mp.source.substr(7);
+      if (!sh.empty() && live.insert(sh).second) todo.push_back(sh);
+    }
   }
   for (auto* table : {&s.names, &s.origins})
     for (auto it = table->begin(); it != table->end();) {
@@ -566,6 +602,103 @@ bool rememberOrigins(Saved& s, const Measurement& m) {
       }
     }
   return changed;
+}
+
+bool rememberNames(Song& song, const std::map<std::string, std::string>& nameOfHash) {
+  const auto isHash = [](const std::string& h) {
+    if (h.size() != 64) return false;
+    for (char c : h)
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    return true;
+  };
+  Saved s = savedFromJson(song.trackReceipt);
+  bool changed = false;
+  for (const auto& [h, n] : nameOfHash)
+    if (!n.empty() && isHash(h) && s.names.emplace(h, n).second) changed = true;
+  if (changed) song.trackReceipt = savedToJson(s);
+  return changed;
+}
+
+bool relinkSavedFiles(Song& song, const std::map<std::string, std::string>& moved, const std::function<std::string(const std::string&)>& hashOf) {
+  Json j;
+  if (song.trackReceipt.empty() || !jsonParse(song.trackReceipt, j) || !relinkSavedFiles(j, moved, hashOf)) return false;
+  song.trackReceipt = jsonCompact(j);
+  return true;
+}
+
+bool dropPathsFromTrail(Json& receipt) {
+  bool changed = false;
+  const std::string own = kOwnSong;
+  const std::function<void(Json&)> walk = [&](Json& j) {
+    if (j.type == Json::Type::String) {
+      const std::string head = j.str.rfind(own, 0) == 0 ? own : std::string(), rest = j.str.substr(head.size());
+      if (isFullPath(rest)) j.str = head + nameInPath(rest), changed = true;
+    }
+    for (Json& v : j.array) walk(v);
+    for (auto& [k, v] : j.object) walk(v);
+  };
+  for (const char* t : {"names", "origins", "matches", "snapshots"})
+    if (auto it = receipt.object.find(t); it != receipt.object.end()) walk(it->second);
+  return changed;
+}
+
+bool relinkSavedFiles(Json& j, const std::map<std::string, std::string>& moved, const std::function<std::string(const std::string&)>& hashOf) {
+  const std::string own = kOwnSong, byHash = "sha256:";
+  const auto table = [&](const char* name) -> std::map<std::string, Json>* {
+    auto it = j.object.find(name);
+    return it != j.object.end() && it->second.type == Json::Type::Object ? &it->second.object : nullptr;
+  };
+  // Every path the receipt names, and its new key.
+  std::map<std::string, std::string> keyOf;
+  const auto song1 = [&](const std::string& k) {
+    if (k.rfind(own, 0) == 0) keyOf[k.substr(own.size())];
+  };
+  if (auto* t = table("files"))
+    for (const auto& [k, v] : *t) keyOf[k], song1(v.text("song"));
+  if (auto* t = table("songs"))
+    for (const auto& [k, v] : *t) song1(k);
+  if (auto* t = table("merges"))
+    for (const auto& [k, v] : *t) song1(k), song1(v.type == Json::Type::String ? v.str : std::string());
+  std::map<std::string, std::set<std::string>> placesOf;  // hash -> the files of that content, where they are now
+  std::map<std::string, std::string> hashes;
+  for (const auto& [k, key] : keyOf) {
+    if (k.rfind(byHash, 0) == 0) continue;
+    const std::string h = hashOf(k);
+    if (h.empty()) continue;
+    hashes[k] = h;
+    if (auto it = moved.find(k); it != moved.end()) placesOf[h].insert(it->second);
+  }
+  bool changed = false;
+  for (auto& [k, key] : keyOf) {
+    key = k;
+    if (k.rfind(byHash, 0) == 0) continue;
+    const auto h = hashes.find(k);
+    const auto to = moved.find(k);
+    if (h != hashes.end() && (to == moved.end() || placesOf[h->second].size() < 2)) key = byHash + h->second;
+    else if (to != moved.end()) key = to->second;
+    else if (isFullPath(k)) key = nameInPath(k);
+    changed = changed || key != k;
+  }
+  if (!changed) return false;
+  const auto songKey = [&](const std::string& k) { return k.rfind(own, 0) == 0 ? own + keyOf[k.substr(own.size())] : k; };
+  // `v` under `key`; with an entry there already, only what that entry does not say.
+  const std::function<void(std::map<std::string, Json>&, const std::string&, const Json&)> put = [&](auto& t, const std::string& key, const Json& v) {
+    const auto [at, fresh] = t.emplace(key, v);
+    if (!fresh && at->second.type == Json::Type::Object && v.type == Json::Type::Object)
+      for (const auto& [k2, v2] : v.object) put(at->second.object, k2, v2);
+  };
+  for (const char* name : {"files", "songs", "merges"})
+    if (auto* t = table(name)) {
+      std::map<std::string, Json> next;
+      for (auto& [k, v] : *t) {
+        const bool file = name[0] == 'f';
+        if (auto g = v.object.find("song"); file && g != v.object.end()) g->second.str = songKey(g->second.str);
+        if (v.type == Json::Type::String) v.str = songKey(v.str);
+        put(next, file ? keyOf[k] : songKey(k), v);
+      }
+      *t = std::move(next);
+    }
+  return true;
 }
 
 }  // namespace gl::receipt

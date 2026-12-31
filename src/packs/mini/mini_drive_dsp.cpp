@@ -1,6 +1,7 @@
 // Gridline — "mini" pack: drive family (Burn, Bend, Warp, Crumble, Clang).
 #include "mini_curves.h"
 #include "mini_rt.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::mini::rt {
 
@@ -158,7 +159,7 @@ class Crumble final : public MiniFx {
   bool movesAtRest() const override { return true; }
   bool settled() const override { return hold_[0] == 0 && hold_[1] == 0 && sm_[0].z == 0 && sm_[1].z == 0; }
   void clocks(const PluginState& s, const ProcessContext&, int n) override {
-    const double rate = std::clamp(static_cast<double>(pv(s, crumble::Rate)), 50.0, sr_);
+    const double rate = gl::clampSafe(static_cast<double>(pv(s, crumble::Rate)), 50.0, sr_);
     const double jit = pv(s, crumble::Jitter), mT = pv(s, crumble::Mix), inc = rate / sr_;
     for (int i = 0; i < n; ++i) {
       mix_.next(mT);
@@ -185,7 +186,7 @@ class Crumble final : public MiniFx {
     mix_.init = false;
   }
   void run(const PluginState& s, const ProcessContext&, float* L, float* R, int n) override {
-    const double rate = std::clamp(static_cast<double>(pv(s, crumble::Rate)), 50.0, sr_);
+    const double rate = gl::clampSafe(static_cast<double>(pv(s, crumble::Rate)), 50.0, sr_);
     const double steps = std::pow(2.0, std::clamp(static_cast<double>(pv(s, crumble::Bits)), 1.0, 16.0) - 1.0);
     const double jit = pv(s, crumble::Jitter), dith = pv(s, crumble::Dither);
     const double smooth = std::clamp(static_cast<double>(pv(s, crumble::Smooth)), 0.0, 1.0);

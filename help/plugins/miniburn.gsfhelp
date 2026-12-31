@@ -1,0 +1,77 @@
+--- topic
+id: plugin[gl.miniburn]
+kind: window
+title: Burn
+summary: A saturator with six curves, from warm to stepped.
+keywords: [saturation, distortion, warmth, drive]
+tags: [plugins, effects]
+status: draft
+---
+Drive pushes up to 36 dB into the chosen curve, Bias adds even harmonics, and Tone darkens or brightens the result. Output changes only the saturated part, not the dry sound.
+
+--- topic
+id: plugin[gl.miniburn]/params/drive
+kind: pluginParam
+param: 0
+title: Drive
+summary: Drives the sound into saturation, up to 36 dB.
+keywords: [drive, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniburn]/params/type
+kind: pluginParam
+param: 1
+title: Type
+summary: The saturation character: warm, tube, hard, fold, sine or step.
+keywords: [type, character]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniburn]/params/bias
+kind: pluginParam
+param: 2
+title: Bias
+summary: Makes the saturation lean one way for warmer, even harmonics.
+keywords: [bias, asymmetry]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniburn]/params/tone
+kind: pluginParam
+param: 3
+title: Tone
+summary: Darkens or brightens the saturated sound.
+keywords: [tone, tilt]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniburn]/params/output
+kind: pluginParam
+param: 4
+title: Output
+summary: Boosts or cuts the saturated sound.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+The dry part is not affected.
+
+--- topic
+id: plugin[gl.miniburn]/params/mix
+kind: pluginParam
+param: 5
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

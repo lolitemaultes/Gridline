@@ -1,7 +1,9 @@
 // Gridline — keyboard / MIDI workflow UI (J-17): remote control settings
 // dialog, link menu items, Settings → MIDI page, recording options and typing
 // keyboard menus. Drawn with Gridline's theme.
+#include "../packs/scribe/scribe_ui.h"
 #include "../core/ChromeOs.h"
+#include "../core/HeldFeatures.h"
 #include <algorithm>
 #include <chrono>
 #include <cfloat>
@@ -14,6 +16,7 @@
 #include "../core/Params.h"
 #include "Keys.h"
 #include "../../third_party/imgui/imgui.h"
+#include "../../third_party/imgui/imgui_internal.h"  // (K-94: a note under its field, at the form's column)
 #include "App.h"
 #include "CurveUi.h"
 #include "MidiUi.h"
@@ -28,9 +31,10 @@
 #include "RecordCard.h"
 #include "RecordRowsUi.h"
 #include "RecordMoreUi.h"
-#include "LiveLook.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "GsfLive.h"
+#include "A11yTree.h"  // K-475
 
 namespace gl {
 
@@ -46,20 +50,21 @@ void label(const char* text, float x = 150.0f) {
   }
   ImGui::AlignTextToFramePadding();
   ImGui::TextColored(theme::vec(pal().textDim), "%s", text);
+  a11ytree::formLabel(i18n::tr(text));  // K-475: it names the control beside it, as ui::FormLabelFit does
   ImGui::SameLine(ui::SettingsColumn(x));  // K-112c: Live's settings column
 }
 
 std::string targetName(App& a, const ControllerLink& l) {
-  if (l.action != RemoteAction::None) return std::string("Action · ") + remoteActionTarget(l.action, l.index);
+  if (l.action != RemoteAction::None) return keycaps::fill(i18n::N_("Action · %s"), {remoteActionTarget(l.action, l.index)});
   return paramDisplayName(a.doc.song(), {l.owner, l.index});
 }
 
 template <class E>
 bool enumCombo(const char* id, E* v, int count, const char* (*name)(E), float w) {
   bool changed = false;
-  if (ui::BeginCombo(id, name(*v), w)) {
+  if (ui::BeginCombo(id, i18n::tr(name(*v)), w)) {  // K-547: the values in the interface language
     for (int i = 0; i < count; ++i)
-      if (ImGui::Selectable(name(static_cast<E>(i)), static_cast<int>(*v) == i)) {
+      if (ImGui::Selectable(i18n::tr(name(static_cast<E>(i))), static_cast<int>(*v) == i)) {
         *v = static_cast<E>(i);
         changed = true;
       }
@@ -77,8 +82,8 @@ const char* channelName(int c) {
 
 bool midiChannelCombo(const char* id, int* ch, float w, const char* anyLabel = "Any") {
   bool changed = false;
-  if (ui::BeginCombo(id, *ch < 0 ? anyLabel : channelName(*ch), w)) {
-    if (ImGui::Selectable(anyLabel, *ch < 0)) *ch = -1, changed = true;
+  if (ui::BeginCombo(id, *ch < 0 ? i18n::tr(anyLabel) : channelName(*ch), w)) {  // K-547: "Any" / "Off" translated
+    if (ImGui::Selectable(i18n::tr(anyLabel), *ch < 0)) *ch = -1, changed = true;
     for (int c = 0; c < 16; ++c)
       if (ImGui::Selectable(channelName(c), *ch == c)) *ch = c, changed = true;
     ImGui::EndCombo();
@@ -87,12 +92,20 @@ bool midiChannelCombo(const char* id, int* ch, float w, const char* anyLabel = "
 }
 
 // Input → output graph of a link's mapping (curve, formula, range, invert).
+// The curve in its field, its words outside it (a curve may pass any place in the field, and nothing covers a word):
+// VALUE over the left end, INPUT under the right end. `size` holds all three.
 void mappingGraph(const ControllerLink& l, ImVec2 size) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
+  App& a = app();
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImGui::Dummy(size);
-  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), P.field, theme::kRadiusSm);
+  const ImVec2 inputSz = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, "INPUT");
+  dl->AddText(a.fontMono, theme::kFontLabel, p, P.textFaint, "VALUE");
+  dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(p.x + size.x - inputSz.x, p.y + size.y - inputSz.y), P.textFaint, "INPUT");
+  const float line = std::ceil(inputSz.y) + theme::kS1;
+  p.y += line, size.y -= 2 * line;
+  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), P.field, theme::radiusSm());
   for (int i = 1; i < 4; ++i) {
     float gx = std::round(p.x + size.x * i / 4.0f), gy = std::round(p.y + size.y * i / 4.0f);
     dl->AddLine(ImVec2(gx, p.y), ImVec2(gx, p.y + size.y), i == 2 ? P.gridBar : P.gridBeat);
@@ -110,10 +123,7 @@ void mappingGraph(const ControllerLink& l, ImVec2 size) {
     if (i > 0) dl->AddLine(prev, q, P.hot, 2.0f);
     prev = q;
   }
-  dl->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), P.dark ? theme::withAlpha(P.ink, 0.5f) : P.line, theme::kRadiusSm);
-  App& a = app();
-  dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(p.x + 6, p.y + size.y - 16), P.textFaint, "INPUT");
-  dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(p.x + 6, p.y + 4), P.textFaint, "VALUE");
+  dl->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), P.dark ? theme::withAlpha(P.ink, 0.5f) : P.line, theme::radiusSm());
 }
 
 // The device an input port number belongs to ("" when none is known).
@@ -171,8 +181,8 @@ void captureBox(App& a, ControllerLink& l) {
   const ImVec2 p0 = ImGui::GetCursorScreenPos();
   const float cardW = ImGui::GetContentRegionAvail().x;
   ImGui::Dummy(ImVec2(cardW, cardH));
-  dl->AddRectFilled(p0, ImVec2(p0.x + cardW, p0.y + cardH), P.field, theme::kRadius);
-  dl->AddRect(p0, ImVec2(p0.x + cardW, p0.y + cardH), listening && !cap.hasCapture() ? theme::withAlpha(P.hot, 0.6f) : P.line, theme::kRadius);
+  dl->AddRectFilled(p0, ImVec2(p0.x + cardW, p0.y + cardH), P.field, theme::radius());
+  dl->AddRect(p0, ImVec2(p0.x + cardW, p0.y + cardH), listening && !cap.hasCapture() ? theme::withAlpha(P.hot, 0.6f) : P.line, theme::radius());
   const bool have = cap.hasCapture() || (!listening && a.remoteEditIndex >= 0);
   if (!have || osc) {
     const char* wait = osc ? i18n::tr("OSC: the address below is what links")
@@ -201,8 +211,8 @@ void captureBox(App& a, ControllerLink& l) {
     if (fromCap && mw > 30) {
       const float my = p0.y + 56, mh = 8;
       const float f = static_cast<float>(std::clamp(c.value, 0.0, 1.0));
-      dl->AddRectFilled(ImVec2(mx, my), ImVec2(mx + mw, my + mh), theme::withAlpha(P.ink, 0.35f), theme::kRadiusSm);
-      dl->AddRectFilled(ImVec2(mx, my), ImVec2(mx + std::max(2.0f, mw * f), my + mh), P.hot, theme::kRadiusSm);
+      dl->AddRectFilled(ImVec2(mx, my), ImVec2(mx + mw, my + mh), theme::withAlpha(P.ink, 0.35f), theme::radiusSm());
+      dl->AddRectFilled(ImVec2(mx, my), ImVec2(mx + std::max(2.0f, mw * f), my + mh), P.hot, theme::radiusSm());
       char num[16];
       std::snprintf(num, sizeof num, "%d", static_cast<int>(std::lround(f * 127.0)));
       dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(p0.x + theme::kS3, my - 2), P.textFaint, "VALUE");
@@ -299,7 +309,7 @@ void drawRemoteDialog(App& a) {
   const auto& P = pal();
   ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(560, 0), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ImVec2(592, 0), ImGuiCond_Always);  // K-570 g: 32 px for the number beside the encoder's step slider
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS4, theme::kS3));
   bool open = true;
   bool vis = ImGui::Begin(ui::windowTitle("Remote control settings").c_str(), &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse |
@@ -333,7 +343,7 @@ void drawRemoteDialog(App& a) {
     const std::string actName = remoteActionTarget(act, l.index);  // K-100: a ring slot action names its place
     if (ui::BeginCombo("##act", actName.c_str(), w)) {
       for (int i = 1; i < static_cast<int>(RemoteAction::Count); ++i)
-        if (ImGui::Selectable(remoteActionName(static_cast<RemoteAction>(i)), static_cast<int>(act) == i)) l.action = static_cast<RemoteAction>(i);
+        if (ImGui::Selectable(i18n::tr(remoteActionName(static_cast<RemoteAction>(i))), static_cast<int>(act) == i)) l.action = static_cast<RemoteAction>(i);
       ImGui::EndCombo();
     }
   } else if (auto d = describeParam(a.doc.song(), {l.owner, l.index})) {
@@ -535,7 +545,7 @@ void drawRemoteDialog(App& a) {
       ImGui::TextColored(theme::vec(P.danger), "%s", err.c_str());
     }
   }
-  label("Invert");
+  label(i18n::tr(C_("flip", "Invert")));
   ImGui::Checkbox("##inv", &l.invert);
   label("Range");
   {
@@ -570,7 +580,7 @@ void drawRemoteDialog(App& a) {
   enumCombo("##enc", &l.encoder, static_cast<int>(RemoteEncoder::Count), remoteEncoderName, w);
   if (l.encoder != RemoteEncoder::Absolute) {
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(110);
+    ImGui::SetNextItemWidth(182);
     ImGui::SliderFloat("##sens", &l.sensitivity, 0.05f, 8.0f, "step x%.2f", ImGuiSliderFlags_Logarithmic);
   }
   label("Note / button");
@@ -585,13 +595,13 @@ void drawRemoteDialog(App& a) {
   ui::DialogFooter(0);
   bool close = false;
   if (a.remoteEditIndex >= 0) {
-    if (ui::TextButton("Remove link", false, 110)) {
+    if (ui::TextButton("Remove link", false, std::max(110.0f, ui::TextButtonWidth("Remove link")))) {
       removeLinkAt(a, a.remoteEditIndex);
       close = true;
     }
     ImGui::SameLine();
   }
-  if (ui::TextButton("Reset", false, 80, "Default settings (keeps the source and target)")) {
+  if (ui::TextButton("Reset", false, std::max(80.0f, ui::TextButtonWidth("Reset")), "Default settings (keeps the source and target)")) {
     ControllerLink d;
     d.cc = l.cc;
     d.source = l.source;
@@ -604,11 +614,12 @@ void drawRemoteDialog(App& a) {
     l = d;
   }
   float right = ImGui::GetContentRegionAvail().x;
-  ImGui::SameLine(ImGui::GetCursorPosX() + right - 96 * 2 - theme::kS2);
-  if (ui::TextButton("Cancel", false, 96) || ::gl::keys::escapePressed()) close = true;
+  const float cancelW = std::max(96.0f, ui::TextButtonWidth("Cancel")), applyW = std::max(96.0f, ui::TextButtonWidth("Apply"));
+  ImGui::SameLine(ImGui::GetCursorPosX() + right - cancelW - applyW - theme::kS2);
+  if (ui::TextButton("Cancel", false, cancelW) || ::gl::keys::escapePressed()) close = true;
   ImGui::SameLine(0, theme::kS2);
   const bool oscOk = l.source != RemoteSource::Osc || osc::validAddress(l.oscAddress);
-  if (ui::PrimaryButton("Apply", 96, oscOk ? nullptr : "Enter or learn an OSC address first", oscOk)) {
+  if (ui::PrimaryButton("Apply", applyW, oscOk ? nullptr : "Enter or learn an OSC address first", oscOk)) {
     // GitHub #60 / K-412: the internal controller first (carrying the Mapping section's curve,
     // invert, min/max and formula onto the ModLink); a new MIDI link nobody set up is not saved with it.
     bool skipMidi = false;
@@ -651,18 +662,17 @@ void remoteLinkMenuItems(App& a, ParamId pid) {
   const auto& links = a.doc.song().links;
   for (size_t i = 0; i < links.size(); ++i)
     if (links[i].action == RemoteAction::None && links[i].owner == pid.owner && links[i].index == pid.index) idx = static_cast<int>(i);
-  const bool clips = livelook::active(a);  // N49-11: Clips maps a control to MIDI; no Multilink
-  if (ImGui::MenuItem(clips ? i18n::tr("Edit MIDI map…") : idx >= 0 ? i18n::tr("Edit controller link…") : i18n::tr("Link to controller…")))
+  if (ImGui::MenuItem(idx >= 0 ? i18n::tr("Edit controller link…") : i18n::tr("Link to controller…")))
     a.openRemoteDialog(pid);
   if (idx >= 0) {
     ImGui::TextDisabled("  %s", remoteSourceLabel(links[static_cast<size_t>(idx)]).c_str());
     if (ImGui::MenuItem(i18n::tr("Remove controller link"))) removeLinkAt(a, idx);
   }
   if (a.extraParamMenu) a.extraParamMenu(pid);  // PH-09: host macros (plugin build)
-  if (!clips && ImGui::MenuItem(i18n::tr("Multilink to controllers"), nullptr, a.multilink)) {
+  if (ImGui::MenuItem(i18n::tr("Multilink to controllers"), nullptr, a.multilink)) {
     a.multilink = !a.multilink;
     if (a.multilink) {
-      a.multilinkQueue = {pid};
+      a.multilinkQueue.assign(1, pid);
       a.notify("Multilink: move controls here, then the hardware controls in the same order");
     }
   }
@@ -674,7 +684,7 @@ void actionLinkMenuItems(App& a, RemoteAction action, uint32_t arg) {
   const bool hasArg = remoteActionHasArg(action);
   bool linked = false;
   for (const auto& l : a.doc.song().links) linked = linked || (l.action == action && (!hasArg || l.index == arg));
-  std::string t = std::string(linked ? "Edit controller link (" : "Link to controller (") + remoteActionTarget(action, arg) + ")…";
+  const std::string t = keycaps::fill(linked ? i18n::N_("Edit controller link (%s)…") : i18n::N_("Link to controller (%s)…"), {remoteActionTarget(action, arg)});
   if (ImGui::MenuItem(t.c_str())) a.openRemoteDialog(action, arg);
 }
 
@@ -683,29 +693,19 @@ void actionLinkMenuItems(App& a, RemoteAction action, uint32_t arg) {
 // armed, the latency check, monitoring, the record controls) under Advanced, then the controller link.
 void recordOptionsMenu(App& a) {
   RecordOptions& o = a.recOptions;
-  // N48-15 (checkpoint 49): Clips names the clip, and keeps the Studio-only rows (takes per pass, the
-  // controller target, step record) out of its menu.
-  const bool clips = livelook::active(a);
   if (ImGui::MenuItem(i18n::tr("Record window..."))) recordcard::openWindow(a);
   audioRecordFilterMenu(a);  // J-8: what to record (audio / audio editor / notes / automation)
   ImGui::SeparatorText(i18n::tr("Punch and count-in"));
-  // Checkpoint 56 (N55-04): Clips punches at its loop brace, and keeps its own switch (clips.punch).
-  if (ImGui::MenuItem(clips ? i18n::tr("Punch in/out at the loop brace") : i18n::tr("Punch in/out at the time selection"), nullptr, &a.recPunch) && clips) {
-    a.settings.set("clips.punch", a.recPunch);
-  }
+  ImGui::MenuItem(i18n::tr("Punch in/out at the time selection"), nullptr, &a.recPunch);
   recmore::punchMenuItems(a);  // K-123 (0.7.7): quick punch
-  // N48-15 (checkpoint 49): in Clips the Count-in switch is the row beside this submenu: here only its length.
-  if (ImGui::BeginMenu(clips ? i18n::tr("Count-in length") : i18n::tr("Count-in"))) {
+  if (ImGui::BeginMenu(i18n::tr("Count-in"))) {
     const int bars[] = {0, 1, 2, 4};
-    // Checkpoint 60 (N59-10): Clips' length is ticked whether the count-in is on or not (its switch
-    // turns it on at this length).
-    const int shown = clips && a.countInBars <= 0 ? std::max(1, a.countInLength) : a.countInBars;
+    const int shown = a.countInBars;
     for (int b : bars) {
-      if (clips && b == 0) continue;
-      std::string n = b == 0 ? "Off" : std::to_string(b) + (b == 1 ? " bar" : " bars");
+      std::string n = b == 0 ? std::string(i18n::tr("Off")) : i18n::plural(b, "%d bar", "%d bars");
       if (ImGui::MenuItem(n.c_str(), nullptr, shown == b)) {
         if (b > 0) a.countInLength = b;
-        if (!clips || a.countInBars > 0) a.countInBars = b;
+        a.countInBars = b;
       }
     }
     ImGui::EndMenu();
@@ -714,40 +714,26 @@ void recordOptionsMenu(App& a) {
   recmore::startMenuItems(a);  // K-123 (0.7.7): start on the first note
   ImGui::SeparatorText(i18n::tr("Takes"));  // K-77: one record options menu (it was a second one in Options)
   j31::recordingOptionItems(a);
-  ImGui::SeparatorText(i18n::tr("Notes"));
+  ImGui::SeparatorText(i18n::tr(C_("musical notes", "Notes")));
   if (ImGui::MenuItem(i18n::tr("Overdub (keep existing notes)"), nullptr, o.overdub)) o.overdub = true;
-  if (ImGui::MenuItem(clips ? i18n::tr("Replace (clear the clip's notes)") : i18n::tr("Replace (clear the channel's notes)"), nullptr, !o.overdub)) o.overdub = false;
+  if (ImGui::MenuItem(i18n::tr("Replace (clear the channel's notes)"), nullptr, !o.overdub)) o.overdub = false;
   ImGui::MenuItem(i18n::tr("Quantize note starts to the snap"), nullptr, &o.quantize);
   ImGui::MenuItem(i18n::tr("Quantize note lengths"), nullptr, &o.quantizeLength);
-  // The rows Clips keeps out of its main list (K-314, C-02: still reachable there, under Advanced).
-  auto studioRows = [&a, &o] {
-    ImGui::MenuItem(i18n::tr("Loop recording: new take per pass"), nullptr, &o.takes);
-    if (ImGui::MenuItem(i18n::tr("Step record (keyboard enters notes at the step cursor)"), nullptr, a.stepRecord)) {
-      a.stepRecord = !a.stepRecord;
-    }
-    recordrows::recoverMenuItem(a);  // K-123 (4.2) (Clips: also its Capture button)
-    if (ImGui::BeginMenu(i18n::tr("Controller moves go to"))) {
-      for (int i = 0; i < static_cast<int>(AutoRecordTarget::Count); ++i) {
-        if (ImGui::MenuItem(autoRecordTargetName(static_cast<AutoRecordTarget>(i)), nullptr, static_cast<int>(o.autoTarget) == i)) {
-          o.autoTarget = static_cast<AutoRecordTarget>(i);
-        }
+  ImGui::MenuItem(i18n::tr("Loop recording: new take per pass"), nullptr, &o.takes);
+  if (ImGui::MenuItem(i18n::tr("Step record (keyboard enters notes at the step cursor)"), nullptr, a.stepRecord)) {
+    a.stepRecord = !a.stepRecord;
+  }
+  recordrows::captureMenuItem(a);  // K-123 (4.2)
+  if (ImGui::BeginMenu(i18n::tr("Controller moves go to"))) {
+    for (int i = 0; i < static_cast<int>(AutoRecordTarget::Count); ++i) {
+      if (ImGui::MenuItem(i18n::tr(autoRecordTargetName(static_cast<AutoRecordTarget>(i))), nullptr, static_cast<int>(o.autoTarget) == i)) {
+        o.autoTarget = static_cast<AutoRecordTarget>(i);
       }
-      ImGui::EndMenu();
     }
-  };
-  if (!clips) {
-    studioRows();
+    ImGui::EndMenu();
   }
   ImGui::Separator();
   if (ImGui::BeginMenu(i18n::tr("Advanced"))) {  // K-325
-    if (clips) {  // K-314 (C-02)
-      ImGui::SeparatorText(i18n::tr("Takes and notes"));
-      j31::recordingNamingItems(a);
-      audioEditorRecordItem(a);
-      studioRows();
-      actionLinkMenuItems(a, RemoteAction::Record);
-      ImGui::Separator();
-    }
     audioFormatMenu(a);
     recmore::advancedMenuItems(a);  // K-123 (0.7.7): punch crossfade, capture while armed (and recover), the latency check
     ImGui::SeparatorText(i18n::tr("Monitoring"));
@@ -757,7 +743,8 @@ void recordOptionsMenu(App& a) {
     ImGui::EndMenu();
   }
   ui::Hint("The audio file format, the punch crossfade, capture while armed, the latency check, monitoring and when the record controls open");
-  if (!clips) actionLinkMenuItems(a, RemoteAction::Record);  // N49-12: Clips maps controls from its MIDI map
+  actionLinkMenuItems(a, RemoteAction::Record);
+  gsf::live::item("controllerLink");  // N49-12; K-482 H1
 }
 
 TypingLayout typingLayout = TypingLayout::Computer;
@@ -794,9 +781,7 @@ void myKeysItems(App& a) {
 void typingKeyboardMenu(App& a) {
   TypingKeyboard& k = a.typing;
   ImGui::TextDisabled("%s", i18n::tr("Typing keyboard"));
-  // N48-15: Clips shows the switch once, beside this submenu. N48-08: its note keys start at A.
-  const bool clips = livelook::active(a);
-  if (!clips && ImGui::MenuItem(i18n::tr("Play notes from the computer keyboard"), keys::label("options.typingKeyboard"), a.typingKeyboard))
+  if (ImGui::MenuItem(i18n::tr("Play notes from the computer keyboard"), keys::label("options.typingKeyboard"), a.typingKeyboard))
     a.typingKeyboard = !a.typingKeyboard;
   if (ImGui::BeginMenu(i18n::tr("Octave"))) {
     for (int o = 1; o <= 8; ++o) {
@@ -805,12 +790,12 @@ void typingKeyboardMenu(App& a) {
     }
     ImGui::EndMenu();
   }
-  ImGui::SetNextItemWidth(160);
+  ImGui::SetNextItemWidth(218);  // K-570 g: the track keeps its old length beside the number
   ImGui::SliderInt(i18n::tr("Velocity"), &k.velocity, 1, 127);
   ImGui::MenuItem(i18n::tr("Chord mode"), k.aRow ? nullptr : typingKeyName('\\').c_str(), &k.chordMode);  // (no chord key on the A row)
   if (ImGui::BeginMenu(i18n::tr("Chord"))) {
     for (int i = 0; i < static_cast<int>(ChordType::Count); ++i)
-      if (ImGui::MenuItem(chordTypeName(static_cast<ChordType>(i)), nullptr, static_cast<int>(k.chord) == i)) k.chord = static_cast<ChordType>(i);
+      if (ImGui::MenuItem(i18n::tr(chordTypeName(static_cast<ChordType>(i))), nullptr, static_cast<int>(k.chord) == i)) k.chord = static_cast<ChordType>(i);
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu(i18n::tr("My keys say"))) {  // K-113, GitHub #79: shared with the names of shortcuts
@@ -912,12 +897,12 @@ void midiSettingsPage(App& a, float fieldW) {
       ImGui::PopTextWrapPos();
     }
   }
-  if (!m.inputs.empty() && ImGui::BeginTable("##ins", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit)) {
+  if (!m.inputs.empty() && ui::BeginRowTable("##ins", 5, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit)) {
     ImGui::TableSetupColumn(i18n::tr("On"), ImGuiTableColumnFlags_WidthFixed, 30);
     ImGui::TableSetupColumn(i18n::tr("Device"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(i18n::tr("Controller type"), ImGuiTableColumnFlags_WidthFixed, 190);
     ImGui::TableSetupColumn(i18n::tr("Port"), ImGuiTableColumnFlags_WidthFixed, 74);
-    ImGui::TableSetupColumn(i18n::tr("Notes"), ImGuiTableColumnFlags_WidthFixed, 44);
+    ImGui::TableSetupColumn(i18n::tr(C_("musical notes", "Notes")), ImGuiTableColumnFlags_WidthFixed, 44);
     ImGui::TableHeadersRow();
     for (const auto& name : m.inputs) {
       MidiInputConfig* c = m.inputConfig(name);
@@ -1026,7 +1011,7 @@ void midiSettingsPage(App& a, float fieldW) {
   if (enumCombo("##vel", &r.velocity, static_cast<int>(VelocityCurve::Count), velocityCurveName, colW)) changed = true;
   if (r.velocity == VelocityCurve::Fixed) {
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(90);
+    ImGui::SetNextItemWidth(148);
     if (ImGui::SliderInt("##fixvel", &r.fixedVelocity, 1, 127)) changed = true;
   }
   label("Notes play", 168);
@@ -1056,6 +1041,11 @@ void midiSettingsPage(App& a, float fieldW) {
   ImGui::SetNextItemWidth(110);
   float softPct = r.softFactor * 100;
   if (ImGui::SliderFloat("##softf", &softPct, 10, 100, "")) r.softFactor = softPct / 100, changed = true;
+  if (a11ytree::collecting()) {  // K-475: the value as shown beside it (the slider draws none)
+    char shown[16];
+    std::snprintf(shown, sizeof shown, "%.0f%%", static_cast<double>(r.softFactor * 100));
+    a11ytree::node(a11y::Role::Slider, i18n::tr("Soft velocity"), shown);
+  }
   ImGui::SameLine(0, theme::kS2);
   ImGui::Text("%.0f%%", static_cast<double>(r.softFactor * 100));
   ImGui::PushTextWrapPos(0);
@@ -1113,10 +1103,10 @@ void midiSettingsPage(App& a, float fieldW) {
   ImGui::PopTextWrapPos();
   if (ImGui::TreeNodeEx("MIDI channel routing and pitch bend range", r.byChannel ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
     const Song& s = a.doc.song();
-    if (ImGui::BeginTable("##chroute", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+    if (ui::BeginRowTable("##chroute", 3, ImGuiTableFlags_SizingFixedFit)) {
       ImGui::TableSetupColumn(i18n::tr("MIDI ch"), ImGuiTableColumnFlags_WidthFixed, 60);
       ImGui::TableSetupColumn(i18n::tr("Plays"), ImGuiTableColumnFlags_WidthFixed, 220);
-      ImGui::TableSetupColumn(i18n::tr("Bend range"), ImGuiTableColumnFlags_WidthFixed, 130);
+      ImGui::TableSetupColumn(i18n::tr("Bend range"), ImGuiTableColumnFlags_WidthFixed, 144);
       ImGui::TableHeadersRow();
       for (int c = 0; c < 16; ++c) {
         ImGui::PushID(c);
@@ -1137,7 +1127,7 @@ void midiSettingsPage(App& a, float fieldW) {
           ImGui::EndCombo();
         }
         ImGui::TableNextColumn();
-        ImGui::SetNextItemWidth(126);
+        ImGui::SetNextItemWidth(140);
         if (ImGui::SliderFloat("##bend", &r.bendRange[c], 0, 24, "±%.0f st")) changed = true;
         ImGui::PopID();
       }
@@ -1151,7 +1141,7 @@ void midiSettingsPage(App& a, float fieldW) {
   // Output & sync.
   ui::BeginSection("OUTPUT AND SYNC");
   label("Output device", 168);
-  if (ui::BeginCombo("##midiout", m.output.empty() ? "None" : m.output.c_str(), colW)) {
+  if (ui::BeginCombo("##midiout", m.output.empty() ? i18n::tr("None") : m.output.c_str(), colW)) {
     if (ImGui::Selectable(i18n::tr("None"), m.output.empty())) m.output.clear(), changed = reopen = true;
     for (const auto& o : m.outputs)
       if (ImGui::Selectable(o.c_str(), o == m.output)) m.output = o, changed = reopen = true;
@@ -1159,6 +1149,22 @@ void midiSettingsPage(App& a, float fieldW) {
   }
   label("Send sync", 168);
   if (enumCombo("##sync", &m.syncOut, static_cast<int>(SyncOut::Count), syncOutName, colW)) changed = true;
+  static const SongTimecode kNone;
+  const SongTimecode& own = held::video() ? a.doc.song().timecode : kNone;  // K-94 V6: it is sent and followed instead of the rate chosen here
+  const std::string ownStart = own.set ? tc::format(own.rate, own.startFrame) : std::string();
+  char line[320];
+  const auto note = [&](const char* text) {
+    const auto& dc = ImGui::GetCurrentWindow()->DC;
+    ImGui::SetCursorPosX(ui::SettingsColumn(168) + dc.GroupOffset.x + dc.ColumnsOffset.x);  // (where its field starts)
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(P.textDim));
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 0));  // (nearer to its field than to the next)
+  };
+  if (const MtcSong mtc = mtcSong(a.doc.song()); mtc.on() && m.syncOut >= SyncOut::Mtc24)
+    std::snprintf(line, sizeof line, i18n::tr("This song has a timecode of its own: it is sent as %s, starting at %s."), syncOutName(mtc.kind), ownStart.c_str()), note(line);
   label("Sync offset (ms)", 168);
   ImGui::SetNextItemWidth(colW);
   if (ImGui::SliderInt("##soff", &m.syncOffsetMs, -100, 100)) changed = true;
@@ -1171,6 +1177,8 @@ void midiSettingsPage(App& a, float fieldW) {
     m.mtc().reset();
     m.chase().reset();
   }
+  if (own.set && m.syncSource == SyncSource::Mtc)
+    std::snprintf(line, sizeof line, i18n::tr("This song has a timecode of its own: it starts when the other device is at %s."), ownStart.c_str()), note(line);
   if (m.syncSource != SyncSource::Internal) {
     label(i18n::tr("Sync input"), 168);
     if (ui::BeginCombo("##cindev", m.clockInDevice.empty() ? i18n::tr("Any input") : m.clockInDevice.c_str(), colW)) {
@@ -1215,7 +1223,7 @@ void midiSettingsPage(App& a, float fieldW) {
     ImGui::TextColored(theme::vec(locked ? P.text : P.textDim), "%s", line);
     if (m.chase().relocations() > 0) {
       ImGui::SameLine();
-      ImGui::TextColored(theme::vec(P.textFaint), "· %d relocation%s", m.chase().relocations(), m.chase().relocations() == 1 ? "" : "s");
+      ImGui::TextColored(theme::vec(P.textFaint), "· %s", i18n::plural(static_cast<long>(m.chase().relocations()), "%d relocation", "%d relocations").c_str());
     }
   }
 
@@ -1227,7 +1235,7 @@ void midiSettingsPage(App& a, float fieldW) {
   if (s.links.empty())
     ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("Right-click any knob, fader or transport button and choose \"Link to controller…\"."));
   int remove = -1, edit = -1;
-  if (!s.links.empty() && ImGui::BeginTable("##links", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+  if (!s.links.empty() && ui::BeginRowTable("##links", 4, ImGuiTableFlags_SizingFixedFit)) {
     ImGui::TableSetupColumn(i18n::tr("Control"), ImGuiTableColumnFlags_WidthFixed, 190);
     ImGui::TableSetupColumn(i18n::tr("Target"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(i18n::tr("Mode"), ImGuiTableColumnFlags_WidthFixed, 80);

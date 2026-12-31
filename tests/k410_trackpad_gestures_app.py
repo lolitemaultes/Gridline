@@ -75,6 +75,11 @@ def run_script(tag, lines, extra_args=None, extra_env=None, layout="studio"):
         "--no-draw",
         "--no-ui-sounds",
         "--no-update-check",
+        # K-490: the zoom glides run on the frame time. A --no-draw frame on a fast machine takes about 1.5 ms, so the
+        # smart-zoom glide back was still moving 120 frames later (0.05 % of the zoom) when the gestures-off check
+        # began, and read as a disabled gesture moving the view. One 16 ms step per frame, as on a 60 Hz display.
+        "--fixed-dt",
+        "16",
         "--size",
         "1440x900",
         "--hide",

@@ -256,5 +256,66 @@ int main() {
     four.avail = 900;
     expect(compute(four).group == 4, "default input: groups of four as before");
   }
+  // GitHub #93 item 5: the rack's size (rows 26 / 32 / 40 px) and a name column of the user's width.
+  {
+    expect(near(sizeScale(0), 1.0f) && near(sizeScale(1), 32.0f / 26.0f) && near(sizeScale(2), 40.0f / 26.0f), "sizes: rows 26, 32, 40");
+    expect(near(sizeScale(-3), 1.0f) && near(sizeScale(9), 40.0f / 26.0f), "sizes: out of range clamps");
+    expect(rowHeight(0, 26) == 26 && rowHeight(1, 26) == 32 && rowHeight(2, 26) == 40, "row heights from the plain 26 px row");
+    expect(rowHeight(0, 30) == 30 && rowHeight(1, 30) == 37 && rowHeight(2, 30) == 46, "Smooth's 30 px rows grow by the same factors");
+    Input in;
+    in.avail = 1200, in.steps = 16;
+    const Layout l0 = compute(in);
+    expect(near(l0.scale, 1) && near(l0.nameX, kNameX) && near(l0.xPan, kXPan) && near(l0.knobW, kKnobW) && near(l0.phonesW, kPhonesW), "size 0: today's left section");
+    in.scale = sizeScale(2);
+    const Layout l2 = compute(in);
+    expect(l2.knobW >= kKnobW && near(l2.knobW, std::round(kKnobW * in.scale)), "large: knobs grow, never under the app minimum");
+    expect(l2.xPan >= l2.xLeft + l2.phonesW && l2.xVol >= l2.xPan + l2.knobW && l2.xMix >= l2.xVol + l2.knobW && l2.nameX >= l2.xMix + l2.mixW,
+           "large: the left controls do not overlap");
+    expect(l2.nameX > l0.nameX && l2.stepW > l0.stepW, "large: the name starts later and the steps are wider");
+    expect(near(l2.stepsX, l2.lampX + l2.selLampW + (kNameGap - kLampGap)), "large: the steps follow the lamp cell");
+    in.scale = 0.5f;
+    const Layout lsmall = compute(in);
+    expect(near(lsmall.knobW, kKnobW) && near(lsmall.scale, 1), "a scale under 1 is today's size");
+    // The name column: the user's width (64..320), the steps take the rest.
+    Input nm;
+    nm.avail = 1400, nm.steps = 16, nm.nameUser = 240;
+    const Layout ln = compute(nm);
+    expect(near(ln.nameW, 240) && near(ln.lampX, kNameX + 240 + kLampGap), "a dragged name width is kept");
+    nm.nameUser = 20;
+    expect(near(compute(nm).nameW, kNameUserMin), "a dragged name width is at least 64");
+    nm.nameUser = 900;
+    expect(near(compute(nm).nameW, kNameUserMax), "a dragged name width is at most 320");
+    nm.nameUser = 300, nm.avail = 380;
+    const Layout tight = compute(nm);
+    expect(tight.viewW >= kMinView - 0.01f, "a narrow rack still shows a few steps beside a wide name");
+    nm.nameUser = 0, nm.avail = 1400;
+    Input base;
+    base.avail = 1400, base.steps = 16;
+    expect(near(compute(nm).nameW, compute(base).nameW), "0: automatic, as before");
+    expect(near(clampNameW(10), kNameUserMin) && near(clampNameW(500), kNameUserMax) && near(clampNameW(150.4f), 150), "name width from a drag: whole pixels, 64..320");
+  }
+  // GitHub #93 item 5 (review): a bigger rack never squeezes its names: the automatic name width is at
+  // least Normal's width (same rack, same pattern) scaled by the size; the steps scroll and the window widens.
+  {
+    bool ok = true;
+    for (float avail : {1400.0f, 1100.0f, 900.0f, 700.0f})
+      for (int steps : {16, 32})
+        for (int size : {1, 2}) {
+          Input n;
+          n.avail = avail, n.steps = steps, n.nameNeed = 60;
+          const float w0 = compute(n).nameW;
+          n.scale = sizeScale(size);
+          const float w = compute(n).nameW;
+          if (w + 0.5f < std::floor(w0 * n.scale)) {
+            ok = false;
+            std::printf("# avail %.0f steps %d size %d: name %.1f < %.1f\n", static_cast<double>(avail), steps, size, static_cast<double>(w),
+                        static_cast<double>(std::floor(w0 * n.scale)));
+          }
+        }
+    expect(ok, "bigger sizes: the automatic name width is at least Normal's scaled by the size");
+    Input u;
+    u.avail = 1100, u.steps = 16, u.scale = sizeScale(2), u.nameUser = 120;
+    expect(near(compute(u).nameW, 120), "a dragged name width is kept at every size");
+  }
   return finish();
 }

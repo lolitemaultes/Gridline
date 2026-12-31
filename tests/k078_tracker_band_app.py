@@ -15,7 +15,7 @@
 #     Browser in front), a band hidden or a tab moved into it in the region state, and a broken dock file, all
 #     load with the band whole;
 #   - the Browser's key closes it again (the way back), the band staying;
-#   - Studio, Clips and Smooth still open the Browser where they did.
+#   - Studio still opens the Browser where it did.
 #   python3 k078_tracker_band_app.py <gridline-app> <song.gridline.json> <out dir>
 import json
 import os
@@ -209,15 +209,7 @@ for tag, values, ini in loads:
     out = run(tag, "tracker", START + check_lines(40) + "50 shot \"@SHOT@\"\n" + END, 100, values, ini)
     check_band(tag, out, 40)
 
-# ---- 4. the other layouts open the Browser where they did ----
-for layout, region in (("live", "live.browser"), ("logic", "logic.right")):
-    out = run("other_" + layout, layout, START + "20 layout open Browser\n40 layout where Browser\n" + END, 100)
-    w = where(out, "Browser", 40)
-    if not w or not w[0] or w[1] != region:
-        fail("%s: the Browser is not in %s: %s" % (layout, region, w))
-    else:
-        passed += 1
-        print("ok other_" + layout)
+# ---- 4. Studio opens the Browser where it did ----
 out = run("other_studio", "studio", START + "40 layout where Browser\n" + END, 100)
 w = where(out, "Browser", 40)
 if not w or not w[0]:

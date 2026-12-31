@@ -8,11 +8,14 @@
 #include <cstring>
 #include "../../core/Expr.h"
 #include "../../engine/Dsp.h"
+#include "../../engine/EffectRest.h"
 #include "../../engine/Program.h"
 #include "../Packs.h"
+#include <atomic>
 #include "envc.h"
 #include "modulation.h"
 #include "modulation_dsp.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation {
 
@@ -121,6 +124,7 @@ class PeakFollower final : public Effect {
       processRef(s, ctx, L, R, n);
       return;
     }
+    refOn_ = false;  // K-535: the legacy engine drives the outputs again after a switch back from Reference
     double sr = ctx.sampleRate;
     double atk = coefFor(prm(s, PkAttack, 0.002f), sr), dec = coefFor(prm(s, PkDecay, 0.25f), sr);
     double ramp = prm(s, PkRamp, 1) >= 0.5f ? coefFor(0.01, sr) : 1.0;
@@ -295,16 +299,21 @@ class FormulaController final : public Effect {
     double c = coefFor(prm(s, FmSmooth, 0.005f), sr);
     double spt = sr * 60.0 / (ctx.tempo * std::max(1, ctx.ppq));
     double vars[FvCount] = {prm(s, FmA, 0.5f), prm(s, FmB, 0.5f), prm(s, FmC, 0.5f), 0, 0, 0, ctx.tempo, 0, ctx.playing ? 1.0 : 0.0};
-    double beatsPerBar = 4;
+    // K-538: `bar` counts the song's bars in its meter (it assumed 4/4): quarter notes per bar from the time
+    // signature, counted from the bar line the context names when the song changes meter.
+    const double ppq = static_cast<double>(std::max(1, ctx.ppq));
+    const double beatsPerBar = 4.0 * std::max(1, ctx.tsNum) / std::max(1, ctx.tsDen);
+    // K-538: `in` falls by 0.9995 a sample at 44.1 kHz (about 45 ms to 1/e) at every rate (it was per sample).
+    const double inDecay = std::pow(0.9995, 44100.0 / std::max(1.0, sr));
     for (int i = 0; i < n; ++i) {
       double x = std::max(std::fabs(L[i]), std::fabs(R[i]));
-      inEnv_ = std::max(x, inEnv_ * 0.9995);
+      inEnv_ = std::max(x, inEnv_ * inDecay);
       // Evaluate on a fixed 16-sample grid of this instance's own clock.
       if ((clock_ & 15) == 0) {
         vars[FvT] = static_cast<double>(clock_) / sr;
-        double beat = (ctx.tick + i / spt) / std::max(1, ctx.ppq);
+        double beat = (ctx.tick + i / spt) / ppq;
         vars[FvBeat] = beat;
-        vars[FvBar] = beat / beatsPerBar;
+        vars[FvBar] = ctx.barStart >= 0 ? static_cast<double>(ctx.barIndex) + (beat - ctx.barStart / ppq) / beatsPerBar : beat / beatsPerBar;
         vars[FvIn] = clamp01(inEnv_);
         target_ = fa && !fa->expr.empty() ? clamp01(fa->expr.eval(vars, &rng_)) : vars[FvA];
         seenT_ = vars[FvT], seenBeat_ = vars[FvBeat], seenIn_ = vars[FvIn], seenTempo_ = vars[FvTempo];
@@ -446,11 +455,14 @@ class EnvelopeController final : public Generator {
           }
         }
         // LFO
-        bool lfoOn = continuous_ || r.gate || (r.stage >= 0 && r.stage < np);
+        const bool driven = r.gate || (r.stage >= 0 && r.stage < np);  // a note's envelope is running
+        bool lfoOn = continuous_ || driven;
         double lfoBi = 0;
         if (lfoOn && lfoAmt != 0) {
           double phase;
-          if (sync && ctx_.playing && r.stage < 0) {
+          // K-535: with no note driving it (before the first note, or once a note's envelope has ended)
+          // a synced LFO follows the transport; it was free-running from the last note's start after that.
+          if (sync && ctx_.playing && !driven) {
             phase = (ctx_.tick + i / spt) / std::max(1, ctx_.ppq) / beats;
           } else {
             r.phase += hz / sr;
@@ -465,8 +477,24 @@ class EnvelopeController final : public Generator {
                                : base + envAmt * env * (1.0 - std::fabs(lfoAmt) * 0.5 * (1.0 - lfoBi));
         r.out = clamp01(out);
       }
+      uiStage_[static_cast<size_t>(a)].store(r.stage < np ? r.stage : -1, std::memory_order_relaxed);  // K-538
+      uiPos_[static_cast<size_t>(a)].store(static_cast<float>(r.pos), std::memory_order_relaxed);
     }
   }
+
+ public:
+  // K-538 (UI): where an envelope is: articulator model: the point its segment runs to and the progress (0..1);
+  // simple model: the stage (point index) and the progress through it. False while it rests.
+  bool envPosition(int a, bool& articulator, int& k, double& phi) const {
+    articulator = fl_;
+    if (fl_) return rt_.position(a, k, phi);
+    if (a < 0 || a >= kEnvArts) return false;
+    k = uiStage_[static_cast<size_t>(a)].load(std::memory_order_relaxed);
+    phi = uiPos_[static_cast<size_t>(a)].load(std::memory_order_relaxed);
+    return k >= 0;
+  }
+
+ protected:
 
  private:
   static constexpr int kHeld = 64;
@@ -520,6 +548,8 @@ class EnvelopeController final : public Generator {
   const PluginState* st_ = nullptr;
   ProcessContext ctx_;
   bool continuous_ = false, fl_ = false;
+  std::array<std::atomic<int>, kEnvArts> uiStage_{};  // K-538: envPosition() (audio thread writes, relaxed)
+  std::array<std::atomic<float>, kEnvArts> uiPos_{};
   EnvcRuntime rt_;
   Held heldNotes_[kHeld] = {};
   int held_ = 0;
@@ -722,7 +752,7 @@ class VoltageOut final : public Generator, public CvOutTester {
         bool bip = prm(s, side ? CvRightBipolar : CvLeftBipolar) >= 0.5f;
         double offV = bip ? ofs * vMax : (ofs * 0.5 + 0.5) * vMax * (ofs != 0 ? 1.0 : 0.0);
         double scale = prm(s, side ? CvRightScale : CvLeftScale, 1);
-        volts = std::clamp(volts * scale + offV, vMin, vMax);
+        volts = gl::clampSafe(volts * scale + offV, vMin, vMax);
         if (test[side] > kNoTest * 0.5) volts = std::clamp(test[side], -12.0, 12.0);  // calibration test voltage
         v[side] = outputDigital(volts, fullScale, cal[side], trimMv[side], trimPct[side]);
       }
@@ -874,10 +904,11 @@ class SidechainDucker final : public Effect {
     double thr = prm(s, SdThreshold, -24), ratio = std::max(1.0f, prm(s, SdRatio, 4)), range = prm(s, SdDepth, 60);
     bool own = prm(s, SdSource) >= 0.5f;
     bool listen = prm(s, SdListen) >= 0.5f;
+    rest_.woke();
     double maxGr = 0;
     for (int i = 0; i < n; ++i) {
-      float kl = own ? L[i] : (io_.scL ? io_.scL[i] : 0.f);
-      float kr = own ? R[i] : (io_.scR ? io_.scR[i] : 0.f);
+      float kl = own ? L[i] : (!restKey_ && io_.scL ? io_.scL[i] : 0.f);
+      float kr = own ? R[i] : (!restKey_ && io_.scR ? io_.scR[i] : 0.f);
       double x = std::max(std::fabs(kl), std::fabs(kr));
       env_ = x > env_ ? x : env_ + (x - env_) * det;  // fast peak detector; timing comes from the gain smoothing
       double lev = dsp::gainToDb(env_);
@@ -899,11 +930,36 @@ class SidechainDucker final : public Effect {
     input_ = static_cast<float>(dsp::gainToDb(env_));
   }
   void reset() override { env_ = grSm_ = 0; }
+  // K-142 / K-481: at rest its idle render runs on unheard (EffectRest.h), so the detector and the gain smoothing
+  // keep recovering through the gap (a slow release froze part-way and the next sound came out still ducked). The
+  // key counts as silent while it rests (no side input is routed to a left-out effect).
+  // Once the gain reduction is below 1e-8 dB (a gain that rounds every float sample to itself) and the
+  // detector is below -180 dB (under any threshold), both snap to zero and nothing moves any more: the
+  // output after the rest is bit-identical, and the whole graph may deep-sleep (K-142e).
+  void rested(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx, int n) override {
+    rest_.run(
+        n,
+        [&](int m) {
+          restKey_ = true;
+          restRenderFx(*this, s, aux, ctx, m);
+          restKey_ = false;
+        },
+        [&] {
+          if (env_ >= 1e-9 || std::fabs(grSm_) >= 1e-8) return false;
+          env_ = grSm_ = 0;
+          return true;
+        },
+        [](int) {});
+  }
+  bool canDeferRest(const PluginState&, const ProcessContext&) const override { return rest_.zero; }
+  bool restSettled() const override { return rest_.zero; }
   float meter() const override { return meter_; }
   float inputLevel() const override { return input_; }
 
  private:
   SideIo io_;
+  bool restKey_ = false;
+  RestSettle rest_;
   double env_ = 0, grSm_ = 0;
   float meter_ = 0, input_ = -120;
 };
@@ -983,6 +1039,11 @@ std::string formatKeyValues(const std::vector<float>& v) {
     s += buf;
   }
   return s;
+}
+
+bool envctlPosition(const Generator* g, int art, bool& articulator, int& k, double& phi) {
+  const auto* e = dynamic_cast<const EnvelopeController*>(g);
+  return e && e->envPosition(art, articulator, k, phi);
 }
 
 std::unique_ptr<Generator> createGenerator(const std::string& type) {

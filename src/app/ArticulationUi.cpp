@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <map>
 #include "../core/Articulations.h"
+#include "../core/ClampSafe.h"
 #include "../core/I18n.h"
 #include "../core/Presets.h"
 #include "../core/SfzMap.h"
@@ -328,7 +329,7 @@ bool strip(App& a, ImDrawList* dl, const StripView& v, const std::function<void(
   const float total = fold ? kRowH : kRowH * static_cast<float>(map.size());
   const bool over = v.hovered && m.y >= v.min.y && m.y < v.max.y && m.x >= v.left && m.x < v.max.x;
   if (over && io.MouseWheel != 0) gStrip.scroll -= std::round(io.MouseWheel) * kRowH;
-  gStrip.scroll = std::clamp(gStrip.scroll, 0.0f, std::max(0.0f, total - h));
+  gStrip.scroll = gl::clampSafe(gStrip.scroll, 0.0f, std::max(0.0f, total - h));
   if (!v.active) gStrip.row = -1;
   auto rowY = [&](size_t r) { return y0 + (fold ? 0.0f : static_cast<float>(r) * kRowH - gStrip.scroll); };
   const int rowAt = over && m.y >= y0 ? std::min(static_cast<int>((m.y - y0 + gStrip.scroll) / kRowH), static_cast<int>(map.size()) - 1) : -1;
@@ -366,8 +367,8 @@ bool strip(App& a, ImDrawList* dl, const StripView& v, const std::function<void(
     if (y + kRowH < y0 || y > v.max.y) continue;
     const bool sel = v.selected->count(i) > 0;
     const ImVec2 b0(std::round(v.x0[i]), y + 3), b1(std::max(std::round(v.x0[i]) + 3, std::round(v.x1[i]) - 1), y + kRowH - 3);
-    dl->AddRectFilled(b0, b1, theme::withAlpha(theme::content(map[r].color), notes[i].muted ? 0.35f : 1.0f), theme::kRadiusSm);
-    if (sel) dl->AddRect(b0, b1, P.hot, theme::kRadiusSm, 0, 1.5f);
+    dl->AddRectFilled(b0, b1, theme::withAlpha(theme::content(map[r].color), notes[i].muted ? 0.35f : 1.0f), theme::radiusSm());
+    if (sel) dl->AddRect(b0, b1, P.hot, theme::radiusSm(), 0, 1.5f);
   }
   dl->PopClipRect();
   if (!fold && total > h + 0.5f) {

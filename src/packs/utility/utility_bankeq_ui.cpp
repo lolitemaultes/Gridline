@@ -15,6 +15,8 @@
 #include <map>
 #include <random>
 #include <string>
+#include "../../app/A11yGraphUi.h"  // K-475
+#include "../../app/A11yTree.h"  // K-475 A8g
 #include "../../app/DrawSmoothUi.h"
 #include "../../app/DuskGridUi.h"
 #include "../../core/I18n.h"
@@ -23,6 +25,7 @@
 #include "../synths/synths_dusk_ui.h"
 #include "utility_widgets.h"
 #include "../dynamics/hb2_parts.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::utility {
 
@@ -145,7 +148,7 @@ void editorBankEq(App& a, const PluginTarget& t, float width) {
     ImGui::EndPopup();
   }
   {
-    static const char* const tools[3] = {"Free", "Line", "Curve"};
+    static const char* const tools[3] = {"Free", C_("snap", "Line"), "Curve"};
     lg::seg(a, t, cv, BqDrawMode, toolX, ty, toolW, C, tools, 3, false, tint, false, "tool");
   }
   // Analyse (hold): accumulate the input per band, then flatten on release.
@@ -191,6 +194,7 @@ void editorBankEq(App& a, const PluginTarget& t, float width) {
     const float cellW = (m1.x - m0.x) / kBqBands;
     ImGui::SetCursorScreenPos(m0);
     ImGui::InvisibleButton("##bqmodes", ImVec2(m1.x - m0.x, m1.y - m0.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    a11ytree::node(a11y::Role::Image, i18n::tr("Band modes"));  // K-475 A8g: pointer edits
     lg::geo("btn", "modes", gx, ky, gw, kh);
     const bool hov = ImGui::IsItemHovered();
     const int hb = hov ? std::clamp(static_cast<int>((io.MousePos.x - m0.x) / cellW), 0, kBqBands - 1) : -1;
@@ -207,11 +211,9 @@ void editorBankEq(App& a, const PluginTarget& t, float width) {
       a.doc.setParam(t.pid(bqMode(target, hb)), static_cast<float>(next), false);
     }
     if (hb >= 0) {
-      static const char* const mn[3] = {"on", "off", "locked"};
-      char buf[160];
-      std::snprintf(buf, sizeof buf, "Band %d (%s) mode: %s   (click: on / off \xC2\xB7 right-click: lock against morph, shift and mix)", hb + 1,
-                    hzText(bqBandHz(hb)).c_str(), mn[std::clamp(ival(st, bqMode(target, hb)), 0, 2)]);
-      a.setHint(buf);
+      static const char* const mn[3] = {i18n::N_("on"), i18n::N_("off"), i18n::N_("locked")};
+      a.setHint(keycaps::fill(i18n::N_("Band %s (%s) mode: %s   (click: on / off \xC2\xB7 right-click: lock against morph, shift and mix)"),
+                              {std::to_string(hb + 1), hzText(bqBandHz(hb)), i18n::tr(mn[std::clamp(ival(st, bqMode(target, hb)), 0, 2)])}));
     }
   }
 
@@ -224,6 +226,8 @@ void editorBankEq(App& a, const PluginTarget& t, float width) {
   const float pw = g1.x - g0.x, ph = g1.y - g0.y, cellW = pw / kBqBands;
   ImGui::SetCursorScreenPos(g0);
   ImGui::InvisibleButton("##bqcanvas", ImVec2(pw, ph), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  a11ytree::node(a11y::Role::Image, i18n::tr("Band levels"));
+  const ImGuiID graphItem = ImGui::GetItemID();
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   const float inset = cv.d(6.0f);
   auto vY = [&](double v) { return g1.y - inset - static_cast<float>(std::clamp(v, 0.0, 2.0) / 2.0) * (ph - 2 * inset); };
@@ -262,6 +266,27 @@ void editorBankEq(App& a, const PluginTarget& t, float width) {
     cv.dl->PushClipRect(g0, g1, true);
     dusk::glowPoly(cv.dl, pts, kBqBands, lineTint, cv.d(1.8f), cv.c.dark);
     cv.dl->PopClipRect();
+  }
+  if (a11ygraph::on()) {  // K-475: the bars from the keyboard
+    a11ygraph::Graph g;
+    g.name = i18n::tr("Band levels");
+    auto level = [&](int b) { return static_cast<double>(std::clamp(val(st, bqValue(bank, target, b), 1), 0.0f, 2.0f)); };
+    for (int b = 0; b < kBqBands; ++b) {
+      a11y::GraphPoint p;
+      p.x = (b + 0.5) / kBqBands, p.y = level(b) / 2.0, p.moveX = false;
+      g.pts.push_back(p);
+    }
+    g.shape.minPoints = g.shape.maxPoints = kBqBands;
+    g.words = [&](int b, const a11y::GraphPoint&) {
+      const auto d = describeParam(a.doc.song(), t.pid(bqValue(bank, target, b)));
+      return hzText(bqBandHz(b)) + ", " + (d ? d->format(level(b)) : std::string());
+    };
+    g.at = [&](int b, const a11y::GraphPoint&) { return ImVec2(g0.x + (static_cast<float>(b) + 0.5f) * cellW, vY(level(b))); };
+    a11ygraph::run(a, graphItem, g0, g1, g, [&](const a11ygraph::Edit& e) {
+      PluginState ns = st;
+      bandVal(ns, bank, target, e.sel) = static_cast<float>(e.pts[static_cast<size_t>(e.sel)].y * 2.0);
+      setPluginState(a, t, ns, "adjust EQ band", (0x42514551ull << 32) ^ (t.key() << 4));
+    });
   }
   // Drawing.
   auto paint = [&](PluginState& ns, float xa, double va, float xb, double vb) {
@@ -378,10 +403,12 @@ void editorBankEq(App& a, const PluginTarget& t, float width) {
       std::snprintf(rd, sizeof rd, "%d  %s  %+.0f%%", b + 1, hzText(bqBandHz(b)).c_str(), (v - 1) * 100);
     else
       std::snprintf(rd, sizeof rd, "%d  %s  %s", b + 1, hzText(bqBandHz(b)).c_str(), fmtDb(static_cast<float>(20 * std::log10(std::max(1e-9, bqGain(v)))), " dB").c_str());
-    dusk::graphReadout(rd);
-    static const char* const toolHint[3] = {"drag: paint", "drag: a ramp", "drag: the curve brush"};
-    a.setHint(std::string("Band ") + rd + "   (" + toolHint[tool] +
-              " \xC2\xB7 right-drag: unity \xC2\xB7 Shift+drag: fine \xC2\xB7 wheel: nudge \xC2\xB7 double-click: unity)");
+    dusk::graphReadout(rd, g0, g1);
+    static const char* const toolHint[3] = {
+        i18n::N_("Band %s   (drag: paint \xC2\xB7 right-drag: unity \xC2\xB7 Shift+drag: fine \xC2\xB7 wheel: nudge \xC2\xB7 double-click: unity)"),
+        i18n::N_("Band %s   (drag: a ramp \xC2\xB7 right-drag: unity \xC2\xB7 Shift+drag: fine \xC2\xB7 wheel: nudge \xC2\xB7 double-click: unity)"),
+        i18n::N_("Band %s   (drag: the curve brush \xC2\xB7 right-drag: unity \xC2\xB7 Shift+drag: fine \xC2\xB7 wheel: nudge \xC2\xB7 double-click: unity)")};
+    a.setHint(keycaps::fill(toolHint[tool], {std::string(rd)}));
   }
   if (tool == 0) drawui::chip(a, "bankeq", g0, g1);
 
@@ -393,7 +420,7 @@ void editorBankEq(App& a, const PluginTarget& t, float width) {
     pui::devItemHere(t.pid(BqEditMaster));
     if (ImGui::IsItemClicked()) a.doc.setParam(t.pid(BqEditMaster), bank == kBqMaster ? 0.0 : 1.0, false);
     static const char* const banks[kBqBanks] = {"1", "2", "3", "4", "5", "6", "7", "8"};
-    const float bX = mX + 34, bW = 8 * 30 + 7 * 4;
+    const float bX = mX + 38, bW = 8 * 30 + 7 * 4;  // K-544 (batch 4): 8 px after M
     if (lg::seg(a, t, cv, BqEditBank, bX, by, bW, C, banks, kBqBanks, false, bank == kBqMaster ? 0 : tint, false, "bank") && bank == kBqMaster)
       a.doc.setParam(t.pid(BqEditMaster), 0.0, false);
     // The morph position over the bank keys.
@@ -422,24 +449,30 @@ void editorBankEq(App& a, const PluginTarget& t, float width) {
       return std::string(b);
     });
     const float ky2 = ky + 84;
-    lg::knob(a, t, cv, BqSmooth, rx + P + cell * 1.0f, ky2, 40, "Smooth", cell, tint, [](double x) { return k401fx::pct(x); });
+    lg::knob(a, t, cv, BqSmooth, rx + P + cell * 1.0f, ky2, 40, C_("smoothing", "Smooth"), cell, tint, [](double x) { return k401fx::pct(x); });
     lg::knob(a, t, cv, BqOutput, rx + P + cell * 2.0f, ky2, 40, "Output", cell, tint);
   }
   const float sy = cy + moH + G, sh = chh - moH - G;
   lg::card(cv, "setup", rx, sy, rw, sh, "Setup", lineTint);
   {
-    const float tw = 112, x0 = rx + P, y0 = sy + lg::kTitleH;
+    // K-544 (batch 4): the name column fits the widest name beside the whole pair, so every pair is the same width and
+    // the column's edges line up (the pair shrank in the row whose name did not fit; "Oversample" was cut)
+    static const char* const tn[3] = {"Send only", "Add mode", C_("short label", "Oversample")};
+    float nameW = 0;  // as drawn when on (bold), or the pair gives way (K-545)
+    for (const char* n : tn) nameW = std::max(nameW, dusk::onOffNameW(cv, n, lg::kFBody));
+    const float tw = std::max(112.0f, std::ceil(nameW + dusk::onOffPairW(cv, lg::kFBody))), x0 = rx + P, y0 = sy + lg::kTitleH;
+    const float row = C + 6;  // K-545: the send target has a row of its own (its name stood on its value beside the switches)
     lg::toggle(a, t, cv, BqSendOnly, x0, y0, tw, C, "Send only", tint);
-    lg::toggle(a, t, cv, BqAddMode, x0, y0 + C + 10, tw, C, "Add mode", tint);
-    lg::toggle(a, t, cv, BqOversample, x0, y0 + 2 * (C + 10), tw, C, "Oversample", tint);
+    lg::toggle(a, t, cv, BqAddMode, x0, y0 + 2 * row, tw, C, "Add mode", tint);
+    lg::toggle(a, t, cv, BqOversample, x0, y0 + 3 * row, tw, C, C_("short label", "Oversample"), tint);
     const float x1 = x0 + tw + 10, w1 = rx + rw - P - x1;
-    lg::valueBar(a, t, cv, BqSendTo, x1, y0, w1, C, "Send", lineTint, [](double v) {
+    lg::valueBar(a, t, cv, BqSendTo, x0, y0 + row, tw, C, "Send", lineTint, [](double v) {
       if (v < -0.5) return std::string("--");
       char b[8];
       std::snprintf(b, sizeof b, "%.0f", v);
       return std::string(b);
     });
-    lg::knob(a, t, cv, BqBandwidth, x1 + w1 * 0.5f, y0 + C + 10, 32, "Bandwidth", w1, tint, [](double x) {
+    lg::knob(a, t, cv, BqBandwidth, x1 + w1 * 0.5f, y0 + row, 32, C_("short label", "Bandwidth"), w1, tint, [](double x) {
       char b[16];
       std::snprintf(b, sizeof b, "%.2f oct", x);
       return std::string(b);

@@ -75,7 +75,7 @@ const std::vector<WindowFlag>& windowFlags(App& a) {
       {"LFO board", &a.showLfoBoard},   {"LFO detail", &a.showLfoDetail},  // K-247
   };
   for (const layout::Item& it : layout::items())
-    if (std::strncmp(it.id, "N", 1) == 0 && *it.window && !*it.later) v.push_back({it.window, &partFlags()[it.window]});
+    if (std::strncmp(it.id, "N", 1) == 0 && *it.window && !*it.later) v.push_back({it.window, std::strcmp(it.window, "Score") == 0 ? &a.showScore : &partFlags()[it.window]});
   gFlags = std::move(v);
   gFlagByName.clear();
   for (const WindowFlag& f : gFlags) gFlagByName.emplace(f.window, f.open);
@@ -96,7 +96,7 @@ bool* windowOpenFlag(App& a, const std::string& stableName) {
 void setDevLayouts(bool on) { layout::setDevRun(on); }
 
 // K-329: the region shells of Clips, Smooth and the Tracker ship in every build (0.7.7).
-bool shellBuilt(const App&, Preset p) { return p == Preset::Live || p == Preset::Logic || p == Preset::Tracker; }
+bool shellBuilt(const App&, Preset p) { return p == Preset::Tracker; }
 
 std::string iniFile(const App& a, Preset p) {
   if (p == Preset::Tracker || !shellBuilt(a, p)) return layout::iniFileName(p);
@@ -116,11 +116,9 @@ bool gRunStateSet[layout::kLayoutCount] = {};
 bool gRebuild = false;
 std::map<std::string, ImGuiID> gNodes;  // region -> dock node of the last build (where its windows dock)
 std::map<std::string, ImGuiID> gOuter;  // region -> its whole node (with its title strip)
-std::map<std::string, ImGuiID> gStrip;  // Segmented region -> its title strip node
 std::map<std::string, ImGuiID> gRail;   // K-237: Rail region -> its vertical tab rail node
 Preset gBuiltFor = Preset::Count;
 int gBuiltFrame = -100;  // K-297: the frame the dock tree was last built
-std::set<std::string> gClosedByGroup;  // windows an exclusive region closed (open for the person)
 // K-297: each region shell's panes and regions as they were last left in this run (never saved).
 struct Kept {
   layout::State state;
@@ -130,47 +128,16 @@ struct Kept {
 std::map<int, Kept> gKept;  // layout -> what it was left with
 std::set<int> gRestorePanes;  // layouts entered again: their panes come back in showShellWindows
 std::map<std::string, int> gFrontTabs;  // K-297 (round 8): window -> frames waited; the tab a restart brings to the front
-// R01-04 (Tracks layout): the windows open there last frame, and the frame until which a return
-// to the layout restores them (the dock build after a switch can land a few frames late).
-std::set<std::string> gLogicOpen;
-bool gLogicHaveOpen = false;
-int gLogicRestoreUntil = -1;
-void restoreLogicWindows(App& a);
 std::vector<std::string> frontTabs(App& a, Preset p);
 void bringFronts(Preset p, const std::vector<std::string>& fronts, const std::set<std::string>* open, bool trackerPages);
 const ImGuiWindow* findTop(const std::string& name);
 bool openSpecial(App& a, const std::string& w, bool on);
 
-// K-237: windows whose tab the person dragged to another pane (State::moved) live there: their home
-// in this layout is the table's with that pane as its region. Kept in step with the region state.
-std::map<std::string, layout::Home> gMovedHome[layout::kLayoutCount];
-std::map<std::string, std::string> gMovedFrom[layout::kLayoutCount];
-void syncMoved(Preset p, const layout::State& st) {
-  const int k = static_cast<int>(p);
-  if (k < 0 || k >= layout::kLayoutCount || gMovedFrom[k] == st.moved) return;
-  gMovedFrom[k] = st.moved;
-  gMovedHome[k].clear();
-  for (const auto& [w, region] : st.moved)
-    if (const layout::Item* it = layout::findWindow(w); it && layout::findRegion(p, region)) {
-      layout::Home h = it->home[k];
-      h.region = layout::findRegion(p, region)->id;  // (the shell's own text: it lives as long as the program)
-      gMovedHome[k][w] = h;
-    }
-}
-// A window's home in layout p, with a moved tab's pane.
-const layout::Home& homeIn(const layout::Item& it, Preset p) {
-  const int k = static_cast<int>(p);
-  if (k >= 0 && k < layout::kLayoutCount && *it.window && !gMovedHome[k].empty())
-    if (const auto f = gMovedHome[k].find(it.window); f != gMovedHome[k].end()) return f->second;
-  return it.home[k];
-}
-layout::Home windowHomeIn(const std::string& window, Preset p) {
-  if (const layout::Item* it = layout::findWindow(window)) return homeIn(*it, p);
-  return layout::windowHome(window, p);
-}
+// A window's home in layout p.
+const layout::Home& homeIn(const layout::Item& it, Preset p) { return it.home[static_cast<int>(p)]; }
+layout::Home windowHomeIn(const std::string& window, Preset p) { return layout::windowHome(window, p); }
 std::set<std::string> drawnWindows();
 bool regionHolds(App& a, Preset p, const std::string& region, const std::set<std::string>& drawn);
-bool keepsShown(App& a, Preset p, const layout::Region& r);
 void noteOpenedNow(const std::string& window);
 // gap-1118: `region` is `top` or a region inside it (the info corner inside the Clips browser).
 bool withinRegion(Preset p, const std::string& region, const std::string& top) {
@@ -188,7 +155,7 @@ bool withinRegion(Preset p, const std::string& region, const std::string& top) {
 
 layout::State regionState(const App& a, Preset p) {
   const int k = static_cast<int>(p);
-  if (hasDevOverride() && gRunStateSet[k]) return syncMoved(p, gRunState[k]), gRunState[k];
+  if (hasDevOverride() && gRunStateSet[k]) return gRunState[k];
   // Read every frame: parsed only when the stored text changed.
   static std::string text[layout::kLayoutCount];
   static layout::State parsed[layout::kLayoutCount];
@@ -200,13 +167,11 @@ layout::State regionState(const App& a, Preset p) {
     text[k] = std::move(now);
     have[k] = true;
   }
-  syncMoved(p, parsed[k]);
   return parsed[k];
 }
 
 void setRegionState(App& a, Preset p, const layout::State& st) {
   const int k = static_cast<int>(p);
-  syncMoved(p, st);
   if (hasDevOverride()) {
     gRunState[k] = st;
     gRunStateSet[k] = true;
@@ -334,7 +299,6 @@ void buildShell(App& a, Preset p, ImGuiID dockspace, ImVec2 size) {
   ImGui::DockBuilderSetNodeSize(dockspace, size);
   gNodes.clear();
   gOuter.clear();
-  gStrip.clear();
   gRail.clear();
   // The same walk as layout::solve: each region splits off what is left of its parent.
   std::map<std::string, ImGuiID> rest{{"", dockspace}};
@@ -344,8 +308,7 @@ void buildShell(App& a, Preset p, ImGuiID dockspace, ImVec2 size) {
     const bool hz = r.edge == layout::Edge::Left || r.edge == layout::Edge::Right;
     ImVec2& ps = restSize[r.parent];
     const float parentExt = hz ? ps.x : ps.y;
-    const std::string member = r.exclusive && st.member.count(r.id) ? st.member.at(r.id) : std::string();
-    const float e = layout::regionExtent(r, parentExt, st, member);
+    const float e = layout::regionExtent(r, parentExt, st);
     ImGuiID node = 0, remaining = 0;
     ImGui::DockBuilderSplitNode(rest[r.parent], dirOf(r.edge), parentExt > 0 ? e / parentExt : 0.25f, &node, &remaining);
     rest[r.parent] = remaining;
@@ -353,22 +316,7 @@ void buildShell(App& a, Preset p, ImGuiID dockspace, ImVec2 size) {
     ImVec2 own = hz ? ImVec2(e, ps.y) : ImVec2(ps.x, e);
     if (ImGuiDockNode* n = ImGui::DockBuilderGetNode(node)) n->SizeRef = own;
     gOuter[r.id] = node;
-    // A Segmented region: a title strip along its top names its windows (the region's own tabs);
-    // its windows and its child regions share what is under it.
-    if (r.tabs == layout::TabStyle::Segmented && own.y > layout::kPaneStripH * 2) {
-      ImGuiID strip = 0, body = 0;
-      ImGui::DockBuilderSplitNode(node, ImGuiDir_Up, layout::kPaneStripH / own.y, &strip, &body);
-      if (ImGuiDockNode* n = ImGui::DockBuilderGetNode(strip)) {
-        n->SizeRef = ImVec2(own.x, layout::kPaneStripH);
-        n->SetLocalFlags(n->LocalFlags | ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoDockingOverMe | ImGuiDockNodeFlags_NoDockingSplit |
-                         ImGuiDockNodeFlags_NoResizeY);
-      }
-      ImGui::DockBuilderDockWindow(stripWindowName(r.id).c_str(), strip);
-      gStrip[r.id] = strip;
-      node = body;
-      own.y -= layout::kPaneStripH;
-      if (ImGuiDockNode* n = ImGui::DockBuilderGetNode(node)) n->SizeRef = own;
-    } else if (r.tabs == layout::TabStyle::Rail && own.x > layout::kPaneRailW * 3) {
+    if (r.tabs == layout::TabStyle::Rail && own.x > layout::kPaneRailW * 3) {
       // K-237: a Rail region: a narrow vertical tab rail along its outer edge names its windows.
       ImGuiID rail = 0, body = 0;
       const ImGuiDir side = r.edge == layout::Edge::Left ? ImGuiDir_Left : ImGuiDir_Right;
@@ -390,10 +338,9 @@ void buildShell(App& a, Preset p, ImGuiID dockspace, ImVec2 size) {
   for (const layout::Region& r : sh.regions)
     if (rest.count(r.id)) {
       gNodes[r.id] = rest[r.id];
-      // A Segmented region's strip names its windows, so it draws no tab bar; in Logic, the single-window
-      // panes (TabStyle::None) title themselves too. Elsewhere a None region keeps its tab bar: a window
-      // brought forward (a chip opening the master chain) selects its tab there.
-      if (layout::hasPaneTabs(r) || (r.tabs == layout::TabStyle::None && p == Preset::Logic))
+      // A Rail region's rail names its windows, so it draws no tab bar. A None region keeps its tab
+      // bar: a window brought forward (a chip opening the master chain) selects its tab there.
+      if (layout::hasPaneTabs(r))
         if (ImGuiDockNode* n = ImGui::DockBuilderGetNode(rest[r.id])) n->SetLocalFlags(n->LocalFlags | ImGuiDockNodeFlags_NoTabBar);
     }
   gNodes[sh.centre] = rest[""];
@@ -411,15 +358,6 @@ void buildShell(App& a, Preset p, ImGuiID dockspace, ImVec2 size) {
     if (node) ImGui::DockBuilderDockWindow(it.window, node);
   }
   ImGui::DockBuilderFinish(dockspace);
-  // K-112c: Live's panels show no tab bar while they hold one part; a second window docked there
-  // (the master chain beside the device band) brings the tabs back so both stay reachable. The
-  // side panel keeps its tabs (it holds several tools). Round 23: the clip band too shows no title
-  // while it holds the piano roll alone, as no ref titles its clip view (038, 041, 112, 198, 276);
-  // a second editor docked there (channel rack, Loupe) brings its tabs back.
-  if (p == Preset::Live)
-    for (const auto& [id, node] : gNodes)
-      if (id != "live.side")
-        if (ImGuiDockNode* n = ImGui::DockBuilderGetNode(node)) n->SetLocalFlags(n->LocalFlags | ImGuiDockNodeFlags_AutoHideTabBar);
   // K-106: the Tracker's header band and lower frame show no tab bar while they hold one part (the
   // header boxes, the device chain); a second window docked there brings the tabs back so both stay
   // reachable. trackerband (0.7.8): the header band takes no other window (none is homed there now,
@@ -439,26 +377,9 @@ void buildShell(App& a, Preset p, ImGuiID dockspace, ImVec2 size) {
   gBuiltFrame = ImGui::GetFrameCount();
 }
 
-namespace {
-void restoreLogicWindows(App& a) {
-  if (!gLogicHaveOpen) return;
-  for (const WindowFlag& f : windowFlags(a))
-    if (std::strcmp(f.window, "Playlist") != 0) *f.open = gLogicOpen.count(f.window) > 0;
-}
-}  // namespace
-
-void forgetLogicWindows() {
-  gLogicOpen.clear();
-  gLogicHaveOpen = false;
-  gLogicRestoreUntil = -1;
-}
-
 void showShellWindows(App& a, Preset p) {
   const layout::Shell& sh = layout::shell(p);
   const layout::State st = regionState(a, p);
-  // K-112c (round 45): Clips keeps the main view it has (a new set opens on the clip grid).
-  const bool keepView = p == Preset::Live && a.showLivePads != a.showPlaylist;
-  const bool pads = a.showLivePads, playlist = a.showPlaylist;
   for (const layout::Item& it : layout::items()) {
     if (!*it.window) continue;
     bool* f = windowOpenFlag(a, it.window);
@@ -468,17 +389,6 @@ void showShellWindows(App& a, Preset p) {
     if (!homed) continue;  // floating windows and dialogs keep their state
     *f = h.openByDefault && layout::visible(sh, st, h.region);
   }
-  if (keepView) a.showLivePads = pads, a.showPlaylist = playlist;
-  // c080-pads-dock: Smooth's main area opens on the tab the person last chose (the tracks, or the pads in front).
-  if (p == Preset::Logic && !hasDevOverride() && a.settings.getString("ui.layout.logic.view") == "pads") {
-    a.showLivePads = true;
-    a.focusWindow = "Live pads";
-  }
-  // Exclusive regions open with the member the person last chose.
-  for (const layout::Region& r : sh.regions) {
-    if (!r.exclusive || !st.member.count(r.id) || !layout::visible(sh, st, r.id)) continue;
-    if (bool* f = windowOpenFlag(a, st.member.at(r.id))) *f = true;
-  }
   // K-297: back in a layout visited earlier in this run, its own panes as they were left.
   const int k = static_cast<int>(p);
   if (gRestorePanes.count(k) && gKept.count(k)) {
@@ -487,8 +397,6 @@ void showShellWindows(App& a, Preset p) {
     bringFronts(p, gKept[k].fronts, nullptr, false);  // K-297 (round 9): the tabs in front as left
     gRestorePanes.erase(k);
   }
-  // R01-04: a build just after a return to the Tracks layout keeps the windows that were open there.
-  if (p == Preset::Logic && ImGui::GetFrameCount() <= gLogicRestoreUntil) restoreLogicWindows(a);
 }
 
 namespace {
@@ -503,7 +411,7 @@ bool paneOf(const layout::Item& it, Preset p) {
 
 void leaveLayout(App& a) {
   // K-297: a region shell's pane set and region state are kept for this run, so coming back to it
-  // later opens it as it was left (taken before the windows an exclusive region hid come back).
+  // later opens it as it was left.
   const Preset p = active();
   gFrontTabs.clear();  // K-297 (round 9): tabs still waiting to come to the front belong to the layout left
   if (shellBuilt(a, p)) {
@@ -513,23 +421,17 @@ void leaveLayout(App& a) {
     kp.fronts = frontTabs(a, p);  // K-297 (round 9): a return to the layout shows the same tabs in front
     for (const layout::Item& it : layout::items())
       if (*it.window && paneOf(it, p))
-        if (const bool* f = windowOpenFlag(a, it.window)) kp.open[it.window] = *f && !gClosedByGroup.count(it.window);
+        if (const bool* f = windowOpenFlag(a, it.window)) kp.open[it.window] = *f;
     // K-297: a region whose windows were all closed (just now, in the frame of the switch) is kept hidden
     // (gap-1118: as collapseRegions does: windows without an open flag count while drawn, the regions inside
     // it go with it).
     const layout::Shell& sh = layout::shell(p);
     const std::set<std::string> drawn = drawnWindows();
     for (auto r = sh.regions.rbegin(); r != sh.regions.rend(); ++r) {
-      if (!layout::visible(sh, kp.state, r->id) || keepsShown(a, p, *r)) {
+      if (!layout::visible(sh, kp.state, r->id) || r->keep) {
         continue;
       }
-      bool held = regionHolds(a, p, r->id, drawn);
-      for (const std::string& w : gClosedByGroup) {
-        if (const layout::Item* it = layout::findWindow(w)) {
-          held = held || homeIn(*it, p).region == std::string(r->id);
-        }
-      }
-      if (held) {
+      if (regionHolds(a, p, r->id, drawn)) {
         continue;
       }
       for (auto& [w, open] : kp.open) {
@@ -540,10 +442,6 @@ void leaveLayout(App& a) {
       layout::setVisible(sh, kp.state, r->id, false);
     }
   }
-  // The windows an exclusive region only hid come back: they were open when the person left.
-  for (const std::string& w : gClosedByGroup)
-    if (bool* f = windowOpenFlag(a, w)) *f = true;
-  gClosedByGroup.clear();
 }
 
 namespace {
@@ -555,7 +453,7 @@ bool keepBandSizes(Preset p, layout::State& st) {
   const layout::Shell& sh = layout::shell(p);
   bool changed = false;
   for (const layout::Region& r : sh.regions) {
-    if (r.size.px > 0 || r.exclusive || st.regionSize.count(r.id) || !layout::visible(sh, st, r.id)) continue;
+    if (r.size.px > 0 || st.regionSize.count(r.id) || !layout::visible(sh, st, r.id)) continue;
     const ImGuiID node = outerNode(r.id);
     const ImGuiDockNode* dn = node ? ImGui::DockBuilderGetNode(node) : nullptr;
     if (!dn || !dn->IsVisible || !dn->ParentNode) continue;
@@ -622,7 +520,7 @@ void savePanes(App& a) {
   std::string s = "1";  // (a version mark: a layout with every window closed still says so)
   for (const layout::Item& it : layout::items())
     if (*it.window && keptAcrossRuns(a, it, p))
-      if (const bool* f = windowOpenFlag(a, it.window); f && *f && !gClosedByGroup.count(it.window)) s += std::string("\n") + it.window;
+      if (const bool* f = windowOpenFlag(a, it.window); f && *f) s += std::string("\n") + it.window;
   for (const std::string& w : frontTabs(a, p)) s += std::string("\nfront:") + w;
   a.settings.set(panesKey(p), s);
 }
@@ -658,10 +556,8 @@ void enterLayout(App& a, Preset to) {
   // as they were left (its panes come back in showShellWindows).
   const auto kept = gKept.find(k);
   layout::State designed;
-  if (kept == gKept.end()) {  // K-237: the person's tab order, pins and moved tabs are theirs, not the arrangement's
-    const layout::State before = regionState(a, to);
-    designed.tabs = before.tabs;
-    designed.moved = before.moved;
+  if (kept == gKept.end()) {  // K-237: the person's tab order and pins are theirs, not the arrangement's
+    designed.tabs = regionState(a, to).tabs;
   }
   setRegionState(a, to, kept != gKept.end() ? kept->second.state : designed);
   if (kept != gKept.end()) gRestorePanes.insert(k);
@@ -694,25 +590,23 @@ void setBandSize(const std::string& region, float px, float maxShare) {
 
 namespace {
 
-// A window's name in a region's title strip, and whether the strip always lists it (the others
-// show while they are open).
+// A window's label on a pane's tab rail (a window not listed shows its title).
 struct StripName {
   const char* window;
   const char* label;
-  bool always;
+  bool always;  // listed in a hidden pane's tab order whether open or not (reopenClosedTab)
 };
 const StripName kStripNames[] = {
-    {"Browser", i18n::N_("Browser"), true},      {"Lists", i18n::N_("Lists"), true},          {"Notes", i18n::N_("Notes"), true},
+    {"Browser", i18n::N_("Browser"), true},      {"Lists", i18n::N_("Lists"), true},          {"Notes", C_("text notes", "Notes"), true},
     {"Files", i18n::N_("Files"), true},          {"###mcpactivity", i18n::N_("Assistant"), false},
     {"Collaboration", i18n::N_("Collaborate"), false}, {"Sync review", i18n::N_("Review"), false},
     {"Chat", i18n::N_("Chat"), false},
     {"Piano roll", i18n::N_("Piano roll"), true}, {"Score", i18n::N_("Score"), false}, {"Channel rack", i18n::N_("Steps"), true}, {"Loupe", i18n::N_("Loupe"), true},
     {"###autoedit", i18n::N_("Automation"), true}, {"Chord progression", i18n::N_("Chords"), false}, {"Mixer", i18n::N_("Mixer"), true},
-    {"Smart controls", i18n::N_("Smart controls"), false}, {"Pattern editor", i18n::N_("Pattern"), false},
-    {"LFO board", i18n::N_("LFO board"), false},  // K-247: its segment shows while it is open
+    {"Pattern editor", i18n::N_("Pattern"), false},
+    {"LFO board", i18n::N_("Modulation"), false},  // K-247 (K-476 M4: shown as Modulation): its segment shows while it is open
     {"Seltmann", i18n::N_("Seltmann"), false},
 };
-
 // K-237: tabs the person closed in a pane (this run; their window can come back from the menu, the
 // reopen key or its own key), the closed-tab history, and the tab whose menu is open.
 std::set<std::string>& tabClosed() {
@@ -725,102 +619,7 @@ panetabs::History& tabHistory() {
 }
 std::string gTabMenu;
 
-using TabCands = std::map<std::string, std::pair<const StripName*, bool*>>;
-
-// R04-13: in Smooth the audio editor (Loupe pinned into the lower pane) has no window flag: its tab
-// stands on this one, lit while it holds the pane, so a tab is always lit for the editor shown.
-bool gAudioOn = false;
-const StripName kAudioSeg = {"Loupe", i18n::N_("Audio"), true};
-
-// Smooth audit: the lower pane's views that have no open flag (the chord progression and automation
-// editors) get a tab while they draw there; this holds whether each one drew in its pane last frame.
-std::map<std::string, bool> gFlaglessOn;
-
-// Shows a pane tab's window (the region's one-at-a-time rule closes the one shown). Smooth audit: a
-// window already open behind another view of its pane (a flagless editor drawn over it) comes to the
-// front too, so the tab clicked is the view shown.
-void showPaneTab(App& a, bool* f, const std::string& window = std::string()) {
-  if (!window.empty() && f != &gAudioOn) gFrontTabs[window] = 0;
-  if (f == &gAudioOn) {  // as the editors' key shows the audio editor
-    if (bool* sm = windowOpenFlag(a, "Smart controls")) *sm = false;
-    a.settings.set("ui.loupePinned", false);
-    toggleTracksAudioEditor(a);  // (the selected audio region's sound, else the focused track's)
-    return;
-  }
-  *f = true;
-  if (gAudioOn) {  // the audio editor gives the pane back (it has no flag for that rule)
-    a.settings.set("ui.loupePinned", false);
-    packs::closeAudioEditorWindows(a);
-    gAudioOn = false;
-  }
-}
-
-// Closes a pane tab: refused for a pinned tab or the last one. When it was the one shown, its
-// right-hand neighbour shows instead.
-void closeTab(App& a, const std::string& region, panetabs::Strip& strip, const std::string& m, TabCands& cand) {
-  const bool wasOn = m == strip.active;
-  if (!panetabs::close(strip, m, region, tabHistory())) return;
-  tabClosed().insert(m);
-  if (const auto fl = gFlaglessOn.find(m); fl != gFlaglessOn.end() && cand.count(m) && cand[m].second == &fl->second) {
-    openSpecial(a, m, false);  // Smooth audit: a flagless editor's tab closes the editor itself
-    fl->second = false;
-  }
-  if (wasOn) {
-    if (cand.count(m) && cand[m].second != &gAudioOn) *cand[m].second = false;
-    else if (cand.count(m)) {
-      a.settings.set("ui.loupePinned", false);
-      packs::closeAudioEditorWindows(a);
-      gAudioOn = false;
-    }
-    if (cand.count(strip.active)) showPaneTab(a, cand[strip.active].second, strip.active);
-  }
-}
-
-// A pane's tabs: the windows its strip lists (closed tabs left out), in the person's order, the
-// window shown there active.
-panetabs::Strip paneStrip(App& a, Preset p, const std::string& region, const layout::State& st, TabCands& cand) {
-  std::vector<std::string> members;
-  // (the mixer's flag can stay set behind the audio editor: the audio editor is what the pane shows then)
-  const bool* scoreFlag = windowOpenFlag(a, "Score");
-  const bool scoreOn = scoreFlag && *scoreFlag;
-  gAudioOn = p == Preset::Logic && a.settings.getBool("ui.loupePinned") && !a.showPiano && !a.showRack && !scoreOn;
-  for (const StripName& n : kStripNames) {
-    if (region != windowHomeIn(n.window, p).region) continue;
-    const bool audioSeg = p == Preset::Logic && std::string_view(n.window) == "Loupe";
-    bool* f = audioSeg ? &gAudioOn : windowOpenFlag(a, n.window);
-    if (!f && p == Preset::Logic) {  // Smooth audit: a flagless view drawn in this pane has its tab while it shows
-      const ImGuiWindow* w = findTop(n.window);
-      bool& on = gFlaglessOn[n.window];
-      const bool was = on;
-      // (not DockIsActive: the strip draws before the window's Begin of this frame, when ImGui has not set it
-      // yet, so the drawn strip left the tab out while a later query of the same frame showed it)
-      on = w && w->WasActive && w->DockNode && w->DockNode->ID == regionNode(region);
-      // just opened: in front of the view it was opened from (the pane has no tab bar of its own, so a
-      // window docked into it stayed behind the piano roll)
-      if (on && !was) gFrontTabs[n.window] = 0;
-      if (on) f = &on;
-    }
-    // D7 (R13-09): Smooth's Smart Controls and K-128 Score keep their tab while closed
-    const bool keep = n.always || (p == Preset::Logic && (std::string_view(n.window) == "Smart controls" || std::string_view(n.window) == "Score"));
-    if (!f || (!keep && !*f)) continue;
-    if (*f) tabClosed().erase(n.window), tabHistory().forget(n.window);  // opened another way: its tab is back
-    if (tabClosed().count(n.window)) continue;
-    cand[n.window] = {audioSeg ? &kAudioSeg : &n, f};
-    members.push_back(n.window);
-  }
-  panetabs::Strip strip = panetabs::load(st.tabs.count(region) ? st.tabs.at(region) : std::string());
-  panetabs::sync(strip, members);
-  for (const std::string& m : strip.order)
-    if (cand[m].second == &gAudioOn ? gAudioOn : *cand[m].second && !gAudioOn) strip.active = m;
-  // Smooth audit: where several of the pane's windows are open (a flagless editor drawn over the piano
-  // roll), the one its dock node shows is the lit tab.
-  if (p == Preset::Logic && !gAudioOn)
-    if (const ImGuiDockNode* nd = ImGui::DockBuilderGetNode(regionNode(region)); nd && nd->VisibleWindow) {
-      const std::string vis = ui::stableWindowName(nd->VisibleWindow->Name);
-      if (cand.count(vis) && cand[vis].second && *cand[vis].second) strip.active = vis;
-    }
-  return strip;
-}
+using TabCands = std::map<std::string, bool*>;  // a pane tab's window -> its open flag
 
 bool hasClosedTab(const std::string& region) {
   for (const panetabs::Closed& c : tabHistory().items())
@@ -833,101 +632,11 @@ const char* reopenKey() {
   return l && *l ? l : nullptr;
 }
 
-void toggleMaximised(App& a, const std::string& region) {
-  const Preset p = active();
-  layout::State st = regionState(a, p);
-  if (!st.maximised.erase(region)) st.maximised.insert(region);
-  setRegionState(a, p, st);
-  gRebuild = true;
-}
+// ---- K-237: the vertical tab rail ----
 
-// ---- K-237: tabs between panes, and the vertical rail ----
-
-// A pane's name in menus ("Move to ...").
-const char* paneName(const std::string& region) {
-  if (region == "logic.right") return i18n::tr("Right pane");
-  if (region == "logic.lower") return i18n::tr("Lower pane");
-  if (region == "live.side" || region == "tracker.side") return i18n::tr("Side panel");
-  return region.c_str();
-}
-
-// The panes of the active layout a window's tab may go to (not the one it is in).
-std::vector<std::string> moveTargets(App& a, Preset p, const std::string& window) {
-  std::vector<std::string> v;
-  if (p == Preset::Logic && window == "Loupe") return v;  // the audio editor's tab stands for the pinned Loupe (no window flag)
-  const std::string at = layout::tabRegion(p, regionState(a, p), window);
-  for (const layout::Region& r : layout::shell(p).regions)
-    if (r.id != at && layout::canMoveTab(p, window, r.id)) v.push_back(r.id);
-  return v;
-}
-
-// Moves a window's tab to pane `to`: the pane shows (with the window in front), the pane it left
-// shows its next tab when it keeps one window at a time, and the dock tree is rebuilt next frame
-// with the window in its new place. Kept per layout in the region state (State::moved).
-// The window a move into a one-at-a-time pane displaced there, which shows again when the moved tab
-// leaves (pane -> window).
-std::map<std::string, std::string> gDisplaced;
-
-bool moveTabTo(App& a, const std::string& window, const std::string& to) {
-  const Preset p = active();
-  const std::vector<std::string> targets = moveTargets(a, p, window);
-  if (std::find(targets.begin(), targets.end(), to) == targets.end()) return false;
-  layout::State st = regionState(a, p);
-  const std::string from = layout::tabRegion(p, st, window);
-  // The tab goes to the end of the pane it joins (after the tabs it shows now, in their order).
-  TabCands before;
-  panetabs::Strip into = paneStrip(a, p, to, st, before);
-  if (!layout::moveTab(p, st, window, to)) return false;
-  into.order.erase(std::remove(into.order.begin(), into.order.end(), window), into.order.end());
-  into.order.push_back(window);
-  into.active = window;
-  st.tabs[to] = panetabs::save(into);
-  setRegionState(a, p, st);
-  tabClosed().erase(window);
-  tabHistory().forget(window);
-  bool* f = windowOpenFlag(a, window);
-  const bool wasOpen = f && *f;
-  // The pane it left keeps showing something: the window the tab displaced when it came, else the
-  // strip's own pick.
-  if (const layout::Region* r = layout::findRegion(p, from); wasOpen && r && r->exclusive && gStrip.count(from)) {
-    TabCands cand;
-    panetabs::Strip left = paneStrip(a, p, from, st, cand);
-    if (const auto d = gDisplaced.find(from); d != gDisplaced.end()) {
-      if (cand.count(d->second)) left.active = d->second;
-      gDisplaced.erase(d);
-    }
-    if (cand.count(left.active) && cand[left.active].second && !*cand[left.active].second) showPaneTab(a, cand[left.active].second);
-  }
-  // A one-at-a-time pane shows the moved window alone (its flag was already set, so the pane's rule
-  // would not see it open); the one it displaces comes back when the tab leaves.
-  if (const layout::Region* r = layout::findRegion(p, to); r && r->exclusive) {
-    for (const std::string& m : into.order) {
-      if (m == window || !before.count(m) || !before[m].second) continue;
-      bool* g = before[m].second;
-      if (g == &gAudioOn ? gAudioOn : *g) {
-        if (!gDisplaced.count(to)) gDisplaced[to] = m;
-        if (g != &gAudioOn) *g = false;
-      }
-    }
-  }
-  setRegionVisible(a, to, true);
-  if (f) showPaneTab(a, f);
-  // fix-1119: the pane it joins holds it from now on, though it docks there only once the tree is rebuilt
-  // (the window it displaced closed in this frame: else that pane collapsed, the moved window with it).
-  noteOpenedNow(window);
-  gFrontTabs[window] = 0;
-  gRebuild = true;  // (redocked where it lives now)
-  return true;
-}
-
-// A drop of a pane tab waits for the end of the frame's strips (they read the state as they draw).
-struct PendingMove {
-  std::string window, to;
-};
-std::vector<PendingMove> gPendingMoves;
-// Accepts a dragged pane tab ("<region>|<window>"): another pane's moves here, this pane's goes to
-// position `at` of `strip` (the end when -1). True when the strip's order changed.
-bool acceptPaneTab(App& a, const std::string& region, panetabs::Strip& strip, int at) {
+// Accepts a dragged pane tab ("<region>|<window>"): this pane's goes to position `at` of `strip` (the
+// end when -1). True when the strip's order changed.
+bool acceptPaneTab(const std::string& region, panetabs::Strip& strip, int at) {
   const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("GL_PANETAB");
   if (!pl) return false;
   const std::string txt(static_cast<const char*>(pl->Data));
@@ -935,19 +644,11 @@ bool acceptPaneTab(App& a, const std::string& region, panetabs::Strip& strip, in
   if (bar == std::string::npos) return false;
   const std::string from = txt.substr(0, bar), w = txt.substr(bar + 1);
   if (from == region) return panetabs::move(strip, w, at < 0 ? static_cast<int>(strip.order.size()) : at);
-  const auto t = moveTargets(a, active(), w);
-  if (std::find(t.begin(), t.end(), region) != t.end()) gPendingMoves.push_back({w, region});
   return false;
-}
-void runPendingMoves(App& a) {
-  std::vector<PendingMove> v;
-  v.swap(gPendingMoves);
-  for (const PendingMove& m : v) moveTabTo(a, m.window, m.to);
 }
 
 // Dev (tests): the tab a scripted drag starts from and the pane it ends on ("layout tabtarget").
 std::string gDevTabSrc, gDevTabDst;
-int gDevDrawnTabs = 0;  // Smooth audit: "layout drawntabs": the segmented strips of the next frames are printed as drawn
 
 // A window's label on the rail: its strip name, else its title as it shows (without the "##" id).
 std::string railLabel(const std::string& window) {
@@ -964,7 +665,7 @@ std::string railLabel(const std::string& window) {
 }
 
 // A Rail region's tabs: its open windows (closed tabs left out), in the person's order, the window in
-// front of its body active. `cand` gets each one's open flag (no strip name).
+// front of its body active. `cand` gets each one's open flag.
 panetabs::Strip railStrip(App& a, Preset p, const std::string& region, const layout::State& st, TabCands& cand) {
   std::vector<std::string> members;
   for (const layout::Item& it : layout::items()) {
@@ -974,7 +675,7 @@ panetabs::Strip railStrip(App& a, Preset p, const std::string& region, const lay
     bool* f = windowOpenFlag(a, it.window);
     if (!f || !*f) continue;
     tabClosed().erase(it.window), tabHistory().forget(it.window);
-    cand[it.window] = {nullptr, f};
+    cand[it.window] = f;
     members.push_back(it.window);
   }
   panetabs::Strip strip = panetabs::load(st.tabs.count(region) ? st.tabs.at(region) : std::string());
@@ -1059,7 +760,7 @@ void drawPaneRails(App& a) {
           ImGui::EndDragDropSource();
         }
         if (ImGui::BeginDragDropTarget()) {
-          changed = acceptPaneTab(a, region, strip, i) || changed;
+          changed = acceptPaneTab(region, strip, i) || changed;
           ImGui::EndDragDropTarget();
         }
         ImGui::PopID();
@@ -1077,7 +778,7 @@ void drawPaneRails(App& a) {
           const bool wasOn = on;
           if (panetabs::close(strip, m, region, tabHistory())) {
             tabClosed().insert(m);
-            *cand[m].second = false;
+            *cand[m] = false;
             if (wasOn && !strip.active.empty()) gFrontTabs[strip.active] = 0;
             changed = true;
           }
@@ -1106,7 +807,7 @@ void drawPaneRails(App& a) {
       // The whole rail takes a tab dropped below its tabs (another pane's moves here, at the end).
       if (region == gDevTabDst) devNoteRectAt("ptabdst", wp.x, std::min(y + 4, wp.y + ws.y - 8), wp.x + ws.x, wp.y + ws.y);
       if (ImGui::BeginDragDropTargetCustom(ImRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y)), ImGui::GetID("##raildrop"))) {
-        changed = acceptPaneTab(a, region, strip, -1) || changed;
+        changed = acceptPaneTab(region, strip, -1) || changed;
         ImGui::EndDragDropTarget();
       }
       if (!menuFor.empty()) {
@@ -1123,13 +824,8 @@ void drawPaneRails(App& a) {
           if (ImGui::MenuItem(i18n::tr("Move up"), nullptr, false, at > 0)) changed = panetabs::move(strip, m, at - 1) || changed;
           if (ImGui::MenuItem(i18n::tr("Move down"), nullptr, false, at + 1 < static_cast<int>(strip.order.size())))
             changed = panetabs::move(strip, m, at + 2) || changed;
-          for (const std::string& to : moveTargets(a, p, m)) {
-            char label[96];
-            std::snprintf(label, sizeof label, i18n::tr("Move to %s"), paneName(to));
-            if (ImGui::MenuItem(label)) gPendingMoves.push_back({m, to});
-          }
           if (ImGui::MenuItem(i18n::tr("Close tab"), nullptr, false, !pinned && strip.order.size() > 1)) {
-            if (panetabs::close(strip, m, region, tabHistory())) tabClosed().insert(m), *cand[m].second = false, changed = true;
+            if (panetabs::close(strip, m, region, tabHistory())) tabClosed().insert(m), *cand[m] = false, changed = true;
           }
         }
         ImGui::Separator();
@@ -1150,323 +846,30 @@ void drawPaneRails(App& a) {
   }
 }
 
-// The title strip of each Segmented region: its windows by name, the one shown lit; a click shows
-// another (the region keeps one at a time).
-void drawPaneStrips(App& a) {
-  const Preset p = active();
-  const auto& P = theme::pal();
-  if (gDevDrawnTabs > 0) --gDevDrawnTabs;  // the strips print once, on the first draw after the command
-  for (const auto& [region, strip] : gStrip) {
-    if (!ImGui::DockBuilderGetNode(strip)) continue;
-    ImGui::SetNextWindowDockID(strip, ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));  // the strip is shorter than a window's minimum
-    const bool vis = ImGui::Begin(stripWindowName(region).c_str(), nullptr,
-                                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav |
-                                      ImGuiWindowFlags_NoFocusOnAppearing);
-    ImGui::PopStyleVar(2);
-    if (vis) {
-      ImDrawList* dl = ImGui::GetWindowDrawList();
-      const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-      dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), P.surface800);
-      dl->AddLine(ImVec2(wp.x, wp.y + ws.y - 0.5f), ImVec2(wp.x + ws.x, wp.y + ws.y - 0.5f), P.line);
-      float x = wp.x + theme::kS3;
-      const float fs = ImGui::GetFontSize();
-      if (p == Preset::Logic) {  // K-112b: a centred segmented control, the shown window's segment raised
-        // K-237: the segments are the pane's tab strip (core/PaneTabs.h): the person's order and pins,
-        // closed tabs (reopened from the menu or with their key), and an overflow menu for tabs that
-        // do not fit. With nothing changed it draws exactly as before.
-        TabCands cand;
-        layout::State st = regionState(a, p);
-        panetabs::Strip strip = paneStrip(a, p, region, st, cand);
-        const std::string savedText = st.tabs.count(region) ? st.tabs.at(region) : std::string();
-        std::vector<float> widths;
-        for (const std::string& m : strip.order)
-          widths.push_back(std::ceil(a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, i18n::tr(cand[m].first->label)).x) + 22);
-        // K-112D (audit F10, I6): the mixer is not an editor: it sits apart from the editors' segments,
-        // in a group of its own; the shown segment is filled in the accent with white text (144, 125).
-        // The right-hand pane (H5) shows only its window's name: the control bar opens each of them.
-        const bool smoothLook = false;  // K-452: Smooth's panes take Studio's tab strip (the faces' segmented look is gone)
-        const bool titleOnly = smoothLook && region == "logic.right";
-        const float overflowW = 30, mixGap = 14;
-        const bool hasMix = strip.order.size() > 1 && std::find(strip.order.begin() + 1, strip.order.end(), "Mixer") != strip.order.end();
-        std::vector<int> shownIdx = panetabs::fit(strip, widths, ws.x - theme::kS3 * 2 - (hasMix ? mixGap : 0), overflowW);
-        const float h = std::min(22.0f, ws.y - 6), y0 = std::round(wp.y + (ws.y - 1 - h) * 0.5f);
-        if (titleOnly) {
-          if (cand.count(strip.active)) {
-            const char* label = i18n::tr(cand[strip.active].first->label);
-            const float tw = a.fontBold->CalcTextSizeA(fs, 1e9f, 0, label).x;
-            const ImVec2 t0(std::round(wp.x + (ws.x - tw) * 0.5f), std::round(y0 + (h - fs) * 0.5f));
-            dl->AddText(a.fontBold, fs, t0, P.text, label);
-            // K-237: the title is the shown window's tab: it drags to another pane.
-            ImGui::SetCursorScreenPos(ImVec2(t0.x - 6, y0));
-            ImGui::InvisibleButton("##title", ImVec2(tw + 12, h));
-            if (strip.active == gDevTabSrc) devNoteRect("ptabsrc");
-            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
-              const std::string payload = region + "|" + strip.active;
-              ImGui::SetDragDropPayload("GL_PANETAB", payload.c_str(), payload.size() + 1);
-              ImGui::EndDragDropSource();
-            }
-          }
-          shownIdx.clear();
-        }
-        float total = 0;
-        int mixAt = -1;  // position in shownIdx of the mixer's segment, when it is not the first
-        for (size_t k = 0; k < shownIdx.size(); ++k) {
-          total += widths[static_cast<size_t>(shownIdx[k])];
-          if (k > 0 && strip.order[static_cast<size_t>(shownIdx[k])] == "Mixer") mixAt = static_cast<int>(k);
-        }
-        const float gap = mixAt > 0 ? mixGap : 0.0f;
-        const bool overflow = !titleOnly && shownIdx.size() < strip.order.size();
-        float sx = std::round(wp.x + (ws.x - total - gap - (overflow ? overflowW : 0)) * 0.5f);
-        // c080 (Smooth redesign A): the lower pane runs the window's full width; its tabs start at its left
-        // edge as plain words, the shown one lit and underlined in the accent (no segmented well).
-        const bool underline = region == "logic.lower";
-        if (underline) sx = wp.x + theme::kS3;
-        if (!shownIdx.empty() && !underline) {
-          float split = sx + total;
-          if (mixAt > 0) {
-            split = sx;
-            for (int k = 0; k < mixAt; ++k) split += widths[static_cast<size_t>(shownIdx[static_cast<size_t>(k)])];
-          }
-          dl->AddRectFilled(ImVec2(sx - 2, y0 - 2), ImVec2(split + 2, y0 + h + 2), P.surface900, 7.0f);
-          if (mixAt > 0) dl->AddRectFilled(ImVec2(split + gap - 2, y0 - 2), ImVec2(sx + total + gap + 2, y0 + h + 2), P.surface900, 7.0f);
-        }
-        bool changed = false;
-        std::string menuFor;
-        for (size_t k = 0; k < shownIdx.size(); ++k) {
-          const int i = shownIdx[k];
-          if (static_cast<int>(k) == mixAt) {
-            // the mixer stands apart from the editors; with plain-word tabs a hairline says why
-            if (underline) dl->AddLine(ImVec2(std::round(sx + gap * 0.5f) + 0.5f, y0 + 5), ImVec2(std::round(sx + gap * 0.5f) + 0.5f, y0 + h - 5), P.line, 1.0f);
-            sx += gap;
-          }
-          const std::string& m = strip.order[static_cast<size_t>(i)];
-          const StripName* n = cand[m].first;
-          bool* f = cand[m].second;
-          const float w = widths[static_cast<size_t>(i)];
-          ImGui::SetCursorScreenPos(ImVec2(sx, y0));
-          ImGui::PushID(n->window);
-          const bool click = ImGui::InvisibleButton("##t", ImVec2(w, h), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
-          const bool hov = ImGui::IsItemHovered();
-          const bool middle = click && ImGui::IsMouseReleased(ImGuiMouseButton_Middle);
-          if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) menuFor = m;
-          if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {  // reorder along the strip
-            const std::string payload = region + "|" + m;
-            ImGui::SetDragDropPayload("GL_PANETAB", payload.c_str(), payload.size() + 1);
-            ImGui::EndDragDropSource();
-          }
-          // Reordered along the strip, or a tab from another pane moves here (the main area never takes one).
-          if (ImGui::BeginDragDropTarget()) {
-            changed = acceptPaneTab(a, region, strip, i) || changed;
-            ImGui::EndDragDropTarget();
-          }
-          if (m == gDevTabSrc) devNoteRect("ptabsrc");
-          if ("tab:" + m == gDevTabDst) devNoteRect("ptabdst");
-          ImGui::PopID();
-          const bool on = m == strip.active;
-          if (on && underline) dl->AddRectFilled(ImVec2(sx + 6, y0 + h), ImVec2(sx + w - 6, y0 + h + 2), P.accent, 1.0f);
-          else if (on) dl->AddRectFilled(ImVec2(sx, y0), ImVec2(sx + w, y0 + h), smoothLook ? P.accent : P.surface600, 5.0f);
-          else if (hov) dl->AddRectFilled(ImVec2(sx, y0), ImVec2(sx + w, y0 + h), theme::withAlpha(P.surface600, 0.5f), 5.0f);
-          if (strip.pinned.count(m)) dl->AddCircle(ImVec2(sx + 7, y0 + h * 0.5f), 2.5f, on && smoothLook && !underline ? theme::contrastText(P.accent) : P.accent, 8, 1.5f);  // pinned: a small ring
-          const char* label = i18n::tr(n->label);
-          const float tw = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, label).x;
-          const ImU32 tc = on && smoothLook && !underline ? theme::contrastText(P.accent) : on || hov ? P.text : P.textDim;
-          dl->AddText(a.fontRegular, fs, ImVec2(std::round(sx + (w - tw) * 0.5f), std::round(y0 + (h - fs) * 0.5f)), tc, label);
-          if (middle) closeTab(a, region, strip, m, cand), changed = true;
-          else if (click && !on) showPaneTab(a, f, m);
-          sx += w;
-        }
-        if (gDevDrawnTabs > 0) {  // the strip as drawn (not as the "tabs" query builds it): its segments and the lit one
-          std::string drawn;
-          for (const int i : shownIdx) drawn += (drawn.empty() ? "" : "|") + strip.order[static_cast<size_t>(i)];
-          std::printf("drawntabs %s [%s;active=%s;more=%d]\n", region.c_str(), drawn.c_str(), strip.active.c_str(),
-                      static_cast<int>(strip.order.size() - shownIdx.size()));
-          std::fflush(stdout);
-        }
-        if (overflow) {  // the tabs that do not fit, in a menu
-          ImGui::SetCursorScreenPos(ImVec2(sx + 4, y0));
-          if (ImGui::InvisibleButton("##more", ImVec2(overflowW - 4, h))) ImGui::OpenPopup("##panemore");
-          const bool hov = ImGui::IsItemHovered();
-          char more[16];
-          std::snprintf(more, sizeof more, "+%d", static_cast<int>(strip.order.size() - shownIdx.size()));
-          const float tw = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, more).x;
-          dl->AddText(a.fontRegular, fs, ImVec2(std::round(sx + 4 + (overflowW - 4 - tw) * 0.5f), std::round(y0 + (h - fs) * 0.5f)), hov ? P.text : P.textDim, more);
-          if (ImGui::BeginPopup("##panemore")) {
-            for (size_t i = 0; i < strip.order.size(); ++i) {
-              if (std::find(shownIdx.begin(), shownIdx.end(), static_cast<int>(i)) != shownIdx.end()) continue;
-              const std::string& m = strip.order[i];
-              if (ImGui::MenuItem(i18n::tr(cand[m].first->label), nullptr, *cand[m].second)) showPaneTab(a, cand[m].second, m);
-            }
-            ImGui::EndPopup();
-          }
-          sx += overflowW;
-        }
-        // Collapse and maximise, at the strip's right end while the pointer is over the strip.
-        const bool stripHov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-        if (stripHov || st.maximised.count(region)) {
-          const float bw = 18, bx0 = wp.x + ws.x - theme::kS1 - bw * 2, by = std::round(wp.y + (ws.y - 1 - bw) * 0.5f);
-          const bool maxOn = st.maximised.count(region) > 0;
-          for (int b = 0; b < 2; ++b) {
-            const ImVec2 b0(bx0 + b * bw, by), b1(b0.x + bw, by + bw);
-            ImGui::SetCursorScreenPos(b0);
-            ImGui::PushID(b);
-            const bool click = ImGui::InvisibleButton("##pb", ImVec2(bw, bw));
-            const bool hov = ImGui::IsItemHovered();
-            ImGui::PopID();
-            if (hov) ImGui::SetTooltip("%s", b == 0 ? (maxOn ? i18n::tr("Restore pane size") : i18n::tr("Maximise pane")) : i18n::tr("Close pane"));
-            const ImU32 c = hov ? P.text : P.textDim;
-            const ImVec2 m((b0.x + b1.x) * 0.5f, (b0.y + b1.y) * 0.5f);
-            if (b == 0) {
-              if (maxOn) dl->AddRect(ImVec2(m.x - 3, m.y - 3), ImVec2(m.x + 3, m.y + 3), c, 0, 0, 1.2f);
-              else dl->AddRect(ImVec2(m.x - 5, m.y - 4), ImVec2(m.x + 5, m.y + 4), c, 0, 0, 1.2f);
-            } else {
-              dl->AddLine(ImVec2(m.x - 4, m.y - 4), ImVec2(m.x + 4, m.y + 4), c, 1.2f);
-              dl->AddLine(ImVec2(m.x - 4, m.y + 4), ImVec2(m.x + 4, m.y - 4), c, 1.2f);
-            }
-            if (click) {
-              if (b == 0) {
-                toggleMaximised(a, region);
-              } else {
-                closePaneLater(region);  // gap-1118: next frame, before its layout (no frame with the pane empty)
-              }
-            }
-          }
-        }
-        if (stripHov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) toggleMaximised(a, region);
-        // K-237: the whole strip takes a tab dragged from another pane (it joins at the end).
-        if (region == gDevTabDst) devNoteRectAt("ptabdst", wp.x + 4, wp.y + 2, wp.x + 20, wp.y + ws.y - 2);
-        if (ImGui::BeginDragDropTargetCustom(ImRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y)), ImGui::GetID("##stripdrop"))) {
-          changed = acceptPaneTab(a, region, strip, -1) || changed;
-          ImGui::EndDragDropTarget();
-        }
-        if (!menuFor.empty()) {
-          gTabMenu = menuFor;
-          ImGui::OpenPopup("##panetab");
-        }
-        if (ImGui::BeginPopup("##panetab")) {
-          const std::string& m = gTabMenu;
-          if (cand.count(m)) {
-            const bool pinned = strip.pinned.count(m) > 0;
-            const auto it = std::find(strip.order.begin(), strip.order.end(), m);
-            const int at = static_cast<int>(it - strip.order.begin());
-            if (ImGui::MenuItem(pinned ? i18n::tr("Unpin tab") : i18n::tr("Pin tab"))) changed = panetabs::setPinned(strip, m, !pinned) || changed;
-            if (ImGui::MenuItem(i18n::tr("Move left"), nullptr, false, at > 0)) changed = panetabs::move(strip, m, at - 1) || changed;
-            if (ImGui::MenuItem(i18n::tr("Move right"), nullptr, false, at + 1 < static_cast<int>(strip.order.size())))
-              changed = panetabs::move(strip, m, at + 2) || changed;
-            for (const std::string& to : moveTargets(a, p, m)) {  // K-237: to another pane
-              char label[96];
-              std::snprintf(label, sizeof label, i18n::tr("Move to %s"), paneName(to));
-              if (ImGui::MenuItem(label)) gPendingMoves.push_back({m, to});
-            }
-            if (ImGui::MenuItem(i18n::tr("Close tab"), nullptr, false, !pinned && strip.order.size() > 1)) closeTab(a, region, strip, m, cand), changed = true;
-          }
-          ImGui::Separator();
-          if (ImGui::MenuItem(i18n::tr("Reopen closed tab"), reopenKey(), false, hasClosedTab(region)))
-            reopenClosedTab(a, region);
-          if (ImGui::MenuItem(st.maximised.count(region) ? i18n::tr("Restore pane size") : i18n::tr("Maximise pane"))) toggleMaximised(a, region);
-          if (ImGui::MenuItem(i18n::tr("Close pane"))) closePaneLater(region);
-          ImGui::EndPopup();
-        }
-        if (changed) {
-          const std::string text = panetabs::save(strip);
-          if (text != savedText) {
-            layout::State now = regionState(a, p);
-            now.tabs[region] = text;
-            setRegionState(a, p, now);
-          }
-        }
-        x = sx;
-      }
-      for (const StripName& n : kStripNames) {
-        if (p == Preset::Logic) break;
-        const layout::Home h = windowHomeIn(n.window, p);
-        if (region != h.region) continue;
-        bool* f = windowOpenFlag(a, n.window);
-        if (!f || (!n.always && !*f)) continue;
-        const char* label = i18n::tr(n.label);
-        ImFont* font = *f ? a.fontBold : a.fontRegular;
-        const float tw = font->CalcTextSizeA(fs, 1e9f, 0, label).x;
-        if (x + tw > wp.x + ws.x - theme::kS2) break;
-        ImGui::SetCursorScreenPos(ImVec2(x - 4, wp.y));
-        ImGui::PushID(n.window);
-        const bool click = ImGui::InvisibleButton("##t", ImVec2(tw + 8, ws.y - 1));
-        const bool hov = ImGui::IsItemHovered();
-        ImGui::PopID();
-        dl->AddText(font, fs, ImVec2(x, std::round(wp.y + (ws.y - fs) * 0.5f)), *f ? P.text : hov ? P.text : P.textDim, label);
-        if (click && !*f) *f = true;  // the region's one-at-a-time rule closes the one shown
-        x += tw + theme::kS3 + 2;
-      }
-    }
-    ImGui::End();
-  }
-}
-
 }  // namespace
 
 void showPaneWindow(App& a, const std::string& stableName) {
-  bool* f = windowOpenFlag(a, stableName);
-  if (!f) return;
-  // (as the strip finds it this frame: the audio editor holds Smooth's lower pane)
-  const bool* scoreFlag = windowOpenFlag(a, "Score");
-  const bool scoreOn = scoreFlag && *scoreFlag;
-  gAudioOn = active() == Preset::Logic && a.settings.getBool("ui.loupePinned") && !a.showPiano && !a.showRack && !scoreOn;
-  showPaneTab(a, f);
+  if (bool* f = windowOpenFlag(a, stableName)) *f = true;
 }
 
-namespace {
-// Smooth's pane views behind the control bar's pane buttons (and their keys): the pane each lives in
-// and the window it shows ("" for the editors: the piano roll, the step editor or the audio editor).
-struct SmoothView {
-  const char* cmd;
-  const char* region;
-  const char* window;
-};
-constexpr SmoothView kSmoothViews[] = {{"view.editors", "logic.lower", ""},          {"view.smartControls", "logic.lower", "Smart controls"},
-                                       {"view.mixer", "logic.lower", "Mixer"},        {"view.lists", "logic.right", "Lists"},
-                                       {"view.notes", "logic.right", "Notes"},        {"view.browser", "logic.right", "Browser"},
-                                       {"view.files", "logic.right", "Files"}};
-const SmoothView* smoothView(const char* cmd) {
-  for (const SmoothView& v : kSmoothViews)
-    if (std::strcmp(v.cmd, cmd) == 0) return &v;
-  return nullptr;
-}
-}  // namespace
-
-bool smoothViewShown(App& a, const char* cmd) {
-  const SmoothView* v = smoothView(cmd);
-  if (!v || !layout::visible(layout::shell(Preset::Logic), regionState(a, Preset::Logic), v->region)) return false;
-  // (as the lower pane's strip finds it: the audio editor holds the pane while it is pinned there and no
-  // other editor is open; the mixer's flag can stay set behind it)
-  const bool* scoreFlag = windowOpenFlag(a, "Score");
-  const bool scoreOn = scoreFlag && *scoreFlag;
-  const bool audio = a.settings.getBool("ui.loupePinned") && !a.showPiano && !a.showRack && !scoreOn;
-  const bool* smart = windowOpenFlag(a, "Smart controls");
-  const bool smartOn = smart && *smart;
-  const bool mixerOn = a.showMixer && !audio && !smartOn;
-  if (std::strcmp(cmd, "view.mixer") == 0) return mixerOn;
-  if (std::strcmp(cmd, "view.smartControls") == 0) return smartOn;
-  if (!*v->window) return !mixerOn && !smartOn;  // the editors: whatever else the pane shows (its editor tabs)
-  const bool* f = windowOpenFlag(a, v->window);
-  return f && *f;
-}
-
-bool smoothViewToggle(App& a, const char* cmd) {
-  const SmoothView* v = smoothView(cmd);
-  if (!v || active() != Preset::Logic || !shellBuilt(a, Preset::Logic)) return false;
-  if (smoothViewShown(a, cmd)) {  // shown: the pane closes (the tracks take its room, as any other close)
-    setRegionVisible(a, v->region, false);
-    return true;
+// A pane whose rail is not built (the pane is hidden): its tab order from the strip names, the ones
+// marked always listed whether open or not (the order the pane comes back with).
+panetabs::Strip hiddenPaneStrip(App& a, Preset p, const std::string& region, const layout::State& st, TabCands& cand) {
+  std::vector<std::string> members;
+  for (const StripName& n : kStripNames) {
+    if (region != windowHomeIn(n.window, p).region) continue;
+    bool* f = windowOpenFlag(a, n.window);
+    if (!f || (!n.always && !*f)) continue;
+    if (*f) tabClosed().erase(n.window), tabHistory().forget(n.window);  // opened another way: its tab is back
+    if (tabClosed().count(n.window)) continue;
+    cand[n.window] = f;
+    members.push_back(n.window);
   }
-  // Not shown: its window opens in the pane. An open pane switches to it as a click on its tab does; a
-  // closed one comes back with it alone (the shell shows a pane for a window opened into it, without the
-  // pane's default window beside it).
-  if (*v->window) {
-    showPaneWindow(a, v->window);
-  } else if (!a.showPiano && !a.showRack) {
-    toggleEditors(a);  // the editor shown last (the piano roll or the step editor); the pane's rule closes the one shown
-  }
-  return true;
+  panetabs::Strip strip = panetabs::load(st.tabs.count(region) ? st.tabs.at(region) : std::string());
+  panetabs::sync(strip, members);
+  for (const std::string& m : strip.order)
+    if (*cand[m]) strip.active = m;
+  return strip;
 }
 
 bool reopenClosedTab(App& a, const std::string& region) {
@@ -1485,7 +888,7 @@ bool reopenClosedTab(App& a, const std::string& region) {
   tabClosed().erase(c.window);
   layout::State st = regionState(a, p);
   TabCands cand;
-  panetabs::Strip strip = gRail.count(c.region) ? railStrip(a, p, c.region, st, cand) : paneStrip(a, p, c.region, st, cand);
+  panetabs::Strip strip = gRail.count(c.region) ? railStrip(a, p, c.region, st, cand) : hiddenPaneStrip(a, p, c.region, st, cand);
   panetabs::reopen(strip, c);
   const std::string text = panetabs::save(strip);
   if (!st.tabs.count(c.region) || st.tabs[c.region] != text) {
@@ -1499,11 +902,10 @@ bool reopenClosedTab(App& a, const std::string& region) {
 
 bool cyclePaneTab(App& a, int dir) {
   const Preset p = active();
-  if (!shellBuilt(a, p) || (gStrip.empty() && gRail.empty())) return false;
-  // K-237: the Smooth strips and the Clips and Tracker rails.
-  std::map<std::string, ImGuiID> panes = gStrip;
-  panes.insert(gRail.begin(), gRail.end());
-  // The pane that holds the focused window, else the lower pane, else the first one shown.
+  if (!shellBuilt(a, p) || gRail.empty()) return false;
+  // K-237: the Tracker's rail.
+  const std::map<std::string, ImGuiID>& panes = gRail;
+  // The pane that holds the focused window, else the first one shown.
   std::string region;
   if (const ImGuiWindow* nav = ImGui::GetCurrentContext()->NavWindow)
     for (const ImGuiDockNode* n = nav->RootWindowDockTree ? nav->RootWindowDockTree->DockNode : nullptr; n && region.empty(); n = n->ParentNode)
@@ -1514,19 +916,16 @@ bool cyclePaneTab(App& a, int dir) {
       for (const auto& [r, strip] : panes)
         if (regionNode(r) == n->ID || outerNode(r) == n->ID) region = r;
   const layout::State st = regionState(a, p);
-  if (region.empty()) region = panes.count("logic.lower") && layout::visible(layout::shell(p), st, "logic.lower") ? "logic.lower" : panes.begin()->first;
+  if (region.empty()) region = panes.begin()->first;
   TabCands cand;
-  const bool rail = gRail.count(region) > 0;
-  const panetabs::Strip strip = rail ? railStrip(a, p, region, st, cand) : paneStrip(a, p, region, st, cand);
+  const panetabs::Strip strip = railStrip(a, p, region, st, cand);
   const std::string next = panetabs::cycle(strip, dir);
   if (next.empty() || next == strip.active || !cand.count(next)) return false;
-  if (rail) gFrontTabs[next] = 0;  // the rail's windows stay open: the next comes to the front
-  else showPaneTab(a, cand[next].second, next);  // the region's one-at-a-time rule closes the one shown
+  gFrontTabs[next] = 0;  // the rail's windows stay open: the next comes to the front
   return true;
 }
 
 namespace {
-bool gLogicRestore = false;  // R01-04: returned to the Tracks layout: its windows come back once it is built
 const ImGuiWindow* findTop(const std::string& name);
 }
 
@@ -1605,14 +1004,6 @@ bool regionHolds(App& a, Preset p, const std::string& region, const std::set<std
   return walk(walk, ImGui::DockBuilderGetNode(regionNode(region)));
 }
 
-// The regions a collapse leaves as they are.
-bool keepsShown(App& a, Preset p, const layout::Region& r) {
-  if (r.keep) {
-    return true;
-  }
-  // R01-05: Smooth's lower pane stays while the audio editor is pinned there (it opens a frame later).
-  return p == Preset::Logic && std::strcmp(r.id, "logic.lower") == 0 && a.settings.getBool("ui.loupePinned");
-}
 
 // Hides an emptied region in the region state (its size stays there for when it opens again) and closes
 // the windows still open in it (one whose body the closed part drew: the Clips master chain, else it would
@@ -1690,14 +1081,6 @@ void keepTrackerBand(App& a, int frame) {
   const layout::Shell& sh = layout::shell(p);
   layout::State st = regionState(a, p);
   bool fix = false;
-  for (auto it = st.moved.begin(); it != st.moved.end();) {
-    if (it->second == kTrackerBand || it->first == kTrackerBandWindow) {
-      it = st.moved.erase(it);
-      fix = true;
-    } else {
-      ++it;
-    }
-  }
   if (!layout::visible(sh, st, kTrackerBand)) {
     layout::setVisible(sh, st, kTrackerBand, true);
     fix = true;
@@ -1805,7 +1188,7 @@ void collapseRegions(App& a) {
   layout::State st = regionState(a, p);
   // A window opened while its region is hidden (the CPU meter, View > Panels, a command before this point
   // of the frame) shows the region in this frame's layout, at the size it had (its rule, or the size the
-  // person dragged it to: State::regionSize / memberSize).
+  // person dragged it to: State::regionSize).
   for (const layout::Item& it : layout::items()) {
     const layout::Home& h = homeIn(it, p);
     if (!*it.window || !dockedHome(h) || !layout::hasRegion(p, h.region) || layout::visible(sh, st, h.region)) {
@@ -1816,16 +1199,6 @@ void collapseRegions(App& a) {
       continue;
     }
     showRegionFor(a, p, h.region, it.window);
-    // Tracks layout: an exclusive pane shows the window asked for, not its default member (R01-04).
-    if (const layout::Region* r = layout::findRegion(p, h.region); p == Preset::Logic && r && r->exclusive) {
-      for (const layout::Item& o : layout::items()) {
-        if (*o.window && std::strcmp(o.window, it.window) != 0 && std::strcmp(homeIn(o, p).region, h.region) == 0) {
-          if (bool* g = windowOpenFlag(a, o.window)) {
-            *g = false;
-          }
-        }
-      }
-    }
     *f = true;
     st = regionState(a, p);
   }
@@ -1854,7 +1227,7 @@ void collapseRegions(App& a) {
       }
       continue;
     }
-    if (was != gHeld.end() && was->second && !holds && !keepsShown(a, p, *r)) {
+    if (was != gHeld.end() && was->second && !holds && !r->keep) {
       collapse(a, p, r->id);
       st = regionState(a, p);
       continue;
@@ -1903,7 +1276,7 @@ void deferLateCloses(App& a, Preset p) {
   for (const layout::Region& r : sh.regions) {
     const auto held = gHeld.find(r.id);
     // (A region the layout keeps too: its window goes next frame, when its own windows open in its place.)
-    if (held == gHeld.end() || !held->second || !layout::visible(sh, st, r.id) || (keepsShown(a, p, r) && !r.keep) ||
+    if (held == gHeld.end() || !held->second || !layout::visible(sh, st, r.id) ||
         regionHolds(a, p, r.id, gDrawnAtCheck)) {
       continue;
     }
@@ -1913,7 +1286,7 @@ void deferLateCloses(App& a, Preset p) {
       }
       bool* f = windowOpenFlag(a, it.window);
       const auto at = gOpenAtCheck.find(it.window);
-      if (f && !*f && at != gOpenAtCheck.end() && at->second && !gClosedByGroup.count(it.window)) {
+      if (f && !*f && at != gOpenAtCheck.end() && at->second) {
         *f = true;
         gDeferClose.push_back(it.window);
       }
@@ -1924,13 +1297,6 @@ void deferLateCloses(App& a, Preset p) {
 
 void shellFrame(App& a) {
   const Preset p = active();
-  {
-    static int logicSeen = -10;
-    if (p == Preset::Logic) {
-      if (logicSeen != ImGui::GetFrameCount() - 1) gLogicRestore = true, gLogicRestoreUntil = ImGui::GetFrameCount() + 60;
-      logicSeen = ImGui::GetFrameCount();
-    }
-  }
   if (!shellBuilt(a, p) || gBuiltFor != p) return;
   // K-297 (round 8): the tabs in front at quit come to the front once their windows dock (no key
   // focus moves: the keys stay in the main view). Given up after two seconds.
@@ -1966,51 +1332,9 @@ void shellFrame(App& a) {
       } else {
         setRegionVisible(a, h.region, true);
       }
-      // Tracks layout: an exclusive pane shows the window asked for, not its default member beside
-      // it (the default would win the pane and close this one: R01-04's Mixer and Lists).
-      if (const layout::Region* r = layout::findRegion(p, h.region); p == Preset::Logic && r && r->exclusive)
-        for (const layout::Item& o : layout::items())
-          if (*o.window && std::strcmp(o.window, it.window) != 0 && std::strcmp(homeIn(o, p).region, h.region) == 0)
-            if (bool* g = windowOpenFlag(a, o.window)) *g = false;
       if (f) *f = true;
       return;  // rebuilt next frame
     }
-  }
-  // Tracks layout: a view with no open flag (Loupe, the automation editor, Chord progression,
-  // the activity log) that has just started drawing while its pane is closed (the pane closed
-  // with its last view) shows the pane too, once, as it starts.
-  if (p == Preset::Logic) {
-    static std::set<std::string> drawnBefore;
-    std::set<std::string> drawnNow;
-    for (const layout::Item& it : layout::items()) {
-      const layout::Home& h = homeIn(it, p);
-      if (!*it.window || (h.kind != HomeKind::Dock && h.kind != HomeKind::Part) || !*h.region) continue;
-      if (windowOpenFlag(a, it.window)) continue;
-      const ImGuiWindow* w = findTop(it.window);
-      if (!w || !w->WasActive) continue;
-      drawnNow.insert(it.window);
-      if (!drawnBefore.count(it.window) && layout::hasRegion(p, h.region) && !layout::visible(sh, st, h.region)) {
-        drawnBefore = drawnNow;
-        drawnBefore.insert(it.window);
-        setRegionVisible(a, h.region, true);
-        return;  // rebuilt next frame
-      }
-    }
-    drawnBefore = std::move(drawnNow);
-  }
-  // R01-05 / R01-06 (Tracks layout): a pane whose last view closed (E, X, B or D pressed again, a
-  // window's own close) closes too: gap-1118 does it for every region of every shell (collapseRegions).
-  // R01-04: the windows open in the layout come back as they were when the person returns to it
-  // (another layout's build opened and closed others).
-  if (p == Preset::Logic) {
-    if (gLogicRestore) {
-      gLogicRestore = false;
-      restoreLogicWindows(a);
-    }
-    gLogicOpen.clear();
-    for (const WindowFlag& f : windowFlags(a))
-      if (*f.open) gLogicOpen.insert(f.window);
-    gLogicHaveOpen = true;
   }
   // A window opened into a region that is already shown goes to its home there (the dock
   // builder places only the windows open when the region was built). One the person dragged out
@@ -2034,7 +1358,6 @@ void shellFrame(App& a) {
     before = *f;
   }
   bool changed = false;
-  static std::map<std::string, bool> prevOpen;  // "<region>|<window>" -> open last frame
   // K-297: a divider the person drags. ImGui moves a dock split while its splitter is the active item
   // of the dock host. Meanwhile fixed bands are not pinned back (they snapped back every frame, so the
   // device band's divider shrank the clip band instead), and when it lets go the regions it moved keep
@@ -2062,90 +1385,30 @@ void shellFrame(App& a) {
       if (grabbed) {
         atGrab[r.id] = now;
       } else if (const auto at = atGrab.find(r.id); at != atGrab.end() && now > 0 && std::fabs(now - at->second) > 0.5f) {
-        const std::string member = r.exclusive && st.member.count(r.id) ? st.member.at(r.id) : std::string();
-        if (!member.empty()) {
-          st.memberSize[std::string(r.id) + "|" + member] = now;
-        } else {
-          st.regionSize[r.id] = now;
-          // K-112c checkpoint 57 (N56-08): a group's bands (Clips' device and clip bands) are one detail
-          // view: the drag sizes them all, so showing the other one keeps the height.
-          if (*r.group) {
-            for (const layout::Region& o : sh.regions) {
-              if (std::string(o.group) == r.group) {
-                st.regionSize[o.id] = now;
-              }
+        st.regionSize[r.id] = now;
+        // K-112c checkpoint 57 (N56-08): a group's bands (Clips' device and clip bands) are one detail
+        // view: the drag sizes them all, so showing the other one keeps the height.
+        if (*r.group) {
+          for (const layout::Region& o : sh.regions) {
+            if (std::string(o.group) == r.group) {
+              st.regionSize[o.id] = now;
             }
           }
         }
         changed = true;
       }
     }
-    if (r.exclusive && (!dn || !layout::visible(sh, st, r.id))) {
-      // A hidden pane shows nothing: whatever is open when it comes back counts as just opened. Without
-      // this the one shown before it closed still counted as open, so a pane opened again by the same
-      // button (Smooth's Mixer, Smart controls, Lists, Notes) lost to the pane's default window, which
-      // opens with it: the Mixer button's third click showed the piano roll, Notes the Browser.
-      for (const layout::Item& it : layout::items())
-        if (*it.window && r.id == std::string(homeIn(it, p).region)) prevOpen[std::string(r.id) + "|" + it.window] = false;
-    } else if (r.exclusive) {
-      // The members: windows homed here. One opened this frame closes the others.
-      std::vector<std::pair<const char*, bool*>> members;
-      for (const layout::Item& it : layout::items()) {
-        const layout::Home& h = homeIn(it, p);
-        if (*it.window && r.id == std::string(h.region))
-          if (bool* f = windowOpenFlag(a, it.window)) members.push_back({it.window, f});
-      }
-      const char* opened = nullptr;
-      for (auto& [w, f] : members) {
-        const std::string key = std::string(r.id) + "|" + w;
-        if (*f && !prevOpen[key]) opened = w;
-      }
-      if (!opened) {  // several open at once (a saved layout): the first stays
-        for (auto& [w, f] : members)
-          if (*f) {
-            if (!opened) opened = w;
-            else *f = false, gClosedByGroup.insert(w);
-          }
-      } else {
-        for (auto& [w, f] : members)
-          if (std::strcmp(w, opened) != 0 && *f) *f = false, gClosedByGroup.insert(w);
-      }
-      if (opened) {
-        const std::string was = st.member.count(r.id) ? st.member.at(r.id) : std::string();
-        if (was != opened) {
-          // The member leaving keeps its size; the one coming takes its own.
-          if (!was.empty()) st.memberSize[std::string(r.id) + "|" + was] = std::floor(hz ? dn->SizeRef.x : dn->SizeRef.y);
-          const auto sz = st.memberSize.find(std::string(r.id) + "|" + opened);
-          if (sz != st.memberSize.end()) (hz ? dn->SizeRef.x : dn->SizeRef.y) = sz->second;
-          st.member[r.id] = opened;
-          changed = true;
-        }
-      }
-      for (auto& [w, f] : members) {
-        const std::string key = std::string(r.id) + "|" + w;
-        if (*f) gClosedByGroup.erase(w);
-        prevOpen[key] = *f;
-      }
-    }
   }
   if (released && keepBandSizes(p, st)) changed = true;  // K-297 (round 8)
-  // Title strips keep their height.
-  for (const auto& [region, strip] : gStrip)
-    if (ImGuiDockNode* n = ImGui::DockBuilderGetNode(strip)) {
-      // A locked size: the split would otherwise give each side at least the minimum window height.
-      // (Every frame: the lock lasts one layout pass.)
-      n->Size.y = n->SizeRef.y = layout::kPaneStripH;
-      n->WantLockSizeOnce = true;
-    }
-  for (const auto& [region, rail] : gRail)  // K-237: and tab rails their width
+  // K-237: tab rails keep their width. A locked size: the split would otherwise give each side at least
+  // the minimum window size. (Every frame: the lock lasts one layout pass.)
+  for (const auto& [region, rail] : gRail)
     if (ImGuiDockNode* n = ImGui::DockBuilderGetNode(rail)) {
       n->Size.x = n->SizeRef.x = layout::kPaneRailW;
       n->WantLockSizeOnce = true;
     }
   if (changed) setRegionState(a, p, st);
-  drawPaneStrips(a);
   drawPaneRails(a);
-  runPendingMoves(a);  // K-237: tabs dropped on another pane
   deferLateCloses(a, p);  // gap-1118: a region emptied after the layout pass goes next frame, with its window
 }
 
@@ -2181,10 +1444,9 @@ void pinBands(App& a) {
     // Clips' browser 18 px narrower, and a dragged band lost its size until the next rebuild put it back.
     // Before the dock space lays out (it was after: every resized frame drew the bands scaled first and
     // pinned a frame later).
-    const std::string member = r.exclusive && st.member.count(r.id) ? st.member.at(r.id) : std::string();
     if (dn && dn->ParentNode && !splitting) {
       const float parent = hz ? dn->ParentNode->Size.x : dn->ParentNode->Size.y;
-      float want = layout::regionExtent(r, parent, st, member);
+      float want = layout::regionExtent(r, parent, st);
       if (const auto b = boosts().find(r.id); b != boosts().end() && b->second.px > 0 && ImGui::GetFrameCount() - b->second.frame <= 1)
         want = std::min(b->second.px, std::floor(parent * b->second.maxShare));
       float& v = hz ? dn->SizeRef.x : dn->SizeRef.y;
@@ -2229,15 +1491,6 @@ int dockFlags(const char* windowName, int base) {
   return base;
 }
 
-bool smoothFloatCentre(App& a, ImVec2* centre) {
-  if (active() != Preset::Logic || !shellBuilt(a, Preset::Logic)) return false;
-  const ImGuiDockNode* n = ImGui::DockBuilderGetNode(regionNode(layout::shell(Preset::Logic).centre));
-  if (!n || n->Size.x < 1 || n->Size.y < 1) return false;
-  const ImGuiViewport* vp = ImGui::GetMainViewport();
-  // across: the tracks region's middle; down: where the windows open in every layout (42 % of the window)
-  *centre = ImVec2(std::floor(n->Pos.x + n->Size.x * 0.5f), std::floor(vp->WorkPos.y + vp->WorkSize.y * 0.42f));
-  return true;
-}
 
 namespace {
 std::map<std::string, ImVec2> gFloatWant;      // each floating part's wanted size (as it asked)
@@ -2451,7 +1704,7 @@ bool reveal(App& a, const anchor::Target& t) {
     case anchor::Kind::Channel: a.selChannel = t.id; break;
     case anchor::Kind::MixerTrack:
       a.selMixer = t.id;
-      if (t.sub > 0 && t.sub <= static_cast<uint32_t>(kEffectSlots)) a.fxEditor = {t.id, static_cast<int>(t.sub) - 1};
+      if (t.sub > 0 && t.sub <= static_cast<uint32_t>(kMaxEffectSlots)) a.fxEditor = {t.id, static_cast<int>(t.sub) - 1};
       break;
     case anchor::Kind::Pattern:
       a.curPattern = t.id;
@@ -2722,7 +1975,7 @@ bool pluginRow(App& a, const layout::Item& it, Preset p, int frame) {
       a.settingsChannel = gInv.channel;
     } else if (a.doc.song().mixer.size() > 1) {
       gInv.track = a.doc.song().mixer[1].id;
-      gInv.slot = kEffectSlots - 1;
+      gInv.slot = kDefaultEffectSlots - 1;
       a.doc.setSlotPlugin(gInv.track, gInv.slot, it.plugin);
       a.fxEditor = {gInv.track, gInv.slot};
     }
@@ -2737,17 +1990,14 @@ bool pluginRow(App& a, const layout::Item& it, Preset p, int frame) {
     return false;
   }
   std::string host;
-  // 0.7.8: a sampler's settings are the Audio clip window (its own window; the Clips device band
-  // draws it in the band's form, Smooth on its lower pane's Audio tab)
+  // 0.7.8: a sampler's settings are the Audio clip window (its own window)
   const bool clipWin = gInv.channel != kNoId && clipwin::ownsType(it.plugin);
   const int n = clipWin                  ? hostbody::drawnNow(hostbody::Body::ClipEditor, gInv.channel, -1, &host)
                 : gInv.channel != kNoId ? hostbody::drawnNow(hostbody::Body::ChannelSettings, gInv.channel, -1, &host)
                                         : hostbody::drawnNow(hostbody::Body::EffectEditor, gInv.track, gInv.slot, &host);
   const bool hosted = h.kind == HomeKind::Host;
-  const bool lower = hosted && std::string_view(h.region) == "logic.lower";
-  // 0.7.8: Smooth hosts Seltmann on its lower-pane tab, and a sampler on its Audio tab (in the Loupe pane)
   // K-391: the Tracker floats every editor (a sampler's settings in the Audio clip window), as Studio
-  const std::string want = lower ? (clipWin ? "Loupe" : "Seltmann") : hosted ? "Device chain" : clipWin ? "Audio clip" : "its own window";
+  const std::string want = hosted ? "Device chain" : clipWin ? "Audio clip" : "its own window";
   const bool pass = n == 1 && (hosted || clipWin ? host == want : host != "Device chain" && host != "Seltmann");
   std::printf("frame %d inventory %s %s home %s %s got drawn %d by %s want %s %s\n", frame, it.id, it.plugin, layout::kindName(h.kind),
               *h.region ? h.region : "-", n, host.empty() ? "-" : host.c_str(), want.c_str(), pass ? "ok" : "FAIL");
@@ -2797,6 +2047,12 @@ void inventoryFrame(App& a, int frame) {
     if ((w == "Sync review" || w == "Chat") && !collabui::session(a)) {  // shows only in a shared session (the collab layout test covers it)
       std::printf("frame %d inventory %s %s home %s %s skip needs a shared session\n", frame, it.id, w.c_str(), layout::kindName(h.kind),
                   *h.region ? h.region : "-");
+      ++gInv.skipped, ++gInv.item;
+      return;
+    }
+    if (f && std::strncmp(it.id, "N", 1) == 0 && !layoutparts::partDrawn(w.c_str())) {  // K-534 D1: Smooth's Smart controls
+      std::printf("frame %d inventory %s %s home %s %s skip no part draws it (Smooth's, K-534)\n", frame, it.id, w.c_str(),
+                  layout::kindName(h.kind), *h.region ? h.region : "-");
       ++gInv.skipped, ++gInv.item;
       return;
     }
@@ -2918,11 +2174,71 @@ void splitTraceFrame(App& a, int frame) {
   std::printf("%s\n", out.c_str());
   std::fflush(stdout);
 }
+
+// K-607 (dev): a plain window of one colour right behind the front floating window, a little larger than it on every
+// side: any of this colour inside the front window is something behind it showing through.
+ImU32 gSeamProbe = 0;
+std::string gSeamSaid;
+
+void seamProbeFrame(int frame) {
+  if (gSeamProbe == 0) return;
+  ImGuiContext& g = *ImGui::GetCurrentContext();
+  ImGuiWindow* front = nullptr;
+  for (ImGuiWindow* w : g.Windows)
+    if (w->Active && !w->Hidden && w->RootWindow == w && !w->DockIsActive && w->TitleBarHeight > 0 && !(w->Flags & ImGuiWindowFlags_Tooltip)) front = w;
+  if (!front) return;
+  ImGui::SetNextWindowPos(ImVec2(front->Pos.x - 8, front->Pos.y - 8));
+  ImGui::SetNextWindowSize(ImVec2(front->Size.x + 16, front->Size.y + 16));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, gSeamProbe);
+  ImGui::Begin("##seamprobe", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings |
+                   ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNav);
+  ImGuiWindow* probe = ImGui::GetCurrentWindow();
+  ImGui::End();
+  ImGui::PopStyleColor();
+  ImGui::BringWindowToDisplayBehind(probe, front);
+  char b[320];
+  std::snprintf(b, sizeof b, "seamprobe %.2f %.2f %.2f %.2f %.2f %s", static_cast<double>(front->Pos.x), static_cast<double>(front->Pos.y),
+                static_cast<double>(front->Size.x), static_cast<double>(front->Size.y), static_cast<double>(front->TitleBarHeight), front->Name);
+  if (gSeamSaid != b) std::printf("frame %d %s\n", frame, b);
+  gSeamSaid = b;
+  std::fflush(stdout);
+}
+
+// K-614 (dev): a white "-" on black in every number font (columns) and size (rows), each on ten rows of the interface so
+// every place between two device rows occurs. k614_minus_sign_app measures its ink.
+bool gMinusProbe = false;
+
+void minusProbeFrame(App& a) {
+  if (!gMinusProbe) return;
+  static constexpr float kSizes[] = {8, 9, 9.3f, 10, 11, 12, 13, 14, 16, 18};
+  ImFont* const fonts[] = {a.fontMono, a.fontMonoBold, a.fontRegular, a.fontBold};
+  ImDrawList* dl = ImGui::GetForegroundDrawList();
+  dl->AddRectFilled(ImVec2(0, 0), ImVec2(1000, 840), IM_COL32(0, 0, 0, 255));
+  // Below: at 14 px, ten rows of each font: a full block (or an M) and a minus sign after it; the same sign alone; the
+  // block cut by a clip rectangle 6 px into it.
+  for (int f = 0; f < IM_ARRAYSIZE(fonts); ++f)
+    for (int k = 0; k < 10; ++k) {
+      const char* const block = fonts[f]->IsGlyphInFont(0x2588) ? "\xE2\x96\x88" : "M";
+      const float x = static_cast<float>(f * 240 + 4), y = static_cast<float>(430 + k * 41 + k * 0.1f), w = fonts[f]->CalcTextSizeA(14, FLT_MAX, 0, block).x;
+      dl->AddText(fonts[f], 14, ImVec2(x, y), IM_COL32_WHITE, (std::string(block) + "-").c_str());
+      dl->AddText(fonts[f], 14, ImVec2(x + 60 + w, y), IM_COL32_WHITE, "-");
+      dl->PushClipRect(ImVec2(x + 120, y - 10), ImVec2(x + 160, y + 6), true);
+      dl->AddText(fonts[f], 14, ImVec2(x + 120, y), IM_COL32_WHITE, block);
+      dl->PopClipRect();
+    }
+  for (int s = 0; s < IM_ARRAYSIZE(kSizes); ++s)
+    for (int f = 0; f < IM_ARRAYSIZE(fonts); ++f)
+      for (int k = 0; k < 10; ++k)
+        dl->AddText(fonts[f], kSizes[s], ImVec2(static_cast<float>(f * 240 + k * 24 + 4), static_cast<float>(s * 41 + k + 4)), IM_COL32_WHITE, "-");
+}
 }  // namespace
 
 void devFrame(App& a, int frame) {
+  minusProbeFrame(a);
   inventoryFrame(a, frame);
   splitTraceFrame(a, frame);
+  seamProbeFrame(frame);
 }
 
 void devCommand(App& a, const std::vector<std::string>& args, int frame) {
@@ -2973,29 +2289,20 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     ImGuiWindow* host = ImGui::FindWindowByName("##dockhost");
     walk(walk, host ? ImGui::DockBuilderGetNode(host->GetID("GridlineDock")) : nullptr, "r");
     std::printf("DOCKS BEGIN frame %d layout %s\n%sDOCKS END\n", frame, layout::id(active()), out.c_str());
-  } else if (c == "tabtarget" || c == "tabmove") {
+  } else if (c == "tabtarget") {
     // K-237: "layout tabtarget <window>|<pane>": the "ptabsrc" and "ptabdst" sdlat targets of a scripted
-    // drag (the window's tab, the pane's strip or rail); "layout tabmove <window>|<pane>": the menu's Move to.
+    // drag (the window's tab, the pane's rail).
     const size_t bar = arg.find('|');
-    const std::string w = arg.substr(0, bar), to = bar == std::string::npos ? std::string() : arg.substr(bar + 1);
-    if (c == "tabtarget") gDevTabSrc = w, gDevTabDst = to;
-    else std::printf("frame %d tabmove %s to %s %s\n", frame, w.c_str(), to.c_str(), moveTabTo(a, w, to) ? "ok" : "refused");
-  } else if (c == "drawntabs") {  // Smooth audit: print the segmented strips as the next frame draws them
-    std::printf("frame %d drawntabs next\n", frame);
-    gDevDrawnTabs = 2;
-  } else if (c == "tabs") {  // K-237: each pane's tabs (order, pins, active) and the moved tabs
+    gDevTabSrc = arg.substr(0, bar);
+    gDevTabDst = bar == std::string::npos ? std::string() : arg.substr(bar + 1);
+  } else if (c == "tabs") {  // K-237: each pane's tabs (order, pins, active)
     const Preset p = active();
     const layout::State st = regionState(a, p);
-    std::map<std::string, ImGuiID> panes = gStrip;
-    panes.insert(gRail.begin(), gRail.end());
-    for (const auto& [region, node] : panes) {
+    for (const auto& [region, node] : gRail) {
       TabCands cand;
-      const panetabs::Strip s = gRail.count(region) ? railStrip(a, p, region, st, cand) : paneStrip(a, p, region, st, cand);
-      std::printf("frame %d tabs %s %s [%s]\n", frame, region.c_str(), gRail.count(region) ? "rail" : "strip", panetabs::save(s).c_str());
+      const panetabs::Strip s = railStrip(a, p, region, st, cand);
+      std::printf("frame %d tabs %s rail [%s]\n", frame, region.c_str(), panetabs::save(s).c_str());
     }
-    std::string moved;
-    for (const auto& [w, r] : st.moved) moved += (moved.empty() ? "" : ",") + w + ">" + r;
-    std::printf("frame %d tabs moved [%s]\n", frame, moved.c_str());
   } else if (c == "dockinto") {  // trackerband / K-404: "layout dockinto <window>|<region>[:bottom|top|left|right[:ratio]]"
     const size_t bar = arg.find('|');
     const std::string w = arg.substr(0, bar), to = bar == std::string::npos ? std::string() : arg.substr(bar + 1);
@@ -3038,6 +2345,15 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     std::printf("frame %d dockinto %s %s\n", frame, arg.c_str(), found && node ? "ok" : "missing");
   } else if (c == "splittrace") {  // rsz-1118: splittrace on|off: a line per frame (splitTraceFrame)
     gSplitTrace = arg != "off";
+  } else if (c == "seamprobe") {  // K-607: seamprobe <rrggbb>|off: that colour right behind the front floating window (seamProbeFrame)
+    const unsigned long rgb = arg == "off" ? 0 : std::strtoul(arg.c_str(), nullptr, 16);
+    gSeamProbe = arg == "off" ? 0 : IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255);
+    gSeamSaid.clear();
+  } else if (c == "minusprobe") {  // K-614: minusprobe on|off (minusProbeFrame)
+    gMinusProbe = arg != "off";
+  } else if (c == "windows") {  // K-607: every window the homes table names, one line each
+    for (const layout::Item& it : layout::items())
+      if (it.window && *it.window) std::printf("homewindow %s\n", it.window);
   } else if (c == "collapsetrace") {  // gap-1118: collapsetrace on|off: a line for each region collapsed
     gCollapseTrace = arg != "off";
   } else if (c == "state") {
@@ -3069,5 +2385,8 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
   }
   std::fflush(stdout);
 }
+
+// K-472 V3 (the live copy's sidecar).
+std::vector<std::string> frontWindows(App& a) { return frontTabs(a, active()); }
 
 }  // namespace gl::layoutui

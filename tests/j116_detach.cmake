@@ -304,7 +304,7 @@ ok("Gridline's own X in a detached panel's title bar docks it back too; it stays
 # ---- 6. live resize: every size step drawn at that step's size, while the pump is blocked ----
 math(EXPR lw "${g_w} + 240")
 math(EXPR lh "${g_h} - 120")
-run(live btn 60 "${popClick}20 liveresize Mixer ${lw} ${lh} 6
+run(resize btn 60 "${popClick}20 liveresize Mixer ${lw} ${lh} 6
 40 livestats
 42 viewports
 ")

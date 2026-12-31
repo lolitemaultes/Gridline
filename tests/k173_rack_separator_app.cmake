@@ -11,8 +11,7 @@
 #   4. a channel dragged onto the separator goes to the end of the channel rows;
 #   5. the display group filter: a group with a channel shows the separator, one without any
 #      channel rows shows none; with the graph editor open it stays under the automation rows;
-#   6. the same invariants in the light theme, at UI scale 200 %, in every look style and in the
-#      Live and Logic layouts.
+#   6. the same invariants in the light theme, at UI scale 200 % and in every look style.
 # Screenshots: <OUT>/dark.ppm, <OUT>/light.ppm (1440x900).
 #   cmake -DAPP=<gridline-app> -DDEMO=<song.gridline.json> -DOUT=<dir> -P k173_rack_separator_app.cmake
 cmake_minimum_required(VERSION 3.16)
@@ -217,7 +216,7 @@ else()
   message(STATUS "note - the graph editor is not shown for the selected channel (piano roll notes)")
 endif()
 
-# ---- 6. light theme, 200 %, every look style, the other layouts
+# ---- 6. light theme, 200 %, every look style
 run(light auto w1300,h560 14 "${dump}" --size 1440x900 --light)
 geo(light 10)
 shape(light)
@@ -228,13 +227,6 @@ foreach(look classic graphite hairline lumen slate)
   run(look_${look} auto w1300,h560 14 "${dump}" --size 1440x900 --look ${look})
   geo(look_${look} 10)
   shape(look_${look})
-endforeach()
-# (Clips, the live preset, has no channel rack since the Clips audit (76ff9d0a, merge c080-clips-c))
-foreach(layout logic)
-  run(layout_${layout} auto w1300,h560 24 "4 selpattern 29\n20 rack\n" --size 1440x900 --layout ${layout} --pane rack)
-  geo(layout_${layout} 20)
-  check("${layout} layout: the rack is showing its rows" layout_${layout}_rows GREATER 0)
-  shape(layout_${layout})
 endforeach()
 foreach(s dark light)
   check("screenshot ${s}.ppm written" EXISTS "${OUT}/${s}.ppm")

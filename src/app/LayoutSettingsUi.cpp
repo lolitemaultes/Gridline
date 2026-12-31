@@ -11,6 +11,7 @@
 #include "../../third_party/imgui/imgui.h"
 #include "../core/CommandPalette.h"
 #include "../core/I18n.h"
+#include "../core/Keymap.h"
 #include "../core/LayoutHomes.h"
 #include "../core/LayoutShell.h"
 #include "../core/Settings.h"
@@ -21,6 +22,7 @@
 #include "LayoutPresets.h"
 #include "LayoutShellUi.h"
 #include "SettingsPages.h"
+#include "A11yTree.h"
 #include "Theme.h"
 #include "ToolbarUi.h"
 #include "Widgets.h"
@@ -60,7 +62,7 @@ void barSection(App& a, Preset p) {
     if (parts.empty())  // a free side with nothing left on it: a part can be dragged back onto it
       ImGui::TextColored(theme::vec(P.textFaint), "  %s", tr("Nothing here: drag a part onto this side"));
     gBarDrag.heading(sec.id, tr(sec.label), ImVec2(lx0, hy0), ImVec2(lx1, ImGui::GetCursorScreenPos().y));
-    if (ImGui::BeginTable(sec.id, 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+    if (ui::BeginRowTable(sec.id, 4, ImGuiTableFlags_SizingFixedFit)) {
       ImGui::TableSetupColumn("##on", ImGuiTableColumnFlags_WidthFixed, 30);
       ImGui::TableSetupColumn("##part", ImGuiTableColumnFlags_WidthStretch);
       ImGui::TableSetupColumn("##order", ImGuiTableColumnFlags_WidthFixed, 60);
@@ -72,12 +74,14 @@ void barSection(App& a, Preset p) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         bool on = part->shown;
+        a11ytree::formLabel(tr(info->label));  // K-475: the part it shows
         if (ImGui::Checkbox("##on", &on)) edit = tb::setShown(bar, part->id, on) || edit;
         ImGui::TableNextColumn();
         {  // its name (with a grip when it can move): drag it to move the part
           const ImVec2 c0 = ImGui::GetCursorScreenPos();
           const float h = ImGui::GetFrameHeight(), pad = ImGui::GetStyle().CellPadding.y;
           ImGui::InvisibleButton("##name", ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x), h));
+          a11ytree::mouseOnly();  // K-475: a grip to drag; its keys are the two arrows beside it
           const bool hov = ImGui::IsItemHovered();
           if (info->movable && hov) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
           if (info->movable && hov && gBarDrag.dragging().empty())
@@ -89,15 +93,22 @@ void barSection(App& a, Preset p) {
           cl->AddText(ImVec2(c0.x + 16, c0.y + ImGui::GetStyle().FramePadding.y), on ? P.text : P.textDim, tr(info->label));
         }
         ImGui::TableNextColumn();
+        const std::string named = std::string(": ") + tr(info->label);  // K-475: which part: the same words stand in every row
         if (info->movable) {
           if (ui::IconButton("##up", ui::Icon::ChevronUp, false, 22, "Earlier in the bar")) edit = tb::step(p, bar, part->id, -1) || edit;
+          if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, tr("Earlier in the bar") + named);
           ImGui::SameLine(0, 2);
           if (ui::IconButton("##down", ui::Icon::ChevronDown, false, 22, "Later in the bar")) edit = tb::step(p, bar, part->id, +1) || edit;
+          if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, tr("Later in the bar") + named);
         }
         ImGui::TableNextColumn();
         if (info->fitLevel > 0) {
           bool alw = part->always;
           if (ImGui::Checkbox(tr("Always shown"), &alw)) edit = tb::setAlways(bar, part->id, alw) || edit;
+          if (a11ytree::collecting()) {
+            a11ytree::node(a11y::Role::Checkbox, tr("Always shown") + named);
+            if (part->always) a11ytree::states(a11y::state::Checked);
+          }
         }
         ImGui::PopID();
       }
@@ -126,7 +137,7 @@ void barSection(App& a, Preset p) {
 }
 
 // ---- panels: which pane each window lives in ----
-void panelsSection(App& a, Preset p) {
+void panelsSection(App&, Preset p) {
   const auto& P = theme::pal();
   ui::BeginSection(tr("PANELS"));
   if (p == Preset::Studio) {
@@ -137,62 +148,31 @@ void panelsSection(App& a, Preset p) {
     ui::EndSection();
     return;
   }
-  layout::State st = layoutui::regionState(a, p);
-  std::vector<const layout::Region*> panes;
-  for (const layout::Region& r : layout::shell(p).regions)
-    if (layout::hasPaneTabs(r)) panes.push_back(&r);
-  bool changed = false;
-  if (ImGui::BeginTable("##panels", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+  if (ui::BeginRowTable("##panels", 2, ImGuiTableFlags_SizingFixedFit)) {
     ImGui::TableSetupColumn(tr("Window"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn(tr("Pane"), ImGuiTableColumnFlags_WidthFixed, 180);
     ImGui::TableSetupColumn(tr("Open at start"), ImGuiTableColumnFlags_WidthFixed, 100);
-    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 90);
     ImGui::TableHeadersRow();
     const int k = static_cast<int>(p);
     for (const layout::Item& it : layout::items()) {
       if (!it.window || !*it.window) continue;
       const layout::Home& h = it.home[k];
       if (h.kind != layout::HomeKind::Dock && h.kind != layout::HomeKind::Part) continue;
-      const std::string here = layout::tabRegion(p, st, it.window);
-      if (here.empty()) continue;
-      bool movable = false;
-      for (const layout::Region* r : panes) movable = movable || layout::canMoveTab(p, it.window, r->id);
-      if (!movable) continue;
+      // (A window lives in its home pane: the Tracker has one pane with tabs, so there is no pane to choose
+      // and nothing to send back home.)
+      const std::string here = h.region;
+      const layout::Region* pane = layout::findRegion(p, here);
+      if (!pane || !layout::hasPaneTabs(*pane)) continue;
       ImGui::PushID(it.window);
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
       ImGui::TextUnformatted(tr(it.name));
       ImGui::TableNextColumn();
-      ImGui::SetNextItemWidth(-1);
-      auto paneName = [&](const std::string& id) {
-        std::string n = id.substr(id.find('.') + 1);
-        if (!n.empty()) n[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(n[0])));
-        return n;
-      };
-      if (ImGui::BeginCombo("##pane", paneName(here).c_str())) {
-        for (const layout::Region* r : panes) {
-          if (!layout::canMoveTab(p, it.window, r->id)) continue;
-          if (ImGui::Selectable(paneName(r->id).c_str(), here == r->id)) changed = layout::moveTab(p, st, it.window, r->id) || changed;
-        }
-        ImGui::EndCombo();
-      }
-      ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
       ImGui::TextColored(theme::vec(P.textDim), "%s", h.openByDefault ? tr("yes") : tr("no"));
-      ImGui::TableNextColumn();
-      const bool home = !st.moved.count(it.window);
-      ImGui::BeginDisabled(home);
-      if (ui::TextButton("Back home", false, 0, "Back to the pane it was designed for")) changed = layout::moveTab(p, st, it.window, h.region) || changed;
-      ImGui::EndDisabled();
       ImGui::PopID();
     }
     ImGui::EndTable();
-  }
-  ImGui::TextColored(theme::vec(P.textFaint), "%s", tr("The main area keeps its own view; dragging a tab between panes does the same."));
-  if (changed) {
-    layoutui::setRegionState(a, p, st);
-    if (p == layoutui::active()) layoutui::requestShellRebuild();
   }
   ui::EndSection();
 }
@@ -209,7 +189,7 @@ void workspacesSection(App& a, Preset p) {
     ImGui::TextColored(theme::vec(P.textDim), "%s", line);
   }
   ImGui::BeginDisabled(!here);
-  if (ImGui::BeginTable("##ws", 8, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+  if (ui::BeginRowTable("##ws", 8, ImGuiTableFlags_SizingFixedFit)) {
     ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Key"), ImGuiTableColumnFlags_WidthFixed, 110);
     ImGui::TableSetupColumn(tr("Opens"), ImGuiTableColumnFlags_WidthFixed, 70);
@@ -283,7 +263,7 @@ void pinsSection(App& a, Preset p) {
   std::vector<tb::Pin> pins = toolbarui::modelFor(a, p).pins;
   bool edit = false;
   if (pins.empty()) ImGui::TextColored(theme::vec(P.textDim), "%s", tr("Nothing pinned yet. Find a command below, or press Ctrl+Enter on one in the command palette."));
-  if (!pins.empty() && ImGui::BeginTable("##pins", 5, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+  if (!pins.empty() && ui::BeginRowTable("##pins", 5, ImGuiTableFlags_SizingFixedFit)) {
     ImGui::TableSetupColumn(tr("Command"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Shows on"), ImGuiTableColumnFlags_WidthFixed, 150);
     ImGui::TableSetupColumn(tr("Look"), ImGuiTableColumnFlags_WidthFixed, 90);
@@ -300,7 +280,7 @@ void pinsSection(App& a, Preset p) {
       ImGui::TextUnformatted(toolbarui::pinLabel(pn).c_str());
       ImGui::TableNextColumn();
       ImGui::SetNextItemWidth(-1);
-      if (ImGui::BeginCombo("##where", tr(tb::whereName(pn.where)))) {
+      if (ui::FitBeginCombo("##where", tr(tb::whereName(pn.where)))) {
         for (tb::Where w : {tb::Where::Both, tb::Where::Bar, tb::Where::Palette})
           if (ImGui::Selectable(tr(tb::whereName(w)), pn.where == w)) pn.where = w, edit = true;
         ImGui::EndCombo();
@@ -327,7 +307,7 @@ void pinsSection(App& a, Preset p) {
     std::vector<cmdpal::Entry> rows;
     for (const cmdpalette::CommandInfo& c : cmdpalette::commandList(a)) {
       cmdpal::Entry e;
-      e.id = c.id, e.kind = c.kind, e.label = c.label, e.path = c.path, e.order = static_cast<int>(rows.size());
+      e.id = c.id, e.kind = c.kind, e.label = c.label, e.path = c.path, e.alias = keys::formerName(c.id), e.order = static_cast<int>(rows.size());
       if (cmdpal::pinnableRow(e)) rows.push_back(e);
     }
     int shown = 0;
@@ -399,7 +379,7 @@ void zonesSection(App& a) {
         std::string& w = z[static_cast<size_t>(k)].windows[static_cast<size_t>(s)];
         ImGui::PushID(s);
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##w", w.empty() ? tr("(none)") : tr(w.c_str()))) {
+        if (ui::FitBeginCombo("##w", w.empty() ? tr("(none)") : tr(w.c_str()))) {
           if (ImGui::Selectable(tr("(none)"), w.empty())) w.clear(), edit = true;
           for (const char* c : zonekeysui::choices())
             if (ImGui::Selectable(tr(c), w == c)) w = c, edit = true;
@@ -423,19 +403,22 @@ void showLayoutsPageFor(int l) { gLayout = l; }
 
 void layoutsSettingsPage(App& a, float fieldW) {
   (void)fieldW;
-  if (gLayout < 0 || gLayout >= layout::kLayoutCount) gLayout = static_cast<int>(layoutui::active());
+  // K-534 D5-R6: the layouts offered (Studio and the Tracker); a retired one asked for shows the layout in use.
+  Preset offered[layout::kPresetCount];
+  const int nOffered = layoutui::offered(offered);
+  int at = -1;
+  for (int k = 0; k < nOffered; ++k)
+    if (static_cast<int>(offered[k]) == gLayout) at = k;
+  if (at < 0) {
+    gLayout = static_cast<int>(layoutui::active());
+    for (int k = 0; k < nOffered; ++k)
+      if (static_cast<int>(offered[k]) == gLayout) at = k;
+  }
   {  // the layout this page shows
-    const char* names[layout::kLayoutCount];
-    for (int k = 0; k < layout::kLayoutCount; ++k) names[k] = layout::displayName(static_cast<Preset>(k));
-    ui::Segmented("##layoutpick", names, layout::kLayoutCount, &gLayout, 90, ImGui::GetFrameHeight());
+    const char* names[layout::kPresetCount];
+    for (int k = 0; k < nOffered; ++k) names[k] = layout::displayName(offered[k]);
+    if (ui::Segmented("##layoutpick", names, nOffered, &at, 90, ImGui::GetFrameHeight())) gLayout = static_cast<int>(offered[at]);
     ImGui::SameLine(0, theme::kS3);
-    if (layout::isBeta(static_cast<Preset>(gLayout))) {  // the layout picked is still being finished
-      const ImVec2 bp = ImGui::GetCursorScreenPos();
-      const float bh = 16.0f, bw = ui::BetaBadgeWidth(bh);
-      ui::BetaBadge(ImGui::GetWindowDrawList(), ImVec2(bp.x, std::round(bp.y + (ImGui::GetFrameHeight() - bh) * 0.5f)), bh);
-      ImGui::Dummy(ImVec2(bw, ImGui::GetFrameHeight()));
-      ImGui::SameLine(0, theme::kS3);
-    }
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(theme::vec(theme::pal().textFaint), "%s", tr("Applies to this layout and its workspaces; nothing here goes into a project."));
   }

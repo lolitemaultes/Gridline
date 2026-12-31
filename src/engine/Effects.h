@@ -34,6 +34,21 @@ class Effect {
     process(state, ctx, L, R, n);
   }
   virtual void reset() = 0;
+  // K-480 S6a: a surround bed (the Master or a surround bus of a 5.1 / 7.1 song) through this effect,
+  // linked: one detector over every channel but the LFE, one gain on all of them. prepareBed (UI thread,
+  // the builder): true when the effect can; it allocates what it needs for spatial::kMaxBed planes once
+  // (later calls change nothing, so a running Program never sees it move). processBed (audio thread, only
+  // after prepareBed said true): in place over planes[0..nch), `lfe` the LFE plane (-1: none). Effects
+  // that say false run as copies per channel pair instead (AudioEngine::runSlotOnBed).
+  virtual bool prepareBed() { return false; }
+  virtual void processBed(const PluginState& state, const ProcessContext& ctx, float* const* planes, int nch, int lfe, int n) {
+    (void)state, (void)ctx, (void)planes, (void)nch, (void)lfe, (void)n;
+  }
+  // K-476 M3: as Generator::linkBase (a board source moved parameter `param` around `base`).
+  virtual void linkBase(int param, float base) {
+    (void)param;
+    (void)base;
+  }
   // J-110: the user's Stop (transport button, Space, a MIDI / remote / host
   // Stop; also a focus loss's release): end the playback this effect started
   // itself (an editor's Play, a free-running bar repeat). Its tails and other
@@ -47,6 +62,16 @@ class Effect {
   // GitHub #66: may the engine leave this effect out while it is fed silence, the transport is
   // stopped and its output has stayed inaudible (hosted plugins that take no notes)? Audio thread.
   virtual bool restsWhenFaint() const { return false; }
+  // K-546: a hosted plugin's rest while the transport plays: frames of exact silence in (side input
+  // included) and out after which the engine may leave it out (its reported tail and a hold), -1: never.
+  // Audio thread, cheap.
+  virtual int restFramesNow() const { return -1; }
+  // K-546: the effect has something to take in the coming block (a parameter change, an event): it runs
+  // even when it could rest. Audio thread, no allocation, no locks.
+  virtual bool wantsBlock(const PluginState& state) const {
+    (void)state;
+    return false;
+  }
   // K-142 (0.7.8): the engine left this effect out of a block of n frames (it rests: K-64 on exact
   // silence, GitHub #66 by the faint rule, or its whole track at rest). Move on whatever runs by
   // itself (LFOs, clocks, pitch engines, smoothers, a faint tail) exactly as n frames of silence
@@ -147,10 +172,15 @@ class Effect {
 };
 
 std::unique_ptr<Effect> createEffect(const std::string& type);
+// K-471 P7 (tests): the delay lines of the built-in effects (Delay and the others built on the same line)
+// a reset zeroed since resetEffectLineClears().
+uint64_t effectLineClears();
+void resetEffectLineClears();
 // Tests: an extra factory consulted before the built-in ones (nullptr clears).
 // Lets engine tests insert synthetic effects (e.g. a pure latent delay).
 using EffectFactory = std::unique_ptr<Effect> (*)(const std::string& type);
 void setTestEffectFactory(EffectFactory f);
+EffectFactory testEffectFactory();  // the factory set above (nullptr when none)
 // Latency of `type` with `state` at `sampleRate`, from a scratch instance
 // (UI thread; 0 for unknown types). Editors and the mixer readout use it.
 int effectLatency(const PluginState& state, double sampleRate);

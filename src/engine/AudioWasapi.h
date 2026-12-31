@@ -40,6 +40,9 @@ const char* formatName(SampleFormat fmt);
 // (zero allocations, zero locks). Channels > 2 are zero-filled beyond L/R.
 void packFromFloat(const float* inL, const float* inR, int frames, SampleFormat fmt, int channels, void* dst);
 
+// K-585: interleaved float buffer -> interleaved output samples, `channels` of them, with the same rules.
+void packInterleaved(const float* in, int frames, SampleFormat fmt, int channels, void* dst);
+
 // Symmetric unpacker (interleaved output buffer -> planar stereo float) for
 // round-trip verification and tests.
 void unpackToFloat(const void* src, SampleFormat fmt, int channels, int frames, float* outL, float* outR);
@@ -51,16 +54,28 @@ struct FormatRequest {
   int bufferFrames = 0;  // 0 = device minimum exclusive period
 };
 
+// K-585: which speakers `channels` interleaved channels are for, as the channel mask Windows is told
+// (WAVE_FORMAT_EXTENSIBLE bits). The order is the engine's (Spatial.h): 5.1 L R C LFE Ls Rs, 7.1 with the
+// rear pair before the side pair. Most fitting first: a 5.1 device may call its surrounds side or back, and
+// some take only one of the two. 0 names no speakers: the channels go to the device's outputs as they are.
+struct ChannelMasks {
+  uint32_t mask[2] = {0, 0};
+  int count = 1;
+};
+ChannelMasks channelMasks(int channels);
+
 struct FormatCandidate {
   SampleFormat format = SampleFormat::Float32;
   int sampleRate = 48000;
   int channels = 2;
+  uint32_t channelMask = 0x3;
 };
 
 struct NegotiatedFormat {
   SampleFormat format = SampleFormat::Float32;
   int sampleRate = 48000;
   int channels = 2;
+  uint32_t channelMask = 0x3;
   int periodFrames = 0;
   bool exactRate = false;
 };
@@ -68,7 +83,8 @@ struct NegotiatedFormat {
 // Probes supported formats in priority order:
 //   Float32 -> Pcm24In32 -> Pcm24 -> Pcm32 -> Pcm16
 // trying the requested sample rate first, then standard fallback rates
-// (48000, 44100, 96000, 88200). Returns false if the device accepts none.
+// (48000, 44100, 96000, 88200), each with every channel mask of channelMasks(). Returns false if the
+// device accepts none.
 bool negotiateFormat(const FormatRequest& req, const std::function<bool(const FormatCandidate&)>& probe, NegotiatedFormat& out);
 
 // ---- period & latency math ----
@@ -154,12 +170,18 @@ BackendStatus resolveFallbackStatus(bool exclusiveRequested, OpenFailure exclusi
 
 // ---- WASAPI Exclusive audio host ----
 using RenderFn = void (*)(void* user, float* outL, float* outR, int frames);
+// K-585: more than two outputs: `channels` interleaved floats a frame.
+using MultiRenderFn = void (*)(void* user, float* out, int frames, int channels);
+
+// K-585: the outputs Exclusive mode asks for: the number set in Settings for a surround project, else two.
+int exclusiveOutputs(bool surroundProject, int outputsSet);
 
 struct Config {
   std::string deviceName;  // "" = system default render endpoint
   int sampleRate = 48000;
   int bufferFrames = 0;    // 0 = device minimum period
-  int channels = 2;
+  int channels = 2;        // more than two only with `multi`; a device that refuses them opens in stereo
+  MultiRenderFn multi = nullptr;
 };
 
 class ExclusiveHost {
@@ -169,7 +191,8 @@ class ExclusiveHost {
   ExclusiveHost(const ExclusiveHost&) = delete;
   ExclusiveHost& operator=(const ExclusiveHost&) = delete;
 
-  // True on Windows, or when GRIDLINE_FAKE_WASAPI=1 (development / layout checks).
+  // True on Windows, or when GRIDLINE_FAKE_WASAPI=1 (development / layout checks). Elsewhere than on Windows
+  // GRIDLINE_FAKE_WASAPI=open:<n> is a silent simulated device that opens with up to n outputs (tests).
   static bool backendAvailable();
   // Active render endpoint friendly names on Windows (empty elsewhere).
   static std::vector<std::string> listOutputDevices();
@@ -184,11 +207,14 @@ class ExclusiveHost {
   bool running() const;
   bool deviceLost() const;  // true if AUDCLNT_E_DEVICE_INVALIDATED occurred on the audio thread
   const BackendStatus& status() const { return status_; }
+  int outputs() const { return outputs_; }  // the channels it opened with (0: closed)
 
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
+  bool openWith(const Config& cfg, int channels, RenderFn fn, void* user, OpenFailure* failOut, std::string* errOut);
   BackendStatus status_;
+  int outputs_ = 0;
 };
 
 }  // namespace gl::wasapi

@@ -117,6 +117,7 @@ bool exportFlpZip(const Song& song, const std::string& zipPath, const std::strin
   // J-80: Gridline-only plugins → stand-ins; rendered samples go into the
   // package (rendered in a temporary folder, removed afterwards).
   Song work = song;
+  reportSongFollow(work, rep.flp);  // K-477 H7: as exportFlp does, before anything replaces the plugins (K-570: a stand-in's own Key from too)
   standin::restoreAll(work);  // missing Serum / Kickstart: exported as the plugin itself (PluginStandIn.h)
   StandInResult sr;
   StandInOptions so;

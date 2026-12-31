@@ -16,6 +16,7 @@
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
 #include "edison_dialog.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -63,7 +64,7 @@ void overview(const PanelContext& c, const std::vector<Range>& red, const std::v
   const float w = ImGui::GetContentRegionAvail().x, h = 40;
   const ImVec2 q0 = ImGui::GetCursorScreenPos(), q1(q0.x + w, q0.y + h);
   ImGui::Dummy(ImVec2(w, h));
-  skin::insetField(dl, q0, q1, C(col::WaveBg), theme::kRadius);
+  skin::insetField(dl, q0, q1, C(col::WaveBg), theme::kRadiusBase);
   const Range tr = c.target;
   if (tr.empty() || !c.audio) return;
   const float cy = std::round((q0.y + q1.y) * 0.5f), hh = h * 0.5f - 3;
@@ -271,7 +272,7 @@ bool declickPanel(DeclickSettings& d, PanelState& ps, const PanelContext& c) {
   else if (ps.clicks.value.empty())
     std::snprintf(b, sizeof b, "%s", i18n::tr("No clicks found. Raise the sensitivity for fainter ones."));
   else
-    std::snprintf(b, sizeof b, i18n::tr("Found %zu clicks, marked in red."), ps.clicks.value.size());
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(ps.clicks.value.size()), "Found %d click, marked in red.", "Found %d clicks, marked in red.").c_str());
   statusNote(b);  // (the percent, then the result: one height)
   ui::EndSection();
   switch (presets({i18n::N_("Clicks"), i18n::N_("Crackle"), i18n::N_("Heavy")})) {
@@ -310,9 +311,11 @@ bool declipPanel(DeclipSettings& d, PanelState& ps, const PanelContext& c) {
   else if (sc.regions.empty())
     std::snprintf(b, sizeof b, "%s", d.autoLevel ? i18n::tr("No clipping found. Turn Auto off to set a lower level.") : i18n::tr("No clipping found at this level."));
   else
-    std::snprintf(b, sizeof b, i18n::tr("Found %zu clipped regions (%.1f ms in all) at %.2f dBFS, marked in red."), sc.regions.size(),
+    std::snprintf(b, sizeof b, "%s",
+                  i18n::pluralf(static_cast<long>(sc.regions.size()), "Found %zu clipped region (%.1f ms in all) at %.2f dBFS, marked in red.",
+                                "Found %zu clipped regions (%.1f ms in all) at %.2f dBFS, marked in red.", sc.regions.size(),
                   static_cast<double>(sc.samples) / std::max(1.0, c.audio->rate) * 1000.0 / (c.audio->channels == 2 ? 2.0 : 1.0),
-                  20.0 * std::log10(std::max(1e-9, sc.level)));
+                  20.0 * std::log10(std::max(1e-9, sc.level))).c_str());
   note(b);
   ui::EndSection();
   BeginSection(i18n::N_("OUTPUT"), kDlgW);
@@ -350,7 +353,7 @@ bool deverbPanel(DeverbSettings& d, PanelState& ps, const PanelContext& c) {
   if (!ps.decay.have)
     std::snprintf(b, sizeof b, i18n::tr("Measuring the room... %.0f%%"), static_cast<double>(ps.decay.done()) * 100.0);
   else if (measured)
-    std::snprintf(b, sizeof b, i18n::tr("Measured %.2f s from %d decays (lows %.2f s, highs %.2f s)."), est.t60, est.decays, decayAt(est, 250), decayAt(est, 4000));
+    std::snprintf(b, sizeof b, "%s", i18n::pluralf(est.decays, "Measured %.2f s from %d decay (lows %.2f s, highs %.2f s).", "Measured %.2f s from %d decays (lows %.2f s, highs %.2f s).", est.t60, est.decays, decayAt(est, 250), decayAt(est, 4000)).c_str());
   else
     std::snprintf(b, sizeof b, "%s", i18n::tr("No clear decays to measure: set the reverb time by ear."));
   statusNote(b);  // (the percent, then the result: one height)
@@ -411,9 +414,9 @@ bool drumPanel(DrumStretchSettings& d, PanelState& ps, const PanelContext& c) {
   if (!ps.loop.have)
     std::snprintf(b, sizeof b, "%s", i18n::tr("Finding the hits..."));
   else if (lt.bpm > 0)
-    std::snprintf(b, sizeof b, i18n::tr("%.2f BPM, %.2f bars, %zu hits"), lt.bpm, lt.bars, lt.hits.size());
+    std::snprintf(b, sizeof b, "%s", i18n::pluralf(static_cast<long>(lt.hits.size()), "%.2f BPM, %.2f bars, %zu hit", "%.2f BPM, %.2f bars, %zu hits", lt.bpm, lt.bars, lt.hits.size()).c_str());
   else
-    std::snprintf(b, sizeof b, i18n::tr("No tempo found (%zu hits): set the loop tempo"), lt.hits.size());
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(lt.hits.size()), "No tempo found (%d hit): set the loop tempo", "No tempo found (%d hits): set the loop tempo").c_str());
   textRow(i18n::N_("Detected"), col, b);
   if (sliderD(i18n::N_("Loop tempo"), col, &d.sourceBpm, 40.f, 240.f, "%.2f BPM")) ps.drSrcSet = true;
   sliderD(i18n::N_("New tempo"), col, &d.targetBpm, 40.f, 240.f, "%.2f BPM");
@@ -548,7 +551,7 @@ Range previewWindow(const PanelContext& c, bool whole) {
 }
 
 void stopListening(App& a, PreviewState& p) {
-  if (p.smp && a.engine.previewingSample(p.smp.get())) a.engine.preview(nullptr);
+  a.engine.stopPreviewOf(p.smp.get());
   p.smp = nullptr;
   p.on = false;
 }
@@ -565,7 +568,7 @@ const Audio& heard(const PreviewState& p) { return p.mode == 1 ? p.orig : p.mode
 void listenFrom(App& a, PreviewState& p, const Audio& src, int64_t at) {
   const int64_t n = src.frames();
   if (n == 0) return;
-  at = std::clamp<int64_t>(at, 0, n - 1);
+  at = gl::clampSafe<int64_t>(at, 0, n - 1);
   Audio part = extract(src, {at, n});
   if (at > 0) {
     part.L.insert(part.L.end(), src.L.begin(), src.L.end());
@@ -682,7 +685,7 @@ bool drawToolPanel(ToolParams& p, const PanelContext& c) {
     }
     case ToolKind::SpectralBrush: {
       char b[96];
-      std::snprintf(b, sizeof b, i18n::tr("%zu painted areas"), p.brush.size());
+      std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(p.brush.size()), "%d painted area", "%d painted areas").c_str());
       ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(theme::pal().textDim));
       ImGui::TextUnformatted(b);
       ImGui::PopStyleColor();
@@ -757,7 +760,7 @@ void drawPreview(App& a, const PanelContext& c, const ToolParams& params, const 
   const float w = ImGui::GetContentRegionAvail().x, h = 46;
   const ImVec2 q0 = ImGui::GetCursorScreenPos(), q1(q0.x + w, q0.y + h);
   ImGui::Dummy(ImVec2(w, h));
-  skin::insetField(dl, q0, q1, C(col::WaveBg), theme::kRadius);
+  skin::insetField(dl, q0, q1, C(col::WaveBg), theme::kRadiusBase);
   const bool fresh = p.have && p.key == key;
   if (p.have) {
     const int sw = static_cast<int>(w) - 2;
@@ -782,7 +785,6 @@ void drawPreview(App& a, const PanelContext& c, const ToolParams& params, const 
     const float fr = std::clamp(p.jobProg->done.load(), 0.0f, 1.0f);
     dl->AddRectFilled(ImVec2(q0.x + 2, q1.y - 4), ImVec2(q0.x + 2 + (w - 4) * fr, q1.y - 2), C(col::Lit), 1.0f);
   }
-  const float bw = canRemove ? std::floor((w - kBtnW - 3 * theme::kS2) / 3) : std::floor((w - kBtnW - 2 * theme::kS2) / 2);
   if (ui::TextButton(p.on ? i18n::N_("Stop") : i18n::N_("Preview"), p.on, kBtnW, i18n::N_("Listen to the result (it loops) before you apply it"))) {
     if (p.on) {
       stopListening(a, p);
@@ -805,12 +807,13 @@ void drawPreview(App& a, const PanelContext& c, const ToolParams& params, const 
     }
   };
   ImGui::SameLine(0, theme::kS2);
-  if (ui::TextButton(i18n::N_("A: Processed"), p.mode == 0, bw, i18n::N_("Hear the result"))) pick(0);
-  ImGui::SameLine(0, theme::kS2);
-  if (ui::TextButton(i18n::N_("B: Original"), p.mode == 1, bw, i18n::N_("Hear the audio as it is now, at the same place"))) pick(1);
-  if (canRemove) {
-    ImGui::SameLine(0, theme::kS2);
-    if (ui::TextButton(i18n::N_("C: Removed"), p.mode == 2, bw, i18n::N_("Hear only what the tool takes out (it should hold none of the sound you want)"))) pick(2);
+  {  // K-596: one of three, so one joined switch
+    const char* const names[3] = {i18n::N_("A: Processed"), i18n::N_("B: Original"), i18n::N_("C: Removed")};
+    const char* const hints[3] = {i18n::tr("Hear the result"), i18n::tr("Hear the audio as it is now, at the same place"),
+                                  i18n::tr("Hear only what the tool takes out (it should hold none of the sound you want)")};
+    const int n = canRemove ? 3 : 2;
+    int m = std::min(p.mode, n - 1);
+    if (ui::Segmented("##abc", names, n, &m, std::floor((w - kBtnW - theme::kS2 - 4) / static_cast<float>(n)), 0.0f, hints)) pick(m);
   }
   char b[160];
   if (p.job.valid() && p.jobProg)

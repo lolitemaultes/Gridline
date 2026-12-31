@@ -8,6 +8,7 @@
 #include <iterator>
 #include <random>
 #include <string>
+#include <tuple>
 #include <vector>
 #include "Check.h"
 #include "collab/CollabSim.h"
@@ -366,7 +367,7 @@ void testPresenceTargetWire() {
   pv = t.b.s->peer(t.a.s->site());
   expect(pv && pv->presence == p && pv->presence.targetKind == 0 && pv->presence.targetId == 0 && pv->presence.targetSub == 0,
          "presence wire: a message without target keys is accepted, with no target");
-  expect(kProtocolVersion == 4, "presence wire: no protocol bump for the target");
+  expect(kProtocolVersion == 5, "presence wire: no protocol bump for the target (5 since K-525)");
   t.net.wire(&t.a);
 }
 
@@ -867,6 +868,41 @@ void testRelay() {
   u.net.connect(&u.a, &u.b);
   settle(u.net, {&u.a, &u.b}, u.clock);
   expect(u.b.doc.song().channels[0].name == "Genuine", "the genuine batch still arrives afterwards");
+}
+
+// A message of nothing but brackets (from a damaged or hostile program) ended Gridline for everyone who got it: the reader ran out of
+// stack. It is dropped, and the session goes on.
+void testDeepMessages() {
+  Trio t(23, "deep", false);
+  settle(t.net, {&t.a, &t.b}, t.clock);
+  const auto wire = [](const std::string& head, const std::string& bin) {
+    std::string w;
+    for (int k = 0; k < 4; ++k) w += static_cast<char>(head.size() >> (8 * k) & 0xff);
+    return w + head + bin;
+  };
+  Message probe;
+  expect(Message::decode(wire("{\"m\":\"snap\"}", "x"), probe) && probe.type() == "snap" && probe.bin == "x", "(the message made by hand is one)");
+  std::string lists(200000, '['), objects;
+  for (int i = 0; i < 200000; ++i) objects += "{\"a\":";
+  const std::string song = "{\"project\":\"" + t.b.s->projectId() + "\"}", name = t.b.doc.song().channels[0].name;
+  const VersionVector had = t.b.s->versionVector();
+  for (const std::string& deep : {lists, objects, lists + std::string(200000, ']')}) {
+    // the received project: as a whole, and inside one that is sound otherwise
+    t.b.s->receive(t.a.s->site(), kStreamBulk, wire("{\"m\":\"snap\"}", deep));
+    t.b.s->receive(t.a.s->site(), kStreamBulk, wire("{\"m\":\"snap\"}", song.substr(0, song.size() - 1) + ",\"zz\":" + deep + "}"));
+    // the message's own head, and an edit
+    t.b.s->receive(t.a.s->site(), kStreamControl, wire("{\"m\":\"hello\",\"vv\":" + deep + "}", ""));
+    Message m;
+    m.head.object["m"] = Json::makeString("batches");
+    m.head.object["b"] = Json::makeArray();
+    m.head.object["b"].array.push_back(Json::makeString(deep));
+    t.b.s->receive(t.a.s->site(), kStreamControl, m.encode());
+  }
+  expect(t.b.doc.song().channels[0].name == name && t.b.s->versionVector() == had && converged(t, false), "projects, heads and edits of nothing but brackets change nothing");
+  t.a.doc.renameChannel(t.a.doc.song().channels[0].id, "From A");
+  t.b.doc.renameChannel(t.b.doc.song().channels[1].id, "From B");
+  settle(t.net, {&t.a, &t.b}, t.clock);
+  expect(converged(t, false) && t.b.doc.song().channels[0].name == "From A" && t.a.doc.song().channels[1].name == "From B", "... and the session goes on in both directions");
 }
 
 void testConflicts() {
@@ -1675,14 +1711,18 @@ void testTrackReceiptFields() {
       "\"songs\":{\"Artist-Title\":{\"category\":\"B\",\"share\":\"10\"}},\"v\":1}";
   t.b.doc.editSong("Track Receipt", [&](Song& x) { x.trackReceipt = fields; });
   settle(t.net, t.all(), t.clock);
-  expect(t.a.doc.song().trackReceipt == fields && t.c.doc.song().trackReceipt == fields, "receipt: one peer's fields reach every peer");
+  // K-566: what is shared names the file, never its folder.
+  const auto shared = [](std::string x) { return x.erase(x.find("/media/"), 7); };
+  expect(t.a.doc.song().trackReceipt == shared(fields) && t.c.doc.song().trackReceipt == shared(fields) && t.b.doc.song().trackReceipt == shared(fields),
+         "receipt: one peer's fields reach every peer");
   expect(converged(t), "receipt: the peers converge");
   // An edit by another peer (a typed share) goes back the other way.
   std::string edited = fields;
   edited.replace(edited.find("\"10\""), 4, "\"25\"");
   t.a.doc.editSong("Track Receipt", [&](Song& x) { x.trackReceipt = edited; });
   settle(t.net, t.all(), t.clock);
-  expect(t.b.doc.song().trackReceipt == edited && t.c.doc.song().trackReceipt == edited, "receipt: an edit travels back");
+  expect(t.b.doc.song().trackReceipt == shared(edited) && t.c.doc.song().trackReceipt == shared(edited) && t.a.doc.song().trackReceipt == shared(edited),
+         "receipt: an edit travels back");
   expect(t.a.s->corrections() == 0 && t.b.s->corrections() == 0 && t.c.s->corrections() == 0,
          "receipt: applied incrementally, matching the whole-project result");
   // The saves are the same on every computer.
@@ -1705,6 +1745,44 @@ void testTrackReceiptFields() {
   expect(t.a.doc.song().trackReceipt.empty() && t.b.doc.song().trackReceipt.empty() && converged(t), "receipt: clearing the fields travels");
 }
 
+// K-321e: collab stores each file by its hash; the project remembers the name it was added by
+// (Saved::names), when a project becomes collaborative and when a file joins later, and every peer
+// ends up with the same table.
+void testTrackReceiptNames() {
+  const auto nameOf = [](const Song& s, const std::string& hash) {
+    const receipt::Saved v = receipt::savedFromJson(s.trackReceipt);
+    auto it = v.names.find(hash);
+    return it == v.names.end() ? std::string() : it->second;
+  };
+  // Make collaborative: the files already in the project.
+  {
+    Document doc;
+    doc.reset(makeEmptySong());
+    const std::string wav = writeTestWav(tmpDir("names_src") + "/Neon Harbor - Paper Lanterns (drums).wav", 1, 220.0f);
+    const ObjectId ch = doc.addChannel("Drums", "gl.sampler");
+    doc.editChannel(ch, "sample", [&](Channel& c) { c.plugin.data = wav; });
+    Clock clock;
+    std::string err;
+    auto s = Session::create(doc, config(tmpDir("names_collab"), crypto::Identity::generate(), "Alex", &clock), &err);
+    expect(s != nullptr, "names: the project becomes collaborative");
+    const std::string hash = update::sha256File(wav);
+    expect(nameOf(doc.song(), hash) == "Neon Harbor - Paper Lanterns (drums).wav", "names: a file in the project keeps the name it had");
+  }
+  // A file added while sharing: every peer has its name.
+  Trio t(83, "receiptnames");
+  settle(t.net, t.all(), t.clock);
+  const std::string wav = writeTestWav(tmpDir("names_src2") + "/Neon Harbor - Paper Lanterns (bass).wav", 1, 330.0f);
+  const std::string hash = update::sha256File(wav);
+  const ObjectId ch = t.b.doc.addChannel("Bass", "gl.sampler");
+  t.b.doc.editChannel(ch, "sample", [&](Channel& c) { c.plugin.data = wav; });
+  settle(t.net, t.all(), t.clock);
+  for (Peer* p : t.all())
+    expect(nameOf(p->doc.song(), hash) == "Neon Harbor - Paper Lanterns (bass).wav", ("names: " + p->label + " has the added file's name").c_str());
+  // (The songs differ only by each computer's own folder in the file paths.)
+  expect(t.a.doc.song().trackReceipt == t.b.doc.song().trackReceipt && t.b.doc.song().trackReceipt == t.c.doc.song().trackReceipt,
+         "names: every peer keeps the same table");
+}
+
 // The Track Receipt's song merges and files kept apart (the files page's Group... and Song...
 // menus write them into Song::trackReceipt as one edit): each reaches the others, and its undo too.
 void testTrackReceiptMerges() {
@@ -1725,8 +1803,9 @@ void testTrackReceiptMerges() {
   const std::string apart = receipt::savedToJson(sa);
   t.a.doc.editSong("Track Receipt", [&](Song& x) { x.trackReceipt = apart; });
   settle(t.net, t.all(), t.clock);
-  expect(savedOf(t.b).files.at("/media/VOCALS_bless_ya_life.wav").song == receipt::ownSongKey("/media/VOCALS_bless_ya_life.wav") &&
-             savedOf(t.c).merges.empty(),
+  expect(savedOf(t.b).files.count("VOCALS_bless_ya_life.wav") &&
+             savedOf(t.b).files.at("VOCALS_bless_ya_life.wav").song == receipt::ownSongKey("VOCALS_bless_ya_life.wav") &&
+             t.b.doc.song().trackReceipt.find("/media") == std::string::npos && savedOf(t.c).merges.empty(),
          "receipt merges: files kept apart reach every peer (and the merge into the song is undone with it)");
   expect(converged(t), "receipt merges: the peers converge");
   // A undoes its edit: everyone is back to B's merge.
@@ -1858,6 +1937,162 @@ void testLfoDrawSync() {
          "lfo draw: undoing the stroke travels");
 }
 
+
+// K-106 (Q-18, V9): two collaborators add the first notes of one channel in one pattern at the same moment (the
+// Tracker types a note while the other side adds one): both notes stay, on every peer. Also the Tracker's way
+// (the channel's whole list set) and the same after the list exists.
+void testConcurrentFirstNotes() {
+  Trio t(91, "firstnotes", false);
+  settle(t.net, {&t.a, &t.b}, t.clock);
+  const ObjectId lead = t.a.doc.song().channels[1].id, pat = t.a.doc.song().patterns[0].id;
+  auto count = [&](Peer& p) {
+    const Pattern* q = p.doc.song().pattern(pat);
+    if (!q) return size_t{0};
+    const auto it = q->notes.find(lead);
+    return it == q->notes.end() ? size_t{0} : it->second.size();
+  };
+  t.b.doc.setNotes(pat, lead, {Note(0, 24, 60, 100)}, "type note");  // the Tracker side: the list set
+  t.a.doc.addNote(pat, lead, Note(55, 30, 67, 100));
+  settle(t.net, {&t.a, &t.b}, t.clock);
+  expect(count(t.a) == 2 && count(t.b) == 2 && converged(t, false), ("first notes at the same moment: both kept (" + std::to_string(count(t.a)) + ")").c_str());
+  t.a.doc.addNote(pat, lead, Note(200, 48, 72, 100));
+  auto notes = t.b.doc.song().pattern(pat)->notes.at(lead);
+  notes.push_back(Note(96, 24, 62, 100));
+  t.b.doc.setNotes(pat, lead, notes, "type note");
+  settle(t.net, {&t.a, &t.b}, t.clock);
+  expect(count(t.a) == 4 && count(t.b) == 4 && converged(t, false), ("more notes at the same moment: all four kept (" + std::to_string(count(t.a)) + ")").c_str());
+
+  // Undo of a first note made this way (its list made at a low stamp): the list goes, on both peers.
+  const ObjectId kick = t.a.doc.song().channels[0].id;
+  auto has = [&](Peer& p, ObjectId ch) {
+    const Pattern* q = p.doc.song().pattern(pat);
+    if (!q) return size_t{0};
+    const auto it = q->notes.find(ch);
+    return it == q->notes.end() ? size_t{0} : it->second.size() + 1000;  // 1000: the list is there
+  };
+  t.a.doc.addNote(pat, kick, Note(0, 24, 36, 100));
+  settle(t.net, {&t.a, &t.b}, t.clock);
+  expect(has(t.b, kick) == 1001, "a first note reaches the collaborator");
+  t.a.doc.undo();
+  settle(t.net, {&t.a, &t.b}, t.clock);
+  expect(has(t.a, kick) == 0 && has(t.b, kick) == 0 && converged(t, false),
+         ("undo of a first note: its list is gone on both peers (" + std::to_string(has(t.a, kick)) + " / " + std::to_string(has(t.b, kick)) + ")").c_str());
+  t.a.doc.redo();
+  settle(t.net, {&t.a, &t.b}, t.clock);
+  expect(has(t.a, kick) == 1001 && has(t.b, kick) == 1001 && converged(t, false), "redo brings the first note back on both peers");
+  // Made again after a removal: what was there before stays cleared; two makers at the same moment keep both notes.
+  t.b.doc.setNotes(pat, kick, {}, "clear notes");
+  settle(t.net, {&t.a, &t.b}, t.clock);
+  expect(has(t.a, kick) <= 1000 && has(t.b, kick) <= 1000, "the notes removed on both peers");
+  t.a.doc.addNote(pat, kick, Note(48, 24, 38, 100));
+  t.b.doc.addNote(pat, kick, Note(72, 24, 40, 100));
+  settle(t.net, {&t.a, &t.b}, t.clock);
+  const Pattern* qa = t.a.doc.song().pattern(pat);
+  bool oldBack = false;
+  if (qa && qa->notes.count(kick))
+    for (const Note& n : qa->notes.at(kick)) oldBack = oldBack || n.start == 0;
+  expect(has(t.a, kick) == 1002 && has(t.b, kick) == 1002 && !oldBack && converged(t, false),
+         ("made again after a removal at the same moment: both new notes, the old one stays gone (" + std::to_string(has(t.a, kick)) + ")").c_str());
+}
+
+// Q-18: the ops a newer peer sends for a channel's first notes, applied by a replica as any older peer applies them
+// (Replica::apply is unchanged), in every order and with duplicates: the same project, both notes, on each.
+void testFirstNotesOlderPeer() {
+  auto songWith = [](int start) {
+    Json note = Json::makeObject();
+    note.object["start"] = Json::makeNumber(start);
+    Json list = Json::makeArray();
+    list.array.push_back(note);
+    Json notes = Json::makeObject();
+    notes.object["7"] = list;
+    Json pat = Json::makeObject();
+    pat.object["id"] = Json::makeNumber(3);
+    pat.object["notes"] = notes;
+    Json pats = Json::makeArray();
+    pats.array.push_back(pat);
+    Json song = Json::makeObject();
+    song.object["patterns"] = pats;
+    return song;
+  };
+  Json base = songWith(0);
+  base.object["patterns"].array[0].object["notes"] = Json::makeObject();
+  Op ins;
+  ins.kind = OpKind::Ins;
+  ins.t = 1000;
+  ins.path = {"song"};
+  ins.value = base;
+  Replica ra, rb;
+  ra.apply(ins, 1);
+  rb.apply(ins, 1);
+  uint64_t ta = 5000, tb = 5000;
+  std::vector<Op> oa, ob;
+  ra.diff({"song"}, songWith(0), 1, [&] { return ta += 3; }, oa);
+  rb.diff({"song"}, songWith(55), 2, [&] { return tb += 2; }, ob);
+  bool split = oa.size() == 2 && oa[0].value.is(Json::Type::Array) && oa[0].value.array.empty() && oa[0].t < 1100;
+  expect(split, "a first note: an empty list at a low stamp, then the note as an element");
+  std::vector<std::pair<Op, SiteId>> all;
+  for (const Op& o : oa) all.push_back({o, 1});
+  for (const Op& o : ob) all.push_back({o, 2});
+  std::mt19937 r(18);
+  std::string ref;
+  bool same = true, both = true;
+  for (int k = 0; k < 6; ++k) {
+    auto ops = all;
+    std::shuffle(ops.begin(), ops.end(), r);
+    ops.push_back(ops[r() % ops.size()]);
+    Replica x;
+    x.apply(ins, 1);
+    for (const auto& [op, site] : ops) x.apply(op, site);
+    const Json m = x.materialize({"song", "patterns"});
+    const std::string txt = jsonStringify(m, 0);
+    if (k == 0) ref = txt;
+    same = same && txt == ref;
+    const Json* pn = m.array.empty() ? nullptr : m.array[0].find("notes");
+    const Json* l = pn ? pn->find("7") : nullptr;
+    both = both && l && l->array.size() == 2;
+  }
+  expect(same && both, "an older peer applying the ops in any order converges, with both notes");
+
+  // Two lists made at the same moment interleave by element id: the list can read [55, 0] while the song sorts its
+  // notes [0, 55]. A note added here is then one insert and a move: no note rewritten, none removed (rewriting the
+  // collaborator's note while they edit the list made a duplicate).
+  Replica rc;
+  rc.apply(ins, 1);
+  Json n55 = songWith(55).object["patterns"].array[0].object["notes"].object["7"].array[0];
+  Json n0 = songWith(0).object["patterns"].array[0].object["notes"].object["7"].array[0];
+  Json n200 = songWith(200).object["patterns"].array[0].object["notes"].object["7"].array[0];
+  Op mk;
+  mk.kind = OpKind::Ins;
+  mk.t = 1001;
+  mk.path = {"song", "patterns", "#3", "notes", "7"};
+  mk.value = Json::makeArray();
+  rc.apply(mk, 1);
+  for (const auto& [t, n, k] : {std::tuple{uint64_t{2000}, n55, std::string("a")}, std::tuple{uint64_t{2001}, n0, std::string("b")}}) {
+    Op e;
+    e.kind = OpKind::Ins;
+    e.t = t;
+    e.path = mk.path;
+    e.path.push_back(elementId(Stamp{t, 1}));
+    e.value = n;
+    e.pos = k;
+    rc.apply(e, 1);
+  }
+  Json sorted = songWith(0);
+  Json& list = sorted.object["patterns"].array[0].object["notes"].object["7"];
+  list.array.push_back(n55);
+  list.array.push_back(n200);
+  std::vector<Op> oc;
+  uint64_t tc = 9000;
+  rc.diff({"song"}, sorted, 1, [&] { return ++tc; }, oc);
+  int inserts = 0;
+  bool rewrites = false;
+  for (const Op& o : oc) {
+    inserts += o.kind == OpKind::Ins ? 1 : 0;
+    rewrites = rewrites || o.kind == OpKind::Set || o.kind == OpKind::Del;
+  }
+  expect(!rewrites && inserts == 1, ("notes in another order: an insert and moves, no rewrite (" + std::to_string(oc.size()) + " ops)").c_str());
+}
+
 }  // namespace
 
 int main() {
@@ -1873,6 +2108,8 @@ int main() {
   testUndoLocality();
   testChaosRandomSync();
   testLfoDrawSync();
+  testConcurrentFirstNotes();
+  testFirstNotesOlderPeer();
   testPluginUndo();
   testOpLog();
   testReopen();
@@ -1880,6 +2117,7 @@ int main() {
   testBundles();
   testPolicy();
   testRelay();
+  testDeepMessages();
   testConflicts();
   testProfile();
   testVersionRecord();
@@ -1898,6 +2136,7 @@ int main() {
   testRenameJoinAndStop();
   testTrackReceiptFields();
   testTrackReceiptMerges();
+  testTrackReceiptNames();
   testTrackReceiptLookupSync();
   return finish();
 }

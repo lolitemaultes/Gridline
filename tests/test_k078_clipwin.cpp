@@ -141,7 +141,8 @@ int main() {
     expect(!src.empty(), "the window's source read");
     std::string none;
     for (const Item& it : inv)
-      if (src.find(std::string("reach(\"") + it.key + "\")") == std::string::npos && src.find(std::string("\"") + it.key + "\"") == std::string::npos)
+      if (it.need != NeedClipsLaunch &&  // K-534 D2: the Clips launch module left with Clips (its item goes with the core step)
+          src.find(std::string("reach(\"") + it.key + "\")") == std::string::npos && src.find(std::string("\"") + it.key + "\"") == std::string::npos)
         none += std::string(" ") + it.key;
     expect(none.empty(), ("every key is marked in the window" + (none.empty() ? std::string() : ": missing" + none)).c_str());
   }

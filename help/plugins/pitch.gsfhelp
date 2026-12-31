@@ -1,0 +1,295 @@
+--- topic
+id: plugin[gl.pitch]
+kind: window
+title: Pitch Shifter
+summary: A pitch shifter that moves the sound by semitones and cents, with formant control.
+keywords: [pitch, shift, formant, transpose]
+tags: [plugins, effects]
+status: draft
+---
+You can pick the classic, voice, music or hi-fi shifter, and it can keep the formants in place while the pitch moves. An echo can sit before, after or alongside the shifter. It can also set the output to a fixed pitch instead of shifting from the input.
+
+--- topic
+id: plugin[gl.pitch]/params/mode
+kind: pluginParam
+param: 0
+title: Mode
+summary: Classic engine method: fast and light, or spectral with formant control.
+keywords: [mode, fast, spectral]
+tags: [plugins, effects]
+status: draft
+---
+Only the Classic engine uses it.
+
+--- topic
+id: plugin[gl.pitch]/params/pitch
+kind: pluginParam
+param: 1
+title: Pitch
+summary: Shifts the pitch by up to 24 semitones.
+keywords: [pitch, shift, transpose]
+tags: [plugins, effects]
+status: draft
+---
+You can also drag the pad left or right; hold Shift while dragging for free steps.
+
+--- topic
+id: plugin[gl.pitch]/params/fine
+kind: pluginParam
+param: 2
+title: Fine
+summary: Shifts the pitch by up to 100 cents.
+keywords: [fine, cents, tune]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitch]/params/formant
+kind: pluginParam
+param: 3
+title: Formant
+summary: Moves the formants up or down, changing the voice's character.
+keywords: [formant, character]
+tags: [plugins, effects]
+status: draft
+---
+Only the Classic spectral mode and the Voice engine use it.
+
+--- topic
+id: plugin[gl.pitch]/params/keepFormants
+kind: pluginParam
+param: 4
+title: Keep formants
+summary: Keeps the formants in place while the pitch moves.
+keywords: [formant, keep]
+tags: [plugins, effects]
+status: draft
+---
+Off, they move with the pitch. Only the Classic spectral mode uses it.
+
+--- topic
+id: plugin[gl.pitch]/params/window
+kind: pluginParam
+param: 5
+title: Window
+summary: The length of the shifter's window: longer is smoother, shorter is tighter.
+keywords: [window, length]
+tags: [plugins, effects]
+status: draft
+---
+Only the Classic fast mode uses it.
+
+--- topic
+id: plugin[gl.pitch]/params/stereoDetune
+kind: pluginParam
+param: 6
+title: Stereo detune
+summary: Detunes left down and right up by up to 50 cents.
+keywords: [stereo, detune, width]
+tags: [plugins, effects]
+status: draft
+---
+The Hi-fi engine ignores it.
+
+--- topic
+id: plugin[gl.pitch]/params/delay
+kind: pluginParam
+param: 7
+title: Delay
+summary: The echo time, up to one second.
+keywords: [delay, echo, time]
+tags: [plugins, effects]
+status: draft
+---
+Outside Classic it needs a delay mode.
+
+--- topic
+id: plugin[gl.pitch]/params/feedback
+kind: pluginParam
+param: 8
+title: Feedback
+summary: How many echoes repeat.
+keywords: [delay, feedback]
+tags: [plugins, effects]
+status: draft
+---
+In Classic each echo is shifted again.
+
+--- topic
+id: plugin[gl.pitch]/params/output
+kind: pluginParam
+param: 9
+title: Output
+summary: Boosts or cuts the output.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitch]/params/mix
+kind: pluginParam
+param: 10
+title: Mix
+summary: How much of the shifted sound is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitch]/params/engine
+kind: pluginParam
+param: 11
+title: Engine
+summary: The shifter: classic, voice, music or hi-fi.
+keywords: [engine]
+tags: [plugins, effects]
+status: draft
+---
+Voice suits single voices; Music suits chords and full mixes; Hi-fi is the cleanest. New instances use Hi-fi.
+
+--- topic
+id: plugin[gl.pitch]/params/formantCorrection
+kind: pluginParam
+param: 12
+title: Formant correction
+summary: How much the formants stay put while the pitch moves.
+keywords: [formant, correction]
+tags: [plugins, effects]
+status: draft
+---
+At 0 they move with the pitch. Only the Voice engine uses it.
+
+--- topic
+id: plugin[gl.pitch]/params/grainLength
+kind: pluginParam
+param: 13
+title: Grain length
+summary: How long each grain is.
+keywords: [grain, length]
+tags: [plugins, effects]
+status: draft
+---
+Only the Music engine uses it.
+
+--- topic
+id: plugin[gl.pitch]/params/density
+kind: pluginParam
+param: 14
+title: Density
+summary: How many grains overlap.
+keywords: [grain, density]
+tags: [plugins, effects]
+status: draft
+---
+Only the Music engine uses it.
+
+--- topic
+id: plugin[gl.pitch]/params/jitter
+kind: pluginParam
+param: 15
+title: Jitter
+summary: Randomly spaces the grains further apart.
+keywords: [grain, jitter, random]
+tags: [plugins, effects]
+status: draft
+---
+Only the Music engine uses it.
+
+--- topic
+id: plugin[gl.pitch]/params/randomize
+kind: pluginParam
+param: 16
+title: Randomize
+summary: Randomly reads the grains from further back.
+keywords: [grain, random]
+tags: [plugins, effects]
+status: draft
+---
+Only the Music engine uses it.
+
+--- topic
+id: plugin[gl.pitch]/params/delayMode
+kind: pluginParam
+param: 17
+title: Delay mode
+summary: Where the echo sits: after, before, or alongside the shifter, or off.
+keywords: [delay, mode, echo]
+tags: [plugins, effects]
+status: draft
+---
+The Hi-fi engine echoes the shifted sound in every mode but off. Classic ignores it.
+
+--- topic
+id: plugin[gl.pitch]/params/delayTempoSync
+kind: pluginParam
+param: 18
+title: Delay tempo sync
+summary: Sets the delay in 16th notes of the song tempo.
+keywords: [delay, sync, tempo]
+tags: [plugins, effects]
+status: draft
+---
+Classic ignores it.
+
+--- topic
+id: plugin[gl.pitch]/params/delaySteps
+kind: pluginParam
+param: 19
+title: Delay steps
+summary: The synced delay time, in 16th notes.
+keywords: [delay, steps]
+tags: [plugins, effects]
+status: draft
+---
+It needs delay tempo sync on.
+
+--- topic
+id: plugin[gl.pitch]/params/analysis
+kind: pluginParam
+param: 20
+title: Analysis
+summary: Which side the pitch is detected from: left, right or both.
+keywords: [analysis, detect, channel]
+tags: [plugins, effects]
+status: draft
+---
+Only the Voice engine uses it.
+
+--- topic
+id: plugin[gl.pitch]/params/pitchMode
+kind: pluginParam
+param: 21
+title: Pitch mode
+summary: Shifts relative to the input, or sets the output to a fixed pitch.
+keywords: [pitch, mode, fixed]
+tags: [plugins, effects]
+status: draft
+---
+Only the Voice engine uses it.
+
+--- topic
+id: plugin[gl.pitch]/params/detector
+kind: pluginParam
+param: 22
+title: Detector
+summary: Fast follows quicker; accurate reaches lower notes.
+keywords: [detector, latency]
+tags: [plugins, effects]
+status: draft
+---
+Fast also has less delay. Only the Voice engine uses it.
+
+--- topic
+id: plugin[gl.pitch]/params/grainLaw
+kind: pluginParam
+param: 23
+title: Grain law
+summary: How the grains are mixed: law 2 grows louder with more density.
+keywords: [grain, law]
+tags: [plugins, effects]
+status: draft
+---
+Only the Music engine uses it.

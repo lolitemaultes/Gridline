@@ -1,6 +1,6 @@
 # Gridline - K-141: undo and redo in a collaborative project, through the real shortcuts, in two
-# Gridline windows (hidden, each with its own config) over real ICE, once per window layout (each
-# brings its own shortcut set):
+# Gridline windows (hidden, each with its own config) over real ICE, in the Studio layout (with its
+# own shortcut set):
 #   1. Alex adds channel A1, Sam then adds S1;
 #   2. Alex presses Undo: A1 goes, Sam's S1 stays (on both computers);
 #   3. Alex presses Redo: A1 is back; Alex adds Mark;
@@ -49,7 +49,7 @@ function(expectChannels tag file)
   endforeach()
 endfunction()
 
-foreach(layout studio live logic)
+foreach(layout studio)
   set(A "5 collab profile Alex
 10 collab new \"${OUT}/${layout}/Alex/Song\"
 20 collab invite \"${OUT}/${layout}/invite.txt\"
@@ -134,4 +134,4 @@ foreach(layout studio live logic)
     message(FATAL_ERROR "FAIL (${layout}): exit codes ${rcs}")
   endif()
 endforeach()
-message(STATUS "ok - undo and redo take back only your own steps, with the real shortcuts, in every layout")
+message(STATUS "ok - undo and redo take back only your own steps, with the real shortcuts, in Studio")

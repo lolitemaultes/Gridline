@@ -15,6 +15,7 @@
 #include <map>
 #include <set>
 #include "../../app/DuskGridUi.h"
+#include "../../app/A11yTree.h"
 #include "../../app/HostedUi.h"
 #include "../samplers/sampler_dusk_ui.h"
 #include "../../app/PluginFavsUi.h"
@@ -30,6 +31,7 @@
 #include "modulation_widgets.h"
 #include "patchv2.h"
 #include "../synths/hdr_parts.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation {
 
@@ -88,6 +90,10 @@ const char* const kJPageHints[2] = {"Map: the modules and their cables", "Panel:
 
 struct View {
   std::string cached;  // the data the graph below was read from
+  // K-688: where the song held that data when it was last compared: the same revision and place hold the same data.
+  uint64_t seenRev = ~0ull;
+  const char* seenAt = nullptr;
+  size_t seenSize = 0;
   JGraph g;
   std::vector<Item> items;
   std::vector<char> feedback;
@@ -183,7 +189,7 @@ void rebuild(View& v, const PluginState& st) {
   v.items.clear();
   Item in = itemFor(jHostPorts(true, fx), kHostW);
   in.id = kJInputs, in.x = v.g.inX * kSpreadX, in.y = v.g.inY * kSpreadY, in.host = true;
-  in.title = fx ? i18n::tr("Input") : i18n::tr("Notes");
+  in.title = fx ? i18n::tr("Input") : i18n::tr(C_("musical notes", "Notes"));
   in.tint = theme::litRole(theme::role::kPlay);
   v.items.push_back(std::move(in));
   Item out = itemFor(jHostPorts(false, fx), kHostW);
@@ -267,7 +273,7 @@ void applyPending(EditTarget& e, View& v) {
         }
       }
       st.data = serializePatchV2(g);
-      v.cached = st.data;
+      v.cached = st.data, v.seenRev = ~0ull;
       e.set(st, v.pendingLabel, v.pendingKey);
       return;
     }
@@ -278,13 +284,13 @@ void applyPending(EditTarget& e, View& v) {
     if (n && n->id >= kJFirstId && n->id - kJFirstId < g.nodes.size()) {
       g.nodes[n->id - kJFirstId].plugin = n->plugin;
       st.data = serializePatchGraph(g);
-      v.cached = st.data;
+      v.cached = st.data, v.seenRev = ~0ull;
       e.set(st, v.pendingLabel, v.pendingKey);
       return;
     }
   }
   st.data = serializeJunction(v.g);
-  v.cached = st.data;
+  v.cached = st.data, v.seenRev = ~0ull;
   e.set(st, v.pendingLabel, v.pendingKey);
 }
 
@@ -368,7 +374,7 @@ void paramMenu(const JNode& n, const std::function<void(int)>& pick) {
   }
   size_t shown = 0;
   for (size_t k = 0; k < info->params.size() && shown < 400; ++k) {
-    if (info->params[k].name.empty()) continue;
+    if (info->params[k].name.empty() || info->params[k].hidden) continue;
     ++shown;
     ImGui::PushID(static_cast<int>(k));
     if (ImGui::MenuItem(info->params[k].name.c_str())) pick(static_cast<int>(k));
@@ -423,7 +429,7 @@ void addMenuBody(EditTarget& e, View& v) {
     favui::pluginMenu(PluginKind::Effect, pick, "");
     ImGui::EndMenu();
   }
-  if (!fx && ImGui::BeginMenu(i18n::tr("Note processor"))) {
+  if (!fx && ImGui::BeginMenu(i18n::tr("Note effect"))) {
     for (const auto& p : pluginCatalog())
       if (p.kind == PluginKind::NoteFx && !p.hidden && ImGui::MenuItem(p.name.c_str())) pick(p.type);
     ImGui::EndMenu();
@@ -668,7 +674,7 @@ void drawMap(EditTarget& e, View& v, const skin::Skin& K, float W, float H) {
   } else if (v.drag == Drag::Mini) {
     if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
       // One minimap pixel moves the view box one pixel, at any patch size and zoom.
-      const float mx = std::clamp(m.x - p0.x, v.miniA.x, v.miniB.x), my = std::clamp(m.y - p0.y, v.miniA.y, v.miniB.y);
+      const float mx = gl::clampSafe(m.x - p0.x, v.miniA.x, v.miniB.x), my = gl::clampSafe(m.y - p0.y, v.miniA.y, v.miniB.y);
       miniPan(v.mini, mx, my, v.zoom, W, H, v.panX, v.panY);
     } else {
       v.drag = Drag::None;
@@ -1051,13 +1057,18 @@ bool patchHostBody(EditTarget& e) {
     }
     v.devPatch = -1;
   }
-  if (v.cached != e.st->data || v.items.empty()) {
+  const uint64_t rev = e.a->doc.revision();
+  const bool seen = v.seenRev == rev && v.seenAt == e.st->data.data() && v.seenSize == e.st->data.size();
+  if (!seen) ++junctionReads().compared;
+  if (v.items.empty() || (!seen && v.cached != e.st->data)) {
+    ++junctionReads().parsed;
     v.g = junctionOf(*e.st);
     v.cached = e.st->data;
     rebuild(v, *e.st);
     for (auto it = v.sel.begin(); it != v.sel.end();)
       it = (*it >= kJFirstId && !v.g.node(*it)) ? v.sel.erase(it) : std::next(it);
   }
+  v.seenRev = rev, v.seenAt = e.st->data.data(), v.seenSize = e.st->data.size();
   // Live lamps.
   v.levels.clear();
   v.loads.clear();
@@ -1149,7 +1160,7 @@ bool junctionDevCommand(App& a, const std::string& cmd, const std::vector<std::s
   } else if (op == "value" && args.size() > 2) {
     PluginTarget t{v->devOwner, v->devSlot};
     t.node = args[1] == "last" ? v->devLastAdded : static_cast<uint32_t>(std::atoi(args[1].c_str()));
-    const PluginState* st = t.state(a.doc.song());
+    const PluginState* st = t.state(a.doc);
     const size_t k = static_cast<size_t>(std::atoi(args[2].c_str()));
     std::string captured;
     if (host::HostedInstance* hi = hostedInstanceFor(a, t)) hi->captureState(captured);

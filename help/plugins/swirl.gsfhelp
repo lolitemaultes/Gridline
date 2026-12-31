@@ -1,0 +1,202 @@
+--- topic
+id: plugin[gl.swirl]
+kind: window
+title: Swirl
+summary: A chorus of up to nine voices that sweep their delays around the sound.
+keywords: [chorus, ensemble, voices, modulation]
+tags: [plugins, effects]
+status: draft
+---
+You set the depth, speed, base delay and spread of the voices, and cross feeds each side into the other. Dry and wet levels can be flipped. There are Reference and Legacy engines, and each one has its own controls.
+
+--- topic
+id: plugin[gl.swirl]/params/voices
+kind: pluginParam
+param: 0
+title: Voices
+summary: How many voices swirl around the sound, 1 to 9.
+keywords: [voices, chorus]
+tags: [plugins, effects]
+status: draft
+---
+The Reference engine runs a mirrored set for each side.
+
+--- topic
+id: plugin[gl.swirl]/params/depth
+kind: pluginParam
+param: 1
+title: Depth
+summary: How far each voice's delay sweeps.
+keywords: [depth, sweep]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/speed
+kind: pluginParam
+param: 2
+title: Speed
+summary: How fast the voices sweep.
+keywords: [speed, rate, lfo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/delay
+kind: pluginParam
+param: 3
+title: Delay
+summary: The shortest delay of the voices.
+keywords: [delay, time]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/spread
+kind: pluginParam
+param: 4
+title: Spread
+summary: How widely the voices are spread across the stereo field.
+keywords: [spread, stereo, width]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/cross
+kind: pluginParam
+param: 5
+title: Cross
+summary: Feeds each side into the other; negative flips it.
+keywords: [cross, feedback]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/dry
+kind: pluginParam
+param: 6
+title: Dry
+summary: The level of the dry sound; negative flips it.
+keywords: [dry, level]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/wet
+kind: pluginParam
+param: 7
+title: Wet
+summary: The level of the swirled sound; negative flips it.
+keywords: [wet, level]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/depth[#param:8]
+kind: pluginParam
+param: 8
+title: Depth
+summary: How far each voice's delay sweeps, up to about 25 ms.
+keywords: [depth, sweep]
+tags: [plugins, effects]
+status: draft
+---
+Raising it also slows the sweep. Changing it restarts the voices. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/speed[#param:9]
+kind: pluginParam
+param: 9
+title: Speed
+summary: How fast the voices sweep.
+keywords: [speed, rate]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/delay[#param:10]
+kind: pluginParam
+param: 10
+title: Delay
+summary: The voices' base delay, up to 100 ms.
+keywords: [delay, time]
+tags: [plugins, effects]
+status: draft
+---
+Changing it restarts the voices. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/spread[#param:11]
+kind: pluginParam
+param: 11
+title: Spread
+summary: How differently the voices move, from all alike to each its own way.
+keywords: [spread, variation]
+tags: [plugins, effects]
+status: draft
+---
+Changing it restarts the voices. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/cross[#param:12]
+kind: pluginParam
+param: 12
+title: Cross
+summary: Sends each voice to the opposite side as well; negative flips it.
+keywords: [cross, stereo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/dry[#param:13]
+kind: pluginParam
+param: 13
+title: Dry
+summary: The level of the dry sound; negative flips it.
+keywords: [dry, level]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/wet[#param:14]
+kind: pluginParam
+param: 14
+title: Wet
+summary: The level of the swirled sound; negative flips it.
+keywords: [wet, level]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.swirl]/params/referenceEngine
+kind: pluginParam
+param: 15
+title: Reference engine
+summary: Chooses the Reference or Legacy engine; each uses its own controls.
+keywords: [engine, reference, legacy]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.

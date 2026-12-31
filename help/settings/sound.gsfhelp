@@ -1,0 +1,9 @@
+--- topic
+id: settings/sound/theme
+kind: setting
+title: Sound theme
+summary: The interface sounds' theme, each with a preview.
+keywords: [sounds, theme]
+tags: [settings]
+status: draft
+---

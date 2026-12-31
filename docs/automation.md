@@ -141,7 +141,8 @@ for every point at once, in the editor's and the lane's menus.
 - In a collaboration session the clips sync with the pattern.
 - FL Studio export writes a pattern's clips as the pattern's events (curves become steps a 32nd
   note apart; the control's range is applied); import brings them back as pattern clips.
-  MIDI export writes volume and pan clips as CC 7 and CC 10.
+  MIDI export writes volume and pan clips as CC 7 and CC 10, and a channel's
+  [MIDI controllers](midi-devices.md#midi-controllers-to-a-channels-instrument) as themselves.
 
 ## Recorded passes
 

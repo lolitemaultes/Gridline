@@ -293,13 +293,77 @@ void testOneShotUnsynced() {
 
   AudioEngine::PreviewOptions opt;
   opt.synced = false;
-  opt.immediate = true;
   eng.preview(oneShot, opt);
   eng.process(tmpL.data(), tmpR.data(), 256);
   expect(!eng.previewPending(), "one-shot is not pending");
   expect(std::fabs(tmpL[0]) > 0.5f, "one-shot plays immediately at frame 0");
   for (int i = 0; i < 25; ++i) eng.process(tmpL.data(), tmpR.data(), 256);
   expect(!eng.previewing(), "one-shot stops cleanly without looping");
+}
+
+// K-554: Speed works on a preview that is not synced (a file with no tempo, Sync off), song stopped or playing: half
+// lasts twice as long, double half as long, and the pitch stays, at the engine's rate and at another one.
+void testUnsyncedSpeed(double speedMult, double fileRate, bool playing) {
+  AudioEngine eng(kSr);
+  ProgramBuilder pb;
+  Song s = makeSilentSong(120.0);
+  eng.setProgram(pb.build(s));
+  if (playing) eng.play();
+  auto tone = std::make_shared<Sample>();
+  tone->path = "tone.wav";
+  tone->sampleRate = fileRate;
+  const size_t frames = static_cast<size_t>(fileRate);  // 1 s
+  for (size_t i = 0; i < frames; ++i) tone->left.push_back(static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979 * 440.0 * static_cast<double>(i) / fileRate)));
+  tone->right = tone->left;
+  AudioEngine::PreviewOptions opt;
+  opt.synced = false;
+  opt.speedMult = speedMult;
+  eng.preview(tone, opt);
+  std::vector<float> l, r(256);
+  int played = 0;
+  for (int k = 0; k < static_cast<int>(3.0 * kSr / 256.0); ++k) {
+    l.resize(l.size() + 256);
+    eng.process(l.data() + l.size() - 256, r.data(), 256);
+    if (eng.previewing()) played += 256;
+  }
+  const double secs = played / static_cast<double>(kSr), want = 1.0 / speedMult;
+  char msg[160];
+  std::snprintf(msg, sizeof msg, "unsynced preview at x%.1f (%.0f Hz file, song %s) lasts %.2f s, not %.2f", speedMult, fileRate, playing ? "playing" : "stopped", want, secs);
+  expect(std::fabs(secs - want) < 0.05, msg);
+  const size_t at = static_cast<size_t>(0.1 * kSr), n = static_cast<size_t>(0.25 * kSr);
+  std::snprintf(msg, sizeof msg, "unsynced preview at x%.1f (%.0f Hz file) keeps its pitch", speedMult, fileRate);
+  expect(freqEnergy(l, at, n, 440.0) > 10.0 * std::max(freqEnergy(l, at, n, 220.0), freqEnergy(l, at, n, 880.0)), msg);
+}
+
+// K-554: the Browser's Speed and Pitch change its own preview only: one an editor owns (Loupe, the audio clip window,
+// Sample to MIDI) and one started elsewhere (Speech, the file dialog, pads) play on as they were, sample for sample.
+void testOtherPreviewKeepsSpeed(bool own, int64_t loopFrom) {
+  AudioEngine plain(kSr), changed(kSr);
+  ProgramBuilder pa, pb;
+  Song s = makeSilentSong(120.0);
+  plain.setProgram(pa.build(s));
+  changed.setProgram(pb.build(s));
+  auto tone = std::make_shared<Sample>();
+  tone->path = "tone.wav";
+  tone->sampleRate = kSr;
+  for (int i = 0; i < kSr / 2; ++i) tone->left.push_back(static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979 * 440.0 * i / kSr)));
+  tone->right = tone->left;
+  plain.preview(tone, own, loopFrom);
+  changed.preview(tone, own, loopFrom);
+  float a[256], b[256], r[256];
+  bool same = true;
+  int blocksA = 0, blocksB = 0;
+  for (int k = 0; k < 2 * kSr / 256; ++k) {
+    if (k == 8) changed.setPreviewSpeed(0.5), changed.setPreviewPitch(5.0);  // (what the Browser's controls send)
+    plain.process(a, r, 256);
+    changed.process(b, r, 256);
+    for (int i = 0; i < 256; ++i) same = same && a[i] == b[i];
+    blocksA += plain.previewing(), blocksB += changed.previewing();
+  }
+  char msg[160];
+  std::snprintf(msg, sizeof msg, "%s preview keeps its samples and length when the Browser's Speed and Pitch change (%d and %d blocks)",
+                own ? loopFrom >= 0 ? "an editor's looped" : "an editor's" : "another part's", blocksA, blocksB);
+  expect(same && blocksA == blocksB && blocksA > 0, msg);
 }
 
 void testWaveformScrubbing() {
@@ -311,7 +375,6 @@ void testWaveformScrubbing() {
   SamplePtr smp = makeTwoHalfSample();
   AudioEngine::PreviewOptions opt;
   opt.synced = false;
-  opt.immediate = true;
   eng.preview(smp, opt);
 
   // Play initial 0.1 s -> 220 Hz dominant, position near 0.1.
@@ -342,7 +405,6 @@ void testPitchTransposeKnob() {
   {
     AudioEngine::PreviewOptions opt;
     opt.synced = false;
-    opt.immediate = true;
     opt.pitchSemitones = 12.0;
     eng.preview(sine440, opt);
     std::vector<float> bufL(16384), bufR(16384);
@@ -361,7 +423,6 @@ void testPitchTransposeKnob() {
   {
     AudioEngine::PreviewOptions opt;
     opt.synced = false;
-    opt.immediate = true;
     opt.pitchSemitones = -12.0;
     eng.preview(sine440, opt);
     std::vector<float> bufL(16384), bufR(16384);
@@ -391,7 +452,6 @@ void testPitchedPreviewOtherRate() {
   }
   AudioEngine::PreviewOptions opt;
   opt.synced = false;
-  opt.immediate = true;
   opt.pitchSemitones = 12.0;
   eng.preview(smp, opt);
   std::vector<float> bufL(16384), bufR(16384);
@@ -399,6 +459,45 @@ void testPitchedPreviewOtherRate() {
   const double e880 = freqEnergy(bufL, 4096, 8192, 880.0);
   const double e808 = freqEnergy(bufL, 4096, 8192, 880.0 * kSr / fileSr);  // where a rate mix-up lands
   expect(e880 > 0.15 && e880 > e808 * 3.0, "48 kHz file at +12 st on a 44.1 kHz engine plays 880 Hz");
+}
+
+// K-612: the player knows what it plays, and only the newest request may play.
+void testWhatPlays() {
+  AudioEngine eng(kSr);
+  ProgramBuilder pb;
+  const Song song = makeSilentSong(120.0);
+  eng.setProgram(pb.build(song));
+  const SamplePtr a = makeSineSample(440.0, 0.1), b = makeSineSample(220.0, 0.1);
+  std::vector<float> l(256), r(256);
+  expect(eng.previewInfo().path.empty(), "nothing plays: nothing named");
+  eng.preview(a, false, -1, PreviewInfo{"browser", "a.wav", kNoId});
+  expect(eng.previewInfo().path == "a.wav" && eng.previewInfo().from == "browser", "the player names the file it plays and who started it");
+  eng.preview(b, true);
+  expect(eng.previewing() && eng.previewInfo().path.empty() && eng.previewInfo().from.empty(), "an editor's own sound after it does not keep the file's name");
+  eng.preview(a, AudioEngine::PreviewOptions{}, PreviewInfo{"playlist", "a.wav", 7});
+  expect(eng.previewInfo().channel == 7, "a channel's sound names its channel");
+  for (int i = 0; i < 24; ++i) eng.process(l.data(), r.data(), 256);
+  expect(!eng.previewing() && eng.previewInfo().path.empty(), "played to its end: nothing named");
+
+  eng.preview(a);
+  eng.stopPreviewOf(b.get());
+  expect(eng.previewing(), "an editor's Stop leaves another's preview playing");
+  eng.stopPreviewOf(a.get());
+  expect(!eng.previewing(), "and stops its own");
+
+  uint64_t ask = eng.askPreview();
+  expect(eng.previewAsked(ask), "a sound still loading may play while nothing newer was asked for");
+  eng.preview(b);
+  expect(!eng.previewAsked(ask), "not once another sound was started");
+  ask = eng.askPreview();
+  eng.preview(nullptr);
+  expect(!eng.previewAsked(ask), "not once the preview was stopped");
+  ask = eng.askPreview();
+  eng.stopPressed();
+  expect(!eng.previewAsked(ask), "not once Stop was pressed, though nothing sounded");
+  ask = eng.askPreview();
+  eng.panic();
+  expect(!eng.previewAsked(ask), "nor after All sound off");
 }
 
 }  // namespace
@@ -413,8 +512,15 @@ int main() {
   testPhaseLockTempo(135.0, PlayMode::Song, AudioEngine::PreviewQuant::Quarter, 1.0, 7.0, "135 BPM Song 1/4 +7st");
   testMidPreviewTempoChange();
   testOneShotUnsynced();
+  for (const double m : {0.5, 1.0, 2.0})
+    for (const double rate : {static_cast<double>(kSr), 48000.0})
+      for (const bool playing : {false, true}) testUnsyncedSpeed(m, rate, playing);
+  testOtherPreviewKeepsSpeed(true, -1);
+  testOtherPreviewKeepsSpeed(true, 0);
+  testOtherPreviewKeepsSpeed(false, -1);
   testWaveformScrubbing();
   testPitchTransposeKnob();
   testPitchedPreviewOtherRate();
+  testWhatPlays();
   return finish();
 }

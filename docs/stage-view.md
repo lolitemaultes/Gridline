@@ -325,12 +325,62 @@ In the playlist the same tracks are a right-click away:
 - on the ruler inside the time selection: **Show the time selection on Stage** and **Move to Stage room**.
 
 Pointing at **Show on Stage** lists the tracks it would show. This works in every layout: the Stage is
-the mixer's second view in Studio, Clips, Smooth and the Tracker.
+the mixer's second view in Studio and the Tracker.
 
 ## Focus
 
 Focus is how dry and upfront a track is. Present lifts its presence a little and sends less of it
 to the room; Soft does the opposite.
+
+## Surround
+
+A project can be mixed for surround speakers: **5.1** (left, right, centre, a subwoofer and two
+surround speakers) or **7.1** (two more behind you). Turn it on with **Surround: Off | 5.1 | 7.1**
+on the Stage toolbar (shown when it fits beside Routing) or the mixer menu under **Stage >
+Surround**. Each change is one undo step. Turning surround on places every track from its pan;
+turning it off gives the stereo mix back exactly as it was.
+
+With surround on, the Stage is a circle seen from above, with you (the listener) in the middle and
+**Front** at the top:
+
+- a track's place round the circle is its direction, and its distance from the middle is how far
+  away it sounds;
+- the soft arc behind a track is its **Spread**: how wide it is round the circle;
+- the three faint rings mark the distances. When you hear surround on speakers, the speakers stand
+  on the outer ring (point at one for its name); otherwise the ring reads Left, Right and Behind.
+
+Drag a track to place it: Shift moves it finely, and Ctrl snaps it to every 15 degrees and to the
+five distances. Each drop is one undo step. A track dropped on another takes that track's exact
+spot (the tip says **Join**), and dragging a track that shares a spot takes every track on it.
+Point at a track to see its angle, distance and level. **Spread out** and **Arrange by sound** work
+round the circle: Spread out shares the front half among up to seven tracks and goes all the way
+round with more, and Arrange by sound puts vocals, kick, bass and snare in front, keys and guitars
+to the front sides, pads round the sides and effects behind. Both show where each track would go
+and wait for **Apply**.
+
+The panel under the stage reads **Around** (the direction, in degrees) in place of Left / right,
+and has **Spread**. With several tracks, Around turns them together.
+
+Right-click a track for its menu. With surround on, it has **Sub send**: how much of the track also
+goes to the subwoofer, through its low-pass (Off, -12 dB, -6 dB or 0 dB). It sets every track the
+menu acts on.
+
+With a space, the room's walls stand round the circle. The space's own track (its reverb) is placed
+behind you at full spread, so its tail surrounds you.
+
+On the round stage the keys are:
+
+| Key | Does |
+| --- | --- |
+| Left / Right | Turn the selected tracks 5 degrees (Shift: 1 degree) |
+| Up / Down | Further away, nearer |
+| Tab | The next track |
+| Esc | Cancel a drag |
+
+How you hear the surround mix on this computer is set by **Listen on**: see
+[Surround in the mixer](mixer.md#surround). In the Tracker the Stage page shows the same circle
+in the Tracker's style, and its **Place** box has **Around** (C, L30, R110, B and so on) and
+**Spread**.
 
 ## Pan law
 
@@ -403,3 +453,5 @@ never use the Stage are unchanged. When a project is exported as an `.flp` file,
 level, an EQ cut and width, room sends as plain sends at their level for the track's distance,
 and focus, the pan law and distance automation are listed in the export report. Each track is written
 with its own room's settings; room width is left out and listed in the report. MIDI export leaves them out.
+Surround places are not written to an `.flp` file: each track keeps its stereo pan, and the export
+report says so.

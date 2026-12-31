@@ -20,6 +20,7 @@
 #include "../../engine/Program.h"
 #include "../../engine/SampleTap.h"
 #include "patchplayer.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::samplers {
 
@@ -199,12 +200,12 @@ std::shared_ptr<const PpRuntime> buildRuntime(const std::string& path) {
     for (auto& r : sf2PresetRegions(*f, p)) {
       const auto& h = f->samples[static_cast<size_t>(r.sample)];
       PpRegion x;
-      const int64_t s0 = std::clamp<int64_t>(h.start, 0, n), s1 = std::clamp<int64_t>(h.end, s0, n);
+      const int64_t s0 = gl::clampSafe<int64_t>(h.start, 0, n), s1 = gl::clampSafe<int64_t>(h.end, s0, n);
       if (s1 - s0 < 2) continue;
-      x.start = std::clamp<int64_t>(s0 + r.gen[kStartOfs] + 32768LL * r.gen[kStartCoarse], s0, s1 - 2);
-      x.end = std::clamp<int64_t>(s1 + r.gen[kEndOfs] + 32768LL * r.gen[kEndCoarse], x.start + 2, s1);
-      x.ls = std::clamp<int64_t>(static_cast<int64_t>(h.loopStart) + r.gen[kLoopStartOfs] + 32768LL * r.gen[kLoopStartCoarse], x.start, x.end - 1);
-      x.le = std::clamp<int64_t>(static_cast<int64_t>(h.loopEnd) + r.gen[kLoopEndOfs] + 32768LL * r.gen[kLoopEndCoarse], x.ls + 1, x.end);
+      x.start = gl::clampSafe<int64_t>(s0 + r.gen[kStartOfs] + 32768LL * r.gen[kStartCoarse], s0, s1 - 2);
+      x.end = gl::clampSafe<int64_t>(s1 + r.gen[kEndOfs] + 32768LL * r.gen[kEndCoarse], x.start + 2, s1);
+      x.ls = gl::clampSafe<int64_t>(static_cast<int64_t>(h.loopStart) + r.gen[kLoopStartOfs] + 32768LL * r.gen[kLoopStartCoarse], x.start, x.end - 1);
+      x.le = gl::clampSafe<int64_t>(static_cast<int64_t>(h.loopEnd) + r.gen[kLoopEndOfs] + 32768LL * r.gen[kLoopEndCoarse], x.ls + 1, x.end);
       x.srcRate = h.rate > 0 ? h.rate : 44100;
       x.root = r.gen[kRootKey] >= 0 && r.gen[kRootKey] <= 127 ? r.gen[kRootKey] : (h.originalPitch <= 127 ? h.originalPitch : 60);
       x.corr = h.correction;
@@ -419,6 +420,128 @@ struct Lfo {
   }
 };
 
+// K-499 batch 4 (GitHub #93): the built-in reverb. Eight damped feedback combs and four allpasses per side,
+// fed the voices' summed sends; wet only (the dry sound is the player's own output). The delay lengths are
+// set for 44.1 kHz and scaled to the rate, the right side a little longer for width. One buffer, made with
+// the player (UI thread) for rates up to 192 kHz; nothing is allocated while it plays.
+class PpBuiltInReverb {
+ public:
+  PpBuiltInReverb() {
+    size_t total = 0;
+    for (int s = 0; s < 2; ++s) {
+      for (int k : kComb) total += static_cast<size_t>(std::ceil((k + s * kSpread) * kMaxScale)) + 1;
+      for (int k : kAp) total += static_cast<size_t>(std::ceil((k + s * kSpread) * kMaxScale)) + 1;
+    }
+    pool_.assign(total, 0.f);
+  }
+  void setRate(double sr) {
+    const double scale = std::clamp(sr / 44100.0, 0.25, kMaxScale);
+    size_t at = 0;
+    for (int s = 0; s < 2; ++s) {
+      for (int k = 0; k < 8; ++k) set(comb_[s][k], at, (kComb[k] + s * kSpread) * scale);
+      for (int k = 0; k < 4; ++k) set(ap_[s][k], at, (kAp[k] + s * kSpread) * scale);
+    }
+    clear();
+  }
+  void clear() {
+    std::fill(pool_.begin(), pool_.end(), 0.f);
+    for (auto& side : comb_)
+      for (Line& c : side) c.pos = 0, c.store = 0;
+    for (auto& side : ap_)
+      for (Line& a : side) a.pos = 0;
+  }
+  // Adds the reverb of the sends (inL / inR) to L / R: room 0..1 (feedback), tone 0..1 (1: bright; 0: the one-pole
+  // low-pass in each comb's feedback damps the highs most), amount scales the wet sound.
+  // Returns the largest wet sample written (its tail is over when that stays tiny).
+  float process(const float* inL, const float* inR, float* L, float* R, int n, float room, float tone, float amount) {
+    const float fb = 0.7f + 0.28f * std::clamp(room, 0.f, 1.f), damp = 0.7f * (1.f - std::clamp(tone, 0.f, 1.f)), g = 0.015f,
+                wet = 3.f * std::max(0.f, amount);
+    float peak = 0;
+    float* p = pool_.data();
+    for (int i = 0; i < n; ++i) {
+      const float in = (inL[i] + inR[i]) * g;
+      float o[2];
+      for (int s = 0; s < 2; ++s) {
+        float acc = 0;
+        for (Line& c : comb_[s]) {
+          float& cell = p[c.at + static_cast<size_t>(c.pos)];
+          const float out = cell;
+          c.store = out * (1.f - damp) + c.store * damp;
+          if (std::fabs(c.store) < 1e-20f) c.store = 0.f;  // (no denormals in the long tail)
+          cell = in + c.store * fb;
+          if (++c.pos >= c.len) c.pos = 0;
+          acc += out;
+        }
+        for (Line& a : ap_[s]) {
+          float& cell = p[a.at + static_cast<size_t>(a.pos)];
+          const float b = cell;
+          cell = acc + b * 0.5f;
+          acc = b - acc;
+          if (++a.pos >= a.len) a.pos = 0;
+        }
+        o[s] = acc * wet;
+      }
+      L[i] += o[0];
+      R[i] += o[1];
+      peak = std::max(peak, std::max(std::fabs(o[0]), std::fabs(o[1])));
+    }
+    return peak;
+  }
+
+ private:
+  struct Line {
+    size_t at = 0;
+    int len = 1, pos = 0;
+    float store = 0;
+  };
+  void set(Line& l, size_t& at, double len) {
+    l.at = at, l.len = std::max(1, static_cast<int>(std::lround(len))), l.pos = 0, l.store = 0;
+    at += static_cast<size_t>(std::ceil(len)) + 1;
+  }
+  static constexpr double kMaxScale = 192000.0 / 44100.0;
+  static constexpr int kComb[8] = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
+  static constexpr int kAp[4] = {556, 441, 341, 225};
+  static constexpr int kSpread = 23;
+  std::vector<float> pool_;
+  Line comb_[2][8], ap_[2][4];
+};
+
+// K-499 batch 4: the built-in chorus. One swept delay per side (15 ms, swept by up to 7 ms with a sine, the
+// sides a quarter cycle apart); wet only. Fixed delay lines (dsp::FixedDelay), long enough at 192 kHz.
+class PpBuiltInChorus {
+ public:
+  void setRate(double sr) {
+    sr_ = sr;
+    clear();
+  }
+  void clear() {
+    dl_.clear(), dr_.clear();
+    phase_ = 0;
+  }
+  float process(const float* inL, const float* inR, float* L, float* R, int n, float rateHz, float depth, float amount) {
+    const double inc = std::clamp(static_cast<double>(rateHz), 0.05, 5.0) / sr_;
+    const double base = 0.015 * sr_, swing = 0.007 * sr_ * std::clamp(static_cast<double>(depth), 0.0, 1.0);
+    const float wet = std::max(0.f, amount);
+    float peak = 0;
+    for (int i = 0; i < n; ++i) {
+      dl_.push(inL[i]);
+      dr_.push(inR[i]);
+      const double sl = std::sin(dsp::kTwoPi * phase_), sr = std::sin(dsp::kTwoPi * (phase_ + 0.25));
+      const float ol = dl_.tapFrac(base + swing * sl) * wet, orr = dr_.tapFrac(base + swing * sr) * wet;
+      phase_ += inc;
+      if (phase_ >= 1) phase_ -= 1;
+      L[i] += ol;
+      R[i] += orr;
+      peak = std::max(peak, std::max(std::fabs(ol), std::fabs(orr)));
+    }
+    return peak;
+  }
+
+ private:
+  dsp::FixedDelay<8192> dl_, dr_;  // 42 ms at 192 kHz (the sweep reaches 22 ms)
+  double sr_ = 44100, phase_ = 0;
+};
+
 // =====================================================================
 class PatchPlayerGen final : public Generator {
  public:
@@ -429,7 +552,7 @@ class PatchPlayerGen final : public Generator {
   bool active() const override {
     for (const auto& v : voices_)
       if (v.on) return true;
-    return false;
+    return fxTail_;  // K-499 batch 4: a built-in effect still ringing
   }
   bool handlesPitchBend() const override { return true; }
   bool supportsGlide() const override { return true; }
@@ -466,6 +589,7 @@ class PatchPlayerGen final : public Generator {
     int ctl = 0;
     // Gains ramp per frame between control updates.
     float g = 0, dg = 0, gL = 1, gR = 1, rev = 0, cho = 0, fade = 1, fadeStep = 0;
+    float revZone = 0, choZone = 0;  // K-499 batch 4: the zone's own sends (generators 15 / 16 + modulators), built-in
     std::array<int32_t, kSf2GenCount> base{};  // the zone's generators (modulators add to these)
   };
 
@@ -516,6 +640,24 @@ class PatchPlayerGen final : public Generator {
     pan_ = std::clamp(p(PpPan), -1.f, 1.f);
     reverb_ = std::clamp(p(PpReverb), 0.f, 1.f);
     chorus_ = std::clamp(p(PpChorus), 0.f, 1.f);
+    // K-499 batch 4: where each effect plays (a state too short for these is normalized To mixer before it
+    // gets here; read as To mixer anyway).
+    {
+      const bool revOn = p(PpRevOn, 1) >= 0.5f, choOn = p(PpChoOn, 1) >= 0.5f;
+      const bool revIn = std::lround(p(PpRevRoute, PpRouteMixer)) == PpRouteBuiltIn;
+      const bool choIn = std::lround(p(PpChoRoute, PpRouteMixer)) == PpRouteBuiltIn;
+      auxRev_ = revOn && !revIn, auxCho_ = choOn && !choIn;
+      if (sr_ != fxRate_) {
+        fxRate_ = sr_;
+        revFx_.setRate(sr_), choFx_.setRate(sr_);
+      }
+      if (revOn && revIn && !inRev_) revFx_.clear();  // switched on: no old tail
+      if (choOn && choIn && !inCho_) choFx_.clear();
+      inRev_ = revOn && revIn, inCho_ = choOn && choIn;
+      revAmount_ = std::clamp(p(PpRevAmount, 1), 0.f, 2.f), revRoom_ = std::clamp(p(PpRevRoom, 0.5f), 0.f, 1.f), revTone_ = std::clamp(p(PpRevTone, 0.5f), 0.f, 1.f);
+      choAmount_ = std::clamp(p(PpChoAmount, 1), 0.f, 2.f), choRate_ = p(PpChoRate, 0.6f), choDepth_ = std::clamp(p(PpChoDepth, 0.5f), 0.f, 1.f);
+      if (!inRev_ && !inCho_) fxTail_ = false;
+    }
     transpose_ = p(PpTranspose) * 100.0 + p(PpFine);
     bendParam_ = std::clamp(static_cast<double>(p(PpBendRange, 2)), 0.0, 48.0);
     glide_ = std::max(0.f, p(PpGlide)) / 1000.0;
@@ -797,12 +939,14 @@ class PatchPlayerGen final : public Generator {
     }
     v.rev = static_cast<float>(std::clamp(reverb_ + mods[kReverbSend] / 1000.0, 0.0, 1.0));
     v.cho = static_cast<float>(std::clamp(chorus_ + mods[kChorusSend] / 1000.0, 0.0, 1.0));
+    v.revZone = static_cast<float>(std::clamp(g(kReverbSend) / 1000.0, 0.0, 1.0));
+    v.choZone = static_cast<float>(std::clamp(g(kChorusSend) / 1000.0, 0.0, 1.0));
     // Low-pass: cutoff in absolute cents, Q in centibels above the pass band.
     const double fc = g(kFilterFc) + me * g(kModEnvToFc) + ml * g(kModLfoToFc) + cutoffOfs_ + keyTrack_ * (v.pitch - 60.0) * 100.0;
     const double q = std::clamp(g(kFilterQ) + resoOfs_, 0.0, 960.0);
     const bool on = fc < 13500 || q > 0;
     if (on) {
-      const double hz = std::clamp(absCentsHz(std::clamp(fc, 1500.0, 13500.0)), 20.0, sr_ * 0.45);
+      const double hz = gl::clampSafe(absCentsHz(std::clamp(fc, 1500.0, 13500.0)), 20.0, sr_ * 0.45);
       if (!v.filterOn || std::fabs(hz - v.lastFc) > 1e-3 || q != v.lastQ) {
         const double qq = std::pow(10.0, (q / 10.0 - 3.01) / 20.0);  // 0 cB: no peak (0.707)
         v.fL.set(dsp::Biquad::LowPass, sr_, hz, qq, 0);
@@ -832,14 +976,25 @@ class PatchPlayerGen final : public Generator {
 
   void render(float* L, float* R, int n) override {
     const int base = blockPos_;
-    const int auxN = std::clamp(kEngineMaxBlock - base, 0, n);
+    const int auxN = gl::clampSafe(kEngineMaxBlock - base, 0, n);
     for (auto& b : aux_) std::fill(b.begin() + base, b.begin() + base + auxN, 0.f);
     blockPos_ += n;
+    // K-499 batch 4: the built-in effects' inputs for this stretch.
+    const int fxN = inRev_ || inCho_ ? std::clamp(n, 0, kEngineMaxBlock) : 0;
+    for (auto& b : fx_) std::fill(b.begin(), b.begin() + fxN, 0.f);
     for (auto& v : voices_)
-      if (v.on) renderVoice(v, L, R, n, base, auxN);
+      if (v.on) renderVoice(v, L, R, n, base, auxN, fxN);
+    if (fxN > 0) {
+      float wet = 0, in = 0;
+      for (const auto& b : fx_)
+        for (int i = 0; i < fxN; ++i) in = std::max(in, std::fabs(b[static_cast<size_t>(i)]));
+      if (inRev_) wet = std::max(wet, revFx_.process(fx_[0].data(), fx_[1].data(), L, R, fxN, revRoom_, revTone_, revAmount_));
+      if (inCho_) wet = std::max(wet, choFx_.process(fx_[2].data(), fx_[3].data(), L, R, fxN, choRate_, choDepth_, choAmount_));
+      fxTail_ = in > 0.f || wet > 1e-6f;
+    }
   }
 
-  void renderVoice(Voice& v, float* L, float* R, int n, int base, int auxN) {
+  void renderVoice(Voice& v, float* L, float* R, int n, int base, int auxN, int fxN) {
     const PpRegion& r = *v.reg;
     const double len = static_cast<double>(r.end - r.start), ls = static_cast<double>(r.ls - r.start), le = static_cast<double>(r.le - r.start);
     float* rl = aux_[0].data() + base;
@@ -886,8 +1041,13 @@ class PatchPlayerGen final : public Generator {
       L[i] += ol;
       R[i] += orr;
       if (i < auxN) {
-        rl[i] += ol * v.rev, rr[i] += orr * v.rev;
-        cl[i] += ol * v.cho, cr[i] += orr * v.cho;
+        if (auxRev_) rl[i] += ol * v.rev, rr[i] += orr * v.rev;
+        if (auxCho_) cl[i] += ol * v.cho, cr[i] += orr * v.cho;
+      }
+      if (i < fxN) {  // K-499 batch 4: the zone's own sends into the built-in effects
+        const size_t k = static_cast<size_t>(i);
+        if (inRev_) fx_[0][k] += ol * v.revZone, fx_[1][k] += orr * v.revZone;
+        if (inCho_) fx_[2][k] += ol * v.choZone, fx_[3][k] += orr * v.choZone;
       }
       v.pos += v.rate;
       if (wrap) {
@@ -903,6 +1063,13 @@ class PatchPlayerGen final : public Generator {
   std::array<Voice, kPpMaxVoices> voices_{};
   std::shared_ptr<const PpRuntime> map_, prev_;
   std::array<std::array<float, kEngineMaxBlock>, 4> aux_{};  // reverb L/R, chorus L/R
+  // K-499 batch 4: the built-in effects (their inputs per stretch: reverb L/R, chorus L/R).
+  std::array<std::array<float, kEngineMaxBlock>, 4> fx_{};
+  PpBuiltInReverb revFx_;
+  PpBuiltInChorus choFx_;
+  double fxRate_ = 0;
+  bool auxRev_ = true, auxCho_ = true, inRev_ = false, inCho_ = false, fxTail_ = false;
+  float revAmount_ = 1, revRoom_ = 0.5f, revTone_ = 0.5f, choAmount_ = 1, choRate_ = 0.6f, choDepth_ = 0.5f;
   int blockPos_ = 0;
   double sr_ = 44100, volume_ = 0.7, transpose_ = 0, bendParam_ = 2, glide_ = 0, cutoffOfs_ = 0, resoOfs_ = 0, keyTrack_ = 0;
   double vibDepth_ = 0, vibRate_ = 5, vibDelay_ = 0, modWheel_ = 50, rpnSens_ = -1, rpnCents_ = 0;
@@ -1002,6 +1169,9 @@ bool routePatchSends(Song& s, ObjectId channel) {
     ++next;
   }
   c->auxOuts = {made[0], made[1]};
+  normalizePluginState(c->plugin);  // K-499 batch 4: both effects To mixer (the tracks now play them)
+  c->plugin.params[PpRevRoute] = static_cast<float>(PpRouteMixer);
+  c->plugin.params[PpChoRoute] = static_cast<float>(PpRouteMixer);
   return true;
 }
 

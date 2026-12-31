@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Gridline - gap-1118: every window that docks into a region of a shell layout (Clips, Smooth, Tracker) opened
+# Gridline - gap-1118: every window that docks into a region of the Tracker's shell layout opened
 # and closed in the real app (hidden, isolated config folder and HOME, SDL's dummy audio driver), with a trace of
 # every frame ("layout splittrace": each shown region's node and the window drawn in it). For each window:
 #   - opening it shows its region, with a window drawn in it, and no other region left empty;
@@ -7,12 +7,7 @@
 #     frame with an empty node, and every other region back exactly where it was before the window opened (the
 #     neighbours take the room back);
 #   - opening it again brings the region back at the size it had;
-#   - a region holding two windows keeps its size when one of them closes and shows the other one;
-#   - a region the person resized comes back at that size;
-#   - a pane closed from its own title strip (Smooth's close button, drawn after the layout pass) goes in the
-#     frame its windows do;
-#   - the Tracker's header band (part of the layout's design) stays, its own window back in it;
-#   - a window closed in the frame the layout is left: its region is gone when the person comes back.
+#   - the Tracker's header band (part of the layout's design) stays, its own window back in it.
 #   python3 k297_region_collapse_app.py <gridline-app> <song.gridline.json> <out dir> [only-layout]
 import os
 import re
@@ -36,7 +31,7 @@ def fail(msg):
 # The windows with an open flag (app/LayoutShellUi.cpp windowFlags) and the new parts (the "N" rows).
 FLAGGED = {"Browser", "Playlist", "Piano roll", "Channel rack", "Mixer", "Live pads", "Master chain", "Undo history", "Performance",
            "Settings", "Keyboard shortcuts", "Project info", "Plugin manager", "Collaboration", "Sync review", "Groove editor"}
-LAYOUTS = [(1, "live", "live.main"), (2, "logic", "logic.tracks"), (3, "tracker", "tracker.pages")]
+LAYOUTS = [(1, "tracker", "tracker.pages")]  # (K-534: the Tracker is the homes table's second column)
 KEEP = {"tracker.header"}  # regions of the layout's own design (core/LayoutShell.cpp Region::keep)
 
 
@@ -190,129 +185,10 @@ def toggle_suite(idx, layout, centre, rows):
         fail("%s: only %d windows could be checked" % (layout, checked))
 
 
-def two_windows():
-    """Clips' side panel with two tools: one closes, the panel stays at its size and shows the other; the last
-    closes and the panel goes; both open again: the panel is back at its size."""
-    s = ("5 layout splittrace on\n30 layout open Performance\n31 layout open Undo history\n50 layout close Performance\n"
-         "70 layout close Undo history\n90 layout open Undo history\n91 layout open Performance\n110 layout splittrace off\n111 quit discard\n")
-    fr = parse(run("two_live", "live", s, 115))
-    base, both = fr.get(29), fr.get(48)
-    if not base or not both or "live.side" not in both:
-        fail("two windows: the side panel did not show")
-        return
-    for k in range(50, 56):
-        if "live.side" not in fr.get(k, {}):
-            fail("two windows: frame %d: the side panel went with one tool still open" % k)
-            break
-        if not same(fr[k]["live.side"]["node"], both["live.side"]["node"]):
-            fail("two windows: frame %d: the side panel at %s, was %s" % (k, fr[k]["live.side"]["node"], both["live.side"]["node"]))
-            break
-        if k >= 51 and empty_regions(fr[k]):
-            fail("two windows: frame %d: empty regions %s (the other tool not shown)" % (k, empty_regions(fr[k])))
-            break
-    for k in range(70, 74):
-        if "live.side" in fr.get(k, {}):
-            fail("two windows: frame %d: the side panel stayed after its last tool closed" % k)
-            break
-        if not same(fr[k]["live.main"]["node"], base["live.main"]["node"]):
-            fail("two windows: frame %d: the main view at %s, was %s" % (k, fr[k]["live.main"]["node"], base["live.main"]["node"]))
-            break
-    back = fr.get(100, {})
-    if "live.side" not in back or not same(back["live.side"]["node"], both["live.side"]["node"]):
-        fail("two windows: the side panel came back at %s, was %s" % (back.get("live.side", {}).get("node"), both["live.side"]["node"]))
-
-
-def dragged_size():
-    """The Clips side panel widened by its divider, closed with its last tool and opened again: as wide as left."""
-    s = "5 layout splittrace on\n30 layout open Performance\n50 layout splittrace off\n51 quit discard\n"
-    fr = parse(run("drag_probe", "live", s, 55))
-    side = fr.get(48, {}).get("live.side")
-    if not side:
-        fail("dragged size: the side panel did not show")
-        return
-    x, y = side["node"][0] - 1.0, side["node"][1] + side["node"][3] * 0.5
-    lines = ["5 layout splittrace on", "30 layout open Performance", "45 move %g %g" % (x, y), "48 down 0"]
-    f = 49
-    for _ in range(8):
-        x -= 10
-        lines.append("%d move %g %g" % (f, x, y))
-        f += 1
-    lines += ["%d up 0" % f, "%d layout close Performance" % (f + 15), "%d layout open Performance" % (f + 35),
-              "%d layout splittrace off" % (f + 50), "%d quit discard" % (f + 51)]
-    fr = parse(run("drag_live", "live", "\n".join(lines) + "\n", f + 55))
-    left = fr.get(f + 12, {}).get("live.side")
-    if not left or left["node"][2] < side["node"][2] + 40:
-        fail("dragged size: the drag did not widen the side panel (%s)" % (left and left["node"]))
-        return
-    if "live.side" in fr.get(f + 15, {}):
-        fail("dragged size: the panel stayed after its tool closed")
-    back = fr.get(f + 40, {}).get("live.side")
-    if not back or not same(back["node"], left["node"]):
-        fail("dragged size: the panel came back at %s, was %s" % (back and back["node"], left["node"]))
-
-
-def strip_close():
-    """Smooth's right pane closed from its title strip's close button (drawn after the layout pass): gone in the
-    frame its window is, nothing laid out empty."""
-    s = "5 layout splittrace on\n30 layout open Browser\n50 layout splittrace off\n51 quit discard\n"
-    fr = parse(run("strip_probe", "logic", s, 55))
-    right = fr.get(48, {}).get("logic.right")
-    if not right:
-        fail("strip close: the right pane did not show")
-        return
-    base = parse(run("strip_base", "logic", "5 layout splittrace on\n30 layout splittrace off\n31 quit discard\n", 35)).get(28, {})
-    x0, y0, w0, _ = right["node"]
-    # The close button: the second of two 18 px buttons at the strip's right end, 4 px in (drawPaneStrips).
-    bx = x0 + w0 - 4 - 18 + 9
-    by = y0 + 13
-    s = ("5 layout splittrace on\n30 layout open Browser\n50 move %g %g\n52 move %g %g\n55 down 0\n56 up 0\n70 layout splittrace off\n71 quit discard\n"
-         % (bx - 30, by, bx, by))
-    fr = parse(run("strip_close", "logic", s, 75))
-    gone = None
-    for k in range(55, 66):
-        now = fr.get(k, {})
-        if empty_regions(now):
-            fail("strip close: frame %d: empty regions %s" % (k, empty_regions(now)))
-            break
-        if gone is None and "logic.right" not in now:
-            gone = k
-    if gone is None:
-        fail("strip close: the right pane did not close")
-    elif base and "logic.tracks" in base and not same(fr[gone]["logic.tracks"]["node"], base["logic.tracks"]["node"]):
-        fail("strip close: the tracks at %s, %s without the pane" % (fr[gone]["logic.tracks"]["node"], base["logic.tracks"]["node"]))
-
-
-def switch_case():
-    """Clips' CPU panel closed in the frame the person switches to Smooth: back in Clips, no side panel (and
-    nothing empty), the main view as wide as before the panel opened."""
-    s = "5 layout splittrace on\n30 layout open Performance\n60 layout close Performance\n120 layout splittrace off\n121 quit discard\n"
-    fr = parse(run("switch_live", "live", s, 125, ["--switch-layout", "logic@60", "--switch-layout", "live@90"]))
-    base = fr.get(28, {})
-    if "live.side" not in fr.get(50, {}):
-        fail("switch: the side panel did not show")
-        return
-    back = [k for k in range(95, 118) if k in fr and "live.main" in fr[k]]
-    if not back:
-        fail("switch: no Clips frames after coming back")
-        return
-    for k in back:
-        if "live.side" in fr[k] or empty_regions(fr[k]):
-            fail("switch: frame %d back in Clips: side panel %s, empty regions %s" % (k, "live.side" in fr[k], empty_regions(fr[k])))
-            break
-    if base and not same(fr[back[-1]]["live.main"]["node"], base["live.main"]["node"]):
-        fail("switch: the main view at %s, was %s" % (fr[back[-1]]["live.main"]["node"], base["live.main"]["node"]))
-
-
 os.makedirs(OUT, exist_ok=True)
 rows = homes()
 for idx, layout, centre in LAYOUTS:
     if not ONLY or ONLY == layout:
         toggle_suite(idx, layout, centre, rows)
-if not ONLY or ONLY == "live":
-    two_windows()
-    dragged_size()
-    switch_case()
-if not ONLY or ONLY == "logic":
-    strip_close()
 print("%d failures" % len(failures))
 sys.exit(1 if failures else 0)

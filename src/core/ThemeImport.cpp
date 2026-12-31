@@ -7,6 +7,7 @@
 #include <fstream>
 #include <sstream>
 #include "Settings.h"
+#include "ClampSafe.h"
 
 namespace gl::themeimport {
 
@@ -32,7 +33,7 @@ std::string hexText(uint32_t rgb) {
   return b;
 }
 
-double clampd(double v, double lo, double hi) { return std::clamp(v, lo, hi); }
+double clampd(double v, double lo, double hi) { return gl::clampSafe(v, lo, hi); }
 
 }  // namespace
 

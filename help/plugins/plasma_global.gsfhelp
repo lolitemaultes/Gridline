@@ -1,0 +1,1152 @@
+--- topic
+id: plugin[gl.plasma]/params/mainVolume
+kind: pluginParam
+param: 0
+title: Output
+summary: The overall output level, up to +3 dB.
+keywords: [volume, output, level, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mainTuning
+kind: pluginParam
+param: 1
+title: Fine tune
+summary: Tunes the whole instrument by up to ±100 cents.
+keywords: [tune, fine, cents, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/amp
+kind: pluginParam
+param: 2
+title: Amp depth
+summary: How much Envelope 1 shapes each note's level; the middle is as set.
+keywords: [amp, envelope, level, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/portaTime
+kind: pluginParam
+param: 3
+title: Glide
+summary: How long the pitch slides between notes, up to 8 s.
+keywords: [glide, portamento, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+By default only overlapping notes glide; see Glide every note.
+
+--- topic
+id: plugin[gl.plasma]/params/portaCurve
+kind: pluginParam
+param: 4
+title: Glide curve
+summary: Bends the glide: fast at the start or at the end.
+keywords: [glide, curve, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/portaAlways
+kind: pluginParam
+param: 5
+title: Glide every note
+summary: Glides into every note, not only overlapping ones.
+keywords: [glide, always, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/portaScaled
+kind: pluginParam
+param: 6
+title: Constant glide rate
+summary: Makes longer jumps take longer to glide.
+keywords: [glide, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bendUp
+kind: pluginParam
+param: 7
+title: Bend up
+summary: How far the pitch wheel bends up, up to 48 semitones.
+keywords: [pitch bend, range, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bendDown
+kind: pluginParam
+param: 8
+title: Bend down
+summary: How far the pitch wheel bends down, up to 48 semitones.
+keywords: [pitch bend, range, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/pitchWheel
+kind: pluginParam
+param: 9
+title: Pitch wheel
+summary: The editor's pitch wheel; it adds to the keyboard's wheel.
+keywords: [pitch wheel, bend, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/modWheel
+kind: pluginParam
+param: 10
+title: Mod wheel
+summary: The editor's mod wheel, a source for the matrix.
+keywords: [mod wheel, modulation, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+A keyboard's mod wheel takes over until this is moved again.
+
+--- topic
+id: plugin[gl.plasma]/params/mono
+kind: pluginParam
+param: 11
+title: Mono
+summary: Plays one note at a time.
+keywords: [mono, voice, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Shown with Poly and Legato as one switch.
+
+--- topic
+id: plugin[gl.plasma]/params/legato
+kind: pluginParam
+param: 12
+title: Legato
+summary: Glides overlapping notes without restarting them.
+keywords: [legato, mono, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/poly
+kind: pluginParam
+param: 13
+title: Voices
+summary: How many notes can sound at once, 1 to 32.
+keywords: [voices, polyphony, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/voicePriority
+kind: pluginParam
+param: 14
+title: Steals
+summary: Which note gives way when all voices are busy: newest, oldest, highest, lowest or softest.
+keywords: [voice, steal, priority, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+With Oldest, a new note is dropped when every voice is held.
+
+--- topic
+id: plugin[gl.plasma]/params/limitSameNote
+kind: pluginParam
+param: 15
+title: One per key
+summary: Lets each key play only one voice at a time.
+keywords: [voice, key, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/swing
+kind: pluginParam
+param: 16
+title: Groove
+summary: Delays every second step of the arpeggiator, phrases and stepped LFOs; 50 % is straight.
+keywords: [swing, groove, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/swingDivision
+kind: pluginParam
+param: 17
+title: Groove grid
+summary: Which steps the groove swings: 1/4 to 1/32 notes.
+keywords: [swing, grid, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/transpose
+kind: pluginParam
+param: 18
+title: Transpose
+summary: Shifts every note by up to ±48 semitones.
+keywords: [transpose, pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/directVolume
+kind: pluginParam
+param: 19
+title: Direct out
+summary: The level of the sound that skips the main effects.
+keywords: [direct, level, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bus1Volume
+kind: pluginParam
+param: 20
+title: Send A level
+summary: The return level of send A; the middle is unchanged.
+keywords: [send, bus, level, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bus1Output
+kind: pluginParam
+param: 22
+title: Send A goes to
+summary: Where send A returns: into the main effects, or straight out.
+keywords: [send, bus, routing, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bus2Volume
+kind: pluginParam
+param: 21
+title: Send B level
+summary: The return level of send B; the middle is unchanged.
+keywords: [send, bus, level, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/bus2Output
+kind: pluginParam
+param: 23
+title: Send B goes to
+summary: Where send B returns: into the main effects, or straight out.
+keywords: [send, bus, routing, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/quality
+kind: pluginParam
+param: 24
+title: Quality
+summary: How much the oscillators are oversampled: Normal, High or Best (cleaner, more CPU).
+keywords: [quality, oversampling, cpu, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/legacyWarpMode
+kind: pluginParam
+param: 25
+title: Older morph phase
+summary: A setting kept from imported sounds; it does not change the sound.
+keywords: [compatibility, legacy, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+A compatibility setting for imported sounds; new sounds keep the first choice. It sits on the Compatibility card.
+
+--- topic
+id: plugin[gl.plasma]/params/disableSmoothing
+kind: pluginParam
+param: 26
+title: Instant changes
+summary: Turns off the short smoothing on each note's level when it changes.
+keywords: [smoothing, instant, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/concertA
+kind: pluginParam
+param: 27
+title: Concert A
+summary: The pitch of the A above middle C, from 400 to 480 Hz.
+keywords: [tuning, concert pitch, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/envelopeScaling
+kind: pluginParam
+param: 28
+title: All envelope times
+summary: Makes every envelope faster or slower, from 0.1 to 10 times.
+keywords: [envelope, time, scale, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfoScaling
+kind: pluginParam
+param: 29
+title: All LFO rates
+summary: Makes every LFO faster or slower, from 0.1 to 10 times.
+keywords: [lfo, rate, scale, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/lfoScaleRate
+kind: pluginParam
+param: 30
+title: Scale rates, not times
+summary: Makes All LFO rates multiply the rates instead of dividing them.
+keywords: [lfo, rate, scale, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mpe
+kind: pluginParam
+param: 31
+title: Per-note expression
+summary: Reads MPE: each note gets its own bend, slide and pressure.
+keywords: [mpe, expression, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mpeBendRange
+kind: pluginParam
+param: 32
+title: Per-note bend
+summary: How far a note's own bend reaches, up to 96 semitones.
+keywords: [mpe, bend, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mpeYBipolar
+kind: pluginParam
+param: 33
+title: Slide Y centred
+summary: Treats the slide (Y) as centred, so it moves both ways.
+keywords: [mpe, slide, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/key
+kind: pluginParam
+param: 34
+title: Key
+summary: The key the arpeggiator keeps its notes in; Off does not snap.
+keywords: [key, scale, arpeggiator, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Notes you play are not changed.
+
+--- topic
+id: plugin[gl.plasma]/params/keyFrom
+kind: pluginParam
+param: 2216
+title: Key from
+summary: Takes the arpeggiator's and scale steps' key from Key and Scale or from the song.
+keywords: [key, scale, song, chord lane, arpeggiator, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+In the Key and Scale list on the Play page. With the song's key, the arpeggiator snaps to the key change in effect where the song plays, from the exact step it falls on, and oscillators pitched in scale steps use it too. Where the song has no key, and when a pattern plays on its own, Key and Scale are used.
+
+--- topic
+id: plugin[gl.plasma]/params/scale
+kind: pluginParam
+param: 35
+title: Scale
+summary: The scale for the arpeggiator, and for oscillators set to step in scale steps.
+keywords: [scale, key, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/randomPan
+kind: pluginParam
+param: 36
+title: Random pan
+summary: Places each note at a random spot in the stereo field.
+keywords: [random, pan, humanize, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/randomDetune
+kind: pluginParam
+param: 37
+title: Random detune
+summary: Detunes each note by a random amount, up to 20 cents.
+keywords: [random, detune, humanize, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/randomCutoff
+kind: pluginParam
+param: 38
+title: Random cutoff
+summary: Moves each note's filter cutoff by a random amount.
+keywords: [random, cutoff, humanize, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/randomEnvTime
+kind: pluginParam
+param: 39
+title: Random times
+summary: Makes each note's envelopes a random amount faster or slower, up to ±50 %.
+keywords: [random, envelope, humanize, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/voiceCtrlSub
+kind: pluginParam
+param: 40
+title: Voice control: Sub
+summary: Whether per-note pan and detune apply to the sub.
+keywords: [voice, control, pan, detune, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/voiceCtrlA
+kind: pluginParam
+param: 41
+title: Voice control: oscillator A
+summary: Whether per-note pan and detune apply to oscillator A.
+keywords: [voice, control, pan, detune, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/voiceCtrlB
+kind: pluginParam
+param: 42
+title: Voice control: oscillator B
+summary: Whether per-note pan and detune apply to oscillator B.
+keywords: [voice, control, pan, detune, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/voiceCtrlC
+kind: pluginParam
+param: 43
+title: Voice control: oscillator C
+summary: Whether per-note pan and detune apply to oscillator C.
+keywords: [voice, control, pan, detune, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/voiceCtrlNoise
+kind: pluginParam
+param: 44
+title: Voice control: Noise
+summary: Whether per-note pan and detune apply to the noise.
+keywords: [voice, control, pan, detune, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/voiceCtrlSteps
+kind: pluginParam
+param: 45
+title: Voice control steps
+summary: How many steps the per-voice sequence has, 1 to 8.
+keywords: [voice, steps, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/arp
+kind: pluginParam
+param: 46
+title: Arpeggiator
+summary: Turns the arpeggiator on.
+keywords: [arpeggiator, arp, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/clipPlayer
+kind: pluginParam
+param: 47
+title: Clip player
+summary: Turns the phrase (clip) player on.
+keywords: [clip, phrase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/midiOut
+kind: pluginParam
+param: 48
+title: Send to other plugins
+summary: Sends the arpeggiator's or phrases' notes out as MIDI.
+keywords: [midi, out, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/noteLatch
+kind: pluginParam
+param: 49
+title: Hold notes
+summary: Keeps notes on until the next one is played.
+keywords: [latch, hold, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/arpRate
+kind: pluginParam
+param: 50
+title: Arp offset: rate
+summary: Moves the arpeggiator's rate up or down.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpShift
+kind: pluginParam
+param: 51
+title: Arp offset: shift
+summary: Shifts the arpeggiator's notes by up to ±24 semitones.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpRange
+kind: pluginParam
+param: 52
+title: Arp offset: octaves
+summary: Adds or removes octaves from the arpeggiator's range.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpOffset
+kind: pluginParam
+param: 53
+title: Arp offset: start step
+summary: Moves the step the arpeggiator starts on.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpRepeats
+kind: pluginParam
+param: 54
+title: Arp offset: repeats
+summary: Adds or removes repeats of each arpeggiated note.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpGate
+kind: pluginParam
+param: 55
+title: Arp offset: note length
+summary: Makes arpeggiated notes longer or shorter.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpChance
+kind: pluginParam
+param: 56
+title: Arp offset: chance
+summary: Raises or lowers the chance each step plays.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpRetrigRate
+kind: pluginParam
+param: 57
+title: Arp offset: start over rate
+summary: Moves how often the arpeggiator starts over.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpVeloDecay
+kind: pluginParam
+param: 58
+title: Arp offset: velocity fall
+summary: Changes how fast the velocity falls over the steps.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpVeloTarget
+kind: pluginParam
+param: 59
+title: Arp offset: velocity floor
+summary: Moves the velocity the fall ends at.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpTranspose
+kind: pluginParam
+param: 60
+title: Arp offset: transpose
+summary: Transposes the arpeggiator by up to ±24 semitones.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpWrapTranspose
+kind: pluginParam
+param: 61
+title: Arp offset: wrap transpose
+summary: Moves the transpose added when the pattern wraps.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpWrapRange
+kind: pluginParam
+param: 62
+title: Arp offset: wrap range
+summary: Moves how often the pattern wraps.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/arpWrapPhantom
+kind: pluginParam
+param: 63
+title: Arp offset: wrap ghost notes
+summary: Turns on ghost notes at the wrap, above the middle.
+keywords: [arpeggiator, offset, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset on the current arpeggiator setting, for links and automation: the middle leaves the setting as it is.
+
+--- topic
+id: plugin[gl.plasma]/params/clipTranspose
+kind: pluginParam
+param: 64
+title: Clip offset: transpose
+summary: Transposes the phrase by up to ±24 semitones.
+keywords: [clip, transpose, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset for links and automation; the middle leaves it as set.
+
+--- topic
+id: plugin[gl.plasma]/params/clipRate
+kind: pluginParam
+param: 65
+title: Clip offset: rate
+summary: Plays the phrase faster or slower, in doublings.
+keywords: [clip, rate, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset for links and automation; the middle leaves it as set.
+
+--- topic
+id: plugin[gl.plasma]/params/clipOffset
+kind: pluginParam
+param: 66
+title: Clip offset: start
+summary: Moves where in the phrase playback starts.
+keywords: [clip, start, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+An offset for links and automation; the middle leaves it as set.
+
+--- topic
+id: plugin[gl.plasma]/params/triggerOctave
+kind: pluginParam
+param: 67
+title: Trigger octave
+summary: The octave whose keys start arpeggiator and phrase slots instead of playing notes.
+keywords: [trigger, octave, slots, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/macro{n}
+kind: pluginParam
+param: 661
+title: Macro {n}
+summary: One control you can link to many others through the matrix.
+keywords: [macro, matrix, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+On its own it does nothing.
+
+--- topic
+id: plugin[gl.plasma]/params/lfoBus{n}
+kind: pluginParam
+param: 669
+title: LFO bus {n}
+summary: Moves the LFO points linked to it, for shapes that change.
+keywords: [lfo, bus, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+It acts only through the links set on LFO points.
+
+--- topic
+id: plugin[gl.plasma]/params/retriggerNote
+kind: pluginParam
+param: 685
+title: Retrigger: note
+summary: Restarts everything when a legato note is played.
+keywords: [retrigger, legato, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+For legato notes it is a chance: at 100 % it always restarts. As a matrix target, it restarts when the link rises past the top.
+
+--- topic
+id: plugin[gl.plasma]/params/retriggerOscA
+kind: pluginParam
+param: 686
+title: Retrigger: oscillator A
+summary: Restarts oscillator A's phase on legato notes.
+keywords: [retrigger, phase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+For legato notes it is a chance: at 100 % it always restarts. As a matrix target, it restarts when the link rises past the top.
+
+--- topic
+id: plugin[gl.plasma]/params/retriggerOscB
+kind: pluginParam
+param: 687
+title: Retrigger: oscillator B
+summary: Restarts oscillator B's phase on legato notes.
+keywords: [retrigger, phase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+For legato notes it is a chance: at 100 % it always restarts. As a matrix target, it restarts when the link rises past the top.
+
+--- topic
+id: plugin[gl.plasma]/params/retriggerOscC
+kind: pluginParam
+param: 688
+title: Retrigger: oscillator C
+summary: Restarts oscillator C's phase on legato notes.
+keywords: [retrigger, phase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+For legato notes it is a chance: at 100 % it always restarts. As a matrix target, it restarts when the link rises past the top.
+
+--- topic
+id: plugin[gl.plasma]/params/retriggerSub
+kind: pluginParam
+param: 689
+title: Retrigger: the sub
+summary: Restarts the sub's phase on legato notes.
+keywords: [retrigger, phase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+For legato notes it is a chance: at 100 % it always restarts. As a matrix target, it restarts when the link rises past the top.
+
+--- topic
+id: plugin[gl.plasma]/params/retriggerNoise
+kind: pluginParam
+param: 690
+title: Retrigger: the noise
+summary: Restarts the noise's phase on legato notes.
+keywords: [retrigger, phase, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+For legato notes it is a chance: at 100 % it always restarts. As a matrix target, it restarts when the link rises past the top.
+
+--- topic
+id: plugin[gl.plasma]/params/retriggerEnv{n}
+kind: pluginParam
+param: 691
+title: Retrigger: envelope {n}
+summary: Restarts envelope {n} on legato notes.
+keywords: [retrigger, envelope, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+For legato notes it is a chance: at 100 % it always restarts. As a matrix target, it restarts when the link rises past the top.
+
+--- topic
+id: plugin[gl.plasma]/params/retriggerLfo{n}
+kind: pluginParam
+param: 694
+title: Retrigger: LFO {n}
+summary: Restarts LFO {n} on legato notes.
+keywords: [retrigger, lfo, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+For legato notes it is a chance: at 100 % it always restarts. As a matrix target, it restarts when the link rises past the top.
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}Source
+kind: pluginParam
+param: 704
+title: Link {n} source
+summary: What drives matrix link {n}: an envelope, LFO, note value, macro, controller or audio.
+keywords: [matrix, source, link, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}Amount
+kind: pluginParam
+param: 705
+title: Link {n} depth
+summary: How far link {n} moves its control, either way.
+keywords: [matrix, depth, amount, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}Bipolar
+kind: pluginParam
+param: 706
+title: Link {n} centred
+summary: Makes a one-way source move both ways around its middle.
+keywords: [matrix, bipolar, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}Destination
+kind: pluginParam
+param: 707
+title: Link {n} target
+summary: The control link {n} moves: any continuous control, or an effect parameter.
+keywords: [matrix, target, destination, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}AuxSource
+kind: pluginParam
+param: 708
+title: Link {n} scale-by
+summary: A second source that scales link {n}, for example velocity.
+keywords: [matrix, aux, scale, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}AuxInvert
+kind: pluginParam
+param: 709
+title: Link {n} scale-by inverted
+summary: Turns link {n}'s scale-by source upside down.
+keywords: [matrix, aux, invert, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}Output
+kind: pluginParam
+param: 710
+title: Link {n} trim
+summary: A final level on link {n}.
+keywords: [matrix, trim, output, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}Bypass
+kind: pluginParam
+param: 711
+title: Link {n} bypass
+summary: Turns link {n} off without losing its settings.
+keywords: [matrix, bypass, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}Curve
+kind: pluginParam
+param: 712
+title: Link {n} curve
+summary: Bends how link {n}'s source maps to its depth.
+keywords: [matrix, curve, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}AuxCurve
+kind: pluginParam
+param: 713
+title: Link {n} scale-by curve
+summary: Bends link {n}'s scale-by source.
+keywords: [matrix, aux, curve, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}SmoothRise
+kind: pluginParam
+param: 714
+title: Link {n} rise
+summary: Smooths link {n} as it rises.
+keywords: [matrix, smooth, rise, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/mod{n}SmoothFall
+kind: pluginParam
+param: 715
+title: Link {n} fall
+summary: Smooths link {n} as it falls.
+keywords: [matrix, smooth, fall, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/fx{n}Type
+kind: pluginParam
+param: 1472
+title: Effect slot {n} type
+summary: The effect in slot {n}: drive, modulation, echo, dynamics, space, EQ, filter and more.
+keywords: [effect, slot, type, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+Slots sit in the main chain or in send A or B. Split modules divide a chain into bands for the effects after them.
+
+--- topic
+id: plugin[gl.plasma]/params/fx{n}On
+kind: pluginParam
+param: 1473
+title: Effect slot {n} on
+summary: Turns effect slot {n} on or off.
+keywords: [effect, slot, bypass, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/unisonMix
+kind: pluginParam
+param: 2193
+title: Stack voice pan
+summary: How unison voices spread: evenly, or alternating hard left and right.
+keywords: [unison, pan, stereo, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plasma]/params/multisampleLevel
+kind: pluginParam
+param: 2196
+title: Multisample level
+summary: Plays multisamples at unity, or at their map's own levels.
+keywords: [multisample, level, compatibility, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+A compatibility setting for imported sounds; new sounds keep the first choice. It sits on the Compatibility card.
+
+--- topic
+id: plugin[gl.plasma]/params/envelopeCurves
+kind: pluginParam
+param: 2197
+title: Envelope curves
+summary: How strongly envelope curves bend: gentle (new sounds) or steep.
+keywords: [envelope, curve, compatibility, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+A compatibility setting for imported sounds; new sounds keep the first choice. It sits on the Compatibility card.
+
+--- topic
+id: plugin[gl.plasma]/params/wavetableLaw
+kind: pluginParam
+param: 2198
+title: Wavetable law
+summary: How wavetables, FM and phase distortion behave: classic or imported.
+keywords: [wavetable, compatibility, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+A compatibility setting for imported sounds; new sounds keep the first choice. It sits on the Compatibility card.
+
+--- topic
+id: plugin[gl.plasma]/params/matrixLaw
+kind: pluginParam
+param: 2199
+title: Matrix law
+summary: How links move their controls: classic or imported.
+keywords: [matrix, compatibility, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+A compatibility setting for imported sounds; new sounds keep the first choice. It sits on the Compatibility card.
+
+--- topic
+id: plugin[gl.plasma]/params/lfoLaw
+kind: pluginParam
+param: 2202
+title: LFO law
+summary: How LFO rise, delay and smoothing behave: classic or imported.
+keywords: [lfo, compatibility, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+A compatibility setting for imported sounds; new sounds keep the first choice. It sits on the Compatibility card.
+
+--- topic
+id: plugin[gl.plasma]/params/busChain
+kind: pluginParam
+param: 2203
+title: Send chaining
+summary: Feeds one send into the other.
+keywords: [send, bus, chain, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+With both ways, neither send reaches the output.
+
+--- topic
+id: plugin[gl.plasma]/params/granularLaw
+kind: pluginParam
+param: 2204
+title: Granular law
+summary: How grain density and length are scaled: classic or imported.
+keywords: [granular, compatibility, plasma]
+tags: [plugins, instruments]
+status: draft
+---
+A compatibility setting for imported sounds; new sounds keep the first choice. It sits on the Compatibility card.

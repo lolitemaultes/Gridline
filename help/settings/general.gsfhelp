@@ -1,0 +1,51 @@
+--- topic
+id: settings/general/defaultTemplate
+kind: setting
+title: Default template
+summary: The template a new project starts from; empty uses the built-in Starter kit.
+keywords: [template, new project]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/general/demoShown
+kind: setting
+title: Demo shown
+summary: Set once the demo song was opened on the first start.
+keywords: [demo, first run]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/general/language
+kind: setting
+title: Display language
+summary: The interface language; a change applies at once and asks whether to keep it.
+keywords: [language, translation]
+tags: [settings]
+status: draft
+---
+Languages less than 90 % translated are listed as coming.
+
+--- topic
+id: settings/general/launcher
+kind: setting
+title: Show the welcome screen
+summary: Gridline starts on the welcome screen with recent projects, templates and the demo.
+keywords: [welcome, start, launcher]
+tags: [settings]
+status: draft
+---
+A project opened from a file goes straight in.
+
+--- topic
+id: settings/general/startup
+kind: setting
+title: Start without the welcome screen
+summary: What opens without the welcome screen: the template, an empty project, or the last one.
+keywords: [start, template]
+tags: [settings]
+status: draft
+---

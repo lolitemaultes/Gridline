@@ -10,11 +10,11 @@
 #include "App.h"
 #include "Keys.h"
 #include "LayoutStyleUi.h"
-#include "LogicPlugins.h"
 #include "Widgets.h"
 #include "WindowRaise.h"
 #include "Windows.h"
 #include "imgui_hooks/ImGuiItemHook.h"
+#include "GsfLive.h"
 
 namespace gl::menudef {
 
@@ -136,6 +136,7 @@ void emit(App& a, const Menu& m, imhook::MenuWalker* w) {
           emit(a, e.children, nullptr);
           ImGui::EndMenu();
         }
+        if (!e.label && e.dynLabel) gsf::live::item("effectOnMixerTrack");  // K-482 H1: the one label-less submenu (Add > Effect on <track>, Menus.cpp; MenuStyles.cpp finds it by the same test); after EndMenu the last item is its row again
         break;
       }
       case Kind::Provider: {

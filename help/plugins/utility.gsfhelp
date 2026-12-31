@@ -1,0 +1,133 @@
+--- topic
+id: plugin[gl.utility]
+kind: window
+title: Utility
+summary: A utility for gain, pan, width, polarity, channel swap and mono.
+keywords: [gain, pan, width, mono]
+tags: [plugins, effects]
+status: draft
+---
+You can invert or mute either side or both, remove DC offset and choose among three pan laws.
+
+--- topic
+id: plugin[gl.utility]/params/gain
+kind: pluginParam
+param: 0
+title: Gain
+summary: Boosts or cuts the level, from −36 to +24 dB.
+keywords: [gain, volume]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.utility]/params/pan
+kind: pluginParam
+param: 1
+title: Pan
+summary: Moves the sound left or right.
+keywords: [pan, balance]
+tags: [plugins, effects]
+status: draft
+---
+How it moves depends on the pan law.
+
+--- topic
+id: plugin[gl.utility]/params/width
+kind: pluginParam
+param: 2
+title: Width
+summary: How wide the stereo image is: 0 is mono, 200% is extra wide.
+keywords: [width, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.utility]/params/invertPolarity
+kind: pluginParam
+param: 3
+title: Invert polarity
+summary: Flips the polarity of the side or sides chosen in Invert which.
+keywords: [invert, polarity, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.utility]/params/swapLR
+kind: pluginParam
+param: 4
+title: Swap L/R
+summary: Swaps the left and right sides.
+keywords: [swap, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.utility]/params/invertWhich
+kind: pluginParam
+param: 5
+title: Invert which
+summary: Which side Invert polarity flips: both, left or right.
+keywords: [invert, side]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.utility]/params/mute
+kind: pluginParam
+param: 6
+title: Mute
+summary: Silences the side or sides chosen in Mute which.
+keywords: [mute]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.utility]/params/muteWhich
+kind: pluginParam
+param: 7
+title: Mute which
+summary: Which side Mute silences: both, left or right.
+keywords: [mute, side]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.utility]/params/removeDc
+kind: pluginParam
+param: 8
+title: Remove DC
+summary: Removes any offset that pushes the wave off centre.
+keywords: [dc offset]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.utility]/params/panLaw
+kind: pluginParam
+param: 9
+title: Pan law
+summary: How panning works: balance, constant power, or folded balance.
+keywords: [pan law, balance]
+tags: [plugins, effects]
+status: draft
+---
+Balance turns one side down. Constant power keeps the loudness even. Folded balance also moves the quieter side into the louder one.
+
+--- topic
+id: plugin[gl.utility]/params/mono
+kind: pluginParam
+param: 10
+title: Mono
+summary: Sums the sound to mono.
+keywords: [mono]
+tags: [plugins, effects]
+status: draft
+---

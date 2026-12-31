@@ -1,0 +1,51 @@
+--- topic
+id: settings/backup/autosave
+kind: setting
+title: Save the project file too
+summary: Also saves the project file itself every few minutes, once it has been saved.
+keywords: [autosave, save, versions]
+tags: [settings]
+status: draft
+---
+Versions are kept either way.
+
+--- topic
+id: settings/backup/autosaveMinutes
+kind: setting
+title: Autosave every
+summary: How often autosave writes the project file, 1 to 60 minutes.
+keywords: [autosave, minutes]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/backup/frequency
+kind: setting
+title: Backup frequency (earlier setting)
+summary: The old timed backup setting; the first start copies it into how often versions are kept.
+keywords: [backup, versions]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/backup/location
+kind: setting
+title: Where versions are kept
+summary: Versions go to Gridline's settings folder, or beside a saved project.
+keywords: [versions, folder, backup]
+tags: [settings]
+status: draft
+---
+Beside the project they go into a folder named after it, ending in Versions.
+
+--- topic
+id: settings/backup/maxCount
+kind: setting
+title: Old backups kept
+summary: How many backups the earlier backup system keeps; it only lists old backups now.
+keywords: [backup]
+tags: [settings]
+status: draft
+---

@@ -6,8 +6,8 @@
 # scrolls, and a display group, so a filter can hide a new channel.
 #   Ways in: the playlist drop (the browser's drop path) with the rack scrolled to its end; a file
 #   from outside the app dropped on the playlist with the rack showing one group; a file dropped on
-#   the rack itself (a sampler, not an audio clip) with the rack scrolled; audio dropped in Clips,
-#   Smooth and the Tracker, then Studio; an older project opened. Recording, renders, Chop and stems
+#   the rack itself (a sampler, not an audio clip) with the rack scrolled; audio dropped in the
+#   Tracker, then Studio; an older project opened. Recording, renders, Chop and stems
 #   are covered by the engine test (tests/test_k349_audio_rack.cpp).
 #   Then on an audio clip channel's row: a click on its name selects it and opens its settings, rename and delete are
 #   one undo step each, and deleting the channel takes its clip with it (undo brings both back).
@@ -149,8 +149,8 @@ run(rackdrop "${OUT}/big.gridline.json" 60
     "8 sdlmove 700 500\n10 wheel -40\n20 browser drag \"${media}/rack drop.wav\"\n40 channels\n44 rack\n50 quit discard\n")
 check("file dropped on the rack, rack scrolled" "${out_rackdrop}" "channels frame 40:" "rack frame 44:" "rack drop" 0)
 
-# 4. Clips, Smooth and the Tracker: audio dropped there, then Studio's rack.
-foreach(lay live logic tracker)
+# 4. The Tracker: audio dropped there, then Studio's rack.
+foreach(lay tracker)
   run(${lay} "${OUT}/big.gridline.json" 90
       "20 audio \"${media}/loop one.wav\" 3 2\n50 layout open Channel rack\n70 channels\n74 rack\n76 shot \"${OUT}/${lay}/rack.ppm\"\n80 quit discard\n"
       --layout ${lay} --switch-layout studio@30)

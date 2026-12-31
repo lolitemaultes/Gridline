@@ -61,9 +61,9 @@ clip at the same time.
 ## Warp mode in every waveform
 
 The same teal **Warp** button sits in every view that shows a sample's waveform: the Audio clip
-window (its waveform and its **Sample warp** module) and Kerf. In Smooth it is called **Flex**.
-The key toggles it while the pointer is over the waveform: **W** in Studio, **Alt+W** in Clips,
-Smooth and Tracker. Both can be changed in Settings > Keys, under Waveform.
+window (its waveform and its **Sample warp** module) and Kerf.
+The key toggles it while the pointer is over the waveform: **W** in Studio, **Alt+W** in the
+Tracker. Both can be changed in Settings > Keys, under Waveform.
 
 - **Audio clip window.** The Warp tool edits the clip's own markers on the window's waveform, with
   the same clicks, drags and keys as the playlist's Warp tool.

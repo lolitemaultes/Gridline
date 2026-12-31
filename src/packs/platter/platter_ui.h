@@ -102,6 +102,7 @@ std::string keyName(int key, bool minor);
 ImVec2 panel(ImDrawList* dl, App& a, ImVec2 p0, ImVec2 p1, const char* title, const char* caption = nullptr);
 // Flat button (icon and / or text); `on` lights it (the hot role), `primary` fills it with the accent.
 bool button(const char* id, ImVec2 p0, ImVec2 size, const char* text, bool on, const char* hint, int icon = -1, bool primary = false);
+float buttonNeed(const char* text, int icon, float h, float minW);
 // Pills (segmented choice).
 bool pills(App& a, const char* id, ImVec2 p0, float w, float h, const char* const* labels, int count, int& cur, const char* const* hints = nullptr);
 // A padlock (open when `open`), centred.

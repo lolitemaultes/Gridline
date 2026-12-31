@@ -56,6 +56,10 @@ std::vector<FileRef> fileRefs(const Song& song);
 std::vector<std::string> chunkFileNames(const std::string& data);
 bool isAudioName(const std::string& path);
 
+// The mixer tracks a sound of `owner` (a clip, a channel or a mixer track) passes on its way to the
+// master, itself and the master included; empty when the owner is not known.
+std::vector<const MixerTrack*> routeOf(const Song& song, ObjectId owner);
+
 // A render of the project was written to `path`: its sidecar names every file
 // the project refers to (which parts went in is not known). False when none.
 bool writeRenderOrigin(const Song& song, const std::string& path);
@@ -65,6 +69,9 @@ bool writeRenderOrigin(const Song& song, const std::string& path);
 // (`hashes`, see PassOptions); the trail of version 2 maps is read into FileIn::trail.
 Measurement scan(const Song& song, bool decode = false, HashCache* hashes = nullptr);
 // The full measurement (renders the project; can take a while for long songs).
+// K-602: whether reads made of `a` still hold for `b`: nothing changed but what is written about the song (the receipt
+// itself, the project's details, what exports and versions keep). Anything else counts as a change.
+bool sameToRead(const Song& a, const Song& b);
 Measurement measure(const Song& song, const PassOptions& o = {});
 
 }  // namespace gl::receipt

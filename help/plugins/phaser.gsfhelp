@@ -1,0 +1,286 @@
+--- topic
+id: plugin[gl.phaser]
+kind: window
+title: Phaser
+summary: A phaser that sweeps notches through the sound, with stereo offset and feedback.
+keywords: [phaser, sweep, notches, modulation]
+tags: [plugins, effects]
+status: draft
+---
+You set the sweep by a centre and depth or by its lowest and highest frequency. It has up to 23 stages, feedback and a stereo phase offset. There are two engines, Legacy and Reference, and each one has its own set of controls.
+
+--- topic
+id: plugin[gl.phaser]/params/stages
+kind: pluginParam
+param: 0
+title: Stages
+summary: How many stages the phaser has: more makes more notches.
+keywords: [stages, notches]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/rate
+kind: pluginParam
+param: 1
+title: Rate
+summary: How fast the sweep runs, in Hz.
+keywords: [rate, speed, lfo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/depth
+kind: pluginParam
+param: 2
+title: Depth
+summary: How far the sweep moves around the centre, up to two octaves either way.
+keywords: [depth, sweep]
+tags: [plugins, effects]
+status: draft
+---
+Only with the sweep range set to centre and depth. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/centre
+kind: pluginParam
+param: 3
+title: Centre
+summary: The frequency the sweep moves around.
+keywords: [centre, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Only with the sweep range set to centre and depth. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/feedback
+kind: pluginParam
+param: 4
+title: Feedback
+summary: Feeds the sound back for sharper notches; negative flips it.
+keywords: [feedback, resonance]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/mix
+kind: pluginParam
+param: 5
+title: Mix
+summary: How much of the phased sound is heard.
+keywords: [mix, wet]
+tags: [plugins, effects]
+status: draft
+---
+At 100% half the dry sound is still heard. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/sweepRange
+kind: pluginParam
+param: 6
+title: Sweep range
+summary: Set the sweep by a centre and depth, or by its lowest and highest frequency.
+keywords: [sweep, range]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/minFreq
+kind: pluginParam
+param: 7
+title: Min freq
+summary: The lowest frequency of the sweep.
+keywords: [sweep, minimum, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Only with the sweep range set to min and max. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/maxFreq
+kind: pluginParam
+param: 8
+title: Max freq
+summary: The highest frequency of the sweep.
+keywords: [sweep, maximum, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Only with the sweep range set to min and max. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/stereoPhase
+kind: pluginParam
+param: 9
+title: Stereo phase
+summary: Offsets the right side's sweep for a wider sound, up to 180°.
+keywords: [stereo, phase, width]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/output
+kind: pluginParam
+param: 10
+title: Output
+summary: Boosts or cuts the output.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/lfoShape
+kind: pluginParam
+param: 11
+title: LFO shape
+summary: The sweep's shape: sine or triangle.
+keywords: [lfo, shape]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/manualNoLfo
+kind: pluginParam
+param: 12
+title: Manual (no LFO)
+summary: Stops the sweep and holds it at its lowest point.
+keywords: [manual, lfo, static]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/engine
+kind: pluginParam
+param: 13
+title: Engine
+summary: Legacy or Reference: each engine uses its own set of controls.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.phaser]/params/sweepFrequency
+kind: pluginParam
+param: 14
+title: Sweep frequency
+summary: How fast the sweep runs; at 0 it stops.
+keywords: [sweep, rate, speed]
+tags: [plugins, effects]
+status: draft
+---
+Frequency range sets the top speed. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/frequencyRange
+kind: pluginParam
+param: 15
+title: Frequency range
+summary: The top sweep speed: small up to 2 Hz, large up to 10 Hz.
+keywords: [range, speed]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/minDepth
+kind: pluginParam
+param: 16
+title: Min depth
+summary: Sets the top of the sweep; higher lowers it.
+keywords: [depth, sweep]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/maxDepth
+kind: pluginParam
+param: 17
+title: Max depth
+summary: Sets the bottom of the sweep; higher lowers it.
+keywords: [depth, sweep]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/stereo
+kind: pluginParam
+param: 18
+title: Stereo
+summary: Offsets the right side's sweep for a wider sound, up to 180°.
+keywords: [stereo, phase, width]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/stages[#param:19]
+kind: pluginParam
+param: 19
+title: Stages
+summary: How many stages the phaser has, 3 to 23: more makes more notches.
+keywords: [stages, notches]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/feedback[#param:20]
+kind: pluginParam
+param: 20
+title: Feedback
+summary: Feeds the sound back for sharper notches.
+keywords: [feedback, resonance]
+tags: [plugins, effects]
+status: draft
+---
+The output is turned down as feedback rises; at the very top it is silent. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/dry
+kind: pluginParam
+param: 21
+title: Dry
+summary: The balance of dry and phased sound; the middle gives the deepest notches.
+keywords: [dry, wet, mix]
+tags: [plugins, effects]
+status: draft
+---
+At the top the effect is off. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.phaser]/params/outputGain
+kind: pluginParam
+param: 22
+title: Output gain
+summary: Boosts or cuts the output.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+The middle is unity with no feedback. Only the Reference engine uses it.

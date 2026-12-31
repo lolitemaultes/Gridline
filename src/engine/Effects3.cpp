@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include "EffectRest.h"
 #include "../core/PluginParams.h"
 #include "Dsp.h"
 #include "Effects.h"
@@ -255,6 +256,10 @@ class MaximizerFx final : public Effect {
   }
   // The processed and the dry signal are both delayed by the look-ahead.
   int latencyFor(const PluginState& s, double sr) const override { return lookahead(s, sr); }
+  // K-142 / K-481: at rest its idle render runs on unheard (EffectRest.h), so the limiter and band envelopes
+  // keep recovering through the gap (a slow release froze part-way and the next sound came out with the old
+  // gain reduction).
+  void rested(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx, int n) override { restRenderFx(*this, s, aux, ctx, n); }
 
  private:
   static int lookahead(const PluginState& s, double sr) {

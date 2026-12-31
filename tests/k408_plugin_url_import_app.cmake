@@ -3,7 +3,7 @@
 # Verifies: WAV lands in <project>/Imported with .source.json sidecar, plugin state loads the
 # WAV directly (no stray playlist clip added), undo reverts it, and collab shares the WAV.
 cmake_minimum_required(VERSION 3.16)
-set(ENV{GRIDLINE_DEV_SCRIBE} "1")  # Scribe is held for 0.8.0 (src/core/HeldFeatures.h): offered in this run only
+set(ENV{GRIDLINE_DEV_SCRIBE} "1")  # Scribe is public in 0.8.0; kept so these runs still offer it if it is held again (src/core/HeldFeatures.h)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 set(ENV{SDL_AUDIODRIVER} "dummy")

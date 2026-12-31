@@ -120,4 +120,20 @@ inline constexpr bool artBipolar(int unit, int a) {
   return a == 0 || (unit < kOps && (a == OaPitch || a == OaPhase)) || (unit >= kOps && unit < kOps + kFilters && (a == FaCut || a == FaRes));
 }
 
+// Editor geometry (design px) for the captioned wells: a caption is the 9 pt mono tag drawn
+// kCaptionTop below the well's top edge; whatever the well plots must stay below it.
+namespace geo {
+inline constexpr float kCaptionTop = 4.0f;   // caption's top inside its well
+inline constexpr float kCaptionLine = 9.0f;  // 9 pt mono line (ascender to descender)
+inline constexpr float kCaptionBottom = kCaptionTop + kCaptionLine;
+inline constexpr float kInset = 4.0f;        // plot inset from the well's edges
+inline constexpr float kPlotTop = 16.0f;     // first plot row in a captioned well
+// One-cycle scope: the wave's centre line and half-height inside a well of height h.
+inline constexpr float scopeCentre(float h) { return kPlotTop + (h - kPlotTop) * 0.5f; }
+inline constexpr float scopeHalf(float h) { return (h - kPlotTop) * 0.36f; }
+inline constexpr float kScopeStroke = 1.6f;  // half of the glow stroke reaches this far
+// Harmonic bars: the row a full (1.0) bar reaches inside a band well.
+inline constexpr float barTop() { return kPlotTop; }
+}  // namespace geo
+
 }  // namespace gl::packs::synths::mfm

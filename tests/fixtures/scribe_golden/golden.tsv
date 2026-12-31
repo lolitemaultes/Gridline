@@ -1,0 +1,54 @@
+mac-x64	audio	c7b1fc0788548020
+mac-x64	analysis	a5bbeef40d2fd6ff
+mac-x64	take neutral	c7b1fc0788548020
+mac-x64	key neutral	4a9e094624c711a1
+any	rms neutral	0.0939767888 0
+mac-x64	take pitch	2b544b774471affd
+mac-x64	key pitch	f5f20e3d4c317acc
+any	rms pitch	0.0923159963 0.0789397857
+mac-x64	take pitch-fallback	b80e1a684ae2989a
+mac-x64	key pitch-fallback	f5f20e3d4c317acc
+any	rms pitch-fallback	0.0928995786 0.0793915788
+mac-x64	take pitch-nevercopy	2b544b774471affd
+mac-x64	key pitch-nevercopy	f5f20e3d4c317acc
+any	rms pitch-nevercopy	0.0923159963 0.0789397857
+mac-x64	take fine-formant	7f95a18debcbc3c7
+mac-x64	key fine-formant	d6a287d5c853e631
+any	rms fine-formant	0.0929265099 0.132078268
+mac-x64	take time	ed6bc9504736e8d2
+mac-x64	key time	22c9932abf5111ef
+any	rms time	0.094523908 0.119281444
+mac-x64	take vibrato	582b6145b80bbade
+mac-x64	key vibrato	92049e179e24de6c
+any	rms vibrato	0.0916579098 0.0763229146
+mac-x64	take level	3172a184a25ac832
+mac-x64	key level	81f60571d8d8aad9
+any	rms level	0.0790773415 0.0471834936
+mac-x64	take globals	436b0077eaaffe00
+mac-x64	key globals	9fe094e23b46052d
+any	rms globals	0.0910934129 0.113230052
+mac-x64	take curve	9c5114c9ccde380d
+mac-x64	key curve	1b2cc9f4358de878
+any	rms curve	0.0939760594 0.0435222408
+linux-x64	audio	c7b1fc0788548020
+linux-x64	analysis	a5bbeef40d2fd6ff
+linux-x64	take neutral	c7b1fc0788548020
+linux-x64	key neutral	4a9e094624c711a1
+linux-x64	take pitch	2b544b774471affd
+linux-x64	key pitch	f5f20e3d4c317acc
+linux-x64	take pitch-fallback	d8d679e8cbd539ed
+linux-x64	key pitch-fallback	f5f20e3d4c317acc
+linux-x64	take pitch-nevercopy	2b544b774471affd
+linux-x64	key pitch-nevercopy	f5f20e3d4c317acc
+linux-x64	take fine-formant	7f95a18debcbc3c7
+linux-x64	key fine-formant	d6a287d5c853e631
+linux-x64	take time	ed6bc9504736e8d2
+linux-x64	key time	22c9932abf5111ef
+linux-x64	take vibrato	582b6145b80bbade
+linux-x64	key vibrato	92049e179e24de6c
+linux-x64	take level	3172a184a25ac832
+linux-x64	key level	81f60571d8d8aad9
+linux-x64	take globals	436b0077eaaffe00
+linux-x64	key globals	9fe094e23b46052d
+linux-x64	take curve	9c5114c9ccde380d
+linux-x64	key curve	1b2cc9f4358de878

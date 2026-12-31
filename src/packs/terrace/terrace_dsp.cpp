@@ -12,6 +12,7 @@
 #include "../../engine/ShaperSteps.h"
 #include "../Packs.h"
 #include "terrace.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::terrace {
 
@@ -34,7 +35,7 @@ constexpr double kBeatBias = 1e-9;
 
 // RBJ sections (bilinear, prewarped at hz): 0 low pass, 1 high pass, 2 all pass.
 void rbj(Section& s, int type, double sr, double hz, double q) {
-  hz = std::clamp(hz, 10.0, sr * 0.49);
+  hz = gl::clampSafe(hz, 10.0, sr * 0.49);
   const double w = kTwoPi * hz / sr, cw = std::cos(w), sw = std::sin(w), alpha = sw / (2.0 * q), a0 = 1 + alpha;
   double b0, b1, b2;
   if (type == 0) b0 = (1 - cw) / 2, b1 = 1 - cw, b2 = (1 - cw) / 2;
@@ -81,6 +82,7 @@ struct Telemetry {
   std::atomic<float> play[kBands][kLanes];
   std::atomic<float> level[kBands];
   std::atomic<float> lfo[kLfos];
+  std::atomic<float> lfoAt[kLfos];  // K-538: where each LFO reads its shape, in cycles before its Phase, 0 .. 2
   std::atomic<float> follower{0}, sidechain{0};
   std::atomic<int> pattern{0}, chainSlot{-1};
   std::atomic<bool> playing{false};
@@ -89,6 +91,7 @@ struct Telemetry {
       for (auto& l : b) l.store(-1, std::memory_order_relaxed);
     for (auto& l : level) l.store(0, std::memory_order_relaxed);
     for (auto& l : lfo) l.store(0, std::memory_order_relaxed);
+    for (auto& l : lfoAt) l.store(0, std::memory_order_relaxed);
   }
 };
 
@@ -156,7 +159,7 @@ class TerraceFx final : public Effect {
         else if (src == NsInput) ok = h.kind == NoteHitBus::Input;
         else ok = h.kind == NoteHitBus::Note && h.port >= 0 && (port < 0 || h.port == port);
         if (!ok) continue;
-        NoteAt e{std::clamp(static_cast<int>(h.offset), 0, std::max(0, n - 1)), h.note, h.kind != NoteHitBus::ClipStart};
+        NoteAt e{gl::clampSafe(static_cast<int>(h.offset), 0, std::max(0, n - 1)), h.note, h.kind != NoteHitBus::ClipStart};
         int at = noteN++;
         for (; at > 0 && notes[at - 1].off > e.off; --at) notes[at] = notes[at - 1];
         notes[at] = e;
@@ -334,8 +337,9 @@ class TerraceFx final : public Effect {
         const double x[2] = {L[i], R[i]};
         double band[2][kBands];
         for (int c = 0; c < 2; ++c) xo_[c].split(x[c], band[c]);
-        const double folIn = folSrc == 0 ? std::max(std::fabs(x[0]), std::fabs(x[1]))
-                                         : (folSrc <= bands ? std::max(std::fabs(band[0][folSrc - 1]), std::fabs(band[1][folSrc - 1])) : 0.0);
+        // K-535: "Band 4" with 3 bands hears the top band (it covers that range), not nothing
+        const int fb = std::min(folSrc, bands) - 1;
+        const double folIn = folSrc == 0 ? std::max(std::fabs(x[0]), std::fabs(x[1])) : std::max(std::fabs(band[0][fb]), std::fabs(band[1][fb]));
         fol_ = folIn > fol_ ? folIn + (fol_ - folIn) * folAtt : folIn + (fol_ - folIn) * folRel;
         if (scL) {
           const double a = std::max(std::fabs(static_cast<double>(scL[i])), std::fabs(static_cast<double>(scR[i])));
@@ -387,7 +391,9 @@ class TerraceFx final : public Effect {
         double origin = 0;
         if (o.restart) origin = std::max(std::floor(beat / len) * len, restarted_ ? restart_ : 0.0);
         const double t = beat - origin;
-        tel_.lfo[i].store(static_cast<float>(lfoValue(o.shape, (o.sync ? t / o.rate : t * 60.0 / tempo * o.hz) + o.phase, i)), std::memory_order_relaxed);
+        const double cyc = o.sync ? t / o.rate : t * 60.0 / tempo * o.hz;
+        tel_.lfo[i].store(static_cast<float>(lfoValue(o.shape, cyc + o.phase, i)), std::memory_order_relaxed);
+        tel_.lfoAt[i].store(static_cast<float>(cyc - 2.0 * std::floor(cyc * 0.5)), std::memory_order_relaxed);
       }
     }
     tel_.follower.store(static_cast<float>(std::clamp(fol_ * folGain, 0.0, 1.0)), std::memory_order_relaxed);
@@ -551,7 +557,7 @@ bool liveView(const Effect* fx, Live& out) {
     for (int l = 0; l < kLanes; ++l) out.play[b][l] = m.play[b][l].load(std::memory_order_relaxed);
     out.level[b] = m.level[b].load(std::memory_order_relaxed);
   }
-  for (int i = 0; i < kLfos; ++i) out.lfo[i] = m.lfo[i].load(std::memory_order_relaxed);
+  for (int i = 0; i < kLfos; ++i) out.lfo[i] = m.lfo[i].load(std::memory_order_relaxed), out.lfoAt[i] = m.lfoAt[i].load(std::memory_order_relaxed);
   out.follower = m.follower.load(std::memory_order_relaxed);
   out.sidechain = m.sidechain.load(std::memory_order_relaxed);
   out.pattern = m.pattern.load(std::memory_order_relaxed);

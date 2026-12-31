@@ -123,6 +123,9 @@ int main() {
     }
     expect(seenButtons.size() == rows.size(), "one row per button");
     expect(named, "the list shows command names, not ids");
+    for (const BindingRow& r : rows)
+      expect(r.alone.find(": ") == std::string::npos && (r.button != Button::Back || r.alone == "Command palette"),
+             std::string("the list gives a command's name, not its explanation: ") + r.alone);
     expect(notes == 8, "the list shows the eight note buttons");
     bool hasA = false;
     for (const auto& r : rows)
@@ -132,6 +135,45 @@ int main() {
 
   // ---- window cycling
   const int n = static_cast<int>(viewCycle().size());
+  // K-556: the right stick as a mouse wheel
+  {
+    const auto count = [](int x, int y, double seconds) {
+      StickScroll s;
+      Notches sum;
+      for (int f = 0; f < static_cast<int>(seconds * 60 + 0.5); ++f) {
+        const Notches n = s.step(x, y, f / 60.0);
+        expect(std::abs(n.right) + std::abs(n.down) <= 1, "right stick: whole notches, one at a time");
+        sum.right += n.right, sum.down += n.down;
+      }
+      return sum;
+    };
+    expect(count(3000, -7999, 1).down == 0 && count(3000, -7999, 1).right == 0, "right stick: a stick at rest (or nearly) scrolls nothing");
+    const int slow = count(0, 9000, 1).down, fast = count(0, 32767, 1).down;
+    expect(slow >= 4 && slow <= 7, "right stick: pushed a little it turns slowly (" + std::to_string(slow) + " notches a second)");
+    expect(fast >= 25 && fast <= 31, "right stick: all the way it turns fast (" + std::to_string(fast) + ")");
+    expect(count(0, -32768, 1).down <= -25, "right stick: up scrolls up");
+    expect(count(-32768, 0, 1).right <= -25 && count(32767, 0, 1).right >= 25, "right stick: left and right scroll sideways");
+    expect(count(20000, 30000, 1).right == 0 && count(20000, 30000, 1).down > 0, "right stick: a slanted push scrolls the larger way only");
+    StickScroll s;
+    expect(s.step(0, 9000, 10).down == 1 && s.held(), "right stick: the first notch comes at once");
+    expect(s.step(0, 9000, 10.01).down == 0, "right stick: ... the next one after its time");
+    expect(s.step(0, -9000, 10.02).down == -1, "right stick: turned round, it answers at once");
+    expect(s.step(0, 0, 10.03).down == 0 && !s.held(), "right stick: let go, it stops");
+    expect(s.step(0, 9000, 10.04).down == 1, "right stick: a short push again gives a notch again");
+  }
+  // K-556: Steam's keyboard follows the text fields
+  {
+    using Act = ScreenKeyboard::Act;
+    ScreenKeyboard k;
+    expect(k.step(true, false, 0) == Act::None, "keyboard: nothing without a field");
+    expect(k.step(true, true, 1) == Act::Open && k.open(), "keyboard: a field takes the focus: it opens");
+    expect(k.step(true, true, 1.1) == Act::None, "keyboard: ... once");
+    expect(k.step(true, false, 1.2) == Act::None && k.step(true, true, 1.3) == Act::None, "keyboard: from one field to the next it stays");
+    expect(k.step(true, false, 1.4) == Act::None && k.step(true, false, 1.7) == Act::Close && !k.open(), "keyboard: no field any more: it closes");
+    expect(k.step(true, false, 9) == Act::None, "keyboard: ... once (one opened by hand later is left alone)");
+    expect(k.step(true, true, 10) == Act::Open && k.step(false, true, 10.1) == Act::Close, "keyboard: controllers turned off: it closes at once");
+    expect(ScreenKeyboard().step(false, true, 1) == Act::None, "keyboard: outside Game mode it never opens");
+  }
   for (const char* v : viewCycle()) expect(keys::findCommand(v) != nullptr, std::string("cycled window is a command: ") + v);
   expect(nextView(-1, 1) == 0 && nextView(-1, -1) == n - 1, "from no window: the first (or last)");
   expect(nextView(n - 1, 1) == 0 && nextView(0, -1) == n - 1, "cycling wraps");

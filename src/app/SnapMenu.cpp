@@ -1,5 +1,6 @@
 // Gridline — the shared snap choices (see SnapMenu.h).
 #include "SnapMenu.h"
+#include <cstdio>
 #include "../../third_party/imgui/imgui.h"
 #include "../core/I18n.h"
 #include "Widgets.h"
@@ -15,8 +16,8 @@ struct Entry {
 // Group breaks are kNone entries (a separator).
 constexpr Snap kBreak = static_cast<Snap>(-1);
 const Entry kEntries[] = {
-    {Snap::Main, i18n::N_("Main"), i18n::N_("Follows the playlist's snap, so every editor shares one grid")},
-    {Snap::Line, i18n::N_("Line"), i18n::N_("Snaps to the nearest grid line drawn at this zoom (free at the deepest zoom)")},
+    {Snap::Main, C_("snap", "Main"), i18n::N_("Follows the playlist's snap, so every editor shares one grid")},
+    {Snap::Line, C_("snap", "Line"), i18n::N_("Snaps to the nearest grid line drawn at this zoom (free at the deepest zoom)")},
     {Snap::Cell, i18n::N_("Cell"), i18n::N_("Snaps to the start of the grid cell under the pointer (follows the zoom)")},
     {Snap::None, i18n::N_("None"), i18n::N_("No snap: things go where they are put")},
     {kBreak, nullptr, nullptr},
@@ -24,7 +25,7 @@ const Entry kEntries[] = {
     {Snap::Quarter, i18n::N_("1/4 step"), i18n::N_("A quarter of a step")},
     {Snap::Third, i18n::N_("1/3 step"), i18n::N_("A third of a step (step triplets)")},
     {Snap::Half, i18n::N_("1/2 step"), i18n::N_("Half a step")},
-    {Snap::Step, i18n::N_("Step"), i18n::N_("One step of the pattern (its own steps per bar)")},
+    {Snap::Step, C_("grid step", "Step"), i18n::N_("One step of the pattern (its own steps per bar)")},
     {kBreak, nullptr, nullptr},
     {Snap::BeatSixth, i18n::N_("1/6 beat"), i18n::N_("A sixth of a beat (sixteenth note triplets in 4/4)")},
     {Snap::BeatQuarter, i18n::N_("1/4 beat"), i18n::N_("A quarter of a beat")},
@@ -54,6 +55,33 @@ const char* label(Snap s, bool smart) {
   for (const Entry& e : kEntries)
     if (e.name && e.snap == s) return i18n::tr(e.name);
   return snapName(s);
+}
+
+std::string gridText(const std::string& english) {
+  if (english == "free") return i18n::tr(C_("snap grid", "free"));
+  if (english == "bar") return i18n::tr(C_("snap grid", "bar"));
+  if (english == "beat") return i18n::tr(C_("snap grid", "beat"));
+  if (english == "step") return i18n::tr(C_("snap grid", "step"));
+  for (const Entry& e : kEntries) {
+    if (!e.name || e.name[0] == '\x04') continue;
+    std::string n = e.name;
+    if (n[0] == 'D') n[0] = 'd';  // timeline::gridName writes "dotted step"
+    if (n != english) continue;
+    const std::string shown = i18n::tr(e.name);
+    return shown == e.name ? english : shown;
+  }
+  int n = 0, end = 0;
+  const int len = static_cast<int>(english.size());
+  if (std::sscanf(english.c_str(), "1/%d step%n", &n, &end) == 1 && end == len) {
+    char b[64];
+    std::snprintf(b, sizeof b, i18n::tr("1/%d step"), n);  // count-ok: a fraction
+    return b;
+  }
+  end = 0;
+  if (std::sscanf(english.c_str(), "%d bars%n", &n, &end) == 1 && end == len) return i18n::plural(n, "%d bar", "%d bars");
+  end = 0;
+  if (std::sscanf(english.c_str(), "%d ticks%n", &n, &end) == 1 && end == len) return i18n::plural(n, "%d tick", "%d ticks");
+  return english;
 }
 
 const char* hint(Snap s) {

@@ -1,0 +1,80 @@
+--- topic
+id: settings/osc/allowedHosts
+kind: setting
+title: Allowed hosts
+summary: The addresses or ranges allowed to send OSC from the network; empty allows any.
+keywords: [osc, network, security]
+tags: [settings]
+status: draft
+---
+This computer is always allowed.
+
+--- topic
+id: settings/osc/enabled
+kind: setting
+title: Receive OSC messages
+summary: Touch surfaces and other programs can drive Gridline over OSC; off in safe mode.
+keywords: [osc, remote, control surface]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/osc/feedback
+kind: setting
+title: Send values back
+summary: Sends play state, tempo, position and linked values back, so a surface stays in sync.
+keywords: [osc, feedback]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/osc/feedbackHost
+kind: setting
+title: Feedback host
+summary: The address of the device that receives OSC feedback.
+keywords: [osc, feedback]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/osc/feedbackPort
+kind: setting
+title: Feedback port
+summary: The port the feedback device listens on; 0 answers whoever sent the last message.
+keywords: [osc, feedback, port]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/osc/network
+kind: setting
+title: Accept messages from the network
+summary: Phones, tablets and other computers may send OSC; off, only this computer.
+keywords: [osc, network]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/osc/port
+kind: setting
+title: OSC port
+summary: The port Gridline listens on for OSC; 0 picks a free one.
+keywords: [osc, port]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/osc/tcp
+kind: setting
+title: OSC over TCP
+summary: Also accepts OSC over TCP on the same port.
+keywords: [osc, tcp]
+tags: [settings]
+status: draft
+---

@@ -1,0 +1,70 @@
+--- topic
+id: settings/update/auto
+kind: setting
+title: Check for updates
+summary: At the start, once a day, asks for the newest release; nothing else is sent.
+keywords: [update, check]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/update/autoInstall
+kind: setting
+title: Install updates automatically
+summary: Downloads, checks and installs a new version on the start screen, then restarts.
+keywords: [update, install]
+tags: [settings]
+status: draft
+---
+Only where this copy of Gridline can update itself.
+
+--- topic
+id: settings/update/beta
+kind: setting
+title: Include beta versions
+summary: Also offers test releases, which may be less stable.
+keywords: [update, beta]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/update/lastCheck
+kind: setting
+title: Last update check
+summary: When updates were last checked.
+keywords: [update]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/update/lastResult
+kind: setting
+title: Last update result
+summary: What the last check for updates at the start found.
+keywords: [update]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/update/remindAfter
+kind: setting
+title: Remind me later
+summary: The update offer is not shown again before this time.
+keywords: [update, remind]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/update/skipVersion
+kind: setting
+title: Skipped version
+summary: A release you chose to skip; it is not offered again.
+keywords: [update, skip]
+tags: [settings]
+status: draft
+---

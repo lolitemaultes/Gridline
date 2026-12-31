@@ -1,6 +1,6 @@
 # Gridline - the redrawn round-22 editors (group one) in the real app (hidden, isolated config and HOME, SDL's dummy
 # audio): Patch Player, Keyboard Mod, Voltage Out, Voltage In, Envelope Mod, Scribe, Turntable (both types) and
-# Sidechain Ducker, in each layout (Studio, Clips, Smooth, Tracker):
+# Sidechain Ducker, in Studio and the Tracker:
 #   1. a right-click on one of the editor's switches and on one of its knobs (or value bars) opens the parameter menu;
 #   2. a real pointer drag on the knob changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch flips it;
@@ -14,7 +14,7 @@
 # "plug <k...>" prints the undo position and the values, "instview" whether a popup is open, "hint" the hint line.
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> [-DONLY=<type>] -P k401_r22g1_app.cmake
 cmake_minimum_required(VERSION 3.18)
-set(ENV{GRIDLINE_DEV_SCRIBE} "1")  # Scribe is held for 0.8.0 (src/core/HeldFeatures.h): offered in this run only
+set(ENV{GRIDLINE_DEV_SCRIBE} "1")  # Scribe is public in 0.8.0; kept so these runs still offer it if it is held again (src/core/HeldFeatures.h)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 set(ENV{SDL_AUDIODRIVER} "dummy")
@@ -114,20 +114,20 @@ function(absdiff a b outv)
 endfunction()
 
 # <type> <window> <switch parameter> <switch dx (a segment switch: from the selected segment to the one clicked)>
-# <knob parameter> <second switch for the menu, or -> <scroll: a parameter at the top of a tall editor, to scroll
-# Clips' short window down, or -> <page: the Patch Player's Sound page, or -> [x: the "knob" is a value bar, dragged
-# sideways].
+# <knob parameter> <second switch for the menu, or -> <scroll: no longer used (it scrolled a short window of a
+# retired layout), or -> <page: the Patch Player's Sound page, or -> [x: the "knob" is a value bar, dragged
+# sideways: Voltage In; Scribe's source strip, 0.8.0, whose Level / Start / Offset / End are value fields)].
 set(editors
   "gl.patchplayer Patch 11 46 2 - - 1"
   "gl.keyctl Keyboard 2 0 0 - - -"
   "gl.cvctl Voltage 0 0 3 - 0 -"
   "gl.cvin Voltage 36 0 26 - 24 - x"
   "gl.envctl Envelope 112 0 202 - 113 -"
-  "gl.scribe Scribe 0 0 2 - - -"
+  "gl.scribe Scribe 0 0 2 - - - x"
   "gl.turntable Turntable 6 0 2 - - -"
   "gl.turntablefx fxeditor 6 0 2 - - -"
   "gl.scduck fxeditor 6 0 0 - - -")
-set(layouts studio live logic tracker)
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)
@@ -137,7 +137,6 @@ foreach(e IN LISTS editors)
   list(GET e 3 swdx)
   list(GET e 4 kn)
   list(GET e 5 sw2)
-  list(GET e 6 scroll)
   list(GET e 7 page)
   # a value bar (Voltage In has no knobs) drags sideways, a knob up
   list(LENGTH e elen)
@@ -176,8 +175,6 @@ foreach(e IN LISTS editors)
   endif()
   string(REPLACE "." "_" tname "${type}")
   foreach(layout IN LISTS layouts)
-    # (Clips also shows an effect's parameters as plain knobs in the device band under the grid; "atparam"
-    # prefers the control in the plugin's editor window, and scrolls a control out of its window's view into it.)
     set(tag "${tname}_${layout}")
     if(nodrag)
       set(drag "")
@@ -185,11 +182,6 @@ foreach(e IN LISTS editors)
     set(pre "")
     if(NOT page STREQUAL "-")
       set(pre "8 patchplayer tab ${page}
-")
-    endif()
-    if(NOT scroll STREQUAL "-" AND layout STREQUAL "live")
-      set(pre "${pre}10 atparam ${scroll} 0 -40
-12 wheel -30
 ")
     endif()
     run(${tag} ${layout} ${type} "${pre}20 atparam ${sw} ${swdx} 0
@@ -238,7 +230,6 @@ ${drag}110 atparam ${sw} ${swdx} 0
     check("NOT s0 STREQUAL \"none\" AND NOT s1 STREQUAL s0" "${what}: a click flips switch ${sw} (${s0} -> ${s1})")
     string(REGEX MATCH "idsweep done [^\n]*" done "${out}")
     check("done MATCHES \" conflicts 0 \"" "${what}: the sweep over the plugin window finds no conflicting ID (${done})")
-    # (the editor's own window: in Clips the items sit in its zoom child, listed after the window itself)
     string(REGEX MATCH "idsweep window \"[^\"\n]*\" items [1-9][0-9]+" swept "${out}")
     check("swept MATCHES \"items [1-9][0-9]+\"" "${what}: the sweep went over the editor's items (${swept})")
     check("out MATCHES \"idconflicts frame [0-9]+ conflicts 0 ids 0\"" "${what}: Dear ImGui reported no conflicting ID on any frame")

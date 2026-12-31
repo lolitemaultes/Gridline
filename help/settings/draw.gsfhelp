@@ -1,0 +1,80 @@
+--- topic
+id: settings/draw/smooth/banddelay
+kind: setting
+title: Band Delay smooth drawing
+summary: Smooth drawing on Band Delay's band graph, set with the wave chip in its corner.
+keywords: [draw, smooth]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/draw/smooth/bankeq
+kind: setting
+title: Morph EQ smooth drawing
+summary: Smooth drawing on Morph EQ's drawn band bars.
+keywords: [draw, smooth, eq]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/draw/smooth/cipher
+kind: setting
+title: Cipher smooth drawing
+summary: Smooth drawing on Cipher's band display.
+keywords: [draw, smooth, vocoder]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/draw/smooth/curveeq
+kind: setting
+title: Curve EQ smooth drawing
+summary: Smooth drawing on Curve EQ's graph when drawing freely.
+keywords: [draw, smooth, eq]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/draw/smooth/facet
+kind: setting
+title: Facet smooth drawing
+summary: Smooth drawing on Facet's drawn partials and bars.
+keywords: [draw, smooth, additive]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/draw/smooth/keyctl
+kind: setting
+title: Keyboard Mod smooth drawing
+summary: Smooth drawing on Keyboard Mod's per-key bars.
+keywords: [draw, smooth]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/draw/smooth/lattice
+kind: setting
+title: Lattice smooth drawing
+summary: Smooth drawing on Lattice's surface.
+keywords: [draw, smooth, fm]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/draw/smoothAmount
+kind: setting
+title: Smooth drawing
+summary: How much freehand strokes into EQs, bands, waves and tables are smoothed.
+keywords: [draw, smooth]
+tags: [settings]
+status: draft
+---
+From off to 100 %. Hold Alt while drawing for a raw stroke.

@@ -96,6 +96,7 @@ struct FileOps {
   // the system had refused, throwing ends the swap as a crash would (nothing after it runs).
   std::function<bool(const std::string& step)> before = [](const std::string&) { return true; };
   bool atomicExchange = true;  // use the system's exchange call where there is one
+  bool hardLinks = true;       // false: as on a FAT or exFAT stick, which has none
 };
 uint64_t fileId(const std::string& path);  // inode, or the NTFS file index on Windows (0: none)
 bool exchangePaths(const std::string& a, const std::string& b);  // atomic, false when not supported
@@ -153,8 +154,11 @@ void cleanup(const std::string& dir, const std::string& target, int64_t now);
 // `seconds` without confirm-<version> appearing, rolls back (`j.mode` "file" / "folder") and runs
 // `command` again (the old version, which says so). Written to <updates>/watcher.sh.
 std::string watcherScript();
-std::string watcherCmdScript();  // Windows: runs the setup with elevation, then Gridline
+std::string watcherCmdScript(bool elevate = true);  // Windows: runs the setup with elevation (tests: without), then Gridline
 std::vector<std::string> watcherArgs(const std::string& dir, int pid, const Journal& j, int seconds, const std::vector<std::string>& command);
-bool startWatcher(const std::string& dir, int pid, const Journal& j, int seconds, const std::vector<std::string>& command, std::string* err);
+// True only once the watcher runs (it leaves watching-<version>): Gridline may quit. False: nothing
+// runs, Gridline must go on.
+bool startWatcher(const std::string& dir, int pid, const Journal& j, int seconds, const std::vector<std::string>& command, std::string* err,
+                  bool elevate = true);
 
 }  // namespace gl::update::apply

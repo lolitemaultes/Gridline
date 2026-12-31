@@ -8,10 +8,15 @@
 
 namespace gl {
 namespace {
+// Lists and objects inside each other: a damaged or hostile text of nothing but brackets must not use up the stack (a thread's may be
+// 512 KB). A song goes about 7 deep.
+constexpr int kMaxNesting = 512;
+
 struct P {
   const std::string& s;
   size_t i = 0;
   bool fail = false;
+  int depth = 0;
 
   void ws() { while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i; }
   bool lit(const char* w) {
@@ -23,8 +28,13 @@ struct P {
     ws();
     if (i >= s.size()) { fail = true; return false; }
     char c = s[i];
-    if (c == '{') return objectV(out);
-    if (c == '[') return arrayV(out);
+    if (c == '{' || c == '[') {
+      if (depth >= kMaxNesting) { fail = true; return false; }
+      ++depth;
+      const bool ok = c == '{' ? objectV(out) : arrayV(out);
+      --depth;
+      return ok;
+    }
     if (c == '"') { out.type = Json::Type::String; return stringV(out.str); }
     if (c == 't') { if (lit("true")) { out.type = Json::Type::Bool; out.boolean = true; return true; } fail = true; return false; }
     if (c == 'f') { if (lit("false")) { out.type = Json::Type::Bool; out.boolean = false; return true; } fail = true; return false; }
@@ -138,6 +148,29 @@ struct P {
   }
 };
 
+// A text or a field's name, with its quotes.
+void escapeTo(const std::string& in, std::string& out) {
+  out += '"';
+  for (char c : in) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\t': out += "\\t"; break;
+      case '\r': out += "\\r"; break;
+      default:
+        if (static_cast<unsigned char>(c) < 0x20) {
+          char esc[8];
+          std::snprintf(esc, sizeof esc, "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+          out += esc;
+        } else {
+          out += c;
+        }
+    }
+  }
+  out += '"';
+}
+
 void emit(const Json& v, std::string& out, int indent, int depth) {
   auto pad = [&](int n) { out.append(static_cast<size_t>(n) * indent, ' '); };
   switch (v.type) {
@@ -154,28 +187,7 @@ void emit(const Json& v, std::string& out, int indent, int depth) {
       out += buf;
       break;
     }
-    case Json::Type::String: {
-      out += '"';
-      for (char c : v.str) {
-        switch (c) {
-          case '"': out += "\\\""; break;
-          case '\\': out += "\\\\"; break;
-          case '\n': out += "\\n"; break;
-          case '\t': out += "\\t"; break;
-          case '\r': out += "\\r"; break;
-          default:
-            if (static_cast<unsigned char>(c) < 0x20) {  // other control characters must be escaped in JSON
-              char esc[8];
-              std::snprintf(esc, sizeof esc, "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
-              out += esc;
-            } else {
-              out += c;
-            }
-        }
-      }
-      out += '"';
-      break;
-    }
+    case Json::Type::String: escapeTo(v.str, out); break;
     case Json::Type::Array: {
       out += "[";
       if (!v.array.empty()) {
@@ -198,7 +210,8 @@ void emit(const Json& v, std::string& out, int indent, int depth) {
         size_t k = 0;
         for (const auto& [key, val] : v.object) {
           pad(depth + 1);
-          out += '"'; out += key; out += "\": ";
+          escapeTo(key, out);  // (a name can be a file's path: with a quote mark in it the text could not be read again)
+          out += ": ";
           emit(val, out, indent, depth + 1);
           if (++k < v.object.size()) out += ",";
           out += "\n";
@@ -222,28 +235,6 @@ bool jsonParse(const std::string& src, Json& out, size_t* errPos) {
 }
 
 namespace {
-void escapeTo(const std::string& in, std::string& out) {
-  out += '"';
-  for (char c : in) {
-    switch (c) {
-      case '"': out += "\\\""; break;
-      case '\\': out += "\\\\"; break;
-      case '\n': out += "\\n"; break;
-      case '\t': out += "\\t"; break;
-      case '\r': out += "\\r"; break;
-      default:
-        if (static_cast<unsigned char>(c) < 0x20) {
-          char esc[8];
-          std::snprintf(esc, sizeof esc, "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
-          out += esc;
-        } else {
-          out += c;
-        }
-    }
-  }
-  out += '"';
-}
-
 void compact(const Json& v, std::string& out) {
   switch (v.type) {
     case Json::Type::Array:

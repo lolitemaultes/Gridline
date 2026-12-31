@@ -8,6 +8,8 @@
 //    instrument keeps that sample;
 //  * effect slots: a replaced effect starts from its default state, undo brings the old one back.
 #include <string>
+#include <utility>
+#include <vector>
 #include "Check.h"
 #include "core/Document.h"
 #include "core/ExternalDrop.h"
@@ -120,6 +122,21 @@ int main() {
       expect(c->plugin == presetState(*si, si->presets.size() - 1) && c->name == si->presets.back().name, "undo: the old preset's state and name come back");
     } else {
       expect(false, "the kick has factory presets");
+    }
+  }
+  // ---- K-688: only a sample player hands its data over (a Junction's or an installed plugin's is not a sample)
+  for (const auto& [type, data] : std::vector<std::pair<std::string, std::string>>{
+           {"gl.patcher", "{\"v\":3,\"next\":16,\"io\":[40,160,640,160],\"nodes\":[],\"links\":[],\"controls\":[],\"snaps\":[]}"},
+           {"clap:k688.not.installed", "clap1:AAAA"}}) {
+    for (const PluginInfo& p : pluginCatalog()) {
+      if (p.kind != PluginKind::Generator || !p.usesSample) continue;
+      Document d(makeEmptySong());
+      const ObjectId id = addNamed(d, sampler, "x");
+      d.editChannel(id, "", [&, t = type, v = data](Channel& c) { c.plugin = PluginState{}, c.plugin.type = t, c.plugin.data = v; });
+      d.setChannelPlugin(id, p.type);
+      const bool fresh = d.song().channel(id)->plugin.data == defaultPluginState(p.type).data;
+      d.undo();
+      expect(fresh && d.song().channel(id)->plugin.data == data, (p.type + " in place of " + type + ": starts with its own data; undo brings the old data back").c_str());
     }
   }
   // ---- same instrument: the name stays; a sample's name stays while the sample stays

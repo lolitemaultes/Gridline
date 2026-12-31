@@ -23,6 +23,7 @@
 #include "matrixfm_data.h"
 #include "mfmref.h"
 #include "synths_common.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -263,7 +264,7 @@ double runFilter(FltState& st, const FltCfg& c, double sr, double x, double hz, 
   res = std::clamp(res, 0.0, 1.0);
   if (c.flat) res *= 0.6;
   if (c.type == FtPhaser) {
-    const double t = std::tan(dsp::kPi * std::clamp(hz, 20.0, sr * 0.45) / sr), a = (t - 1) / (t + 1);
+    const double t = std::tan(dsp::kPi * gl::clampSafe(hz, 20.0, sr * 0.45) / sr), a = (t - 1) / (t + 1);
     double v = x + st.fb * res * 0.85;
     const int n = 2 * stages;
     for (int i = 0; i < n && i < 4; ++i) {
@@ -558,7 +559,7 @@ class MatrixFmGen final : public Generator {
     rvDiff_ = 0.5 * prm(s, RvDiff, 1);
     const int color = std::clamp(prmi(s, RvColor, 2), 0, 4);
     const double hd = prm(s, RvHighDamp, 4000) * std::pow(1.6, 2 - color);
-    rvDamp_ = std::exp(-dsp::kTwoPi * std::clamp(hd, 200.0, sr_ * 0.45) / sr_);
+    rvDamp_ = std::exp(-dsp::kTwoPi * gl::clampSafe(hd, 200.0, sr_ * 0.45) / sr_);
     double pre = prm(s, RvPreDelay);
     if (prmb(s, RvTempo)) pre = pre * 4 * 60.0 / std::max(20.0, tempo_) * 0.25;
     rvPre_ = std::clamp(static_cast<int>(pre * sr_), 0, kPreLen - 1);
@@ -570,7 +571,7 @@ class MatrixFmGen final : public Generator {
     eqTarget_ = std::clamp(prmi(s, MEqTarget), 0, 3);
     for (int b = 0; b < 3; ++b) {
       const int ty = std::clamp(prmi(s, eq(b, 0), b), 0, 2);
-      const double hz = std::clamp(static_cast<double>(prm(s, eq(b, 1), 1000)), 20.0, sr_ * 0.45);
+      const double hz = gl::clampSafe(static_cast<double>(prm(s, eq(b, 1), 1000)), 20.0, sr_ * 0.45);
       const double bw = std::max(0.1f, prm(s, eq(b, 2), 1));
       const double q = std::sqrt(std::exp2(bw)) / (std::exp2(bw) - 1.0);
       const double g = prm(s, eq(b, 3));
@@ -867,7 +868,7 @@ class MatrixFmGen final : public Generator {
       v.phOfs[k] = static_cast<float>(v.art[k][OaPhase] - 0.5);
       v.opPan[k] = static_cast<float>((v.art[k][OaPan] - 0.5) * 2.0);
       const double fc = std::fabs(hz) * std::exp2(o.filter * 8.0 + (v.art[k][OaDamp] - 1.0) * 8.0);
-      v.lpA[k] = o.filter >= 0.999f && v.art[k][OaDamp] >= 0.999f ? 0.0 : std::exp(-dsp::kTwoPi * std::clamp(fc, 10.0, sr_ * 0.45) / sr_);
+      v.lpA[k] = o.filter >= 0.999f && v.art[k][OaDamp] >= 0.999f ? 0.0 : std::exp(-dsp::kTwoPi * gl::clampSafe(fc, 10.0, sr_ * 0.45) / sr_);
       if (o.pluck) {
         v.pkLen[k] = std::clamp(static_cast<int>(sr_ / std::max(1.0, std::fabs(hz))), 2, kPluck - 1);
         v.pkG[k] = 0.990 + 0.0099 * std::clamp(static_cast<double>(v.art[k][OaDamp]), 0.0, 1.0);

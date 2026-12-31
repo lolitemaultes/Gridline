@@ -10,7 +10,9 @@
 // helpers; the console (top strip, decks, mixer, controller picker) is in
 // platter_console_ui.cpp, the waveform lanes and pads in platter_deck_ui.cpp.
 #include "platter_ui.h"
+#include "../../app/A11yTree.h"
 #include "../../core/ThreadName.h"
+#include "../../app/LayoutAudit.h"
 #include "../../app/Keys.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include <algorithm>
@@ -65,7 +67,7 @@ namespace {
     i18n::N_("EQ mid"),
     i18n::N_("EQ low"),
     i18n::N_("Filter"),
-    i18n::N_("Trim"),
+    C_("input gain", "Trim"),
     i18n::N_("Hot cue 1"),
     i18n::N_("Pads"),
     i18n::N_("Hot cue 2"),
@@ -175,19 +177,27 @@ ImVec2 panel(ImDrawList* dl, App& a, ImVec2 p0, ImVec2 p1, const char* title, co
   return ImVec2(p0.x + 12, p0.y + (title && *title ? 28.0f : 12.0f));
 }
 
+// K-544 / Q-16 (B3): the width a labelled button needs in the language shown (icon, gap, words, 12 px each side),
+// never under `minW` (the English layout's width)
+float buttonNeed(const char* text, int icon, float h, float minW) {
+  const float isz = icon >= 0 ? std::min(14.0f, h * 0.55f) + 5.0f : 0.0f;
+  const float tw = ImGui::GetFont()->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, i18n::tr(text)).x;
+  return std::max(minW, std::ceil(isz + tw + 24.0f));
+}
 bool button(const char* id, ImVec2 p0, ImVec2 size, const char* text, bool on, const char* hint, int icon, bool primary) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, size);
+  if (a11ytree::collecting()) a11ytree::fallback(a11y::Role::Button, text && *text ? i18n::tr(text) : hint ? i18n::tr(hint) : "", "", on ? a11y::state::Pressed : 0, false, 0, 0);  // K-475
   const bool hv = ImGui::IsItemHovered(), ac = ImGui::IsItemActive();
   if (hv && hint) ui::Tooltip(i18n::tr(hint));
   const ImVec2 p1(p0.x + size.x, p0.y + size.y);
   // lit = the hot role on a slate face (glyph, hairline and a faint wash), never a big saturated fill
   ImU32 bg = primary ? theme::mix(accent(), P.paper, hv ? 0.08f : 0.0f) : (ac ? P.surface600 : hv ? P.surface700 : P.surface800);
   if (on && !primary) bg = theme::mix(bg, hot(), hv ? 0.09f : 0.05f);
-  skin::raisedFace(dl, p0, p1, bg, theme::kRadius);
-  dl->AddRect(p0, p1, on ? theme::withAlpha(hot(), 0.6f) : primary ? theme::mix(accent(), P.ink, 0.25f) : P.line, theme::kRadius);
+  skin::raisedFace(dl, p0, p1, bg, theme::kRadiusBase);
+  dl->AddRect(p0, p1, on ? theme::withAlpha(hot(), 0.6f) : primary ? theme::mix(accent(), P.ink, 0.25f) : P.line, theme::kRadiusBase);
   const ImU32 fg = primary ? theme::contrastText(bg) : on ? hot() : (hv ? P.text : P.textDim);
   const ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
   ImFont* f = ImGui::GetFont();
@@ -210,9 +220,10 @@ bool button(const char* id, ImVec2 p0, ImVec2 size, const char* text, bool on, c
 bool pills(App& a, const char* id, ImVec2 p0, float w, float h, const char* const* labels, int count, int& cur, const char* const* hints) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float r = std::min(h * 0.5f, theme::kRadiusLg + 1.0f);
+  const float r = std::min(h * 0.5f, theme::kRadiusLgBase + 1.0f);
   skin::insetField(dl, p0, ImVec2(p0.x + w, p0.y + h), P.field, r);
   dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), P.line, r);
+  gl::audit::track(p0, ImVec2(p0.x + w, p0.y + h));  // K-544: the inset field is the row's track (one joined control)
   const float cw = w / std::max(1, count);
   bool changed = false;
   ImGui::PushID(id);
@@ -221,6 +232,7 @@ bool pills(App& a, const char* id, ImVec2 p0, float w, float h, const char* cons
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(ImVec2(x, p0.y));
     if (ImGui::InvisibleButton("##pill", ImVec2(cw, h)) && cur != i) cur = i, changed = true;
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Radio, i18n::tr(labels[i])), a11ytree::states(cur == i ? a11y::state::Selected : 0);  // K-475
     const bool hv = ImGui::IsItemHovered();
     if (hv && hints && hints[i]) ui::Tooltip(i18n::tr(hints[i]));
     const ImVec2 q0(x + 2, p0.y + 2), q1(x + cw - 2, p0.y + h - 2);
@@ -511,10 +523,11 @@ void drawDrawer(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, cons
     char b[16];
     std::snprintf(b, sizeof b, "%d", static_cast<int>(std::lround(m.map.ticksPerRev)));
     const ImVec2 f0(x + 130, y), f1(x + colW, y + 24);
-    skin::insetField(dl, f0, f1, P.field, theme::kRadius);
+    skin::insetField(dl, f0, f1, P.field, theme::kRadiusBase);
     textC(dl, a.fontMono, theme::kFontNumber, ImVec2((f0.x + f1.x) * 0.5f, (f0.y + f1.y) * 0.5f), P.text, b);
     ImGui::SetCursorScreenPos(f0);
     ImGui::InvisibleButton("##ptpr", ImVec2(f1.x - f0.x, 24));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Slider, i18n::tr("Jog ticks per turn"), b);  // K-475
     if (ImGui::IsItemHovered()) ui::Tooltip(i18n::tr("How many steps the jog wheel sends per turn (drag or scroll). A smaller number scratches faster."));
     double v = m.map.ticksPerRev;
     if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 0)) v -= ImGui::GetIO().MouseDelta.y * 2;
@@ -527,8 +540,10 @@ void drawDrawer(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, cons
     }
   }
   y += 32;
-  if (button("##pled", ImVec2(x, y), ImVec2(colW, 26), m.map.feedback ? i18n::N_("LED feedback: on") : i18n::N_("LED feedback: off"), m.map.feedback,
-             i18n::N_("Light the controller's buttons and pads from the decks"))) {
+  const bool ledHit = button("##pled", ImVec2(x, y), ImVec2(colW, 26), m.map.feedback ? i18n::N_("LED feedback: on") : i18n::N_("LED feedback: off"), m.map.feedback,
+             i18n::N_("Light the controller's buttons and pads from the decks"));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Toggle, i18n::tr("LED feedback")), a11ytree::states(m.map.feedback ? a11y::state::Pressed : 0);  // K-475: the state is not in the name
+  if (ledHit) {
     Model nm = m;
     nm.map.feedback = !nm.map.feedback;
     commit(a, t, e, nm, i18n::N_("LED feedback"));
@@ -547,7 +562,10 @@ void drawDrawer(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, cons
   }
   y += 30;
   ImGui::SetCursorScreenPos(ImVec2(x, y));
-  if (ui::BeginCombo("##pload", i18n::tr("Load a preset..."), colW)) {
+  const ImGuiID loadId = ImGui::GetID("##pload");
+  const bool loadOpen = ui::BeginCombo("##pload", i18n::tr("Load a preset..."), colW);
+  if (a11ytree::collecting()) a11ytree::nodeFor(loadId, a11y::Role::ComboBox, i18n::tr("Load a preset..."));  // K-475
+  if (loadOpen) {
     const auto files = mappingPresetFiles(mappingDir(a));
     if (files.empty()) ImGui::TextDisabled("%s", i18n::tr("No presets saved yet"));
     for (const auto& f : files)
@@ -584,7 +602,7 @@ void drawDrawer(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, cons
   pills(a, "##ptabs", ImVec2(lx, c.y), 300, 26, kTabs, 3, e.drawerTab);
   const int tab = e.drawerTab;
   const ImVec2 l0(lx, c.y + 34), l1(p1.x - 12, p1.y - 12);
-  skin::insetField(dl, l0, l1, P.well, theme::kRadius);
+  skin::insetField(dl, l0, l1, P.well, theme::kRadiusBase);
   ImGui::SetCursorScreenPos(ImVec2(l0.x + 1, l0.y + 1));
   ImGui::BeginChild("##pmaplist", ImVec2(l1.x - l0.x - 2, l1.y - l0.y - 2), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
   ImDrawList* cl = ImGui::GetWindowDrawList();
@@ -612,9 +630,9 @@ void drawDrawer(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, cons
     }
     const ImVec2 r0 = ImGui::GetCursorScreenPos();
     const bool learning = e.learn == k && e.learnDeck == deck;
-    if (learning) cl->AddRectFilled(r0, ImVec2(r0.x + listW, r0.y + rowH), theme::withAlpha(hot(), 0.14f), theme::kRadius);
-    else if (row % 2 == 0) cl->AddRectFilled(r0, ImVec2(r0.x + listW, r0.y + rowH), theme::withAlpha(P.surface800, 0.5f), theme::kRadius);
-    cl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(r0.x + 8, r0.y + 5), P.text, i18n::tr(ci.name));
+    if (learning) cl->AddRectFilled(r0, ImVec2(r0.x + listW, r0.y + rowH), theme::withAlpha(hot(), 0.14f), theme::kRadiusBase);
+    else if (row % 2 == 0) cl->AddRectFilled(r0, ImVec2(r0.x + listW, r0.y + rowH), theme::withAlpha(P.surface800, 0.5f), theme::kRadiusBase);
+    cl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(r0.x + 8, r0.y + 5), P.text, i18n::tr(std::strcmp(ci.id, "trim") == 0 ? C_("input gain", "Trim") : ci.name));
     std::string bt;
     for (const Binding& b : m.map.bindings)
       if (b.control == k && (ci.mixer || b.deck == deck)) bt += (bt.empty() ? "" : ",  ") + bindingText(b);
@@ -675,6 +693,7 @@ void drawDrawer(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, cons
     ImGui::Dummy(ImVec2(listW, 0));
   }
   ImGui::EndChild();
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::List, i18n::tr("Controls"));  // K-475
 }
 
 static int gRectMoved = 0;  // (the UI frame a traced rect last appeared or moved)
@@ -861,8 +880,8 @@ void deckDropTarget(App& a, const PluginTarget& t, int deck, const ImRect* rects
         if (x->Preview) {  // the whole deck: its lane and its panel
           ImDrawList* fg = ImGui::GetForegroundDrawList();
           for (int k = 0; k < n; ++k) {
-            fg->AddRectFilled(rects[k].Min, rects[k].Max, deckColor(deck, 0.10f), theme::kRadiusLg);
-            fg->AddRect(rects[k].Min, rects[k].Max, deckColor(deck), theme::kRadiusLg, 0, 2.5f);
+            fg->AddRectFilled(rects[k].Min, rects[k].Max, deckColor(deck, 0.10f), theme::kRadiusLgBase);
+            fg->AddRect(rects[k].Min, rects[k].Max, deckColor(deck), theme::kRadiusLgBase, 0, 2.5f);
           }
         }
         char tip[512];

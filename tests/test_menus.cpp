@@ -282,6 +282,16 @@ void testPlaylist() {
   expect(onTrack1 == 2, "cloned clips on the new track");
   expect(ops::deletePlaylistTrack(f.d, 1) && s.playlist.size() == 2, "delete track removes its clips");
   expect(ops::clearPlaylistTrack(f.d, 0) && s.playlist.empty(), "clear track");
+  {  // K-560: a track put inside a group belongs to it
+    Song g = makeEmptySong();
+    g.tracks[0].groupSize = 3, g.tracks[3].name = "Third";
+    f.d.reset(g);
+    ops::insertPlaylistTrack(f.d, 2);
+    expect(s.tracks[0].groupSize == 4 && s.tracks[4].name == "Third", "a track inserted inside a group does not push its last track out");
+    ops::insertPlaylistTrack(f.d, 0);
+    ops::insertPlaylistTrack(f.d, 6);
+    expect(s.tracks[1].groupSize == 4, "above the group and after it the group stays as it is");
+  }
   f.d.reset(base);
   {  // K-112B (R04-13): dropAutomation deletes the track's automation data nothing else places, in one undo step
     ObjectId kept = 0, gone = 0;
@@ -290,7 +300,7 @@ void testPlaylist() {
       for (int k = 0; k < 2; ++k) {
         AutomationClip ac;
         ac.id = x.allocateId();
-        ac.points = {AutoPoint{0, 0.5f, 0, AutoShape::Curve}};
+        ac.points.assign(1, AutoPoint{0, 0.5f, 0, AutoShape::Curve});
         Clip c;
         c.id = x.allocateId();
         c.kind = ClipKind::Automation;

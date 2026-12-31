@@ -212,6 +212,8 @@ m('enhance', S('M5 18L10 13L13 16L19 10 M15 10H19V14'))
 m('placeholder', S('M5.5 9V5.5H9 M15 5.5H18.5V9 M18.5 15V18.5H15 M9 18.5H5.5V15'), C(12, 12, 2.2))
 m('shuttle', S('M7 5H17 M7 19H17 M8 5C8 10 16 14 16 19 M16 5C16 10 8 14 8 19'))
 m('trim', S('M13 5.5V18.5 M6 7.5H10 M8 5.5V9.5'), F('M10.5 11h5v3.2h-5z'))
+# Furrow (the moving notches): three grooves of one phase.
+m('furrow', S('M5 7.5C7.33 4.9 9.67 4.9 12 7.5S16.67 10.1 19 7.5 M5 12C7.33 9.4 9.67 9.4 12 12S16.67 14.6 19 12 M5 16.5C7.33 13.9 9.67 13.9 12 16.5S16.67 19.1 19 16.5'))
 # Scribe (the note-by-note pitch editor): two notes at different pitches joined by a drawn glide.
 m('scribe', F('M6.8 14.6H9.2A1.8 1.8 0 0 1 9.2 18.2H6.8A1.8 1.8 0 0 1 6.8 14.6Z M14.8 5.8H17.2A1.8 1.8 0 0 1 17.2 9.4H14.8A1.8 1.8 0 0 1 14.8 5.8Z'),
   S('M9.5 16.4C13.2 16.4 10.8 7.6 14.5 7.6'))

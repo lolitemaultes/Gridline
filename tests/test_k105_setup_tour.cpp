@@ -130,8 +130,6 @@ void testTourStepsPerLayout() {
     return false;
   };
   expect(hasTarget(layout::Preset::Studio, TourTarget::ChannelRack), "Studio tour highlights Channel rack");
-  expect(hasTarget(layout::Preset::Live, TourTarget::DeviceChain), "Clips tour highlights Device chain");
-  expect(hasTarget(layout::Preset::Logic, TourTarget::Inspector), "Smooth tour highlights Inspector");
   expect(hasTarget(layout::Preset::Tracker, TourTarget::TrackerHeader), "Tracker tour highlights Song header");
   expect(hasTarget(layout::Preset::Tracker, TourTarget::PatternEditor), "Tracker tour highlights Pattern editor");
 }

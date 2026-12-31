@@ -81,7 +81,8 @@ float gutterW() { return static_cast<float>(ImGui::GetCurrentWindow()->DC.MenuCo
 // Favourite instruments, one row each (the star toggles, a click picks).
 void favouriteRows(const std::string& current, const std::function<void(const std::string&)>& pick) {
   const auto favs = favui::favouritesOfKind(PluginKind::Generator);
-  const float gutter = gutterW();  // on the menu items' label column
+  // on the menu items' label column (picker rows begin at the cursor)
+  const float gutter = static_cast<float>(ImGui::GetCurrentWindow()->DC.MenuColumns.OffsetLabel);
   ImGui::Indent(gutter);
   if (favs.empty()) ImGui::TextDisabled("%s", i18n::tr("Starred instruments are listed here"));
   for (const PluginInfo* p : favs) {
@@ -109,7 +110,7 @@ void channelRows(App& a, int track, ObjectId current, const std::function<void(O
     const float sw = std::round(lh * 0.5f);
     const ImVec2 sc(std::round(at.x + std::max(sw, gutterW() * 0.5f)), std::round(at.y + lh * 0.5f + 1));
     ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(sc.x - sw * 0.5f, sc.y - sw * 0.5f), ImVec2(sc.x + sw * 0.5f, sc.y + sw * 0.5f),
-                                              theme::content(c.color), theme::kRadiusSm);
+                                              theme::content(c.color), theme::radiusSm());
     if (hit) pick(c.id);
     ImGui::PopID();
   }
@@ -127,7 +128,7 @@ void title(const Song& s, int track) {
   const float lh = ImGui::GetTextLineHeight();
   const ImVec2 at = ImGui::GetCursorScreenPos();
   const ImU32 col = t.color != PlaylistTrack{}.color ? theme::content(t.color) : theme::rgb(theme::role::kStamp);
-  ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y + 2), ImVec2(at.x + 3, at.y + lh - 2), col, theme::kRadiusSm);
+  ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y + 2), ImVec2(at.x + 3, at.y + lh - 2), col, theme::radiusSm());
   ImGui::SetCursorScreenPos(ImVec2(at.x + theme::kS2 + 2, at.y));
   ImGui::TextColored(theme::vec(P.text), "%s", playlistTrackName(s, static_cast<size_t>(track)).c_str());
 }
@@ -165,8 +166,8 @@ void drawButton(App& a, ImDrawList* dl, int track, ImVec2 c, float alpha, bool h
   const bool open = gTrack == track && ImGui::IsPopupOpen("##trackplus");
   const ImVec2 b0(c.x - kHalf, c.y - kHalf), b1(c.x + kHalf, c.y + kHalf);
   const ImU32 well = hot || open ? theme::mix(P.surface700, P.hot, 0.18f) : theme::mix(P.ink, P.surface800, 0.45f);
-  dl->AddRectFilled(b0, b1, theme::withAlpha(well, alpha), theme::kRadiusSm);
-  dl->AddRect(b0, b1, theme::withAlpha(hot || open ? P.hot : P.line, alpha * (hot || open ? 0.9f : 0.7f)), theme::kRadiusSm, 0, 1.0f);
+  dl->AddRectFilled(b0, b1, theme::withAlpha(well, alpha), theme::radiusSm());
+  dl->AddRect(b0, b1, theme::withAlpha(hot || open ? P.hot : P.line, alpha * (hot || open ? 0.9f : 0.7f)), theme::radiusSm(), 0, 1.0f);
   ui::drawIconFitC(dl, ui::Icon::Plus, c, ImVec2(7, 7), theme::withAlpha(hot || open ? P.hot : P.textDim, alpha));
 }
 

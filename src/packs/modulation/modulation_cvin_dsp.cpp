@@ -9,6 +9,7 @@
 #include "cv.h"
 #include "modulation.h"
 #include "modulation_dsp.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation {
 
@@ -100,7 +101,7 @@ class VoltageIn final : public Generator, public CvInMonitor {
     const double zero = prm(s, CiZeroNote, 60);
     const int qMode = std::clamp(iprm(s, CiQuantise, CqSemitone), 0, 2);
     const auto& sc = scales();
-    const unsigned mask = sc.empty() ? 0xFFFu : sc[static_cast<size_t>(std::clamp(iprm(s, CiScale, 1), 0, static_cast<int>(sc.size()) - 1))].mask;
+    const unsigned mask = sc.empty() ? 0xFFFu : sc[static_cast<size_t>(gl::clampSafe(iprm(s, CiScale, 1), 0, static_cast<int>(sc.size()) - 1))].mask;
     const int root = std::clamp(iprm(s, CiRoot), 0, 11);
     const bool trigMode = iprm(s, CiGateMode) == 1;
     const int64_t trigLen = std::max<int64_t>(1, std::llround(std::max(0.001f, prm(s, CiTrigLen, 0.05f)) * sr_));
@@ -135,7 +136,7 @@ class VoltageIn final : public Generator, public CvInMonitor {
       for (int k = 0; k < kCvInputs; ++k) {
         double x = src[k] ? static_cast<double>(src[k][i]) : 0.0;
         if (!std::isfinite(x)) x = 0.0;
-        v[k] = std::clamp(inputVolts(x, fullScale, cal[k], trimMv[k], trimPct[k]), lo[k], hi[k]);
+        v[k] = gl::clampSafe(inputVolts(x, fullScale, cal[k], trimMv[k], trimPct[k]), lo[k], hi[k]);
         sum[k] += v[k];
       }
       // CV A..D: 0..1 across their ranges, smoothed.

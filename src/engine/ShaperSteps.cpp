@@ -1,5 +1,6 @@
 // Gridline — the Shaper's step bank text (see ShaperSteps.h).
 #include "ShaperSteps.h"
+#include "../core/ClampSafe.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -59,7 +60,7 @@ void parse(const char* text, Bank& b) {
         l < kLanes) {
       for (long k = at; readInt(line, v); ++k) {
         if (k < 0 || k >= kSteps) continue;
-        if (kind == 'v') b.val[p][l][k] = std::clamp(static_cast<float>(v) / 10000.f, l == 2 ? -1.f : 0.f, 1.f);
+        if (kind == 'v') b.val[p][l][k] = gl::clampSafe(static_cast<float>(v) / 10000.f, l == 2 ? -1.f : 0.f, 1.f);
         else if (kind == 'q') b.chance[p][l][k] = static_cast<uint8_t>(std::clamp(v, 0L, 100L));
         else b.hits[p][l][k] = static_cast<uint8_t>(std::clamp(v, 1L, 4L));
       }

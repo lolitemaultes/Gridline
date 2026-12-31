@@ -107,8 +107,8 @@ int main() {
   expect(grn->usesSample, "Granular preserves sample slot flag");
   expect(plk->editorWidth == 840, "Pluck editorWidth matches Dusk Grid Option A design width (840)");
   expect(grn->editorWidth == 920, "Granular editorWidth matches Dusk Grid Option A design width (920)");
-  expect(plk->presets.size() == 4, "Pluck keeps all 4 factory presets");
-  expect(grn->presets.size() == 4, "Granular keeps all 4 factory presets");
+  expect(plk->presets.size() == 24, "Pluck has 24 factory presets (K-481 batch 9)");
+  expect(grn->presets.size() == 16, "Granular has 16 factory presets (K-481 batch 10)");
   expect(grn->params[GrKeyMode].choices.size() == 3, "Granular exposes Pitch/Position/Steps key modes");
   expect(grn->params[GrLevel].choices.size() == 2, "Granular exposes Classic/Balanced level modes");
   expect(grn->legacyModelParam == GrLevel, "Granular keeps K-341 legacyModelParam == GrLevel");

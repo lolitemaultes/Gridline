@@ -55,6 +55,7 @@ GL_ALLOC_FN void* operator new(std::size_t sz) {
 }
 GL_ALLOC_FN void operator delete(void* p) noexcept { std::free(p); }
 GL_ALLOC_FN void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+#include "AllocCounter.h"  // the nothrow forms, through this file's own new / delete (ASan pairs match)
 
 using namespace gl;
 
@@ -258,7 +259,10 @@ void wakeupSources() {
     const auto [offL, offR] = runPlay(false);
     CHECK(peakOf(onL, onR) > 0.05);
     CHECK(firstNonZero(onL, onR) == firstNonZero(offL, offR));
-    CHECK(worstDiff(onL, onR, offL, offR) == 0.0);
+    std::printf("play after deep sleep vs graph sleep off: worst difference %.3g\n", worstDiff(onL, onR, offL, offR));
+    // differences at or below -120 dBFS (user 2026-12-18 USER DECISIONS (4): a built-in reverb or chorus rests at a fixed
+    // -120 dBFS floor; was bit for bit)
+    CHECK(worstDiff(onL, onR, offL, offR) <= 1e-6);
   }
 
   // (d) Browser sample preview wakes immediately on sample 0
@@ -281,6 +285,17 @@ void wakeupSources() {
     }
     CHECK(!e.graphDeepAsleep());
     CHECK(std::fabs(L[0] - 0.4f) < 1e-4f);  // 0.8 * 0.5 at sample 0!
+    // K-627: stopped in the middle of a long sound it fades out, and the engine sleeps again
+    auto tone = std::make_shared<Sample>();
+    tone->sampleRate = kSr;
+    tone->left.assign(static_cast<size_t>(60 * kSr), 0.5f);
+    tone->right = tone->left;
+    e.preview(tone);
+    runSilent(e, kSr);
+    CHECK(!e.graphDeepAsleep());
+    e.stopPressed();
+    runSilent(e, 12 * kSr);
+    CHECK(e.graphDeepAsleep());
   }
 
   // (e) Parameter edit (Program swap) wakes cleanly, preserves RestCounter, and re-sleeps once settled
