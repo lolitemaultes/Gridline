@@ -1340,7 +1340,10 @@ void start(App& a, ClipKind kind, ObjectId id) {
     au.on = true, au.kind = kind;
   } else if (kind == ClipKind::Pattern && s.pattern(id) && !a.engine.playing()) {
     au.on = true, au.kind = kind, au.transport = true, au.mode = a.engine.mode(), au.seek = a.engine.seekPosition();
-    if (a.engine.mode() != PlayMode::Pattern) a.engine.setMode(PlayMode::Pattern);
+    if (a.engine.mode() != PlayMode::Pattern) {
+      a.engine.setMode(PlayMode::Pattern);
+      a.rackReveal.quietSwitch(PlayMode::Pattern);  // the rack coming up would take the press and cover the playlist
+    }
     a.engine.setPattern(id);
     a.engine.setPosition(0, false);
     a.engine.play();
