@@ -541,6 +541,7 @@ namespace {
 struct RackClip {
   std::vector<uint8_t> steps;
   std::vector<Note> notes;
+  arts::Map map;  // the articulations its notes name
   bool valid = false;
 };
 RackClip rackClip;
@@ -581,6 +582,7 @@ void editCopy(App& a) {
       rackClip = {};
       if (auto it = p->steps.find(a.selChannel); it != p->steps.end()) rackClip.steps = it->second;
       if (auto it = p->notes.find(a.selChannel); it != p->notes.end()) rackClip.notes = it->second;
+      if (const Channel* from = s.channel(a.selChannel)) rackClip.map = from->articulations;
       rackClip.valid = true;
       a.notify("Copied " + s.channel(a.selChannel)->name + " in " + p->name);
       break;
@@ -677,7 +679,9 @@ void editPaste(App& a) {
       a.doc.beginGroup("paste channel steps");
       for (ObjectId c : selectedChannels(a)) {
         a.doc.setSteps(a.curPattern, c, rackClip.steps);
-        a.doc.setNotes(a.curPattern, c, rackClip.notes);
+        std::vector<Note> notes = rackClip.notes;
+        if (const Channel* to = s.channel(c)) arts::carry(notes, rackClip.map, to->articulations);
+        a.doc.setNotes(a.curPattern, c, notes);
       }
       a.doc.endGroup();
       break;
@@ -690,17 +694,15 @@ void editPaste(App& a) {
     default: {
       auto& clip = a.piano.clipboard;
       if (clip.empty()) return;
-      if (const Channel* to = s.channel(a.selChannel)) {
-        arts::carry(clip, a.piano.clipboardMap, to->articulations);
-        a.piano.clipboardMap = to->articulations;
-      }
+      std::vector<Note> pasted = clip;
+      if (const Channel* to = s.channel(a.selChannel)) arts::carry(pasted, a.piano.clipboardMap, to->articulations);
       Tick lo = clip[0].start, hi = 0;
       for (const auto& n : clip) lo = std::min(lo, n.start), hi = std::max(hi, n.start + n.length);
       Tick grid = pianoGrid(a);
       Tick shift = std::max(grid, (hi - lo + grid - 1) / grid * grid);
       pianoEdit(a, "paste notes", [&](auto& n, auto& sel) {
         sel.assign(n.size(), false);
-        for (auto x : clip) {
+        for (auto x : pasted) {
           x.start += shift;
           n.push_back(x);
           sel.push_back(true);

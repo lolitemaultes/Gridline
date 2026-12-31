@@ -1277,7 +1277,7 @@ void AudioEngine::drainMidi(const Program* p) {
           rt->goneCount = 0;
           continue;
         }
-        if (rt->gen->cutAllMatters(rt->resting)) rt->gen->cutAll(0);
+        if (rt->gen->cutAllMatters(rt->resting)) releaseArticulation(*rt, 0), rt->gen->cutAll(0);
       }
       int k = 0;
       for (int i = 0; i < rt->goneCount; ++i) {
@@ -2283,7 +2283,10 @@ void AudioEngine::cutGroupsOf(const Program* p, const ProgChannel& ch, int64_t a
   for (const auto& other : p->channels)
     if (other.cutBy == ch.cutGroup && other.rt) {
       // K-567: an installed plugin's own sound (tails, latched notes) too; its notes that start right now stay.
-      if (Generator* g = other.rt->gen.get(); g && g->cutAllMatters(other.rt->resting)) g->cutAll(offset);
+      if (Generator* g = other.rt->gen.get(); g && g->cutAllMatters(other.rt->resting)) {
+        if (other.rt->artAt < at) releaseArticulation(*other.rt, offset);
+        g->cutAll(offset);
+      }
       chokeChannel(other, at, offset);
     }
 }
@@ -2455,11 +2458,11 @@ void AudioEngine::startNote(const Program* p, const ProgChannel& ch, const NoteE
     return;
   }
   if (rt->pendingCount >= kMaxPendingNotes) return;
-  if (!ch.asleep) sendArticulation(ch, e.articulation, color, offset);
   // Cut groups: this note cuts the notes of channels "cut by" its group that
   // started earlier (notes starting together, e.g. a chord, survive), held,
   // live or already let go (K-165: a one-shot sample rings on after its note).
   cutGroupsOf(p, ch, at, offset);
+  if (!ch.asleep) sendArticulation(ch, e.articulation, color, offset);
   const double evOn = liveNoteOnTick(p, ch, e);
   const double evOff = liveNoteOffTick(p, ch, e);
   const float evVel = liveNoteVelocity(p, ch, e);
@@ -2839,6 +2842,7 @@ void AudioEngine::sendArticulation(const ProgChannel& ch, int index, int color, 
   if (s == rt.artSent) return;
   releaseArticulation(rt, offset);
   rt.artSent = s;
+  rt.artAt = absClock_ + offset;
   if (s.kind == ArtSwitch::Key) {
     NoteProps np;
     np.color = s.channel;

@@ -2229,7 +2229,7 @@ std::vector<Articulation> articulationsFromJson(const Json* arr) {
     a.name = ja.text("name");
     a.color = jsonInt<Rgb>(std::clamp(ja.num("color", a.color), 0.0, 16777215.0));
     a.kind = static_cast<ArtSwitch>(jsonInt<int>(std::clamp(ja.num("kind", 0), 0.0, static_cast<double>(ArtSwitch::Count) - 1)));
-    a.number = jsonInt<int>(std::clamp(ja.num("number", 0), 0.0, 127.0));
+    a.number = jsonInt<int>(std::clamp(ja.num("number", 0), 0.0, static_cast<double>(switchMax(a.kind))));
     a.value = jsonInt<int>(std::clamp(ja.num("value", 127), 0.0, 127.0));
     map.push_back(std::move(a));
   }

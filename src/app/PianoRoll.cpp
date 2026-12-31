@@ -1184,7 +1184,9 @@ void drawPianoRoll(App& a) {
   avail.x = std::max(avail.x, 160.0f);
   avail.y = std::max(avail.y, 140.0f);
   // K-171: the lower lane's height: dragged on its splitter (saved), 0 = automatic.
-  const float laneMaxH = std::max(40.0f, std::round(avail.y * 0.6f));
+  const std::vector<Articulation> artMap = chan ? chan->articulations : std::vector<Articulation>{};
+  const float artH = artui::stripHeight(a, chan, avail.y);
+  const float laneMaxH = std::max(40.0f, std::round(avail.y * 0.6f) - artH);
   const float laneSetH = static_cast<float>(a.settings.getNumber("piano.laneHeight"));
   const float laneMinH = 40.0f;
   // Left to right: a slim vertical scroller, the keyboard, the grid; above the
@@ -1195,8 +1197,6 @@ void drawPianoRoll(App& a) {
   const float keyW = 64.0f, rulerH = hbarH + 26.0f,
               velH = laneSetH > 0 ? gl::clampSafe(laneSetH, laneMinH, laneMaxH)
                                   : std::clamp(avail.y * 0.18f, 48.0f, 96.0f);
-  const std::vector<Articulation> artMap = chan ? chan->articulations : std::vector<Articulation>{};
-  const float artH = artui::stripHeight(a, chan, avail.y);
   ImGui::InvisibleButton("##canvas", avail, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
   const ImGuiID canvasId = ImGui::GetItemID();  // K-475 A5: the keyboard cursor's focus stop
   const ImVec2 canvasMin = ImGui::GetItemRectMin(), canvasMax = ImGui::GetItemRectMax();
@@ -4088,14 +4088,14 @@ void drawPianoRoll(App& a) {
         if (cid != chId) st.editChannels.insert(cid);
       splitSel(a, chId, std::move(out));
     } else if (!laneKeys && keys::pressed("piano.paste") && !st.clipboard.empty()) {
-      arts::carry(st.clipboard, st.clipboardMap, artMap);
-      st.clipboardMap = artMap;
+      std::vector<Note> pasted = st.clipboard;
+      arts::carry(pasted, st.clipboardMap, artMap);
       // Paste after the end of the copied block.
       Tick lo = st.clipboard[0].start, hi = 0;
       for (const auto& n : st.clipboard) lo = std::min(lo, n.start), hi = std::max(hi, n.start + n.length);
       Tick shift = snapNearest(hi - lo, std::max<Tick>(grid, 1));
       std::vector<bool> nsel(ns.size(), false);
-      for (auto n : st.clipboard) {
+      for (auto n : pasted) {
         n.start += shift;
         ns.push_back(n);
         nsel.push_back(true);

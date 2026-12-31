@@ -155,6 +155,7 @@ struct Articulation {
   }
 };
 inline constexpr int kMaxArticulations = 128;
+inline int switchMax(ArtSwitch kind) { return kind == ArtSwitch::Controller ? 119 : 127; }  // (120 and up: channel mode messages)
 
 // Index in `map` of the articulation a note asks for: an unknown id plays the first; -1: no map.
 inline int articulationIndex(const std::vector<Articulation>& map, int id) {

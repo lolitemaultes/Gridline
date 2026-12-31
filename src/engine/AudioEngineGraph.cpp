@@ -427,7 +427,7 @@ void AudioEngine::runChannel(size_t ci, int worker) {
     rt->faintQuiet = false;
   }
   if (mayRest && rt->resting) {  // at rest: the block is silence, nothing runs
-    if (rt->mutedRest) rt->gen->dropEvents();
+    if (rt->mutedRest) rt->gen->dropEvents(), rt->forgetArtKey();
     rt->gen->rested(n);
     rt->sounding.store(false, std::memory_order_relaxed);
     rt->restBlocks.fetch_add(1, std::memory_order_relaxed);
@@ -629,7 +629,7 @@ void AudioEngine::noteQuiet(ChannelRuntime& rt, float peak, bool calm, bool mute
   if (!calm || (rt.selfSound && !muted) || static_cast<double>(rt.quietFrames) < hold) return;
   rt.resting = true;
   rt.mutedRest = muted;
-  if (muted) rt.gen->kill();  // (inaudible: the strip is at zero) its voices end; it starts clean when heard again
+  if (muted) rt.gen->kill(), rt.forgetArtKey();  // (inaudible: the strip is at zero) its voices end; it starts clean when heard again
 }
 
 void AudioEngine::noteEffectQuiet(EffectRuntime& rt, const float* L, const float* R, bool silentIn, bool may, int n) {

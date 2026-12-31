@@ -271,6 +271,11 @@ struct ChannelRuntime {
   // key held for it (0: none).
   ArtSend artSent;
   uint32_t artKey = 0, artSeq = 0;
+  int64_t artAt = 0;  // engine clock when it was sent
+  void forgetArtKey() {  // its key was let go or never arrived: the next note sends it again
+    if (artSent.kind == ArtSwitch::Key) artSent = {};
+    artKey = 0;
+  }
   // Note ids: sequenced notes and notes made by the note processors are
   // numbered per channel, so the numbering (instruments seed randomness with
   // it) does not depend on how blocks interleave channels (J-30).

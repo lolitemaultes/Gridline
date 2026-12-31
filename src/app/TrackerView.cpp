@@ -20,6 +20,7 @@
 #include <vector>
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "../core/Articulations.h"
 #include "../core/I18n.h"
 #include "../core/LayoutHomes.h"
 #include "../core/MenuOps.h"
@@ -635,7 +636,9 @@ void moveToChannel(App& a, const View& v, int ti, int noteIndex, int target) {
   if (from == to) return;  // (compared by channel: tracks skip audio clips' source channels, so a track's place is not its number)
   std::vector<Note> src = rowsOf(*v.p, from).notes, dst = rowsOf(*v.p, to).notes;
   if (noteIndex < 0 || noteIndex >= static_cast<int>(src.size())) return;
-  const Note n = src[static_cast<size_t>(noteIndex)];
+  std::vector<Note> moved = {src[static_cast<size_t>(noteIndex)]};
+  if (const Channel* c = s.channel(from)) arts::carry(moved, c->articulations, s.channels[static_cast<size_t>(target)].articulations);
+  const Note n = moved[0];
   src.erase(src.begin() + noteIndex);
   dst.push_back(n);
   trk::normalize(dst);

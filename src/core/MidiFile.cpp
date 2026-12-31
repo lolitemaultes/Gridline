@@ -441,7 +441,7 @@ struct Collector {
   // One note on a member channel of its own (the one free the longest), with its pitch bend,
   // pressure and CC 74 before it starts and along it, sampled as addBend samples (every 1/96 beat,
   // sent when the value changes).
-  void addMpeNote(MidiTrack& tr, ObjectId ch, const Note& n, Tick at, Tick len) {
+  void addMpeNote(MidiTrack& tr, ObjectId ch, const Note& n, Tick at, Tick len, int articulation) {
     auto [it, fresh] = mpeBusy.try_emplace(ch);
     if (fresh) it->second.fill(0);
     std::array<int64_t, 16>& busy = it->second;
@@ -458,7 +458,7 @@ struct Collector {
     tr.ctls.push_back({at, kMidiPitchBend, lb, mc});
     tr.ctls.push_back({at, kMidiChannelPressure, lp, mc});
     tr.ctls.push_back({at, 74, lt, mc});
-    tr.notes.push_back({at, len, n.pitch, n.velocity, mc});
+    tr.notes.push_back({at, len, n.pitch, n.velocity, mc, articulation});
     const Tick fine = std::max<Tick>(1, s.ppq / 96);
     for (Tick t = fine; t < len; t += fine) {
       const double dt = static_cast<double>(t);
@@ -472,7 +472,8 @@ struct Collector {
   }
 
   // The articulation switches of a track's notes (sorted by start): a key lasts to the next switch.
-  static void addSwitches(MidiTrack& tr, const std::vector<Articulation>& map) {
+  // An MPE track sends them on its master channel, for every note.
+  static void addSwitches(MidiTrack& tr, const std::vector<Articulation>& map, bool mpe = false) {
     if (map.empty()) return;
     std::vector<MidiNote> out;
     int last = -1;
@@ -486,14 +487,15 @@ struct Collector {
       if (n.articulation >= 0 && n.articulation != last) {
         last = n.articulation;
         const Articulation& a = map[static_cast<size_t>(last)];
+        const int channel = mpe ? 0 : n.channel;
         endKey(n.start);
         if (a.kind == ArtSwitch::Key) {
           key = out.size();
-          out.push_back({n.start, 1, a.number, 100, n.channel});
+          out.push_back({n.start, 1, a.number, 100, channel});
         } else if (a.kind == ArtSwitch::Controller) {
-          tr.ctls.push_back({n.start, a.number, a.value, n.channel});
+          tr.ctls.push_back({n.start, a.number, a.value, channel});
         } else {
-          tr.programs.push_back({n.start, kMidiProgram, a.number, n.channel});
+          tr.programs.push_back({n.start, kMidiProgram, a.number, channel});
         }
       }
       end = std::max(end, n.start + n.length);
@@ -531,7 +533,7 @@ struct Collector {
           Tick on = offset + at - from, len = stepT;
           int pitch = 60, velocity = it->second[k];
           shape(on, len, pitch, velocity);
-          if (mpe) addMpeNote(tr, c.id, Note(0, len, pitch, velocity), on, len);
+          if (mpe) addMpeNote(tr, c.id, Note(0, len, pitch, velocity), on, len, articulationIndex(c.articulations, 0));
           else tr.notes.push_back({on, len, pitch, velocity, 0, articulationIndex(c.articulations, 0)});
         }
       if (auto it = p.notes.find(c.id); it != p.notes.end()) {
@@ -553,7 +555,7 @@ struct Collector {
               if (n.slide) continue;
               Note x = n;
               x.pitch = pitch, x.velocity = velocity;
-              addMpeNote(tr, c.id, x, on, len);
+              addMpeNote(tr, c.id, x, on, len, articulationIndex(c.articulations, n.articulation));
               continue;
             }
             if (n.program >= 0) tr.programs.push_back({on, kMidiProgram, n.program, 0});  // K-348
@@ -626,6 +628,7 @@ struct Collector {
         std::stable_sort(tr.notes.begin(), tr.notes.end(), [](const MidiNote& x, const MidiNote& y) {
           return x.start != y.start ? x.start < y.start : x.pitch < y.pitch;
         });
+        addSwitches(tr, c.articulations, true);
         std::stable_sort(tr.ctls.begin(), tr.ctls.end(), [](const MidiCtl& x, const MidiCtl& y) { return x.tick < y.tick; });
         d.tracks.push_back(std::move(tr));
         continue;

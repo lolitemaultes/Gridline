@@ -4,6 +4,9 @@
 //   - After start, stop and a jump the first note sends it again; no key stays held.
 //   - Note effects, transpose and mono leave it alone; a channel without a map sends nothing.
 //   - Projects keep the map and the notes; MIDI files get the switches as events.
+#include <algorithm>
+#include <cmath>
+#include <fstream>
 #include <string>
 #include <vector>
 #include "Check.h"
@@ -17,6 +20,7 @@
 #include "core/SfzMap.h"
 #include "core/Song.h"
 #include "engine/AudioEngine.h"
+#include "engine/NoteFxBurn.h"
 #include "engine/Program.h"
 #include "engine/Render.h"
 #include "host/HostedPlugins.h"
@@ -211,6 +215,27 @@ void transport() {
     p.run(18000);
     is(logText(true, false), "+24 +60 -60 -24 +30 +64", "a map changed while playing");
   }
+  {  // silent for long enough to rest: the switch of the notes nobody hears never reaches the plugin
+    Song s = song(kKeys, {{0, 60, 7}, {96 * 6, 62, 3}, {96 * 8, 64, 3}});
+    Player p(s);
+    p.e.play();
+    p.run(8000);
+    const auto volume = strings(s).gain;
+    strings(s).gain = 0;
+    p.e.setProgram(p.b.build(s));
+    p.run(24000 * 7 - 8000);
+    clearLog();
+    strings(s).gain = volume;
+    p.e.setProgram(p.b.build(s));
+    p.run(24000 * 2);
+    is(logText(false, false), "+25 +64", "heard again: the next note's switch is sent");
+  }
+  {
+    Song s = song(kKeys, {{0, 60, 3}, {48, 62, 3}, {96, 64, 3}, {96, 67, 3}});
+    strings(s).cutBy = strings(s).cutGroup = 3;
+    rendered(s);
+    is(logText(false, false), "+25 +60 +25 +62 +25 +64 +67", "a channel that cuts itself: the switch goes again after each cut, once for a chord");
+  }
 }
 
 void audition() {
@@ -257,6 +282,8 @@ void projects() {
   expect(saveProject(file, s) && loadProject(file, back), "a project with a map saves and loads");
   expect(back.channels.back().articulations == strings(s).articulations, "the map comes back");
   expect(back.patterns[0].notes == s.patterns[0].notes, "the notes keep their articulations");
+  strings(s).articulations[1].number = 123;
+  expect(saveProject(file, s) && loadProject(file, back) && back.channels.back().articulations[1].number == 119, "a controller stays below the channel mode messages");
 }
 
 void midiFiles() {
@@ -276,6 +303,38 @@ void midiFiles() {
   is(text(song({art(1, "A", ArtSwitch::Controller, 32, 20), art(2, "B", ArtSwitch::Program, 5)}, {{0, 60, 1}, {48, 62, 1}, {96, 64, 2}})),
      "c20@0 p5@96 60@0+24 62@48+24 64@96+24 ", "MIDI: controllers and programs");
   is(text(song({}, {{0, 60, 3}})), "60@0+24 ", "MIDI: no map, no switches");
+  {
+    Song s = song(kKeys, {{0, 60, 7}, {96, 64, 3}});
+    s.patterns[0].notes.begin()->second[0].pressure = {BendPoint(0, 0.25f), BendPoint(20, 1)};
+    is(text(s), "24@0+96 60@0+24 25@96+24 64@96+24 ", "MIDI: an MPE track has them too");
+    for (const auto& t : songToMidi(s).tracks)
+      for (const auto& n : t.notes) expect((n.channel == 0) == (n.pitch < 60), "MIDI: ... on its master channel");
+  }
+}
+
+void noteFx() {
+  Document d(song(kKeys, {{0, 60, 3}, {96, 64, 7}}));
+  const ObjectId ch = d.song().channels.back().id;
+  d.addNoteFx(ch, "gl.arp");
+  const auto out = burnNoteFx(d.song(), ch, d.song().patterns[0].notes.at(ch), 384);
+  bool right = !out.empty();
+  for (const Note& n : out) right = right && n.articulation == (n.start < 96 ? 3 : 7);
+  expect(right, "note effects baked: each note has the articulation it played with");
+}
+
+void sampler() {
+  std::ofstream("articulations_first.sfz") << "<global> sw_lokey=24 sw_hikey=25 sw_default=24\n<region> sw_last=24 sample=*sine key=60 trigger=first\n"
+                                              "<region> sw_last=25 sample=*sine key=62 trigger=first\n";
+  Song s = song({}, {{0, 60, 1}, {96, 62, 2}});
+  strings(s).plugin = defaultPluginState("gl.multisampler");
+  strings(s).plugin.data = "articulations_first.sfz";
+  strings(s).articulations = {art(1, "A", ArtSwitch::Key, 24), art(2, "B", ArtSwitch::Key, 25)};
+  RenderOptions o;
+  o.sampleRate = kRate;
+  const AudioBuffer b = renderSong(s, o);
+  float first = 0, second = 0;
+  for (int i = 0; i < 6000; ++i) first = std::max(first, std::fabs(b.plane(0)[i])), second = std::max(second, std::fabs(b.plane(0)[24000 + i]));
+  expect(first > 0.001f && second > 0.001f, "SFZ: a switch key held is no note held (trigger=first)");
 }
 
 void maps() {
@@ -331,6 +390,8 @@ int main() {
   audition();
   resting();
   projects();
+  noteFx();
+  sampler();
   midiFiles();
   maps();
   return finish();

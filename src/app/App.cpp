@@ -755,6 +755,7 @@ void App::startProject(Song s) {
   engine.stopToStart();
   engine.panic(false);  // (the project is replaced: no fade over the new one)
   doc.reset(std::move(s));  // the new project is the "saved" baseline, with no history
+  artui::reset();
   cacheui::projectChanged(*this, nullptr);  // K-45: the closed project's unpacked copy can go
   trimSamplesAt_ = now + 1.0;  // J-30: the old project's samples leave the cache once its program is retired
   projectPath.clear();
@@ -1252,7 +1253,7 @@ ObjectId App::addInstrument(const std::string& pluginType, const std::string& sa
   if (!samplePath.empty())
     doc.editChannel(id, "", [&](Channel& c) {
       c.plugin.data = samplePath;
-      c.articulations = artui::ofInstrument(c);
+      artui::fillNew(c);
     });
   doc.endGroup();
   selectChannel(id);

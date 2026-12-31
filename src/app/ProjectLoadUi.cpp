@@ -27,6 +27,7 @@
 #include "../core/ProjectInterop.h"
 #include "../core/SongParts.h"
 #include "../host/HostedPlugins.h"
+#include "ArticulationUi.h"
 #include "App.h"
 #include "PerfReport.h"
 #include "CrashUi.h"
@@ -190,6 +191,7 @@ void App::completeProjectLoad() {
   for (const Song::OpenPluginWindow& w : r.song.pluginWindows) pluginWins.emplace_back(w.owner, w.slot);
   closePluginWindows();
   doc.reset(std::move(r.song));
+  artui::reset();
   cacheui::projectChanged(*this, std::move(r.copyUse));  // K-45: this copy stays claimed, the closed project's can go
   trimSamplesAt_ = now + 1.0;  // J-30: the old project's samples go
   // J-52: an FL Studio project is not a Gridline file yet: Save asks where and in which format,

@@ -3,14 +3,17 @@
 #   B. a click on a row's name sets the selected notes;
 #   C. a drawn note gets the articulation chosen last;
 #   D. Learn takes the switch from the MIDI keyboard; removing an entry gives its notes the first one;
-#   E. an SFZ instrument with keyswitches fills the map of its new channel.
+#   E. an SFZ instrument with keyswitches fills the map of its new channel;
+#   F. notes pasted into other channels go by the articulation's name, whatever was pasted into before.
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P articulations_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}/cfg")
 file(WRITE "${OUT}/song.gridline.json" [=[{"format":"gridline-project","version":8,"ppq":96,"tempo":120,"nextId":40,
 "channels":[{"id":20,"name":"Strings","color":5935064,"plugin":{"type":"gl.synth","params":[]},
-"articulations":[{"id":1,"name":"Long","color":7317724,"kind":0,"number":24},{"id":2,"name":"Short","color":14722136,"kind":0,"number":25},{"id":3,"name":"Pizz","color":9224810,"kind":1,"number":32,"value":56}]}],
+"articulations":[{"id":1,"name":"Long","color":7317724,"kind":0,"number":24},{"id":2,"name":"Short","color":14722136,"kind":0,"number":25},{"id":3,"name":"Pizz","color":9224810,"kind":1,"number":32,"value":56}]},
+{"id":22,"name":"Piano","color":5935064,"plugin":{"type":"gl.synth","params":[]}},
+{"id":23,"name":"Violas","color":5935064,"plugin":{"type":"gl.synth","params":[]},"articulations":[{"id":1,"name":"Pizz","color":7317724,"kind":0,"number":30},{"id":5,"name":"Short","color":14722136,"kind":0,"number":31}]}],
 "patterns":[{"id":21,"name":"P","bars":2,"notes":{"20":[{"start":0,"length":90,"pitch":67,"velocity":100},{"start":96,"length":90,"pitch":69,"velocity":100},{"start":192,"length":90,"pitch":71,"velocity":100}]}}]}]=])
 set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/cfg")
 set(ENV{HOME} "${OUT}/cfg")
@@ -66,6 +69,28 @@ endif()
 
 run(draw "10 move ${nx} ${y2}\n14 down 0\n16 up 0\n22 move ${n3} 640\n26 down 0\n28 up 0\n34 artic dump\n")
 expect("a drawn note gets the articulation chosen last" "artic notes 0 0 0 2")
+run(paste "8 selnotes 0,1,2
+10 artic dump
+12 move ${nx} ${y2}
+14 down 0
+16 up 0
+20 move ${n1} 300
+22 mod ctrl 1
+23 key c
+24 mod ctrl 0
+26 artic channel 2
+30 mod ctrl 1
+31 key v
+32 mod ctrl 0
+34 artic dump
+38 artic channel 3
+42 mod ctrl 1
+43 key v
+44 mod ctrl 0
+46 artic dump
+")
+expect("pasted into a channel without a map" "artic notes 0 0 0")
+expect("then into one with its own ids: by the name" "artic notes 5 5 5")
 file(WRITE "${OUT}/Strings.sfz" "<global> sw_lokey=24 sw_hikey=25 sw_default=24
 <region> sw_last=24 sw_label=Sustain sample=*sine key=60
 <region> sw_last=25 sw_label=Staccato sample=*saw key=60

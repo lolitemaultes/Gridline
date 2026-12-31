@@ -3,11 +3,13 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <mutex>
 #include "../core/Articulations.h"
 #include "../core/ClampSafe.h"
 #include "../core/I18n.h"
 #include "../core/Presets.h"
 #include "../core/SfzMap.h"
+#include "../engine/Sample.h"
 #include "../packs/samplers/samplers.h"
 #include "App.h"
 #include "ContextMenus.h"
@@ -29,6 +31,64 @@ struct Editor {
 Editor gEd;
 arts::Map gCopied;
 std::map<ObjectId, int> gCurrent;
+
+// SFZ files on a network drive: read in the background, their maps by path until taken.
+std::mutex& gReadMu = *new std::mutex;
+std::map<std::string, arts::Map>& gRead = *new std::map<std::string, arts::Map>;
+struct Waiting {
+  ObjectId channel = kNoId;
+  std::string sfz;
+  bool asked = false;  // from the menu: it replaces the map and says when there is nothing
+};
+std::vector<Waiting> gWaiting;
+
+std::string sfzOf(const Channel& c) {
+  return c.plugin.type == "gl.multisampler" && !c.plugin.data.empty() ? packs::samplers::parseZoneMap(c.plugin.data).sfzPath : std::string();
+}
+arts::Map switchesIn(const std::string& sfz) {
+  sfz::Instrument ins;
+  return !sfz.empty() && sfz::load(sfz, ins) ? arts::fromSfz(ins) : arts::Map{};
+}
+// False: the file is being read.
+bool readSwitches(const std::string& sfz, arts::Map& out) {
+  if (sfz.empty() || !mustNotReadNow(sfz)) {
+    out = switchesIn(sfz);
+    return true;
+  }
+  {
+    std::lock_guard<std::mutex> lk(gReadMu);
+    if (auto it = gRead.find(sfz); it != gRead.end()) {
+      out = std::move(it->second);
+      gRead.erase(it);
+      return true;
+    }
+  }
+  readInBackground("articulations\n" + sfz, [sfz] {
+    arts::Map m = switchesIn(sfz);
+    std::lock_guard<std::mutex> lk(gReadMu);
+    gRead[sfz] = std::move(m);
+  });
+  return false;
+}
+void takeRead(App& a) {
+  for (size_t i = 0; i < gWaiting.size();) {
+    const Waiting w = gWaiting[i];
+    const Channel* c = a.doc.song().channel(w.channel);
+    arts::Map m;
+    const bool here = c && sfzOf(*c) == w.sfz;
+    if (here && !readSwitches(w.sfz, m)) {
+      ++i;
+      continue;
+    }
+    gWaiting.erase(gWaiting.begin() + static_cast<std::ptrdiff_t>(i));
+    if (!here) continue;
+    if (m.empty()) {
+      if (w.asked) a.notify("This instrument has no keyswitches");
+    } else if (w.asked || c->articulations.empty()) {
+      arts::edit(a.doc, w.channel, "articulations of the SFZ", arts::adopt(m, c->articulations));
+    }
+  }
+}
 
 struct Strip {
   int row = -1;  // the row being painted
@@ -65,12 +125,14 @@ void openEditor(App& a, ObjectId channel) {
   ImGui::SetWindowFocus(ui::windowTitle("Articulations").c_str());
 }
 
-std::vector<Articulation> ofInstrument(const Channel& c) {
-  if (c.plugin.type != "gl.multisampler" || c.plugin.data.empty()) return {};
-  const std::string sfz = packs::samplers::parseZoneMap(c.plugin.data).sfzPath;
-  sfz::Instrument ins;
-  if (sfz.empty() || !sfz::load(sfz, ins)) return {};
-  return arts::fromSfz(ins);
+void fillNew(Channel& c) {
+  if (!readSwitches(sfzOf(c), c.articulations)) gWaiting.push_back({c.id, sfzOf(c), false});
+}
+
+void reset() {
+  gEd = {};
+  gCurrent.clear();
+  gWaiting.clear();
 }
 
 int current(ObjectId channel, const std::vector<Articulation>& map) {
@@ -97,6 +159,7 @@ void midi(App& a, const MidiMessage& m) {
 }
 
 void draw(App& a) {
+  if (!gWaiting.empty()) takeRead(a);
   if (gEd.channel == kNoId) return;
   const Channel* c = a.doc.song().channel(gEd.channel);
   if (!c) {
@@ -168,7 +231,7 @@ void draw(App& a) {
       static const char* const kKinds[] = {i18n::N_("Key"), i18n::N_("Controller"), i18n::N_("Program")};
       if (ui::BeginCombo("##kind", i18n::tr(kKinds[static_cast<int>(x.kind)]), 100)) {
         for (int k = 0; k < static_cast<int>(ArtSwitch::Count); ++k)
-          if (ImGui::Selectable(i18n::tr(kKinds[k]), k == static_cast<int>(x.kind))) x.kind = static_cast<ArtSwitch>(k), changed = true;
+          if (ImGui::Selectable(i18n::tr(kKinds[k]), k == static_cast<int>(x.kind))) x.kind = static_cast<ArtSwitch>(k), x.number = std::min(x.number, switchMax(x.kind)), changed = true;
         ImGui::EndCombo();
       }
       ImGui::TableNextColumn();
@@ -176,7 +239,7 @@ void draw(App& a) {
       if (learning) ImGui::PushStyleColor(ImGuiCol_Border, theme::vec(P.hot));
       if (x.kind == ArtSwitch::Controller) {
         ImGui::SetNextItemWidth(50);
-        took(ImGui::DragInt("##cc", &x.number, 0.2f, 0, 119, "CC %d", ImGuiSliderFlags_AlwaysClamp), 3, x.id);
+        took(ImGui::DragInt("##cc", &x.number, 0.2f, 0, switchMax(x.kind), "CC %d", ImGuiSliderFlags_AlwaysClamp), 3, x.id);
         ui::Hint("The controller's number: drag, or double-click to type");
         ImGui::SameLine(0, 4);
         ImGui::SetNextItemWidth(46);
@@ -254,8 +317,9 @@ void draw(App& a) {
     if (c->plugin.type == "gl.multisampler") {
       ImGui::Separator();
       if (ImGui::MenuItem(i18n::tr("Fill from the SFZ instrument"))) {
-        const arts::Map m = ofInstrument(*c);
-        if (m.empty()) a.notify("This instrument has no keyswitches");
+        arts::Map m;
+        if (!readSwitches(sfzOf(*c), m)) gWaiting.push_back({ch, sfzOf(*c), true});
+        else if (m.empty()) a.notify("This instrument has no keyswitches");
         else replace(m, "articulations of the SFZ");
       }
     }
@@ -431,6 +495,7 @@ void devCommand(App& a, const std::vector<std::string>& args) {
   const int n = args.size() > 1 ? std::atoi(args[1].c_str()) : 0;
   const Song& s = a.doc.song();
   if (cmd == "open" && n >= 1 && n <= static_cast<int>(s.channels.size())) openEditor(a, s.channels[static_cast<size_t>(n - 1)].id);
+  if (cmd == "channel" && n >= 1 && n <= static_cast<int>(s.channels.size())) a.selectChannel(s.channels[static_cast<size_t>(n - 1)].id);
   if (cmd == "learn") {
     const Channel* c = s.channel(gEd.channel);
     gEd.learn = c && n >= 1 && n <= static_cast<int>(c->articulations.size()) ? c->articulations[static_cast<size_t>(n - 1)].id : 0;
