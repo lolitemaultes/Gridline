@@ -1013,6 +1013,8 @@ class AudioEngine {
   static bool stepLane(const Program* p, const ProgAutoLane& a);
   static constexpr int kStepBlock = 256, kMaxStepLanes = 128;
   void stepParams(const Program* p, double anchor, int64_t clock, int n);
+  void keepSteps(const Program* p);  // the block's last values stay: the next one may start off the control grid
+  static std::vector<float>& stepTarget(const Program* p, int node, int slot);
   // The steps of one instrument (slot -1) or effect in this block, copied to `out`.
   static constexpr int kMaxSteps = kMaxStepLanes * (kStepBlock / kControlBlock - 1);
   int stepsOf(int node, int slot, ParamStep* out) const;

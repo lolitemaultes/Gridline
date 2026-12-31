@@ -960,6 +960,7 @@ struct ProgAutoLane {
   ProgLink target;  // target fields (kind, indices, desc, rt); source fields unused
   AutomationLane lane;
   bool events = false;  // J-210: plays recorded events (stepped on their samples, see AutomationClip::events)
+  bool covered = false;  // a later lane of the same list drives the same target: that one is heard
 };
 
 struct ProgPattern {

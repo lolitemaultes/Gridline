@@ -1004,7 +1004,17 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
     gProbe.gainMode = d.processMode;
     if (d.numInputs < 1 || d.numOutputs < 1) return kResultOk;
     int32 gi = 0, gn = gq ? gq->getPointCount() : 0;
+    // GRIDLINE_TEST_VST3_RAMP: the gain runs in a line from each point to the next, the first from the last block's value.
+    const bool ramps = testEnv("GRIDLINE_TEST_VST3_RAMP") != nullptr;
+    int32 rampAt = -1;
+    double rampFrom = gain_;
     for (int32 i = 0; i < d.numSamples; ++i) {
+      if (ramps && gi < gn) {
+        int32 off = 0;
+        ParamValue v = 0;
+        while (gi < gn && gq->getPoint(gi, off, v) == kResultOk && off <= i) rampAt = off, rampFrom = gain_ = v, ++gi;
+        if (gi < gn) gain_ = rampFrom + (v - rampFrom) * (i - rampAt) / static_cast<double>(off - rampAt);
+      }
       while (gi < gn) {
         int32 off;
         ParamValue v;

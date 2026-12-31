@@ -2087,6 +2087,8 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   // after them, so a clip wins where both drive a parameter.
   for (auto& lane : patternAutomationLanes(song)) compileLane(std::move(lane), prog->autos);
   for (auto& lane : automationLanes(song)) compileLane(std::move(lane), prog->autos);
+  std::set<const LinkRuntime*> driven;
+  for (auto a = prog->autos.rbegin(); a != prog->autos.rend(); ++a) a->covered = !driven.insert(a->target.rt.get()).second;
   // Pattern mode: each pattern's own lanes (attached to ProgPattern below).
   std::map<ObjectId, std::vector<ProgAutoLane>> patternAutos;
   for (const auto& p : song.patterns)

@@ -1027,7 +1027,11 @@ class Core final : public HostedInstance {
     if (ctx.stepCount > 0) seenN_ = SIZE_MAX;  // the plugin ends the block on other values than st's: the next pass is walked
     for (int i = 0; i < ctx.stepCount; ++i) {
       const ParamStep& s = ctx.steps[i];
-      if (static_cast<size_t>(s.param) < n && !sendParam(static_cast<size_t>(s.param), s.value, s.offset, false)) return;
+      const auto k = static_cast<size_t>(s.param);
+      if (k >= n) continue;
+      // A VST3 plugin may ramp from the point before: the old value holds up to the step.
+      if (holdsToStep_ && mapped_[k] && !std::isnan(sent_[k]) && sent_[k] != s.value && !queueParam(ids_[k], cls_->toNormalized(k, sent_[k]), s.offset - 1, false)) return;
+      if (!sendParam(k, s.value, s.offset, false)) return;
     }
   }
   bool takesSteps() const { return cls_->format != "vst2"; }  // (a VST2 parameter is set for the whole block)
@@ -1508,6 +1512,7 @@ class Core final : public HostedInstance {
   // (SIZE_MAX: none), and whether what was sent changed elsewhere since (set by prepareHostNow, any thread).
   std::vector<float> seen_;
   size_t seenN_ = SIZE_MAX;
+  const bool holdsToStep_ = cls_->format == "vst3";
   std::atomic<bool> rescan_{true};
   std::vector<float> ctrlKnown_;  // UI thread
   // K-168 (UI thread): the last value the plugin's own interface gave each parameter, until the

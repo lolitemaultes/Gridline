@@ -9,12 +9,19 @@
 //   - A loop, a jump, and a lane held by hand play the same as in control blocks.
 //   - A value that is back where it was at the next block's start is sent again.
 //   - A surround song's Master effect and a plugin in its own process, whose block is handed over early,
-//     get the changes too.
+//     get the changes too; one that answers late ends on the lane's last value.
+//   - An automation clip over a placed pattern's automation is the one heard.
+//   - A block that ends off the control grid (a meter change) keeps the value it reached.
+//   - A change that is over before the next block still wakes a resting instrument.
+//   - A VST3 plugin that ramps from point to point jumps where the lane jumps.
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 #include "Check.h"
 #include "Hermetic.h"
@@ -25,6 +32,7 @@
 #include "engine/AudioEngine.h"
 #include "engine/Program.h"
 #include "engine/Render.h"
+#include "host/Backend.h"
 #include "host/HostedPlugins.h"
 #include "host/PluginPrefs.h"
 #include "host/PluginScan.h"
@@ -210,6 +218,102 @@ int main() {
     host::sandboxTestWaitForAnswers(false);
     expect(a.early > 0, "own process: blocks handed over early");
     expect(same(a.left, g.left) && peak(a.left) > 0.05f, "own process: the samples of control blocks");
+  }
+
+  {
+    Song s = song(kClapSynth, kClapGain);
+    AutomationClip under = s.automations[0];
+    under.id = kNoId, under.loop = 0;
+    under.points = {{0, 0.1f}, {90, 0.9f}, {190, 0.2f}, {380, 0.8f}};
+    s.patterns[0].automation.push_back(under);
+    s.automations[0].points = {{0, 0.4f}, {768, 0.4f}};
+    const Played a = play(s, 1024), g = play(inControlBlocks(s), 1024);
+    expect(same(a.left, g.left) && peak(a.left) > 0.05f, "a clip over a pattern's automation: the samples of control blocks");
+  }
+
+  {
+    Song s = song(kClapSynth, kClapGain);
+    Marker seven;
+    seven.pos = 385, seven.timeSigNum = 7, seven.timeSigDen = 8;
+    s.markers = {seven};
+    const Played a = play(s, 1024), g = play(inControlBlocks(s), 1024);
+    expect(same(a.left, g.left) && peak(a.left) > 0.05f, "a meter change off the control grid: the samples of control blocks");
+  }
+
+  {
+    setenv("GRIDLINE_TEST_VST3_RAMP", "1", 1);
+    Song s = song(kClapSynth, kVst3Gain);
+    std::vector<AutoPoint> pts;
+    for (int k = 0; k < 24; ++k) {
+      AutoPoint q{static_cast<Tick>(k * 31), k % 2 ? 0.8f : 0.2f};
+      q.shape = AutoShape::Hold;
+      pts.push_back(q);
+    }
+    s.automations[0].points = pts;
+    const Played a = play(s, 1024), g = play(inControlBlocks(s), 1024);
+    expect(same(a.left, g.left) && peak(a.left) > 0.05f, "VST3 that ramps between points: a jump stays a jump");
+    unsetenv("GRIDLINE_TEST_VST3_RAMP");
+  }
+
+  {  // nothing plays: the synth rests, and its lane moves only inside one block, six seconds in
+    Song s = song(kClapSynth, "");
+    s.patterns[0].notes.clear();
+    constexpr int kAt = 6 * 187;
+    std::vector<AutoPoint> pts{{0, 0.3f}};
+    for (const auto& [frame, value] : {std::pair<int, float>{56, 0.8f}, {120, 0.3f}}) {
+      const double tick = (kAt * 256 + frame) / 250.0;
+      AutoPoint q{static_cast<Tick>(tick), value};
+      q.frac = static_cast<float>(tick - std::floor(tick)), q.shape = AutoShape::Hold;
+      pts.push_back(q);
+    }
+    s.automations[0].points = std::move(pts);
+    s.playlist.back().length = 2400;
+    ProgramBuilder b;
+    b.setSampleRate(kRate);
+    AudioEngine e(kRate);
+    e.setThreads(1);
+    const auto prog = b.build(s);
+    e.setProgram(prog);
+    e.setMode(PlayMode::Song);
+    e.play();
+    const ChannelRuntime& rt = *prog->channels[0].rt;
+    std::vector<float> L(256), R(256);
+    for (int k = 0; k < kAt; ++k) e.process(L.data(), R.data(), 256);
+    const uint64_t ran = rt.runBlocks.load();
+    expect(rt.resting && rt.restBlocks.load() > 0, "a silent instrument rests while its lane holds still");
+    for (int k = 0; k < 3; ++k) e.process(L.data(), R.data(), 256);
+    expect(rt.runBlocks.load() > ran, "a change inside a block wakes it");
+  }
+
+  {  // the gain's process is busy while its lane ends: the changes kept for it go in their order
+    setenv("GRIDLINE_TEST_PLUGIN_FAULT", "slow:30000", 1);
+    host::setChildExecutable(GRIDLINE_CLI_EXE);
+    host::setRunInSandbox(kClapGain, true);
+    Song s = song(kClapSynth, kClapGain);
+    s.playlist.erase(s.playlist.begin() + 1);
+    s.automations[0].points = {{0, 0.9f}, {40, 0.2f}};
+    s.playlist.back().length = 700;
+    ProgramBuilder b;
+    b.setSampleRate(kRate);
+    AudioEngine e(kRate);
+    e.setThreads(1);
+    e.setProgram(b.build(s));
+    e.setMode(PlayMode::Song);
+    e.play();
+    const auto rt = b.effectRuntime(s.mixer[1].id, 0);
+    host::HostedInstance* hi = rt && rt->fx ? host::hostedInstance(rt->fx.get()) : nullptr;
+    std::vector<float> L(256), R(256);
+    for (int k = 0; k < 60; ++k) {
+      if (k >= 45) std::this_thread::sleep_for(std::chrono::milliseconds(60));
+      e.process(L.data(), R.data(), 256);
+      host::UiUpdate u;
+      if (hi) hi->pumpUi(u);
+    }
+    const double level = hi && hi->sandboxed() ? hi->backend()->paramNormalized(hi->hostedClass().params[0].id) : -1;
+    host::setRunInSandbox(kClapGain, false);
+    unsetenv("GRIDLINE_TEST_PLUGIN_FAULT");
+    std::printf("# late process: the plugin's level %g, the lane ends on 0.2\n", level);
+    expect(std::fabs(level - 0.2) < 1e-4, "own process, late: ends on the lane's last value");
   }
 
   {

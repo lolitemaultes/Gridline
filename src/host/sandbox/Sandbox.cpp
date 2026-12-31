@@ -1203,6 +1203,7 @@ class SandboxBackend final : public Backend {
       if (shm_->done.load(std::memory_order_acquire) != seq_) {
         lateSeconds_ += static_cast<double>(n) / std::max(8000.0, t.sampleRate);
         if (lateSeconds_ > 3.0) hang();
+        for (int i = 0; i < nParams_; ++i) params_[i].offset = 0;  // kept for a later block: ahead of its own changes
         return;
       }
       inflight_ = false;

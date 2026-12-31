@@ -3654,6 +3654,7 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
     runGraph(p, n);
     noteGraphRest(p);
   }
+  keepSteps(p);
   captureRecording(p, n, true);  // J-31: tracks recording their output (closes their takes too)
   const float* mL = busL_[static_cast<size_t>(p->master)].data();
   const float* mR = busR_[static_cast<size_t>(p->master)].data();
@@ -5530,13 +5531,17 @@ void AudioEngine::stepGains(const Program* p, double anchor, int64_t clock, int 
   }
 }
 
+std::vector<float>& AudioEngine::stepTarget(const Program* p, int node, int slot) {
+  return slot < 0 ? p->channels[static_cast<size_t>(node)].live.params : p->mixer[static_cast<size_t>(node)].slots[static_cast<size_t>(slot)].live.params;
+}
+
 void AudioEngine::stepParams(const Program* p, double anchor, int64_t clock, int n) {
   for (const ProgAutoLane& a : p->autos) {
-    if (!stepLane(p, a)) continue;
+    if (a.covered || !stepLane(p, a)) continue;
     const ProgLink& l = a.target;
     const bool channel = l.kind == ProgLink::ChanPlugin;
     const int node = channel ? l.chan : l.mixer, slot = channel ? -1 : l.slot;
-    const std::vector<float>& live = channel ? p->channels[static_cast<size_t>(node)].live.params : p->mixer[static_cast<size_t>(node)].slots[static_cast<size_t>(slot)].live.params;
+    const std::vector<float>& live = stepTarget(p, node, slot);
     if (static_cast<size_t>(l.param) >= live.size()) continue;
     float last = live[static_cast<size_t>(l.param)];
     for (int at = kControlBlock; at < n && paramStepCount_ < kMaxSteps; at += kControlBlock) {
@@ -5545,7 +5550,16 @@ void AudioEngine::stepParams(const Program* p, double anchor, int64_t clock, int
       if (v == last) continue;
       paramSteps_[static_cast<size_t>(paramStepCount_++)] = {node, slot, {l.param, at, v}};
       last = v;
+      ++linkChanges_;
+      if (channel) p->channels[static_cast<size_t>(node)].liveMoved = true;  // a resting instrument wakes for it
     }
+  }
+}
+
+void AudioEngine::keepSteps(const Program* p) {
+  for (int i = 0; i < paramStepCount_; ++i) {
+    const NodeStep& s = paramSteps_[static_cast<size_t>(i)];
+    stepTarget(p, s.node, s.slot)[static_cast<size_t>(s.step.param)] = s.step.value;
   }
 }
 
