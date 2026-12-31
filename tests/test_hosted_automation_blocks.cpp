@@ -12,6 +12,7 @@
 //     get the changes too; one that answers late ends on the lane's last value.
 //   - An automation clip over a placed pattern's automation is the one heard.
 //   - A block that ends off the control grid (a meter change) keeps the value it reached.
+//   - Pattern mode, a jump and a loop range set while playing move the lanes at once, inside no long block.
 //   - A change that is over before the next block still wakes a resting instrument.
 //   - A VST3 plugin that ramps from point to point jumps where the lane jumps.
 #include <algorithm>
@@ -28,6 +29,7 @@
 #include "core/Automation.h"
 #include "core/Document.h"
 #include "core/Params.h"
+#include "core/Platform.h"
 #include "core/Song.h"
 #include "engine/AudioEngine.h"
 #include "engine/Program.h"
@@ -240,8 +242,22 @@ int main() {
     expect(same(a.left, g.left) && peak(a.left) > 0.05f, "a meter change off the control grid: the samples of control blocks");
   }
 
+  {  // commands that move the song arrive at the start of a block already chosen as a long one
+    const Song s = song(kClapSynth, kClapGain);
+    const ObjectId pat = s.patterns[0].id;
+    const std::pair<const char*, Step> moves[] = {
+        {"to pattern mode while playing", [pat](AudioEngine& e, int i) { if (i == 51200) e.setPattern(pat), e.setMode(PlayMode::Pattern); }},
+        {"a jump on the next beat", [](AudioEngine& e, int i) { if (i == 51200) e.jumpTo(480, 96); }},
+        {"a loop range set while playing", [](AudioEngine& e, int i) { if (i == 51200) e.setLoopRange(96, 209), e.setLooping(true); }},
+    };
+    for (const auto& [name, at] : moves) {
+      const Played a = play(s, 1024, at), g = play(inControlBlocks(s), 1024, at);
+      expect(same(a.left, g.left) && peak(a.left) > 0.05f, std::string(name) + ": the samples of control blocks");
+    }
+  }
+
   {
-    setenv("GRIDLINE_TEST_VST3_RAMP", "1", 1);
+    platform::setEnv("GRIDLINE_TEST_VST3_RAMP", "1");
     Song s = song(kClapSynth, kVst3Gain);
     std::vector<AutoPoint> pts;
     for (int k = 0; k < 24; ++k) {
@@ -252,7 +268,7 @@ int main() {
     s.automations[0].points = pts;
     const Played a = play(s, 1024), g = play(inControlBlocks(s), 1024);
     expect(same(a.left, g.left) && peak(a.left) > 0.05f, "VST3 that ramps between points: a jump stays a jump");
-    unsetenv("GRIDLINE_TEST_VST3_RAMP");
+    platform::unsetEnv("GRIDLINE_TEST_VST3_RAMP");
   }
 
   {  // nothing plays: the synth rests, and its lane moves only inside one block, six seconds in
@@ -286,7 +302,7 @@ int main() {
   }
 
   {  // the gain's process is busy while its lane ends: the changes kept for it go in their order
-    setenv("GRIDLINE_TEST_PLUGIN_FAULT", "slow:30000", 1);
+    platform::setEnv("GRIDLINE_TEST_PLUGIN_FAULT", "slow:30000");
     host::setChildExecutable(GRIDLINE_CLI_EXE);
     host::setRunInSandbox(kClapGain, true);
     Song s = song(kClapSynth, kClapGain);
@@ -311,7 +327,7 @@ int main() {
     }
     const double level = hi && hi->sandboxed() ? hi->backend()->paramNormalized(hi->hostedClass().params[0].id) : -1;
     host::setRunInSandbox(kClapGain, false);
-    unsetenv("GRIDLINE_TEST_PLUGIN_FAULT");
+    platform::unsetEnv("GRIDLINE_TEST_PLUGIN_FAULT");
     std::printf("# late process: the plugin's level %g, the lane ends on 0.2\n", level);
     expect(std::fabs(level - 0.2) < 1e-4, "own process, late: ends on the lane's last value");
   }

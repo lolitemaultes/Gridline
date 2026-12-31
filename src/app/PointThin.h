@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <vector>
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -24,7 +25,7 @@ class PointThin {
 
  private:
   int cells(float len) const { return 1 + static_cast<int>(std::clamp(len, 0.0f, 16384.0f) / cell_); }
-  int at(float d, int n) const { return static_cast<int>(std::clamp(d / cell_, 0.0f, static_cast<float>(n - 1))); }
+  int at(float d, int n) const { return static_cast<int>(gl::clampSafe(d / cell_, 0.0f, static_cast<float>(n - 1))); }
   float x0_ = 0, y0_ = 0, cell_ = 3.0f;
   int w_ = 1, h_ = 1;
   std::vector<uint8_t> taken_ = {0};

@@ -6118,6 +6118,12 @@ void AudioEngine::processDirect(float* L, float* R, int frames) {
     blockInput_ = heldBefore || (done == 0 && hostNew_) || qTail_.load(std::memory_order_relaxed) != cmdsBefore ||
                   mTail_.load(std::memory_order_relaxed) != midiBefore || m2Tail_.load(std::memory_order_relaxed) != midi2Before;  // K-142 (0.7.8 close)
     if (done == 0 && hostNew_) followHost(p);
+    if (blockInput_ && n > kControlBlock && p && p->controlGrid() && (stepNext_ || tPlaying_)) {
+      // A command can have moved the song, or changed its mode or loop: the length was chosen before it.
+      bool still = false;
+      n = std::min(n, settledGridBlock(p, n, still));
+      stepNext_ = still;
+    }
     if (p) {  // grid2-1118: a scene follow action or a scene's tempo due now; the block ends at the next one
       sceneStep(p);
       n = untilSceneEvent(p, n);
