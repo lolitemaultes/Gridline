@@ -23,7 +23,7 @@ def run(tag, args, script, frames):
     with open(at[".txt"], "w") as f:
         f.write(script + "%d quit discard\n" % frames)
     env = dict(os.environ, GRIDLINE_CONFIG_HOME=at[".cfg"], HOME=at[".home"], SDL_AUDIODRIVER="dummy", GRIDLINE_NO_PLUGIN_SCAN="1",
-               GRIDLINE_HIDE_PLUGINS="all", CI="1")
+               GRIDLINE_HIDE_PLUGINS="all", GRIDLINE_CHROMEOS="off", CI="1")
     p = subprocess.run([APP] + args + ["--hidden", "--no-ui-sounds", "--size", "%dx%d" % (W, H), "--video-clock", str(FPS), "--video-out", at[".rgb"],
                                        "--video-audio", at[".f32"], "--dev-input", at[".txt"]],
                        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240, text=True, errors="replace")

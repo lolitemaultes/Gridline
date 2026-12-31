@@ -52,7 +52,7 @@ def main(argv):
             args[0] = os.path.join(d, 'song.gridline.json')
         with open(os.path.join(d, 'in.txt'), 'w') as f:
             f.write(script)
-        env = dict(os.environ, SDL_AUDIODRIVER='dummy', GRIDLINE_NO_PLUGIN_SCAN='1', GRIDLINE_HIDE_PLUGINS='all', GRIDLINE_CONFIG_HOME=d,
+        env = dict(os.environ, SDL_AUDIODRIVER='dummy', GRIDLINE_NO_PLUGIN_SCAN='1', GRIDLINE_CHROMEOS='off', GRIDLINE_HIDE_PLUGINS='all', GRIDLINE_CONFIG_HOME=d,
                    HOME=os.path.join(d, 'home'), GRIDLINE_CRASH_TEST_SENTINEL=os.path.join(d, 'sentinel'))
         env.pop('GRIDLINE_PLUGIN_WINDOW_SIZE', None)  # (the clicks are at the size a plugin window opens at)
         cmd = [app, *args, '--hidden', '--no-ui-sounds', '--no-update-check', '--size', '1440x900', '--frames', '60',

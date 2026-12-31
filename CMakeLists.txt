@@ -4763,6 +4763,10 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
        ${CMAKE_SOURCE_DIR}/src/app/DragOut.cpp ${CMAKE_SOURCE_DIR}/src/app/DragOutX11.cpp  # K-559: file drags out of the program's windows
        ${CMAKE_SOURCE_DIR}/src/app/LinuxGestures.cpp)  # the Linux pinch gestures read the program's SDL window
   add_library(gridline_ui OBJECT ${GRIDLINE_APP_SRC})
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13)
+    # GCC 12 on ARM warns of a wrong delete in MiscPageCheck.h that is not there.
+    set_property(SOURCE ${CMAKE_SOURCE_DIR}/src/app/ChannelSettings.cpp APPEND PROPERTY COMPILE_OPTIONS -Wno-error=free-nonheap-object)
+  endif()
   target_link_libraries(gridline_ui PRIVATE gridline_core imgui_core rtmidi gridline_sdl_headers)
   gridline_wait_for_sdl_headers(gridline_ui)
   target_compile_options(gridline_ui PRIVATE ${GL_WARN_LOOSE} ${GRIDLINE_UI_OPTIMISE})

@@ -23,7 +23,7 @@ def check(ok, what):
 
 shutil.rmtree(out, ignore_errors=True)
 os.makedirs(os.path.join(out, "home"))
-env = dict(os.environ, SDL_AUDIODRIVER="dummy", GRIDLINE_NO_PLUGIN_SCAN="1", HOME=os.path.join(out, "home"))
+env = dict(os.environ, SDL_AUDIODRIVER="dummy", GRIDLINE_NO_PLUGIN_SCAN="1", GRIDLINE_CHROMEOS="off", HOME=os.path.join(out, "home"))
 
 # D-2..D-6: the rate of a render is the one the sound device runs at, whatever the setting asks for (44.1 kHz
 # here); before, it was the setting's. A rate chosen and remembered wins. The hint says which it is, and why.
