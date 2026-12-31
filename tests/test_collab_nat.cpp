@@ -25,6 +25,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <atomic>
 #include <chrono>
@@ -752,16 +753,51 @@ void unitChecks() {
 }  // namespace
 
 // GRIDLINE_NAT_ONLY=<scenario>: just that one (diagnosis).
+bool ran = false;
 bool want(const char* name) {
   const char* only = std::getenv("GRIDLINE_NAT_ONLY");
-  return !only || std::strcmp(only, name) == 0;
+  const bool yes = only && std::strcmp(only, name) == 0;
+  ran = ran || yes;
+  return yes;
 }
 
-int main() {
-  unitChecks();
+// The scenarios wait far more than they compute: all at once, each in its own process.
+int runAll(const char* self) {
+  static const char* const kNames[] = {"direct", "idle_session", "late_reply", "late_reply_fixed", "old_invite", "old_invite_fixed",
+                                       "symmetric", "turn_relay", "second_reply", "symmetric_diagnosis", "port_taken", "stun_down"};
+  std::vector<std::pair<std::string, pid_t>> kids;
+  for (const char* name : kNames) {
+    const std::string log = std::string("k174_nat_") + name + ".log";
+    const pid_t pid = fork();
+    if (pid == 0) {
+      setenv("GRIDLINE_NAT_ONLY", name, 1);
+      if (!std::freopen(log.c_str(), "w", stdout)) _exit(126);
+      execl(self, self, static_cast<char*>(nullptr));
+      _exit(127);
+    }
+    kids.emplace_back(name, pid);
+  }
+  for (const auto& [name, pid] : kids) {
+    int st = 0;
+    const bool ok = pid > 0 && waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    if (std::FILE* f = std::fopen(("k174_nat_" + name + ".log").c_str(), "r")) {
+      for (int c; (c = std::fgetc(f)) != EOF;) std::putchar(c);
+      std::fclose(f);
+    }
+    expect(ok, ("scenario " + name).c_str());
+  }
+  return finish();
+}
+
+int main(int, char** argv) {
   if (std::getenv("GRIDLINE_SKIP_NAT_TEST")) {
+    unitChecks();
     std::printf("# skipped (GRIDLINE_SKIP_NAT_TEST)\n");
     return finish();
+  }
+  if (!std::getenv("GRIDLINE_NAT_ONLY")) {
+    unitChecks();
+    return runAll(argv[0]);
   }
   {
     Scenario s;
@@ -844,6 +880,7 @@ int main() {
     s.deadStun = true;
     if (want(s.name)) expect(runScenario(s), "the inviter's first address server is down: the next one answers and the join connects");
   }
+  expect(ran, "GRIDLINE_NAT_ONLY names a scenario");
   return finish();
 }
 

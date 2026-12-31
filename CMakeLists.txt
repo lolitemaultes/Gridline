@@ -1768,7 +1768,7 @@ add_test(NAME k328_collab_quit COMMAND gridline_tests_collab_quit WORKING_DIRECT
 set_tests_properties(k328_collab_quit PROPERTIES TIMEOUT 120)
 # K-174: the real ICE agents behind simulated home routers on 127.0.0.1 (no special rights):
 # a late reply code, an old invite behind a router that forgets idle ports, a symmetric router.
-# Runs in real time (about 8 minutes).
+# Runs in real time: every scenario at once, each in its own process (about 3 minutes).
 if(GRIDLINE_COLLAB AND NOT WIN32)
   add_executable(gridline_tests_collab_nat tests/test_collab_nat.cpp)
   target_link_libraries(gridline_tests_collab_nat PRIVATE gridline_core gridline_juice)
