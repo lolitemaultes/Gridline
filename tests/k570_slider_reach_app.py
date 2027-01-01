@@ -36,7 +36,7 @@ def main(argv):
          '10 move 206 380\n12 down 1\n13 up 1\n20 atitem "Link from"\n28 atitem "LFOs"\n36 atitem "LFO 1"\n38 down 0\n39 up 0\n'
          '44 move 206 380\n46 down 1\n47 up 1\n', {'##amt': (0, 104)}),
         ('Fixed velocity', ['--show', 'settings:1'],
-         '10 move 632 611\n14 down 0\n15 up 0\n24 atitem "Fixed"\n28 down 0\n29 up 0\n40 move 20 880\n', {'##fixvel': (0, 74)}),
+         '10 move 632 647\n14 down 0\n15 up 0\n24 atitem "Fixed"\n28 down 0\n29 up 0\n40 move 20 880\n', {'##fixvel': (0, 74)}),
         ('Encoder step', [layer],
          '10 linkctl open channel 0\n16 move 700 700\n18 wheel -4\n26 move 700 755\n28 down 0\n29 up 0\n36 atitem "Relative: offset 64"\n'
          '40 down 0\n41 up 0\n48 move 20 880\n', {'##sens': (0, 94)}),

@@ -63,6 +63,13 @@ state(find 28 "typing lists matching settings" "query \\[latency\\] active 1 pag
 state(find 38 "Enter opens the page and empties the field" "query \\[\\] active 0 page Audio count 0 ")
 palette(find 39 "Enter lights the setting" "settings 1 highlight \\[(Low|Output) latency\\]")
 
+run(reader "8 layout open Settings\n12 settingssearch focus\n16 text latency\n" --frames 30 --a11y-dump "${OUT}/reader.tsv")
+file(READ "${OUT}/reader.tsv" tree)
+if(NOT tree MATCHES "\tlistItem\t(Low|Output) latency\tAudio\t[^\t\n]*selected")
+  message(FATAL_ERROR "FAIL: a screen reader gets each result's name and page, and which one is selected\n(tree in ${OUT}/reader.tsv)")
+endif()
+message(STATUS "ok - a screen reader gets each result's name and page, and which one is selected")
+
 run(move "8 layout open Settings\n12 settingssearch focus\n16 text wheel\n24 settingssearch state\n26 key down\n30 settingssearch state\n32 key up\n36 settingssearch state\n38 move ${row2}\n42 down 0\n44 up 0\n50 settingssearch state\n51 palette state\n")
 state(move 24 "the best match is selected first" "row 0 sel set:Interface/Wheel over controls ")
 state(move 30 "Down selects the next one" "row 1 ")

@@ -6,8 +6,12 @@
 #include <memory>
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "../core/A11y.h"
+#include "../core/ClampSafe.h"
 #include "../core/I18n.h"
+#include "A11yTree.h"
 #include "App.h"
+#include "GsfLive.h"
 #include "CommandPaletteUi.h"
 #include "Keys.h"
 #include "SettingsPages.h"
@@ -61,7 +65,7 @@ void moveKeys(State& S) {
   if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true)) --to;
   if (ImGui::IsKeyPressed(ImGuiKey_PageDown, true)) to += pageRows;
   if (ImGui::IsKeyPressed(ImGuiKey_PageUp, true)) to -= pageRows;
-  to = std::clamp(to, 0, last);
+  to = gl::clampSafe(to, 0, last);
   if (to != S.sel) S.sel = to, S.scrollToSel = true;
 }
 
@@ -121,6 +125,7 @@ bool drawField(App& a, int page) {
       ImGui::InputTextWithHint("##settingssearch", i18n::tr("Search settings"), S.query, sizeof S.query, ImGuiInputTextFlags_EscapeClearsAll);
   ImGui::PopStyleVar();
   S.field = ImGui::GetItemID();
+  gsf::live::item("search");
   S.active = ImGui::IsItemActive();
   S.page = page;
   const bool ended = ImGui::IsItemDeactivated();
@@ -178,6 +183,7 @@ void drawResults(App& a) {
     const cmdpal::Entry& e = S.rows[static_cast<size_t>(hit.index)];
     ImGui::PushID(i);
     if (ImGui::InvisibleButton("##hit", ImVec2(w, kRowH))) chosen = i;
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::ListItem, e.label, e.path), a11ytree::states(i == S.sel ? a11y::state::Selected : 0);
     ImGui::PopID();
     const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
     const bool hov = ImGui::IsItemHovered();

@@ -265,6 +265,7 @@ settings/offms	settings	item	1	settings	Manual offset on top of the automatic on
 settings/outputChannels[#option:*]	settings	item	1	settings	Channels opened on the output device: 3-4, 5-6 and 7-8 are extra pairs for Hardware Insert sends and Voltage Out	1	choice.segmented
 settings/page	settings	container	0	settings		0	
 settings/rate[#option:*]	settings	item	0	settings		0	choice.segmented
+settings/search	settings	item	0	settings		0	
 settings/systemAudio	settings	item	1	settings	The operating system's audio: works with every device	1	choice.segmented
 settings/tab[#option:*]	settings	item	0	settings		0	
 settings/threads[#option:*]	settings	item	1	settings	Half the hardware threads, at most 8	2	choice.segmented
