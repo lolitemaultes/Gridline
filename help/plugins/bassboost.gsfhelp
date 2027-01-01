@@ -1,0 +1,46 @@
+--- topic
+id: plugin[gl.bassboost]
+kind: window
+title: Bass Boost
+summary: Adds a resonant low band to the sound to boost the bass.
+keywords: [bass, boost, low, eq]
+tags: [plugins, effects]
+status: draft
+---
+Frequency sets where the boost acts and Amount sets how strong it is. There are two engines, Legacy and Reference.
+
+--- topic
+id: plugin[gl.bassboost]/params/frequency
+kind: pluginParam
+param: 0
+title: Frequency
+summary: Where the boost acts.
+keywords: [frequency, bass]
+tags: [plugins, effects]
+status: draft
+---
+You can also drag the point on the graph.
+
+--- topic
+id: plugin[gl.bassboost]/params/amount
+kind: pluginParam
+param: 1
+title: Amount
+summary: How much the lows are boosted.
+keywords: [amount, boost]
+tags: [plugins, effects]
+status: draft
+---
+In Reference, the top is about +15 dB; in Legacy, +18 dB.
+
+--- topic
+id: plugin[gl.bassboost]/params/engine
+kind: pluginParam
+param: 2
+title: Engine
+summary: Legacy or Reference engine.
+keywords: [engine, reference, legacy]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.

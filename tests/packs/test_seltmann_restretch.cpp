@@ -24,6 +24,8 @@
 //   spike   K-464b: the same rule for the steps with the region renders 0.4 s late after the first
 //   lateramp K-464b: the same rule for the steep ramp with every focused render 60 ms late
 //           (manual only: run it by name or with RESTRETCH_HOOKS=1; ctest does not run it)
+//   foreign K-610: a render of file A the worker finishes once file B plays is no render B's voices
+//           had (before, it counted as one: a slice of B playing the nearest render there was failed)
 //   late    K-464: the same rule for the steps with every whole-region render 0.4 s late (a machine
 //           whose long stretches end late; before, the slices from the fourth of each bar until the
 //           region render landed played the plain source, 165 cents off, on every run)
@@ -38,6 +40,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -448,13 +451,14 @@ double rmsDb(const std::vector<float>& x, size_t a, size_t b) {
   return 10 * std::log10(std::max(1e-20, s / static_cast<double>(std::max<size_t>(1, b - a))));
 }
 
-// How far off (cents, from `tempo`) the nearest render there by `startedAt` that covers source
-// beats [b0, b1] is: a voice plays only a render that covers its whole slice, so one that covers
-// only part of it is no render the voice had (1e9: none).
-double nearestCoveringThere(const std::vector<sm::WarpLogEntry>& made, double startedAt, double tempo, double b0, double b1) {
+// How far off (cents, from `tempo`) the nearest render of `file` there by `startedAt` that covers
+// source beats [b0, b1] is: a voice plays only a render of its own file that covers its whole slice,
+// so one of another file (K-610: the last render of the case before, landing in this one) or one that
+// covers only part of the slice is no render the voice had (1e9: none).
+double nearestCoveringThere(const std::vector<sm::WarpLogEntry>& made, const Sample* file, double startedAt, double tempo, double b0, double b1) {
   double nearest = 1e9;
   for (const auto& m : made)
-    if (m.at <= startedAt && b0 >= m.beatA - 1e-6 && b1 <= m.beatB + 1e-6) nearest = std::min(nearest, std::fabs(1200 * std::log2(tempo / m.tempo)));
+    if (m.file == file && m.at <= startedAt && b0 >= m.beatA - 1e-6 && b1 <= m.beatB + 1e-6) nearest = std::min(nearest, std::fabs(1200 * std::log2(tempo / m.tempo)));
   return nearest;
 }
 // The source beats the held pattern's k-th slice starts at (a two-bar region of sixteenths, in order).
@@ -540,7 +544,7 @@ void rampCase(const Sample& src, int bars, double from, double to, bool stepped 
   for (size_t k = 0; k < ex1.size() && !madeAt.empty(); ++k) {
     const auto block = std::min(madeAt.size() - 1, static_cast<size_t>(tm.secondsAt(static_cast<double>(k) * s.ppq / 4.0) * kRate) / 64);
     const double startedAt = madeAt[block], tempo = tm.bpmAt(tm.tickAtSeconds(static_cast<double>(block * 64) / kRate));
-    nearestThere[k] = nearestCoveringThere(made, startedAt, tempo, sliceBeat(k), sliceBeat(k) + 0.25);
+    nearestThere[k] = nearestCoveringThere(made, &src, startedAt, tempo, sliceBeat(k), sliceBeat(k) + 0.25);
   }
   for (size_t k = 0; k < ex1.size(); ++k) {
     const auto& e = ex1[k];
@@ -673,7 +677,7 @@ void testSlowMachineRamp(bool late = false, bool lateRamp = false, bool spike = 
       if (!madeAt.empty()) {
         const auto block = std::min(madeAt.size() - 1, static_cast<size_t>(map.secondsAt(static_cast<double>(k) * s.ppq / 4.0) * kRate) / 64);
         const double startedAt = madeAt[block], tempo = map.bpmAt(map.tickAtSeconds(static_cast<double>(block * 64) / kRate));
-        nearest = nearestCoveringThere(made, startedAt, tempo, sliceBeat(k), sliceBeat(k) + 0.25);
+        nearest = nearestCoveringThere(made, src.get(), startedAt, tempo, sliceBeat(k), sliceBeat(k) + 0.25);
       }
       worstPastThere = std::max(worstPastThere, c - (nearest + 2));
     }
@@ -732,6 +736,54 @@ void testSlowMachineRamp(bool late = false, bool lateRamp = false, bool spike = 
   runSlow("stepped 100->140", "sine_slow_stepped.wav", 100, 140, true);
 }
 
+// K-610: the log also holds renders of files played before. File A's instrument plays at 130 bpm until its
+// render is there, then file B's at 120. A slice of B starting after both has B's own 120 render, 138.57
+// cents from 130, and not A's.
+void testForeignRender() {
+  auto fresh = [](const char* name) {
+    std::vector<float> L(static_cast<size_t>(60.0 / kSrcBpm * kRate * 4 * 8));
+    for (size_t i = 0; i < L.size(); ++i) L[i] = static_cast<float>(0.5 * std::sin(2 * 3.14159265358979 * kF0 * static_cast<double>(i) / kRate));
+    const std::string path = (tmpDir() / name).string();
+    expect(sm::writeLoopWav(path, L, L, kRate), "foreign: write a sine");
+    return path;
+  };
+  const std::string pathA = fresh("sine_foreign_a.wav"), pathB = fresh("sine_foreign_b.wav");
+  const SamplePtr a = sampleCache().get(pathA), b = sampleCache().get(pathB);
+  if (!a || !b) return expect(false, "foreign: the sines decode");
+  // An instrument open on `path` at `tempo` until `done` (at most 10 s).
+  auto open = [](const std::string& path, const Sample& src, double tempo, const std::function<bool()>& done) {
+    Song s = heldProject(src, 1, tempo, tempo);
+    PluginState& st = s.channels.front().plugin;
+    st.data = sm::formatData(path, modelAt(src, 0));
+    auto gen = createGenerator(sm::kType);
+    ChannelAux aux;
+    packs::prepareAux(st, aux);
+    ProcessContext ctx;
+    ctx.sampleRate = kRate, ctx.ppq = s.ppq, ctx.tempo = tempo;
+    std::vector<float> l(512), r(512);
+    bool ok = false;
+    for (int i = 0; i < 1000 && !(ok = done()); ++i) {
+      gen->process(st, aux, ctx, l.data(), r.data(), 512);
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return ok;
+  };
+  auto has = [](const Sample* f) {
+    for (const auto& m : sm::warpLogForTest())
+      if (m.file == f) return true;
+    return false;
+  };
+  sm::setWarpLogForTest(true);
+  // (each plays until its own render is there, so nothing hangs on when the worker gets to it)
+  const bool both = open(pathA, *a, 130, [&] { return has(a.get()); }) && open(pathB, *b, 120, [&] { return has(b.get()); });
+  const std::vector<sm::WarpLogEntry> made = sm::warpLogForTest();
+  sm::setWarpLogForTest(false);
+  std::printf("# foreign: %zu renders in the log\n", made.size());
+  expect(both, "foreign: the renders of A and of B are in the log");
+  const double there = nearestCoveringThere(made, b.get(), 1e18, 130, 0, 0.25);
+  expect(std::fabs(there - 1200 * std::log2(130.0 / 120)) < 0.01, "foreign: only B's own render was there for a slice of B");
+}
+
 void testRamp() {
   const SamplePtr src = loadSine();
   if (!src) return;
@@ -749,6 +801,7 @@ int main(int argc, char** argv) {
   if (only.empty() || only == "speed") testSpeed();
   if (only.empty() || only == "ramp") testRamp();
   if (only.empty() || only == "slow") testSlowMachineRamp();
+  if (only.empty() || only == "foreign") testForeignRender();
   if (only.empty() || only == "late") testSlowMachineRamp(true);
   // (lateramp: manual only, by name or RESTRETCH_HOOKS=1: a 60 ms late render on a shared CI runner
   // stacks on the runner's own delays; 107 of 108 under 6x load, not solid enough for ctest)

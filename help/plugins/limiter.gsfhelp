@@ -1,0 +1,315 @@
+--- topic
+id: plugin[gl.limiter]
+kind: window
+title: Limiter
+summary: A limiter that keeps peaks under a ceiling, with a compressor and gate built in.
+keywords: [limiter, mastering, compressor, gate]
+tags: [plugins, effects]
+status: draft
+---
+Gain drives the sound in, and attack, sustain and release set how the limiter moves. The built-in compressor and noise gate have their own thresholds and timing, and View switches between the limiter's and the compressor's controls.
+
+--- topic
+id: plugin[gl.limiter]/params/gain
+kind: pluginParam
+param: 0
+title: Gain
+summary: Drives the signal into the limiter (−36 to +24 dB): more gain is louder and more limited.
+keywords: [gain, drive, input, loudness]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.limiter]/params/ceiling
+kind: pluginParam
+param: 1
+title: Ceiling
+summary: The highest level the output may reach.
+keywords: [ceiling, limit, peak, output]
+tags: [plugins, effects]
+status: draft
+---
+Peaks are held under it, and a final clip at this level catches anything left (unless Saturation threshold softens it).
+
+--- topic
+id: plugin[gl.limiter]/params/releaseLegacy
+kind: pluginParam
+param: 2
+title: Release (legacy)
+summary: The release of limiters set up before the release range reached 0 ms.
+keywords: [release, legacy]
+tags: [plugins, effects]
+status: draft
+---
+Used only while Release range is "From 1 ms" (limiters and presets from before); the editor and the compact views then
+show it in place of Release.
+
+--- topic
+id: plugin[gl.limiter]/params/attackLookAhead
+kind: pluginParam
+param: 3
+title: Attack
+summary: How far ahead the limiter looks, so it can turn down before a peak arrives; adds latency.
+keywords: [attack, look ahead, latency]
+tags: [plugins, effects]
+status: draft
+---
+From 0.1 ms (off) to 1 s. The audio is delayed by this time, and the gain change is smoothed over it (Attack curve sets how).
+
+--- topic
+id: plugin[gl.limiter]/params/sustainPeakWindow
+kind: pluginParam
+param: 4
+title: Sustain
+summary: How long the limiter holds its reduction after a peak before it starts to release.
+keywords: [sustain, hold, peak]
+tags: [plugins, effects]
+status: draft
+---
+It is never shorter than Attack.
+
+--- topic
+id: plugin[gl.limiter]/params/releaseCurve
+kind: pluginParam
+param: 5
+title: Release curve
+summary: The shape of the release, from 1 (simple) to 8 (smoothest, S-shaped).
+keywords: [release, curve, shape]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.limiter]/params/attackCurve
+kind: pluginParam
+param: 6
+title: Attack curve
+summary: The shape of the attack, from 1 (simple) to 8 (smoothest).
+keywords: [attack, curve, shape]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.limiter]/params/saturationThreshold
+kind: pluginParam
+param: 7
+title: Saturation threshold
+summary: Where soft saturation starts, instead of a hard clip at the ceiling; 0 dB is off.
+keywords: [saturation, soft clip, warmth]
+tags: [plugins, effects]
+status: draft
+---
+From this level up to the ceiling (or 0 dBFS, if lower), peaks are rounded off smoothly.
+
+--- topic
+id: plugin[gl.limiter]/params/compThreshold
+kind: pluginParam
+param: 8
+title: Comp threshold
+summary: The level where the built-in compressor starts; at 0 dB it is off.
+keywords: [compressor, threshold]
+tags: [plugins, effects]
+status: draft
+---
+It reacts to the average level (see Comp RMS window). The display marks it.
+
+--- topic
+id: plugin[gl.limiter]/params/compRatio
+kind: pluginParam
+param: 9
+title: Comp ratio
+summary: How strongly the compressor turns down levels over its threshold; below 1 it expands.
+keywords: [compressor, ratio, expander]
+tags: [plugins, effects]
+status: draft
+---
+From 1 : 4 (expansion) to 20 : 1.
+
+--- topic
+id: plugin[gl.limiter]/params/compSoftKnee
+kind: pluginParam
+param: 10
+title: Comp soft knee
+summary: How gradually the compressor starts around its threshold, up to 24 dB wide.
+keywords: [compressor, knee, soft]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.limiter]/params/compAttack
+kind: pluginParam
+param: 11
+title: Comp attack
+summary: How fast the compressor turns down, from 0.1 ms (instant) to 1 s.
+keywords: [compressor, attack, time]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.limiter]/params/compReleaseLegacy
+kind: pluginParam
+param: 12
+title: Comp release (legacy)
+summary: The compressor release of limiters set up before the release range reached 0 ms.
+keywords: [compressor, release, legacy]
+tags: [plugins, effects]
+status: draft
+---
+Used only while Release range is "From 1 ms"; the editor then shows it in place of Comp release.
+
+--- topic
+id: plugin[gl.limiter]/params/compRmsWindow
+kind: pluginParam
+param: 13
+title: Comp RMS window
+summary: How long the compressor averages the level over, from 0.1 ms to 1 s.
+keywords: [compressor, rms, window, average]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.limiter]/params/compCurve
+kind: pluginParam
+param: 14
+title: Comp curve
+summary: The shape of the compressor's timing, from 1 (simple) to 8 (smoothest).
+keywords: [compressor, curve, shape]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.limiter]/params/noiseThreshold
+kind: pluginParam
+param: 15
+title: Noise threshold
+summary: Below this level the noise gate turns the signal down to Noise gain; −80 dB is off.
+keywords: [gate, noise, threshold]
+tags: [plugins, effects]
+status: draft
+---
+It is never above the ceiling. The display marks it while the gate is active.
+
+--- topic
+id: plugin[gl.limiter]/params/noiseGain
+kind: pluginParam
+param: 16
+title: Noise gain
+summary: How far the noise gate turns quiet parts down: −80 dB is silent, 0 dB does nothing.
+keywords: [gate, noise, floor, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.limiter]/params/noiseReleaseLegacy
+kind: pluginParam
+param: 17
+title: Noise release (legacy)
+summary: The gate's glide time on limiters set up before the release range reached 0 ms.
+keywords: [gate, release, legacy]
+tags: [plugins, effects]
+status: draft
+---
+Used only while Release range is "From 1 ms"; the editor then shows it in place of Noise release.
+
+--- topic
+id: plugin[gl.limiter]/params/n02DbSafety
+kind: pluginParam
+param: 18
+title: 0.2 dB safety
+summary: Aims about 0.2 dB under the ceiling, leaving a small safety margin.
+keywords: [safety, margin, ceiling]
+tags: [plugins, effects]
+status: draft
+---
+Also in the editor's options menu.
+
+--- topic
+id: plugin[gl.limiter]/params/view
+kind: pluginParam
+param: 19
+title: View
+summary: Shows the limiter's or the compressor's controls; it does not change the sound.
+keywords: [view, page, compressor, limiter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.limiter]/params/compDetectorInput
+kind: pluginParam
+param: 20
+title: Comp detector input
+summary: Whether the compressor listens to its own signal or to a sidechain.
+keywords: [compressor, sidechain, key]
+tags: [plugins, effects]
+status: draft
+---
+With no sidechain connected it listens to its own signal.
+
+--- topic
+id: plugin[gl.limiter]/params/compKnee
+kind: pluginParam
+param: 21
+title: Comp shape
+summary: Bends the compressor's curve: above 0 it bends down, below 0 it bends up.
+keywords: [compressor, shape, curve, knee]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Shape in the editor.
+
+--- topic
+id: plugin[gl.limiter]/params/releaseRange
+kind: pluginParam
+param: 22
+title: Release range
+summary: Which release controls are in use: from 0 ms (new limiters) or from 1 ms (older ones).
+keywords: [release, range, legacy]
+tags: [plugins, effects]
+status: draft
+---
+It has no control of its own: the editor shows the release knobs of the range in use. Limiters and presets saved before the 0 ms range keep "From 1 ms" so they sound as they did.
+
+--- topic
+id: plugin[gl.limiter]/params/release
+kind: pluginParam
+param: 23
+title: Release
+summary: How fast the limiter lets go after a peak, from 0 ms (instant) to 2 s.
+keywords: [release, recovery, time]
+tags: [plugins, effects]
+status: draft
+---
+Used while Release range is "From 0 ms" (new limiters). The compact views (device card, row, tracker band) show
+whichever release is in use.
+
+--- topic
+id: plugin[gl.limiter]/params/compRelease
+kind: pluginParam
+param: 24
+title: Comp release
+summary: How fast the compressor lets go, from 0 ms to 2 s.
+keywords: [compressor, release, time]
+tags: [plugins, effects]
+status: draft
+---
+Used while Release range is "From 0 ms".
+
+--- topic
+id: plugin[gl.limiter]/params/noiseRelease
+kind: pluginParam
+param: 25
+title: Noise release
+summary: How fast the noise gate glides, from 0 ms to 2 s.
+keywords: [gate, release, glide]
+tags: [plugins, effects]
+status: draft
+---
+Used while Release range is "From 0 ms".

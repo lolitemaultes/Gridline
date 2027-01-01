@@ -1,0 +1,242 @@
+--- topic
+id: pianoRoll/channel
+kind: control
+title: Target channel
+summary: The channel being edited (tick others in the list to edit them here too)
+tags: [piano-roll]
+status: draft
+---
+Click to pick the channel whose notes you edit; new notes go to it. Tick other channels in the list to see
+and edit their notes here too, or edit every channel with notes at once.
+
+--- topic
+id: pianoRoll/pattern
+kind: control
+title: Double pattern
+summary: Double the pattern's length (its notes and automation repeat)
+tags: [piano-roll]
+status: draft
+---
+Doubles the pattern: its notes, steps and automation repeat in the new second half. A playlist clip of
+exactly the old length grows with it.
+
+One undo step.
+
+--- topic
+id: pianoRoll/stamp
+kind: control
+title: Chord stamp
+summary: Picks a chord for Draw and Paint to place (the clicked key is its root)
+tags: [piano-roll]
+status: draft
+---
+Click to choose a chord; from then on Draw and Paint place the whole chord, with the clicked key as its root.
+Choose an inversion, take chords from the scale, or stamp just one chord. Click again or press Esc to turn the
+stamp off; right-click always opens the chooser.
+
+Your recent chords are listed first.
+
+--- topic
+id: pianoRoll/pianoToolDraw
+kind: control
+title: Draw tool
+summary: Adds, moves and resizes notes.
+statusline: Draw ({key}): click to add, Shift+click and drag to set the new note's length, drag to move, drag the end to resize, right-click deletes
+commands: [piano.toolDraw]
+keywords: [draw, add, note, move, resize, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/pianoToolBend
+kind: control
+title: Pitch bend tool
+summary: Bends a note's pitch like an automation line.
+statusline: Pitch bend ({key}): drag anywhere on a note to bend its pitch like an automation line (semitone steps, Alt: free); right-click a point: its curve menu, Shift+click: its next curve; double-click a point to remove it, a curve to straighten it, the note to reset its line
+commands: [piano.toolBend]
+keywords: [bend, pitch, glide, curve, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/pianoToolVibrato
+kind: control
+title: Vibrato tool
+summary: Adds vibrato to a note: depth, rate and fades.
+statusline: Vibrato ({key}): drag up on a note: vibrato depth; sideways or the wheel: its rate; the round handles: fade in and out (up or down: their curve); right-click: shape, sync, presets, copy and paste
+commands: [piano.toolVibrato]
+keywords: [vibrato, depth, rate, wobble, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/pianoToolPaint
+kind: control
+title: Paint tool
+summary: Paints notes while you drag.
+statusline: Paint ({key}): paint notes while dragging
+commands: [piano.toolPaint]
+keywords: [paint, notes, fill, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/pianoToolDelete
+kind: control
+title: Delete tool
+summary: Deletes the notes you click or drag over.
+statusline: Delete ({key}): click or drag over notes to delete them
+commands: [piano.toolDelete]
+keywords: [delete, erase, remove, notes, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/pianoToolSelect
+kind: control
+title: Select tool
+summary: Selects notes with a box.
+statusline: Select ({key}): drag a box; Ctrl+drag selects with any tool
+commands: [piano.toolSelect]
+keywords: [select, box, selection, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/pianoToolSlice
+kind: control
+title: Slice tool
+summary: Cuts notes where you drag across them.
+statusline: Slice ({key}): drag across notes to cut them
+commands: [piano.toolSlice]
+keywords: [slice, cut, split, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/pianoToolMute
+kind: control
+title: Mute tool
+summary: Mutes or unmutes the notes you click or drag over.
+statusline: Mute ({key}): click or drag over notes to mute / unmute them
+commands: [piano.toolMute]
+keywords: [mute, unmute, notes, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/pianoToolPlay
+kind: control
+title: Playback tool
+summary: Plays the notes under the pointer while you hold it.
+statusline: Playback ({key}): hold and move to hear the notes under the pointer
+commands: [piano.toolPlay]
+keywords: [play, audition, scrub, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/pianoToolZoom
+kind: control
+title: Zoom tool
+summary: Zooms the view in and out.
+statusline: Zoom ({key}): drag a range to fill the view, click zooms in, right-click zooms out
+commands: [piano.toolZoom]
+keywords: [zoom, view, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/pianoToolDetune
+kind: control
+title: Detune tool
+summary: Changes a note's fine pitch.
+statusline: Detune ({key}): drag a note up / down to change its fine pitch (Shift: finer)
+commands: [piano.toolDetune]
+keywords: [detune, fine, pitch, cents, tool]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/menubtn
+kind: control
+title: Piano roll menu
+summary: Opens the piano roll's menu.
+statusline: Piano roll menu: tools, selection, chords, snap, view
+keywords: [menu, piano roll, options]
+tags: [piano-roll, menus]
+status: draft
+---
+
+--- topic
+id: pianoRoll/snapicon
+kind: control
+title: Snap
+summary: Turns snapping to the grid on or off.
+statusline: Snap: snap to the grid chosen beside it (hold Alt while dragging to bypass)
+keywords: [snap, grid, magnet]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/snap
+kind: control
+title: Snap grid
+summary: Chooses the grid notes snap to.
+statusline: Snap: Line and Cell follow the zoom (free at the deepest zoom); hold Alt while dragging to invert snapping
+keywords: [snap, grid, line, cell]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/zoomIn
+kind: control
+title: Zoom in
+summary: Zooms the piano roll in.
+statusline: Zoom in (PgUp, Ctrl+wheel)
+keywords: [zoom, in, view]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/zoomOut
+kind: control
+title: Zoom out
+summary: Zooms the piano roll out.
+statusline: Zoom out (PgDn, Ctrl+wheel)
+keywords: [zoom, out, view]
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll
+kind: window
+title: Piano roll
+summary: The editor for the notes of one channel in the current pattern.
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/notes
+kind: control
+title: Note area
+summary: The notes of the channel: draw, select, move and resize them here.
+tags: [piano-roll, notes]
+status: draft
+---

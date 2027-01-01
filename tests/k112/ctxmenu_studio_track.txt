@@ -9,6 +9,7 @@ Properties >
 --------------------------------
 Mute
 Lock
+Render to an audio clip
 Live settings >
 Group >
 Track mode >
@@ -35,6 +36,7 @@ Properties > Size >
 Properties > Reset name, colour and icon
 Mute
 Lock
+Render to an audio clip
 Live settings >
 Live settings > Trigger
 Live settings > Gate (while held)

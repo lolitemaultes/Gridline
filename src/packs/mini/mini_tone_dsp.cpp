@@ -1,6 +1,7 @@
 // Gridline — "mini" pack: tone family (Bands, Sieve, Rungs, Scorch, Vowel,
 // Tines, Chime).
 #include "mini_rt.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::mini::rt {
 
@@ -99,7 +100,7 @@ class Rungs final : public MiniFx {
     fc_.init = mix_.init = false;
   }
   void run(const PluginState& s, const ProcessContext&, float* L, float* R, int n) override {
-    const double target = std::clamp(static_cast<double>(pv(s, rungs::Cutoff)), 20.0, sr_ * 0.45);
+    const double target = gl::clampSafe(static_cast<double>(pv(s, rungs::Cutoff)), 20.0, sr_ * 0.45);
     const double k = 3.9 * std::clamp(static_cast<double>(pv(s, rungs::Resonance)), 0.0, 1.0);
     const double driveDb = pv(s, rungs::Drive), dg = dbg(driveDb);
     const double comp = 1.0 / (1.0 + driveDb / 24.0);
@@ -159,7 +160,7 @@ class Scorch final : public MiniFx {
   }
   void run(const PluginState& s, const ProcessContext&, float* L, float* R, int n) override {
     const int type = std::clamp(pi(s, scorch::Type), 0, 3), fl = std::clamp(pi(s, scorch::Flavour), 0, 3);
-    const double target = std::clamp(static_cast<double>(pv(s, scorch::Cutoff)), 20.0, sr_ * 0.45);
+    const double target = gl::clampSafe(static_cast<double>(pv(s, scorch::Cutoff)), 20.0, sr_ * 0.45);
     const double k = 1.0 / std::max(0.5, static_cast<double>(pv(s, scorch::Q)));
     const double drive = std::clamp(static_cast<double>(pv(s, scorch::Drive)), 0.0, 1.0);
     const double dg = 1.0 + drive * 15.0, comp = 1.0 / (1.0 + drive * 3.0), tame = 0.08 * drive;

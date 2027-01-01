@@ -9,7 +9,7 @@
 #      one reads the pages again;
 #   7. the Shortcuts page is found though its rows are not listed;
 #   8. what is typed reaches no global shortcut;
-#   9. every layout has it, and the English names are found in another language.
+#   9. the Tracker layout has it, and the English names are found in another language.
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DOUT=<dir> -P settings_search_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -104,7 +104,7 @@ state(keys 28 "the Shortcuts page is found" "count [1-9][0-9]* row 0 sel set:Sho
 palette(keys 29 "typing starts nothing" "metronome 0 mixer 1 settings 1 highlight \\[\\] position 0 ")
 state(keys 38 "Enter opens the Shortcuts page" "query \\[\\] active 0 page Shortcuts ")
 
-foreach(l performance tracks tracker)
+foreach(l tracker)
   run(${l} "8 layout open Settings\n14 settingssearch focus\n18 text latency\n26 settingssearch state\n28 key enter\n36 settingssearch state\n37 palette state\n" --layout ${l})
   state(${l} 26 "${l}: the field lists settings" "query \\[latency\\] active 1 page [A-Za-z]+ count [0-9]+ row 0 sel set:Audio/")
   state(${l} 36 "${l}: Enter opens the page" "query \\[\\] active 0 page Audio ")

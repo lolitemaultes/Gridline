@@ -5,19 +5,38 @@
 
 namespace gl::packs::modulation {
 
-// Channel settings: the channel's note processor chain (add, reorder, remove)
-// with each processor's editor. `width` = content width.
-void drawChannelNoteFx(App& a, ObjectId channel, float width = 600.0f);
+// The channel's note effects (channel window, clip window, Tracker): the chain (add, order, switch, remove) with the
+// chosen effect's editor, as one card of `width`; a row or, where it is narrow, a list (K-630, notefx_chain_ui.cpp).
+// `framed` false: inside a module that has the title and the frame already (the Audio clip window).
+void drawChannelNoteFx(App& a, ObjectId channel, float width = 648.0f, bool framed = true);
+void drawNoteFxCard(App& a, ObjectId channel, float width, bool framed = true);
+// Adds a note effect at `index` (-1: the end), chooses it and scrolls to it where the card shows; a notice when the
+// chain is full. Every "add" in the app goes through it.
+bool addNoteFxTo(App& a, ObjectId channel, const std::string& type, int index = -1);
+void showNoteFx(ObjectId channel, int index);  // chooses it, scrolled into view
+std::string noteFxFullText();                  // why no more can be added (translated)
+// The list alone (one effect per line, the same rows), for a card with a header of its own: the Device chain. A click on
+// a row opens its settings in the channel window. Returns the height drawn; 180 is the smallest width.
+float drawNoteFxRows(App& a, ObjectId channel, float width);
+// The add list for such a header's button (b0..b1), after ImGui::OpenPopup("##addnotefx") under the same ID.
+void noteFxAddPopup(App& a, ObjectId channel, ImVec2 b0, ImVec2 b1);
+void drawNoteFxDevRows(App& a);  // (dev)
+bool noteFxChainDevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args);  // "notefx"
 // One note processor's editor (channel, index in Channel::noteFx).
 void drawNoteFxEditor(App& a, ObjectId channel, int index, float width);
-// Note processors that also open in their own window (notefx_popout_ui.cpp): which types do, open / close one,
+// Note processors that also open in their own window (notefx_popout_ui.cpp): open / close one, open it or bring it to the front,
 // keep it on its processor when the chain is reordered, draw the open ones (every frame) and the dev command.
-bool noteFxPopsOut(const std::string& type);
 bool noteFxWindowOpen(ObjectId channel, int index);
 void toggleNoteFxWindow(App& a, ObjectId channel, int index);
+void openNoteFxWindow(App& a, ObjectId channel, int index);
 void noteFxMoved(ObjectId channel, int from, int to);
+void noteFxInserted(ObjectId channel, int at);
+void noteFxRemoved(ObjectId channel, int at);
 void drawNoteFxWindows(App& a);
 bool noteFxDevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args);
+
+// Closes the "Voltage calibration" window (opened from Voltage Out and Voltage In); a running measurement stops.
+void closeCalibration();
 
 // The knob context menu's Modulate submenu (0.7.8: every source in one place: the LFO board's LFO,
 // Chaos and Random, macros, controller plugins; the settings of what moves it now). Call inside

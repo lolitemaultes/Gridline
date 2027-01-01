@@ -11,6 +11,7 @@
 #include "../core/Sha256.h"
 #include "Export.h"
 #include "NoteFx.h"
+#include "ProvenanceRender.h"
 #include "Render.h"
 
 namespace fs = std::filesystem;
@@ -47,9 +48,11 @@ bool midiFeedsOthers(const Song& s, const Channel& c) {
 }
 
 bool noteFxSendsElsewhere(const Channel& c) {
-  for (const auto& nf : c.noteFx)
-    for (ObjectId t : noteFxTargets(nf.data))
+  for (size_t k = 0; k < c.noteFx.size(); ++k) {
+    if (!c.noteFxOn(k)) continue;  // K-630
+    for (ObjectId t : noteFxTargets(c.noteFx[k].data))
       if (t != c.id && t != kNoId) return true;
+  }
   return false;
 }
 
@@ -91,8 +94,9 @@ std::set<ObjectId> noteSources(const Song& s, std::set<ObjectId> keep) {
       if (keep.count(c.id)) continue;
       bool feeds = false;
       for (ObjectId k : c.layer) feeds = feeds || keep.count(k);
-      for (const auto& nf : c.noteFx)
-        for (ObjectId t : noteFxTargets(nf.data)) feeds = feeds || keep.count(t);
+      for (size_t k = 0; k < c.noteFx.size(); ++k)
+        if (c.noteFxOn(k))
+          for (ObjectId t : noteFxTargets(c.noteFx[k].data)) feeds = feeds || keep.count(t);
       if (const int port = channelMidiOutPort(c); port >= 0)
         for (const auto& o : s.channels) feeds = feeds || (keep.count(o.id) && o.midiInPort == port);
       if (feeds) grew = keep.insert(c.id).second || grew;
@@ -137,7 +141,7 @@ void reduce(Song& x, const std::set<ObjectId>& keepChannels, const std::set<Obje
     m.armed = false;
     m.input = -1;
     if (m.id == master || keepMixers.count(m.id)) continue;
-    m.slots.assign(kEffectSlots, EffectSlot{});
+    m.slots.assign(kDefaultEffectSlots, EffectSlot{});
     m.muted = true;
   }
   // (K-247: the board's LFOs keep the links and automation that move their own settings.)
@@ -385,7 +389,7 @@ Song renderSongWithStrip(const Song& s, Unit u) {
     if (!x.mixer.empty()) {
       MixerTrack& m = x.mixer[0];
       neutralStrip(m);
-      m.slots.assign(kEffectSlots, EffectSlot{});
+      m.slots.assign(kDefaultEffectSlots, EffectSlot{});
       m.disabled = false;
       m.latencyOffset = 0;
     }
@@ -414,7 +418,7 @@ Song renderSongWithStrip(const Song& s, Unit u) {
   for (auto& m : x.mixer) {
     if (m.id == master) {
       neutralStrip(m);
-      m.slots.assign(kEffectSlots, EffectSlot{});
+      m.slots.assign(kDefaultEffectSlots, EffectSlot{});
       m.disabled = false;
       m.latencyOffset = 0;
       m.sends.clear();
@@ -469,6 +473,8 @@ std::string fingerprint(const Song& s, Unit u) {
   for (auto& p : x.patterns) {
     p.name.clear();
     p.color = 0;
+    for (auto& [ch, notes] : p.notes)
+      for (Note& n : notes) n.writtenAs = 0;  // K-657: how the Score writes it
   }
   for (auto& m : x.mixer) {
     m.name.clear();
@@ -488,6 +494,11 @@ std::string fingerprint(const Song& s, Unit u) {
   }
   for (auto& c : x.playlist) c.group = kNoId;
   for (auto& m : x.markers) m.name.clear();
+  // K-480 Q6: only the folds of files this unit plays (another file's choice does not make this freeze out of date).
+  if (auto& ff = x.surround.foldFiles; !ff.empty()) {
+    const std::vector<std::string> refs = referencedFiles(x);
+    ff.erase(std::remove_if(ff.begin(), ff.end(), [&](const std::string& p) { return std::find(refs.begin(), refs.end(), p) == refs.end(); }), ff.end());
+  }
   // File references by name: the same project on another computer (a shared project, an
   // unpacked zip) keeps its fingerprint.
   forEachRef(x, [](std::string& p, bool) { p = fs::path(p).filename().string(); });
@@ -540,7 +551,7 @@ Song playView(const Song& s, const Plan& p) {
       c.noteFx.clear();
     }
   for (auto& m : x.mixer) {
-    if (p.unloadMixers.count(m.id)) m.slots.assign(kEffectSlots, EffectSlot{});
+    if (p.unloadMixers.count(m.id)) m.slots.assign(kDefaultEffectSlots, EffectSlot{});
     if (p.asleepMixers.count(m.id)) m.muted = true;
     // A live track's send into a frozen track is in its render.
     if (!p.unloadMixers.count(m.id))
@@ -628,7 +639,11 @@ bool render(const Song& s, Unit u, int sampleRate, const std::string& dir, Freez
     if (have && static_cast<int>(have->sampleRate) == sampleRate) seconds = have->seconds();
   }
   if (seconds <= 0) {
-    RenderResult r = renderAudio(renderSong(s, u), job);
+    const Song played = renderSong(s, u);
+    const prov::Recorder rec(played);  // K-321 c: the frozen render's trail (export plays it in place)
+    job.tapPass = rec.pass();
+    RenderResult r = renderAudio(played, job);
+    job.tapPass = nullptr;
     if (!r.error.empty()) return fail(r.error);
     if (r.cancelled) return fail("Cancelled");
     latency = 0;
@@ -638,9 +653,10 @@ bool render(const Song& s, Unit u, int sampleRate, const std::string& dir, Freez
     file = fs::u8path(dir) / fs::u8path(base + (latency > 0 ? " L" + std::to_string(latency) : std::string()) + ".wav");
     const fs::path tmp = file.u8string() + ".part";
     std::string why;
-    if (!writeWavFile(tmp.u8string(), r.audio, sampleRate, 32, {}, &why)) return fail(why.empty() ? "The file could not be written" : why);
+    if (!writeWavFile(tmp.u8string(), r.audio, sampleRate, 32, {}, &why)) return fail(why.empty() ? "The file could not be written" : why);  // origin: prov
     fs::rename(tmp, file, ec);
     if (ec) return fail("The file could not be written");
+    prov::write(file.u8string(), prov::originOf(rec, r, job, "freeze"));
     seconds = static_cast<double>(r.audio.frames) / sampleRate;
   }
   out = FreezeRecord{};

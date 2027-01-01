@@ -7,7 +7,7 @@ start of Gridline never runs it.
 ```
 gridline-app <project> --hidden --cpu-report 20 [--cpu-settle 10] \
     [--cpu-states visible,unfocused,minimised,hidden] [--cpu-report-out report.json] \
-    [--layout studio|live|logic|tracker]
+    [--layout studio|tracker]
 ```
 
 Always run it hidden, with `SDL_AUDIODRIVER=dummy` and `HOME` and `GRIDLINE_CONFIG_HOME` in a

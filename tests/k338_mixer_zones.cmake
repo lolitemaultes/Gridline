@@ -1,6 +1,6 @@
 # Gridline: the wide mixer's zones in the real app (hidden, isolated config and HOME, a fixed 16 ms
 # frame time). The docked mixer is widened by dragging the dock line, so it lays out side by side.
-#   1. Two rows of tracks: the strips keep to their content and the inspector takes the rest (the
+#   1. Two rows of tracks: the strips stretch to their limit (K-629) and the inspector takes the rest (the
 #      line between them sits right after the "+" button).
 #   2. One row of sixteen tracks: dragging the line gives the inspector a width of its own, which is
 #      kept in the settings; a double-click on the line goes back to the automatic width.
@@ -55,7 +55,7 @@ run(tworows 2 "30 sdlat mixsplit
 34 quit discard
 ")
 split_x(30 x2)
-if(x2 GREATER 1320 OR x2 LESS 1200)
+if(x2 GREATER 1490 OR x2 LESS 1450)  # K-629: the strips stretch to 84 px first (600 + 872)
   message(FATAL_ERROR "FAIL: with two rows the inspector should start right after the strips (line at ${x2})")
 endif()
 message(STATUS "ok: two rows: the strips keep to their content, the inspector takes the rest (line at ${x2})")

@@ -10,6 +10,7 @@
 #include "Harmony.h"
 #include "PluginInfo.h"
 #include "Types.h"
+#include "VideoTrack.h"
 
 namespace gl {
 
@@ -128,6 +129,14 @@ struct SongAutoLane {
   }
 };
 
+// A MIDI controller a channel can send its instrument (channelCcParam): its value where nothing moves it (another
+// pattern in pattern mode, a stopped transport).
+struct ChannelCc {
+  uint8_t cc = 0;
+  float value = 0;  // 0..127
+  bool operator==(const ChannelCc& o) const { return cc == o.cc && value == o.value; }
+};
+
 // A channel-rack channel: an instrument plugin plus its strip and routing.
 struct Channel {
   ObjectId id = kNoId;
@@ -145,10 +154,20 @@ struct Channel {
   // note bend lines through MIDI pitch bend scaled by it: the plugin's own bend range should match.
   int bendRange = 2;
   bool sustainPedal = false;    // the sustain pedal is down (ChannelParam::Sustain; automation moves it)
+  std::vector<ChannelCc> midiCc;  // by controller number (GitHub #109)
   ObjectId mixerTrack = kNoId;  // MixerTrack::id; kNoId = master
   // Note processors run on this channel's notes before the instrument
   // (arpeggiator, chords, key mapping, …), in order. PluginKind::NoteFx types.
   std::vector<PluginState> noteFx;
+  // K-630: note effects switched off (bit k: noteFx[k]). A switched-off effect keeps its place, settings and
+  // links; the notes pass it by as if it were not there.
+  uint32_t noteFxOff = 0;
+  bool noteFxOn(size_t k) const { return k >= 32 || !(noteFxOff & (1u << k)); }
+  bool anyNoteFxOn() const {
+    for (size_t k = 0; k < noteFx.size(); ++k)
+      if (noteFxOn(k)) return true;
+    return false;
+  }
   // --- Channel note settings (defaults keep the previous behaviour) ---
   int transpose = 0;         // K-411: per-channel transpose, whole semitones -48..48 (ChannelParam::Transpose)
   int fine = 0;              // fine tune, cents -200..200 (added to `pitchCents` + `transpose`)
@@ -214,6 +233,11 @@ struct Channel {
   // GitHub #58: hidden from the channel rack (it still plays; the rack menu shows it again). Saved
   // with the song, so everyone in a collaboration sees the same rack.
   bool rackHidden = false;
+  // K-560: the clef its notes are written with in the Score (ClefMode); -1 = chosen from the notes.
+  int scoreClef = -1;
+  // K-560: how many semitones higher than it sounds the Score writes it, for an instrument that reads its part so (a
+  // B flat clarinet: 2). The notes themselves stay as they sound.
+  int scoreWritten = 0;
   // K-413: automation lanes persisted across patterns for this channel's parameters.
   std::vector<ChannelAutoLane> automationLanes;
   // K-128: per-track notes shown in the Notes panel's Track tab (omitted from JSON when empty).
@@ -226,14 +250,14 @@ struct Channel {
   bool isLayer() const { return !layer.empty(); }
   bool operator==(const Channel& o) const {
     return id == o.id && name == o.name && color == o.color && plugin == o.plugin && gain == o.gain &&
-           pan == o.pan && muted == o.muted && pitchCents == o.pitchCents && bendRange == o.bendRange && sustainPedal == o.sustainPedal && mixerTrack == o.mixerTrack && noteFx == o.noteFx &&
+           pan == o.pan && muted == o.muted && pitchCents == o.pitchCents && bendRange == o.bendRange && sustainPedal == o.sustainPedal && midiCc == o.midiCc && mixerTrack == o.mixerTrack && noteFx == o.noteFx && noteFxOff == o.noteFxOff &&
            transpose == o.transpose && fine == o.fine && swingMix == o.swingMix && timeShift == o.timeShift && polyphony == o.polyphony &&
            mono == o.mono && porta == o.porta && portaTime == o.portaTime && expr == o.expr && cutGroup == o.cutGroup &&
            cutBy == o.cutBy && echo == o.echo && layer == o.layer && layerMode == o.layerMode && layerZones == o.layerZones &&
            macros == o.macros && group == o.group &&
            auxOuts == o.auxOuts && midiOutPort == o.midiOutPort && midiInPort == o.midiInPort && keyLo == o.keyLo &&
            keyHi == o.keyHi && swingTruncate == o.swingTruncate && audioClip == o.audioClip && flIcon == o.flIcon && icon == o.icon &&
-           freeze == o.freeze && hibernate == o.hibernate && keepRunning == o.keepRunning && rackHidden == o.rackHidden &&
+           freeze == o.freeze && hibernate == o.hibernate && keepRunning == o.keepRunning && rackHidden == o.rackHidden && scoreClef == o.scoreClef && scoreWritten == o.scoreWritten &&
            automationLanes == o.automationLanes && notes == o.notes && braid == o.braid;
   }
 };
@@ -540,7 +564,13 @@ struct LiveSettings {
   // grid2-1118: a scene's length in the live area (0: four bars of the meter at the start, as before). Set
   // when a scene's time signature changes the song's meter, so the grid's rows stay where they are.
   Tick sceneLen = 0;
-  bool operator==(const LiveSettings& o) const { return areaEnd == o.areaEnd && scenes == o.scenes && sceneLen == o.sceneLen; }
+  // K-489: the live area is a clip grid only (made by Pads' "Make a clip grid", the Tracker's, Clips' first grid
+  // row): no layout's Playlist shows it, and the song (its bar 1, playback, exports) starts at its end. Off: Studio's
+  // own live area (Prepare the live area, an FL import), shown in Studio's Playlist as before. Saved only when set.
+  bool gridOnly = false;
+  bool operator==(const LiveSettings& o) const {
+    return areaEnd == o.areaEnd && scenes == o.scenes && sceneLen == o.sceneLen && gridOnly == o.gridOnly;
+  }
 };
 
 // K-112D: the Smooth layout's window state, saved with the project as its reference saves its windows.
@@ -592,11 +622,19 @@ struct Marker {
   // c080: a stable id for note references ("gl:marker/<id>"); given when a note first refers to the
   // marker (kNoId until then), saved as "noteId".
   ObjectId id = kNoId;
+  // K-358 R1: a location (core/Locations.h): its number 1..99 (0: none, unique per arrangement) and a range
+  // of rangeLen ticks from pos (0: a point). The length moves with the marker; saved as "location" and
+  // "end" (pos + rangeLen), each only when set.
+  int location = 0;
+  Tick rangeLen = 0;
   bool isKey() const { return keyRoot >= 0; }
   bool isMeter() const { return timeSigNum > 0 && timeSigDen > 0; }
+  bool isRange() const { return rangeLen > 0; }
+  Tick end() const { return rangeLen > 0 ? pos + rangeLen : pos; }
   bool operator==(const Marker& o) const {
     return id == o.id && pos == o.pos && name == o.name && timeSigNum == o.timeSigNum && timeSigDen == o.timeSigDen && action == o.action &&
-           keyRoot == o.keyRoot && keyScale == o.keyScale && meterForPatterns == o.meterForPatterns;
+           keyRoot == o.keyRoot && keyScale == o.keyScale && meterForPatterns == o.meterForPatterns && location == o.location &&
+           rangeLen == o.rangeLen;
   }
 };
 
@@ -665,7 +703,12 @@ struct KeptSend {
   }
 };
 
-inline constexpr int kEffectSlots = 10;
+// K-525 (GitHub #101, #93 item 4): a mixer track has 10 effect slots (as FL), and more on demand up to
+// kMaxEffectSlots. MixerTrack::slots holds at least kDefaultEffectSlots and runs to the last effect
+// (core/EffectSlots.h: fxslots::normalize), which is also what the file stores: a track with at most 10
+// effects saves exactly as before.
+inline constexpr int kDefaultEffectSlots = 10;
+inline constexpr int kMaxEffectSlots = 50;
 // Mixer strip docking (MixerTrack::dock): left (with the master), middle, right.
 enum class MixerDock : int { Left = -1, Middle = 0, Right = 1 };
 inline constexpr int kMaxManualLatency = 1 << 18;  // samples
@@ -699,7 +742,7 @@ struct MixerTrack {
   bool solo = false;
   bool invertPolarity = false;
   bool swapLR = false;
-  std::vector<EffectSlot> slots = std::vector<EffectSlot>(kEffectSlots);
+  std::vector<EffectSlot> slots = std::vector<EffectSlot>(kDefaultEffectSlots);  // see kMaxEffectSlots
   std::vector<Send> sends;  // inserts send to the master by default
   // Built-in 3-band strip EQ (after the effect slots, before the fader):
   // band 0 low shelf, 1 peak, 2 high shelf. Gain 0 dB = band off.
@@ -724,6 +767,10 @@ struct MixerTrack {
   bool hidden = false;
   bool narrow = false;
   bool groupFolded = false;
+  // K-358 R2: a record group: arming or disarming one member arms or disarms every member (not record safe)
+  // as one step (set on every member alike, as groupLink; saved only with a group name; shared in a
+  // collaboration, while arming itself stays each person's own).
+  bool groupArm = false;
   // Audio input (J-8): the device input channel feeding this track (0-based,
   // -1 = none); stereo takes `input` and `input + 1`. Input monitoring (see
   // InputMonitor) and the disk-record arm.
@@ -758,6 +805,15 @@ struct MixerTrack {
   std::array<LayerMacro, kLayerMacros> macros{};
   // K-405 Braid: the mixer track part's board record (as Channel::braid); empty = none.
   std::string braid;
+  // K-480: the track's place in a surround mix (Song::surround; core/SurroundOps.h). Kept while
+  // surround is off, so turning it on again finds every sound where it was; `pan` is never written
+  // by surround. `az`: degrees round the listener, 0 front, + right, -180..180 (MixerParam::Azimuth);
+  // `placed`: the track has a position (seeded from pan once, then the user's); saved as "az".
+  float az = 0.0f;
+  bool placed = false;
+  float spread = 0.35f;  // how wide round the circle, 0..1 (MixerParam::Spread; surround::kSpreadStereo)
+  float sub = 0.0f;      // Sub (LFE) send, linear 0..1 (MixerParam::SubSend)
+  bool sbus = false;     // a surround bus: the tracks routed into it are placed in its bed
   bool hasInput() const { return input >= 0; }
   // J-31: an armed track records (its input, or its output after the effects).
   bool records() const { return armed && (input >= 0 || recPoint != 0); }
@@ -768,11 +824,12 @@ struct MixerTrack {
            swapLR == o.swapLR && slots == o.slots && sends == o.sends && eqGain == o.eqGain && eqFreq == o.eqFreq &&
            eqQ == o.eqQ && icon == o.icon && disabled == o.disabled && dock == o.dock &&
            latencyOffset == o.latencyOffset && threaded == o.threaded && group == o.group && groupLink == o.groupLink && hidden == o.hidden && narrow == o.narrow &&
-           groupFolded == o.groupFolded && input == o.input &&
+           groupFolded == o.groupFolded && groupArm == o.groupArm && input == o.input &&
            inputStereo == o.inputStereo && monitor == o.monitor && armed == o.armed && recordSafe == o.recordSafe && recPoint == o.recPoint &&
            inputTrim == o.inputTrim && inputInvert == o.inputInvert &&
            soloAlone == o.soloAlone && separator == o.separator && locked == o.locked && flIcon == o.flIcon &&
-           freeze == o.freeze && hibernate == o.hibernate && room == o.room && macros == o.macros && braid == o.braid;
+           freeze == o.freeze && hibernate == o.hibernate && room == o.room && macros == o.macros && braid == o.braid &&
+           az == o.az && placed == o.placed && spread == o.spread && sub == o.sub && sbus == o.sbus;
   }
 };
 
@@ -848,7 +905,9 @@ enum class RemoteAction : uint8_t {
   // K-100: the Pads view. The Ring* slot actions take their place in the controller ring from the
   // link's `index` (LaunchRingSlot: column + 8 x row; LaunchRingScene: the row; StopRingTrack: the column).
   LaunchRingSlot, LaunchRingScene, StopRingTrack, StopAllClips, RingUp, RingDown, RingLeft, RingRight,
-  NextScene, PrevScene, LayerRecord, LayerUndo, BackToArrangement, Count
+  NextScene, PrevScene, LayerRecord, LayerUndo, BackToArrangement,
+  Capture,  // K-479: Capture what I just played (transport.capture)
+  Count
 };
 // K-100: the actions whose link carries an argument in ControllerLink::index.
 inline bool remoteActionHasArg(RemoteAction a) {
@@ -897,7 +956,10 @@ enum class LfoRestart : uint8_t { Free = 0, OnPlay, EachNote, EachBar, Count }; 
 // 0.7.8: what a board source is. An LFO plays a shape; Chaos a smooth signal that never repeats (smoothed
 // random walk, lfo::chaosValue); Random holds a random value until the next trigger (lfo::randomSample).
 // All three move knobs through the same links (kSongLfoSlot), live on the same board and share the limit.
-enum class LfoKind : uint8_t { Lfo = 0, Chaos, Random, Count };
+// K-476 M2: Envelope, an ADSR on a channel's notes (noteChannel; kNoId: every channel's), unipolar 0..1:
+// the gate is open while a note of that channel is held; each note restarts the attack (Legato: only the
+// first of overlapping notes). Its settings: attackMs, decayMs, sustain, releaseMs, legato, velAmount.
+enum class LfoKind : uint8_t { Lfo = 0, Chaos, Random, Envelope, Count };
 // Random: what draws the next value. Tempo: every rate note (locked to the song while it plays); Hz:
 // its own clock; Note: each note of a channel; Roll: only the Roll button (a song edit, so it syncs).
 enum class RandomTrigger : uint8_t { Tempo = 0, Hz, Note, Roll, Count };
@@ -932,13 +994,24 @@ struct SongLfo {
   bool centred = false;        // Random: values gather round the middle (else spread evenly)
   int quantise = 0;            // Random: 0 off, else 2..16 levels
   uint32_t roll = 0;           // Random: the Roll presses so far (Roll trigger: the value shown)
+  // K-476 M2: Envelope (kind). Written to files only for an envelope.
+  float attackMs = 5;          // 0..10000
+  float decayMs = 300;         // 0..10000
+  float sustain = 0.6f;        // 0..1 of the peak
+  float releaseMs = 400;       // 0..10000
+  bool legato = false;         // overlapping notes do not restart the attack
+  float velAmount = 0;         // 0..1: how much a soft note lowers the peak
+  // K-476 M4: where it was made (a channel or a mixer track; kNoId: the project). Display only (the
+  // board's "This channel" filter, a channel's Misc page); the engine ignores it.
+  ObjectId home = kNoId;
   bool operator==(const SongLfo& o) const {
     return id == o.id && name == o.name && colour == o.colour && on == o.on && shape == o.shape && pulseWidth == o.pulseWidth &&
            randomSteps == o.randomSteps && seed == o.seed && points == o.points && drawnSteps == o.drawnSteps && tempoSync == o.tempoSync &&
            rateNote == o.rateNote && rateKind == o.rateKind && rateHz == o.rateHz && phase == o.phase && depth == o.depth &&
            offset == o.offset && smoothMs == o.smoothMs && fadeIn == o.fadeIn && unipolar == o.unipolar && restart == o.restart &&
            noteChannel == o.noteChannel && kind == o.kind && character == o.character && trigger == o.trigger &&
-           centred == o.centred && quantise == o.quantise && roll == o.roll;
+           centred == o.centred && quantise == o.quantise && roll == o.roll && attackMs == o.attackMs && decayMs == o.decayMs &&
+           sustain == o.sustain && releaseMs == o.releaseMs && legato == o.legato && velAmount == o.velAmount && home == o.home;
   }
 };
 // ModLink::mode and ::direction (K-247).
@@ -948,7 +1021,7 @@ inline constexpr uint8_t kModBothWays = 0, kModUpOnly = 1, kModDownOnly = 2;
 
 struct ModLink {
   ObjectId sourceOwner = kNoId;  // channel (instrument controller) or mixer track; K-247: the LFO
-  int sourceSlot = -1;           // -1 = the channel's instrument; 0..9 = mixer slot; kSongLfoSlot: a board LFO
+  int sourceSlot = -1;           // -1 = the channel's instrument; 0..49 = mixer slot; kSongLfoSlot: a board LFO
   int sourceOutput = 0;          // controller output index
   ObjectId owner = kNoId;        // target ParamId (owner, index)
   uint32_t index = 0;
@@ -964,12 +1037,16 @@ struct ModLink {
   uint8_t direction = kModBothWays;
   bool invert = false;
   CurveShape curveShape;         // 0.7.9: steps, bend, drawn points of `curve`
+  // K-476 M6: the link's own id (an object id from nextId), so collaborators merge links by link and not by
+  // list position. Links saved without one get one on load (from nextId, in list order: the same on every
+  // computer); Document gives every new link one (keyModLinks).
+  ObjectId id = kNoId;
   bool isLfo() const { return sourceSlot == kSongLfoSlot; }
   bool operator==(const ModLink& o) const {
     return sourceOwner == o.sourceOwner && sourceSlot == o.sourceSlot && sourceOutput == o.sourceOutput &&
            owner == o.owner && index == o.index && min == o.min && max == o.max && curve == o.curve &&
            formula == o.formula && smoothMs == o.smoothMs && enabled == o.enabled && amount == o.amount && mode == o.mode &&
-           direction == o.direction && invert == o.invert && curveShape == o.curveShape;
+           direction == o.direction && invert == o.invert && curveShape == o.curveShape && id == o.id;
   }
 };
 
@@ -982,10 +1059,13 @@ struct SongInfo {
   std::string comments;
   int64_t created = 0;    // creation time, Unix seconds (0 = unknown)
   int64_t workTime = 0;   // time spent editing the project, seconds
+  // K-472 V1: the project's own id (16 hex digits, "" until versions first need one): its versions
+  // follow it, not its file name, so same-named projects never mix and a moved project keeps them.
+  std::string uid;
 
   bool operator==(const SongInfo& o) const {
     return title == o.title && author == o.author && genre == o.genre && url == o.url &&
-           comments == o.comments && created == o.created && workTime == o.workTime;
+           comments == o.comments && created == o.created && workTime == o.workTime && uid == o.uid;
   }
 };
 
@@ -997,10 +1077,51 @@ struct SongInfo {
 // writes an object's original data back where it still decodes to the
 // object's current values, so an unchanged import exports 1:1. Empty for
 // songs that were not imported from FL. Not used by playback or editing.
+// K-471 S1b: FlOrigin's key -> blob map, shared by every copy of the song until a copy changes it
+// (copy on write): an FL import's origin data is megabytes, and the song is copied for every edit
+// (Document::editSong), every program build (App::playedSong) and every save. Reads are the map's const
+// interface; writes (operator[], erase, clear) first give this copy a map of its own when another copy
+// shares it. A shared map is never written, so a copy handed to another thread stays as it was.
+class FlBlobs {
+ public:
+  using Map = std::map<std::string, std::string>;
+  using const_iterator = Map::const_iterator;
+  const Map& map() const { return p_ ? *p_ : kEmpty(); }
+  const_iterator begin() const { return map().begin(); }
+  const_iterator end() const { return map().end(); }
+  const_iterator find(const std::string& k) const { return map().find(k); }
+  size_t count(const std::string& k) const { return map().count(k); }
+  size_t size() const { return map().size(); }
+  bool empty() const { return map().empty(); }
+  std::string& operator[](const std::string& k) { return own()[k]; }
+  size_t erase(const std::string& k) { return count(k) ? own().erase(k) : 0; }
+  void clear() { p_.reset(); }
+  // Equal maps, and at once when both copies share one.
+  bool operator==(const FlBlobs& o) const { return p_ == o.p_ || map() == o.map(); }
+  bool operator!=(const FlBlobs& o) const { return !(*this == o); }
+  // True when both share one map (tests).
+  bool shares(const FlBlobs& o) const { return p_ != nullptr && p_ == o.p_; }
+
+ private:
+  static const Map& kEmpty() {
+    static const Map e;
+    return e;
+  }
+  Map& own() {
+    if (!p_) p_ = std::make_shared<Map>();
+    else if (p_.use_count() > 1) p_ = std::make_shared<Map>(*p_);
+    return *p_;
+  }
+  std::shared_ptr<Map> p_;
+};
+
 struct FlOrigin {
-  std::map<std::string, std::string> blobs;  // key → FLP-encoded event list (binary)
+  FlBlobs blobs;  // key → FLP-encoded event list (binary)
+  // K-566: a collaborator imported the project, and the blobs (they name places on that computer) are
+  // only there. Exports here are written from the song's own values.
+  bool elsewhere = false;
   bool empty() const { return blobs.empty(); }
-  bool operator==(const FlOrigin& o) const { return blobs == o.blobs; }
+  bool operator==(const FlOrigin& o) const { return blobs == o.blobs && elsewhere == o.elsewhere; }
 };
 
 // K-151: the song's swing shape (core/Groove.h). Song::swing is its amount: cell k of every
@@ -1065,6 +1186,34 @@ struct StageSettings {
   }
 };
 
+// K-480: surround (5.1 / 7.1). Tracks stay stereo; with a layout on, each track's place (MixerTrack::az,
+// spread, depth) pans it into the speakers. "Off" keeps the places for the next time it is turned on
+// and plays today's stereo mix (the kept pans). Saved only when it differs from the default
+// (core/SurroundOps.h).
+enum class SurroundLayout : uint8_t { Off = 0, S51 = 1, S71 = 2 };
+enum class SurroundCentre : uint8_t { All = 0, Voice = 1 };  // Voice: only sounds within 10 degrees of front use the centre speaker
+struct SurroundSettings {
+  SurroundLayout layout = SurroundLayout::Off;
+  float lfeLowpass = 120.0f;  // Hz: the Sub channel's crossover for Sub sends (surround::kLfeMin..kLfeMax)
+  bool bassToSub = false;     // bass management: everything under 80 Hz to the Sub as well
+  SurroundCentre centre = SurroundCentre::All;
+  bool fromPan = true;        // the places were seeded from pan (shown by the help text)
+  // Q6 (user decision 12-18: never on load, only by choice): the 5.1 / 7.1 audio files this project plays folded
+  // to stereo (ITU-R BS.775) instead of their first two channels. Paths as the project names them, sorted and
+  // unique; moved with the files they name (core/ProjectInterop.cpp), never a file reference of their own.
+  // Applies whether the layout is on or off.
+  std::vector<std::string> foldFiles;
+  bool folds(const std::string& path) const { return !path.empty() && std::binary_search(foldFiles.begin(), foldFiles.end(), path); }
+  bool on() const { return layout != SurroundLayout::Off; }
+  bool isDefault() const {
+    return layout == SurroundLayout::Off && lfeLowpass == 120.0f && !bassToSub && centre == SurroundCentre::All && fromPan && foldFiles.empty();
+  }
+  bool operator==(const SurroundSettings& o) const {
+    return layout == o.layout && lfeLowpass == o.lfeLowpass && bassToSub == o.bassToSub && centre == o.centre && fromPan == o.fromPan &&
+           foldFiles == o.foldFiles;
+  }
+};
+
 // K-91: an audio clip edited in an ARA 2 plug-in (host/ara/AraSession.h): the clip and its ARA audio
 // modification (persistent id), which holds the plug-in's edits of that clip.
 struct AraLink {
@@ -1095,6 +1244,53 @@ struct AraDoc {
 };
 
 // K-98: a named project checkpoint stored in the project file (omitted when empty).
+// K-358 R3: a record setup (core/RecordSetups.h): a named snapshot of how the tracks record (which are armed, their
+// input, mono / stereo, monitoring, record point, input trim and polarity). Recalled in one step. Saved in the
+// project; per computer in a collaboration (like the arms and inputs it holds).
+struct RecSet {
+  struct Track {
+    ObjectId track = kNoId;
+    bool armed = false;
+    int input = -1;
+    bool inputStereo = true;
+    uint8_t monitor = 0;
+    uint8_t recPoint = 0;
+    float inputTrim = 0.0f;
+    bool inputInvert = false;
+    bool operator==(const Track& o) const {
+      return track == o.track && armed == o.armed && input == o.input && inputStereo == o.inputStereo && monitor == o.monitor &&
+             recPoint == o.recPoint && inputTrim == o.inputTrim && inputInvert == o.inputInvert;
+    }
+  };
+  std::string name;
+  std::vector<Track> tracks;
+  bool operator==(const RecSet& o) const { return name == o.name && tracks == o.tracks; }
+};
+
+// K-358 R4: comp versions of a take group (engine/CompVersions.h). The comp that plays is still the clips (a piece
+// plays when its clip is not muted); a version keeps a comp under a name, its pieces relative to the group's anchor
+// (where its recording starts), so moving the whole group keeps every version. Only groups with two or
+// more versions have an entry; the active version's pieces are taken from the clips when switching away.
+struct CompPiece {
+  int take = 0;
+  Tick a = 0, b = 0;  // [a, b) from the group's anchor
+  bool operator==(const CompPiece& o) const { return take == o.take && a == o.a && b == o.b; }
+};
+struct CompVersion {
+  std::string name;
+  std::vector<CompPiece> pieces;
+  bool operator==(const CompVersion& o) const { return name == o.name && pieces == o.pieces; }
+};
+struct TakeComps {
+  ObjectId group = kNoId;
+  int active = 0;
+  std::vector<CompVersion> versions;
+  // Where a take's recording starts, ticks after the anchor, for the takes that do not start on it (a first pass begun
+  // before the loop): any take that is left gives the anchor.
+  std::vector<std::pair<int, Tick>> starts;
+  bool operator==(const TakeComps& o) const { return group == o.group && active == o.active && versions == o.versions && starts == o.starts; }
+};
+
 struct HistoryCheckpoint {
   std::string id;
   std::string name;
@@ -1131,6 +1327,37 @@ struct PerformSettings {
   bool operator==(const PerformSettings& o) const { return xfade == o.xfade && xfadeCurve == o.xfadeCurve && macros == o.macros; }
 };
 
+// K-471 P4: an id -> index table of one of the song's object lists, for the song's look-ups on the
+// interface thread (Song.cpp; core/SongLookup.h). It checks itself: an index it holds counts only when
+// the list entry there still has that id, and an id it does not find is searched in the list as before
+// (and the table rebuilt when the id is there after all). So the lists may be changed in any way, by
+// anyone, without telling it: there is no invalidation rule. Ids are unique within a list (songFromJson
+// checks it); with a duplicate id a look-up may answer either entry. Never copied, moved, compared or
+// saved with the song (a copy starts empty).
+struct IdIndex {
+  std::vector<uint32_t> keys;  // open addressing, power-of-two size; empty slot: vals[i] < 0
+  std::vector<int32_t> vals;
+  const void* data = nullptr;  // the list it was built from (storage and size)
+  size_t size = 0;
+  IdIndex() = default;
+  IdIndex(const IdIndex&) {}
+  IdIndex(IdIndex&&) noexcept {}
+  IdIndex& operator=(const IdIndex&) {
+    reset();
+    return *this;
+  }
+  IdIndex& operator=(IdIndex&&) noexcept {
+    reset();
+    return *this;
+  }
+  void reset() {
+    keys.clear();
+    vals.clear();
+    data = nullptr;
+    size = 0;
+  }
+};
+
 struct Song {
   SongInfo info;
   int ppq = kDefaultPpq;   // ticks per quarter note (CORE-01)
@@ -1162,6 +1389,7 @@ struct Song {
   std::vector<ModLink> modLinks;     // internal controller links
   std::vector<SongLfo> lfos;         // K-247: the LFO board, in board order (at most kMaxSongLfos)
   std::vector<AutomationClip> automations;  // automation clip contents (arrangement)
+  std::vector<OwnWord> ownWords;     // K-603: how this song's words are split and said (core/SingWords.h)
   std::vector<SongAutoLane> rackAutoLanes;  // K-413: non-channel rack automation lanes persisted across patterns
   std::vector<Marker> markers;              // song markers, sorted by position (arrangement)
   std::vector<std::string> channelGroups;  // channel rack display groups (Channel::group indexes these)
@@ -1191,6 +1419,7 @@ struct Song {
   PanLaw panLaw = PanLaw::Balance;
   StageSettings stage;                    // the first Stage room
   std::vector<StageSettings> stageRooms;  // K-224: the other rooms, in order (core/StageRoomOps.h)
+  SurroundSettings surround;              // K-480: 5.1 / 7.1 (off: the stereo mix)
   // J-219: what the user typed in Track Receipt (song categories, shares, release
   // details, writers, ticked files; compact JSON, core/TrackReceipt.h). Empty = none.
   std::string trackReceipt;
@@ -1214,6 +1443,12 @@ struct Song {
     bool operator==(const OpenPluginWindow& o) const { return owner == o.owner && slot == o.slot; }
   };
   std::vector<OpenPluginWindow> pluginWindows;
+  // Parts a newer Gridline named in the file that this one does not know (core/SongParts.h): Save asks for a new name.
+  struct UnknownPart {
+    std::string key, name;
+    bool operator==(const UnknownPart& o) const { return key == o.key && name == o.name; }
+  };
+  std::vector<UnknownPart> unknownParts;
   // K-237: the person's workspaces, copied into the project when they asked for it (View > Workspaces >
   // Keep a copy in the project): layout id -> that layout's set as JSON (core/Workspaces.h). Read when the
   // project opens only for a layout where the person has no workspaces of their own. View state: not
@@ -1234,12 +1469,20 @@ struct Song {
     bool operator!=(const PortLink& o) const { return !(*this == o); }
   };
   std::vector<PortLink> portLinks;
+  // K-358 R3: record setups (written only when there is one; per computer in a collaboration, as portLinks).
+  std::vector<RecSet> recordSetups;
+  // K-358 R4: comp versions per take group (written only when there is one; shared like the clips).
+  std::vector<TakeComps> takeComps;
   // K-98: named project history checkpoints (written only when non-empty so untouched projects stay byte-identical).
   std::vector<HistoryCheckpoint> historyCheckpoints;
   // K-91: the clips edited in ARA 2 plug-ins, one document per plug-in (written only when non-empty).
   std::vector<AraDoc> ara;
   // K-102: the song-wide key track and chord track (core/Harmony.h; written only when it has an item).
   Harmony harmony;
+  // K-94: the song's video and its own timecode (core/VideoTrack.h; each written only when there is one).
+  SongVideo video;
+  bool videoRow = false;  // the Playlist shows the video's row (a view: each person's own, no undo step, not compared)
+  SongTimecode timecode;
   const AraDoc* araDocOf(ObjectId clip) const {
     for (const auto& d : ara)
       if (d.link(clip)) return &d;
@@ -1254,6 +1497,9 @@ struct Song {
   // K-224: the Stage room a new mixer track joins (the room shown on this computer; kNoId: the first).
   // Session state, not saved and not compared.
   ObjectId newTrackRoom = kNoId;
+  // K-471 P4: the interface thread's id indexes of channels, patterns, playlist, mixer and automations
+  // (see IdIndex). Not saved, not compared, not copied.
+  mutable std::array<IdIndex, 5> idIndex_;
   // The id allocateId() would return next (nextId itself when not partitioned).
   ObjectId peekId() const {
     if (idStride <= 1) return nextId;
@@ -1316,11 +1562,12 @@ struct Song {
            channels == o.channels && patterns == o.patterns && playlist == o.playlist && tracks == o.tracks &&
            mixer == o.mixer && links == o.links && modLinks == o.modLinks && lfos == o.lfos && automations == o.automations &&
            rackAutoLanes == o.rackAutoLanes &&
+           ownWords == o.ownWords && unknownParts == o.unknownParts &&
            markers == o.markers && channelGroups == o.channelGroups && patternGroups == o.patternGroups && live == o.live && perform == o.perform && keptSends == o.keptSends &&
-           arrangements == o.arrangements && cycleStart == o.cycleStart && cycleEnd == o.cycleEnd && cycleOn == o.cycleOn && projectEnd == o.projectEnd &&
-           currentArrangement == o.currentArrangement && autoCrossfades == o.autoCrossfades && panLaw == o.panLaw && stage == o.stage && stageRooms == o.stageRooms && trackReceipt == o.trackReceipt && flExportGridline == o.flExportGridline && flOrigin == o.flOrigin &&
+           arrangements == o.arrangements && recordSetups == o.recordSetups && takeComps == o.takeComps && cycleStart == o.cycleStart && cycleEnd == o.cycleEnd && cycleOn == o.cycleOn && projectEnd == o.projectEnd &&
+           currentArrangement == o.currentArrangement && autoCrossfades == o.autoCrossfades && panLaw == o.panLaw && stage == o.stage && stageRooms == o.stageRooms && surround == o.surround && trackReceipt == o.trackReceipt && flExportGridline == o.flExportGridline && flOrigin == o.flOrigin &&
            strictXm == o.strictXm && xmChannels == o.xmChannels &&
-           smooth.controls == o.smooth.controls && historyCheckpoints == o.historyCheckpoints && ara == o.ara && harmony == o.harmony;  // K-112D D6: Smart Control mappings; K-98: checkpoints
+           smooth.controls == o.smooth.controls && historyCheckpoints == o.historyCheckpoints && ara == o.ara && harmony == o.harmony && video == o.video && timecode == o.timecode;  // K-112D D6: Smart Control mappings; K-98: checkpoints
   }
   bool operator!=(const Song& o) const { return !(*this == o); }
 };
@@ -1363,6 +1610,10 @@ const ModLink* findModLink(const Song& song, ObjectId owner, uint32_t index);
 std::vector<const ModLink*> lfoLinksOn(const Song& song, ObjectId owner, uint32_t index);
 // K-247: the link from LFO `lfo` to `target` (nullptr: none).
 const ModLink* findLfoLink(const Song& song, ObjectId lfo, ObjectId owner, uint32_t index);
+// K-476 M6: gives every link without an id (or with one an earlier link has) a new id from the song's nextId,
+// in list order. True when any changed.
+bool keyModLinks(Song& song);
+bool keyModLinks(std::vector<ModLink>& links, Song& song);
 // True if the source (owner, slot) holds a plugin that has controller outputs.
 bool isControllerSource(const Song& song, ObjectId owner, int slot);
 // Removes links whose source or target no longer exists; returns how many.

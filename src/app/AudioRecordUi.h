@@ -34,9 +34,13 @@ void audioFormatMenu(App& a);
 // K-123: a mixer track's input peaks this frame (linear; read once a frame, shared by every view).
 void inputPeaks(App& a, ObjectId track, float& l, float& r);
 // Mixer inspector: input selector, monitoring, arm, input meter.
-void mixerInputPanel(App& a, const MixerTrack& t, float width);
+void mixerInputPanel(App& a, const MixerTrack& t, float width, float labelCol = 0,
+                     bool recordForm = false);  // recordForm: the Record window's Inputs page (labelCol: its fixed label column)
 // Mixer strip: the disk-record arm button. Returns true when clicked.
 bool stripArmButton(App& a, const MixerTrack& t, ImVec2 pos);
+// K-358 R2: a record group's arm button (16 x 14): lit when every member is armed, half lit when some are; a click
+// arms them all, or disarms them when all are armed.
+bool groupArmButton(App& a, const std::string& group, ImVec2 pos);
 // Arms / disarms a track; a track without an input gets the first input pair.
 void toggleArm(App& a, ObjectId track);
 // GitHub #89: once a frame. A track armed here (any arm button, menu, shortcut or script) while no input
@@ -47,9 +51,6 @@ void armInputCheck(App& a);
 void setRecordSafe(App& a, ObjectId track, bool on);
 // Playlist audio clip menu items and the clip properties window.
 void audioClipMenu(App& a, ObjectId clip, bool withEdit = true);  // K-456: withEdit false: no "Edit clip..." row (the caller has it)
-// Checkpoint 49: an audio clip's menu in the Clips layout, as the reference's: the edit block (not from a
-// grid slot, which has its own), Rename, Colour, Deactivate, freeze, Consolidate, Split, Reverse, stems.
-void clipsAudioClipMenu(App& a, ObjectId clip);
 void audioClipTempoItems(App& a, ObjectId clip);  // K-158: fit to tempo, normalize (the clip menu's Audio submenu)
 // Settings → Audio: input device, channels, recording offset and format.
 void audioInputSettings(App& a, float fieldW);

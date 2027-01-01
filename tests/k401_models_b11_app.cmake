@@ -1,5 +1,5 @@
 # Gridline - the redrawn editors of Halftone, Facet, Alloy and String Model in the real app (hidden,
-# isolated config, SDL's dummy audio driver), in each of the four layouts (Studio, Clips, Smooth, Tracker):
+# isolated config, SDL's dummy audio driver), in Studio and Tracker:
 #   1. a knob dragged with the pointer changes its parameter as one undo step, and one undo takes it back;
 #   2. a switch clicked with the pointer flips its parameter as one undo step;
 #   3. a right-click on the knob opens the parameter menu (automation, MIDI link, macros).
@@ -55,7 +55,7 @@ endfunction()
 # <type> <knob parameter> <switch parameter> (Halftone: part A tremolo, velocity to attack time;
 # Facet: filter width, velocity to attack; Alloy: unison phase, flat resonance; String Model: damping, cabinet).
 set(editors "gl.harmor 19 16" "gl.additive 16 112" "gl.alloy 16 54" "gl.string 6 28")
-set(layouts studio live logic tracker)
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)

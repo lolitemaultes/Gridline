@@ -66,23 +66,10 @@ void openFromDoubleClick(App& a, ObjectId clip);
 // The Studio window (and the window of any layout whose place is not shown).
 void drawWindow(App& a);
 // The window's body in `size` at the cursor, for `host`: a clip's, or (clip kNoId) a channel's.
-void drawBody(App& a, ObjectId clip, ImVec2 size, Host host);
 void drawTargetBody(App& a, ObjectId clip, ObjectId channel, ImVec2 size, Host host);
-// The Clips device band: a sampler channel's settings as the window's band form in `size` at the
-// cursor (the tab bar when tall enough, else the chip row), with the channel's clip chosen in the
-// playlist (else the one it showed, else its first; none: the channel alone).
-void drawDeviceBand(App& a, ObjectId channel, ImVec2 size);
-// The tab the device band shows next (Channel settings opened on the device).
-void deviceBandTab(int tab);
 // The Smooth lower pane / Tracker Audio page: draws the window when the pane shows a clip or a
 // channel (true), else false (the pane shows Loupe).
 bool drawPane(App& a, ImVec2 avail);
-// Smooth's inspector: an audio region's own settings (gain and pitch, fades, warp and the stretch
-// engine) as rows of its Region card, at the cursor, the card's width. Its sample's and channel's
-// settings are the audio editor's local inspector (the lower pane).
-void drawInspectorRegion(App& a, ObjectId clip);
-// The inspector drew a region's rows this frame or the last.
-bool inspectorShown();
 // The pane shows Loupe again (Open in Loupe, Loupe opened another way).
 void paneShowsLoupe();
 ObjectId paneClip();
@@ -152,6 +139,7 @@ struct Laid {
   ImVec2 a, b;
 };
 std::vector<Laid> tabPanel(App& a, ImVec2 p0, float w, float hAvail, bool compact);
+bool plays(App& a);    // that preview plays now (K-612: not any other)
 void preview(App& a);  // the clip alone, as the tools row's play button (again: stops)
 // Edit audio... (the audio operations, then send and split) in a popup at `at`, opened when `open`.
 void editAudioMenu(App& a, bool open, ImVec2 at);

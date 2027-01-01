@@ -1,0 +1,64 @@
+--- topic
+id: cmd:edit.history
+kind: command
+title: Undo history
+summary: Shows or hides the Undo history window.
+keywords: [undo, history]
+tags: [editing]
+status: draft
+---
+
+--- topic
+id: cmd:edit.redo
+kind: command
+title: Redo
+summary: Redoes the last undone edit.
+keywords: [redo]
+tags: [editing]
+status: draft
+---
+If an edit is still open, such as a drag or a recording pass, it waits until that edit ends.
+
+--- topic
+id: cmd:edit.undo
+kind: command
+title: Undo
+summary: Undoes the last edit.
+keywords: [undo]
+tags: [editing]
+status: draft
+---
+If an edit is still open, such as a drag or a recording pass, it waits until that edit ends.
+
+--- topic
+id: cmd:edit.rename
+kind: command
+title: Rename (pattern, channel or mixer track)
+summary: Renames the selected channel, mixer track or the current pattern, by focus.
+keywords: [rename]
+tags: [editing]
+status: draft
+---
+With the channel rack focused it renames the selected channel; with the mixer focused, the selected track (not the master); otherwise the current pattern.
+
+--- topic
+id: cmd:arrangement.next
+kind: command
+title: Next arrangement
+summary: Switches to the song's next arrangement.
+keywords: [arrangement]
+tags: [arrangement]
+status: draft
+---
+Does nothing on the last one. Holding the key repeats it.
+
+--- topic
+id: cmd:arrangement.previous
+kind: command
+title: Previous arrangement
+summary: Switches to the song's previous arrangement.
+keywords: [arrangement]
+tags: [arrangement]
+status: draft
+---
+Does nothing on the first one. Holding the key repeats it.

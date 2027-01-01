@@ -1,7 +1,8 @@
 // Taken from the build before K-464 (c080-k401-batch11 f5a9c2a8): GL_K464_PRINT=1 prints them.
-0x1bbab005549916a4ull,
-0x8291c7aedc80b379ull,
-0x51cd12d6459b0f35ull,
-0x33d30eacd218e333ull,
-0x90674278e240811full,
-0x51cd12d6459b0f35ull,
+// Re-recorded for K-535 (Alloy Release sets the tail; user approved 2026-12-15).
+0x2ec8ff0ba1769738ull,
+0xccc8f530aef401ecull,
+0x7e6584a402be8eabull,
+0x0f02a733701e7fd8ull,
+0xfb2ba46ac4f814ddull,
+0x7e6584a402be8eabull,

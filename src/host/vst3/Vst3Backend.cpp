@@ -5,6 +5,7 @@
 #include "../HostedPlugins.h"
 #include "../PluginScan.h"
 #include "../Dylib.h"
+#include "../EditorSize.h"
 #include "Vst3Editor.h"
 #include "Vst3Plugin.h"
 #include "Vst3Scan.h"
@@ -23,11 +24,17 @@ class View final : public host::Editor {
  public:
   explicit View(sb::IPlugView* v) : view_(v), frame_(new PlugFrame) { frame_->setHeapOwned(); }
   ~View() override {
+    // K-506 (GitHub #46): the plugin may keep the frame (a reference of its own) and ask it for a size
+    // after its window closed (a deferred resize, a timer). The frame outlives this view then: it must
+    // no longer reach it.
+    frame_->onResize = nullptr;
     if (attached_) view_->removed();
     view_->setFrame(nullptr);
     view_->release();
     frame_->release();
   }
+  // K-546: its window minimised: the timers its plugin registered through this frame's run loop slow down (Linux)
+  void setVisible(bool visible) override { frame_->setHidden(!visible); }
   void detachOffThread() override {
     if (attached_) view_->removed();
     attached_ = false;
@@ -41,17 +48,14 @@ class View final : public host::Editor {
   }
   bool canResize() const override { return view_->canResize() == sb::kResultTrue; }
   void constrain(int& w, int& h) override {
+    Nest nest(*this);
     sb::ViewRect r{0, 0, w, h};
     view_->checkSizeConstraint(&r);
-    w = r.getWidth();
-    h = r.getHeight();
+    // (a constraint that makes no size keeps the one asked for)
+    if (host::editorSizeAllowed(r.getWidth(), r.getHeight())) w = host::editorSizeLimited(r.getWidth()), h = host::editorSizeLimited(r.getHeight());
   }
   bool attach(void* parent) override {
-    frame_->onResize = [this](sb::IPlugView* v, sb::ViewRect* nr) {
-      if (!requestResize || !requestResize(nr->getWidth(), nr->getHeight())) return false;
-      v->onSize(nr);
-      return true;
-    };
+    frame_->onResize = [this](sb::IPlugView*, sb::ViewRect* nr) { return resizeFromPlugin(nr->getWidth(), nr->getHeight()); };
     view_->setFrame(frame_);
     const sb::tresult res = parent ? view_->attached(parent, platformViewType()) : sb::kInvalidArgument;
     attached_ = res == sb::kResultOk;
@@ -59,8 +63,16 @@ class View final : public host::Editor {
     return attached_;
   }
   void setSize(int w, int h) override {
+    Nest nest(*this);
     sb::ViewRect r{0, 0, w, h};
     view_->onSize(&r);
+  }
+  // K-506: a size the plugin asked for from inside onSize / checkSizeConstraint, applied now.
+  void idle() override {
+    if (nest_ > 0 || pendingW_ <= 0) return;
+    const int w = pendingW_, h = pendingH_;
+    pendingW_ = pendingH_ = 0;
+    resizeFromPlugin(w, h);
   }
   // X11 (J-66): keys typed into the host's window are offered to the view
   // first. macOS views receive their keys from AppKit and pass on what they
@@ -91,9 +103,36 @@ class View final : public host::Editor {
   }
 
  private:
+  // IPlugFrame::resizeView. The window takes the size, then the view is told it (onSize). K-506 (GitHub
+  // #46): a plugin that asks again from inside onSize or checkSizeConstraint (some do, with another size
+  // each time) made that recursion endless (a stack overflow); such a size now waits for the next frame
+  // (idle). Sizes no window can have are refused, huge ones limited. The view told is always this one
+  // (never a pointer the plugin passed).
+  bool resizeFromPlugin(long long w, long long h) {
+    if (!host::editorSizeAllowed(w, h)) return false;
+    const int sw = host::editorSizeLimited(w), sh = host::editorSizeLimited(h);
+    if (nest_ > 0) {
+      pendingW_ = sw, pendingH_ = sh;
+      return true;
+    }
+    if (!requestResize || !requestResize(sw, sh)) return false;
+    Nest nest(*this);
+    sb::ViewRect r{0, 0, sw, sh};
+    view_->onSize(&r);
+    return true;
+  }
+  struct Nest {  // inside one of the view's size calls
+    View& v;
+    explicit Nest(View& view) : v(view) { ++v.nest_; }
+    ~Nest() { --v.nest_; }
+    Nest(const Nest&) = delete;
+    Nest& operator=(const Nest&) = delete;
+  };
   sb::IPlugView* view_;
   PlugFrame* frame_;
   bool attached_ = false;
+  int nest_ = 0;
+  int pendingW_ = 0, pendingH_ = 0;
 };
 
 int32_t restartToHost(int32_t f) {
@@ -112,6 +151,7 @@ class Backend final : public host::Backend {
     readParams();
   }
   bool bridged() const override { return bridged_; }
+  void close() override { p_->close(); }
 
   Plugin* plugin() { return p_.get(); }
   const char* format() const override { return "VST3"; }
@@ -164,6 +204,10 @@ class Backend final : public host::Backend {
   int latencyNow() override { return p_->latencyNow(); }
   int tailNow() override { return p_->tailNow(); }
   int tailSamples() const override { return p_->tailSamples(); }
+  int restTail() override {
+    const int t = p_->tailNow();  // (kInfiniteTail comes clamped to 1 << 30)
+    return t >= (1 << 30) ? -1 : t;
+  }
   bool getState(std::string& data) override {
     std::string comp, ctrl;
     if (!p_->getState(comp, ctrl)) return false;
@@ -319,6 +363,7 @@ class Backend final : public host::Backend {
         e.noteExpressionValue.noteId = n.noteId;
         e.noteExpressionValue.value = std::clamp(static_cast<double>(n.value), 0.0, 1.0);
         break;
+      case host::NoteEvent::Choke: return;  // (no such message: its notes' own note-offs)
       case host::NoteEvent::Midi: {
         const int st = n.midi[0] & 0xF0, ch = n.midi[0] & 0x0F;
         if (st == 0xA0) {  // polyphonic pressure: an event
@@ -395,6 +440,12 @@ class Backend final : public host::Backend {
     out.barPositionMusic = t.barQn;
     out.projectTimeSamples = t.projectSeconds >= 0 ? static_cast<sb::int64>(std::llround(t.projectSeconds * t.sampleRate)) : t.projectSamples;
     out.continousTimeSamples = t.continuousSamples;
+    if (t.chordValid) {  // K-477 H1: the song's chord lane (only when the song has a chord there)
+      out.state |= sv::ProcessContext::kChordValid;
+      out.chord.keyNote = t.chordKeyNote;
+      out.chord.rootNote = t.chordRootNote;
+      out.chord.chordMask = static_cast<Steinberg::int16>(t.chordMask);
+    }
     return p_->process(n, out);
   }
 

@@ -6,7 +6,7 @@
 # top). At 1x and 2x (a HiDPI framebuffer: --scale) and two zooms, a body row near the top is read across the
 # shaded part of each fade: neighbouring pixels may differ by at most a few levels (no seam), and the
 # shade really is there (the row is darker / lighter than the body past the fade).
-#   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> [-DLAYOUT=logic|live] -P pl1118_fade_shade_app.cmake
+#   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> [-DLAYOUT=studio] -P pl1118_fade_shade_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
@@ -19,16 +19,10 @@ file(READ "${DEMO}" demo)  # a copy: the fixture is never opened (or saved over)
 set(chan "{\"color\": 5219296, \"gain\": 0.8, \"id\": 60, \"mixerTrack\": 0, \"muted\": false, \"name\": \"Take\", \"pan\": 0, \"pitch\": 0, \"plugin\": {\"type\": \"gl.sampler\", \"data\": \"${OUT}/Take.wav\", \"params\": []}}, ")
 # The clip: four bars, a fade-in and a fade-out of 1.6 s each, at a tenth of its level.
 set(t0 0)
-if(LAYOUT STREQUAL "live")  # Clips: the arrangement starts after the live area
-  set(t0 768)
-endif()
 set(clip "{\"id\": 70, \"kind\": \"audio\", \"source\": 60, \"track\": 3, \"start\": ${t0}, \"length\": 1536, \"pattern\": 0, \"fadeIn\": 1.6, \"fadeOut\": 1.6, \"fadeInManual\": true, \"fadeOutManual\": true, \"gain\": 0.1}")
 string(REPLACE "\"channels\": [" "\"channels\": [${chan}" demo "${demo}")
 string(REGEX REPLACE "\"playlist\": \\[[^]]*\\]" "\"playlist\": [${clip}]" demo "${demo}")
 string(REGEX REPLACE "\"nextId\": *[0-9]+" "\"nextId\": 100" demo "${demo}")
-if(LAYOUT STREQUAL "live")
-  string(REPLACE "\"playlist\": [" "\"live\": {\"areaEnd\": 768, \"view\": \"arrangement\"}, \"playlist\": [" demo "${demo}")
-endif()
 file(WRITE "${OUT}/fixture.gridline.json" "${demo}")
 
 function(fail msg)
@@ -165,10 +159,6 @@ endfunction()
 
 set(zlo 1.5)
 set(zhi 2.4)
-if(LAYOUT STREQUAL "live")  # (zoomed further in, Clips' view keeps its centre, past the clip; c080-clips-arr: with
-  set(zlo 0.8)              # the browser a closed drawer the arrangement is wider, its centre further right, so
-  set(zhi 1.0)              # 1.5 put the clip's start out of view)
-endif()
 run(zlo_s100 100 ${zlo})
 run(zlo_s200 200 ${zlo})
 run(zhi_s100 100 ${zhi})

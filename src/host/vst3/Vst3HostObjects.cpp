@@ -292,6 +292,22 @@ void ParameterChanges::resize(int maxQueues) {
   queues_.clear();
   for (int i = 0; i < maxQueues; ++i) queues_.push_back(std::make_unique<ParamValueQueue>());
   used_ = 0;
+  uint32_t size = 0;
+  if (maxQueues > 0) {
+    size = 8;
+    while (size < 2u * static_cast<uint32_t>(maxQueues)) size <<= 1;
+  }
+  slot_.assign(size, -1);
+  key_.assign(size, 0);
+  at_.assign(static_cast<size_t>(std::max(maxQueues, 0)), 0);
+  mask_ = size ? size - 1 : 0;
+  shift_ = 32;
+  for (uint32_t n = size; n > 1; n >>= 1) --shift_;
+}
+
+void ParameterChanges::clear() {
+  for (int i = 0; i < used_; ++i) slot_[at_[static_cast<size_t>(i)]] = -1;
+  used_ = 0;
 }
 
 sv::IParamValueQueue* PLUGIN_API ParameterChanges::getParameterData(sb::int32 index) {
@@ -299,13 +315,22 @@ sv::IParamValueQueue* PLUGIN_API ParameterChanges::getParameterData(sb::int32 in
 }
 
 sv::IParamValueQueue* PLUGIN_API ParameterChanges::addParameterData(const sv::ParamID& id, sb::int32& index) {
-  for (int i = 0; i < used_; ++i)
-    if (queues_[static_cast<size_t>(i)]->getParameterId() == id) {
+  if (slot_.empty()) return nullptr;  // (no queues)
+  // (a slot is always free: the table has at least twice as many slots as queues)
+  uint32_t h = (static_cast<uint32_t>(id) * 0x9E3779B1u) >> shift_;  // (Fibonacci hashing: its high bits)
+  for (;; h = (h + 1) & mask_) {
+    const sb::int32 i = slot_[h];
+    if (i < 0) break;
+    if (key_[h] == id) {
       index = i;
       return queues_[static_cast<size_t>(i)].get();
     }
+  }
   if (full()) return nullptr;
   index = used_;
+  slot_[h] = used_;
+  key_[h] = id;
+  at_[static_cast<size_t>(used_)] = h;
   ParamValueQueue* q = queues_[static_cast<size_t>(used_++)].get();
   q->reset(id);
   return q;

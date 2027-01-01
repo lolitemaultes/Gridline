@@ -1,0 +1,59 @@
+--- topic
+id: settings/loupe/autoScroll
+kind: setting
+title: Follow the playhead
+summary: Loupe's waveform scrolls along with playback.
+keywords: [loupe, follow, scroll]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/loupe/specRange
+kind: setting
+title: Spectrogram range
+summary: How far below 0 dBFS Loupe's spectrogram shows: 60 to 120 dB.
+keywords: [loupe, spectrogram]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/loupe/specResolution
+kind: setting
+title: Spectrogram resolution
+summary: Loupe's spectrogram: sharper in time, balanced, or sharper in frequency.
+keywords: [loupe, spectrogram]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/loupe/uiScale
+kind: setting
+title: Loupe editor size
+summary: The size of Loupe's editor, 75 % to 200 %.
+keywords: [loupe, size]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/loupe/windowH
+kind: setting
+title: Loupe window height
+summary: Loupe's floating window height; 0 is the default.
+keywords: [loupe, window]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/loupe/windowW
+kind: setting
+title: Loupe window width
+summary: Loupe's floating window width; 0 is the default.
+keywords: [loupe, window]
+tags: [settings]
+status: draft
+---

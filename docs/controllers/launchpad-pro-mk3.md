@@ -1,9 +1,8 @@
 # Novation Launchpad Pro [MK3]
 
-Gridline uses the Launchpad Pro [MK3] as a full controller: the clip grid in Clips, an overview of the
-arrangement in Studio and Smooth, the patterns in the Tracker, an in-key keyboard, drum pads, a step
-sequencer and the unit's touch faders for volume, pan, sends and macros. It runs on macOS, Linux and
-Windows.
+Gridline uses the Launchpad Pro [MK3] as a full controller: an overview of the arrangement in Studio, the patterns in
+the Tracker, an in-key keyboard, drum pads, a step sequencer and the unit's touch faders for volume,
+pan, sends and macros. It runs on macOS, Linux and Windows.
 
 ## Setting it up
 
@@ -41,31 +40,12 @@ Pick a page with **Shift + the Track Select buttons** (the row under the grid): 
 **Sequencer**, **Volume**, **Pan**, **Sends** and **Device** buttons open them too. **Chord**, **Custom**
 and **Projects** are always the unit's own.
 
-### Session: Clips
-
-![The Session page in Clips](../images/controllers/launchpad-pro-mk3-session-clips.png)
-
-- Columns are the clip grid's tracks, rows its scenes. Each pad has its clip's colour.
-- A playing clip pulses. A clip waiting to start or stop flashes green. A recording clip pulses red.
-  An empty slot of an armed track is dim red.
-- **Press a clip** to launch it, as its launch button on screen. **Press an empty slot** of an armed track to
-  record into it; on any other track it stops the track.
-- **Shift + pad** selects the slot without launching. **Clear + pad** deletes the clip. **Duplicate + pad**
-  copies it into the slot below. **Shift + Duplicate + pad** doubles the clip (its notes play twice).
-  **Quantise + pad** moves its notes to the sixteenth. Each is one undo step.
-- The **scene buttons** on the right launch their scene.
-- The **arrows** move the view by one track or scene, or by eight with Shift.
-- **Record Arm**, **Mute**, **Solo** and **Stop Clip** choose what the Track Select row does: arm, mute
-  (amber while the track plays), solo (blue) or stop each track. Press the same button again to go back to
-  selecting tracks.
-
-![The Track Select row in Mute mode](../images/controllers/launchpad-pro-mk3-session-mute.png)
-
-### Session: Studio and Smooth
+### Session: Studio
 
 The grid shows the arrangement: rows are tracks, columns are bars, and each pad has the colour of the clip
 on that track at that bar. The bar under the play position is lit. It stays on the arrangement while the
-Pads window is open too; the unit plays the clip grid in the Clips layout.
+Pads window is open too. Clips and Smooth are being rebuilt for a later version; see
+[Clips and Smooth](../clips-and-smooth.md).
 
 - **Press a pad** to move the play position to that bar and select the clip there.
   **Shift + pad** selects without moving.
@@ -116,7 +96,7 @@ The unit's own touch faders, in the colours of the tracks.
 
 | Button | Faders |
 | --- | --- |
-| Volume | the volume of eight tracks (in Clips the clip grid's columns, elsewhere the mixer tracks) |
+| Volume | the volume of eight mixer tracks |
 | Pan | their pan, as horizontal faders from the centre |
 | Sends | their send to the first return track |
 | Device | the eight macros of the selected channel |
@@ -133,7 +113,7 @@ the faders only while you hold it.
 | Button | Alone | With Shift |
 | --- | --- | --- |
 | Play | play or pause | stop |
-| Record | record (in Clips: record into the clip grid) | capture the notes you just played |
+| Record | record | capture the notes you just played |
 | Fixed Length | a new take per loop on or off | |
 | Record Arm | arm mode for the Track Select row | undo |
 | Mute | mute mode | redo |

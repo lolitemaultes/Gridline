@@ -52,7 +52,7 @@ void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
   const bool blank = st.data.find_first_not_of(" \t\r\n") == std::string::npos;
   const bool sf2 = !m.sf2Path.empty();
   char right[64];
-  std::snprintf(right, sizeof right, "%zu %s", m.zones.size(), m.zones.size() == 1 ? "zone" : "zones");
+  std::snprintf(right, sizeof right, "%s", i18n::plural(static_cast<long>(m.zones.size()), "%d zone", "%d zones").c_str());
   dusk::caption(cv, 22, 56, 560, "ZONES", right);
   // Where the zones come from.
   if (blank) {
@@ -115,9 +115,10 @@ void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
     const int rows = static_cast<int>((l1.y - l0.y - cv.d(4.0f)) / rowH);
     ImGui::SetCursorScreenPos(l0);
     ImGui::InvisibleButton("##zlist", ImVec2(l1.x - l0.x, l1.y - l0.y));
+    a11ytree::node(a11y::Role::Image, i18n::tr("Zone list"));  // K-475 A8g: pointer edits
     const bool hov = ImGui::IsItemHovered();
     if (hov && io.MouseWheel != 0.0f) v.scroll -= io.MouseWheel > 0 ? 1 : -1;
-    v.scroll = std::clamp(v.scroll, 0, std::max(0, n - rows));
+    v.scroll = gl::clampSafe(v.scroll, 0, std::max(0, n - rows));
     const int hit = hov ? v.scroll + static_cast<int>((io.MousePos.y - l0.y - cv.d(2.0f)) / rowH) : -1;
     const bool onRow = hit >= 0 && hit < n;
     if (ImGui::IsItemClicked() && onRow) ed.sel = hit;
@@ -168,8 +169,8 @@ void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
     if (hov) {
       if (onRow) {
         const Zone& z = m.zones[static_cast<size_t>(hit)];
-        a.setHint(zoneLabel(z) + "   keys " + noteName(z.lo) + " to " + noteName(z.hi) + ", velocity " + std::to_string(z.vlo) + " to " +
-                  std::to_string(z.vhi) + ", root " + noteName(z.root) + "   (click to select, right-click for the zone menu, drop samples)");
+        a.setHint(keycaps::fill(i18n::N_("%s   keys %s to %s, velocity %s to %s, root %s   (click to select, right-click for the zone menu, drop samples)"),
+                                {zoneLabel(z), noteName(z.lo), noteName(z.hi), std::to_string(z.vlo), std::to_string(z.vhi), noteName(z.root)}));
       } else {
         a.setHint("Drop samples here to add zones");
       }
@@ -186,7 +187,7 @@ void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
   const float mx0 = m0.x + cv.d(2.0f), mx1 = m1.x - padR, my0 = m0.y + cv.d(2.0f), my1 = m1.y - cv.d(2.0f);
   const float W = mx1 - mx0, H = my1 - my0;
   ed.viewKeys = std::clamp(ed.viewKeys, 24.0f, 128.0f);
-  ed.viewLo = std::clamp(ed.viewLo, 0.0f, 128.0f - ed.viewKeys);
+  ed.viewLo = gl::clampSafe(ed.viewLo, 0.0f, 128.0f - ed.viewKeys);
   float keyW = W / ed.viewKeys;
   auto kx = [&](double key) { return mx0 + static_cast<float>((key - ed.viewLo) * keyW); };
   auto vy = [&](double vel) { return my1 - static_cast<float>(vel / 128.0) * H; };
@@ -194,6 +195,7 @@ void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
   auto velAt = [&](float y) { return std::clamp(static_cast<int>((my1 - y) / H * 128.0f), 0, 127); };
   ImGui::SetCursorScreenPos(ImVec2(mx0, my0));
   ImGui::InvisibleButton("##zonemap", ImVec2(W, H));
+  a11ytree::node(a11y::Role::Image, i18n::tr("Zone map"));
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   if (hov && io.MouseWheel != 0) {  // wheel: zoom around the pointer; Shift + wheel: scroll
     if (io.KeyShift) {
@@ -204,7 +206,7 @@ void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
       ed.viewLo = mk - (io.MousePos.x - mx0) / W * nk;
       ed.viewKeys = nk;
     }
-    ed.viewLo = std::clamp(ed.viewLo, 0.0f, 128.0f - ed.viewKeys);
+    ed.viewLo = gl::clampSafe(ed.viewLo, 0.0f, 128.0f - ed.viewKeys);
     keyW = W / ed.viewKeys;
   }
   for (int k = static_cast<int>(ed.viewLo); k <= static_cast<int>(ed.viewLo + ed.viewKeys) && k <= 128; ++k)
@@ -254,15 +256,15 @@ void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
     Zone z = ed.orig;
     switch (ed.drag) {
       case 1:
-        dk = std::clamp(dk, -z.lo, 127 - z.hi);
-        dv = std::clamp(dv, -z.vlo, 127 - z.vhi);
+        dk = gl::clampSafe(dk, -z.lo, 127 - z.hi);
+        dv = gl::clampSafe(dv, -z.vlo, 127 - z.vhi);
         z.lo += dk, z.hi += dk, z.root = std::clamp(z.root + dk, 0, 127);
         z.vlo += dv, z.vhi += dv;
         break;
-      case 2: z.lo = std::clamp(z.lo + dk, 0, z.hi); break;
-      case 3: z.hi = std::clamp(z.hi + dk, z.lo, 127); break;
-      case 4: z.vhi = std::clamp(z.vhi + dv, z.vlo, 127); break;
-      case 5: z.vlo = std::clamp(z.vlo + dv, 0, z.vhi); break;
+      case 2: z.lo = gl::clampSafe(z.lo + dk, 0, z.hi); break;
+      case 3: z.hi = gl::clampSafe(z.hi + dk, z.lo, 127); break;
+      case 4: z.vhi = gl::clampSafe(z.vhi + dv, z.vlo, 127); break;
+      case 5: z.vlo = gl::clampSafe(z.vlo + dv, 0, z.vhi); break;
       default: break;
     }
     if (!(z == m.zones[static_cast<size_t>(ed.dragZone)])) {
@@ -305,8 +307,8 @@ void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
   if (ed.sel >= 0 && ed.sel < n) drawZone(ed.sel, true);
   if (hov) {
     cv.dl->AddLine(ImVec2(io.MousePos.x, my0), ImVec2(io.MousePos.x, my1), theme::withAlpha(C.text, 0.15f));
-    a.setHint("Key " + noteName(keyAt(io.MousePos.x)) + ", velocity " + std::to_string(velAt(io.MousePos.y)) +
-              "   drag a zone to move it, its edges to resize; wheel: zoom, Shift+wheel: scroll; drop samples on a key; right-click: zone menu");
+    a.setHint(keycaps::fill(i18n::N_("Key %s, velocity %s   drag a zone to move it, its edges to resize; wheel: zoom, Shift+wheel: scroll; drop samples on a key; right-click: zone menu"),
+                            {noteName(keyAt(io.MousePos.x)), std::to_string(velAt(io.MousePos.y))}));
   }
   cv.dl->PopClipRect();
   // ---- keyboard aligned with the map: plays the channel (a drag glides from key to key; lower = louder)
@@ -314,6 +316,7 @@ void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
   const float ky0 = k0.y + cv.d(2.0f), ky1 = k1.y - cv.d(2.0f);
   ImGui::SetCursorScreenPos(ImVec2(mx0, ky0));
   ImGui::InvisibleButton("##keys", ImVec2(W, ky1 - ky0));
+  gsf::live::item("keyboard");
   const bool khov = ImGui::IsItemHovered();
   cv.dl->PushClipRect(ImVec2(mx0, ky0), ImVec2(mx1, ky1), true);
   for (int k = static_cast<int>(ed.viewLo); k <= static_cast<int>(ed.viewLo + ed.viewKeys) && k < 128; ++k) {
@@ -324,11 +327,19 @@ void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
       if (m.zones[static_cast<size_t>(i)].root == k)
         cv.dl->AddTriangleFilled(ImVec2((kx(k) + kx(k + 1)) * 0.5f, ky0 + cv.d(7.0f)), ImVec2(kx(k) + 1.0f, ky0 + cv.d(1.0f)), ImVec2(kx(k + 1) - 1.0f, ky0 + cv.d(1.0f)),
                                  i == ed.sel ? C.hot : colZone);
-    if (k % 12 == 0 && keyW * 12 > cv.d(30.0f)) {
-      ImGui::PushFont(app().fontMono, cv.font(9.0f));
-      cv.dl->AddText(ImVec2(kx(k) + cv.d(2.0f), ky1 - cv.d(12.0f)), C.dark ? C.textDim : P.ink, noteName(k).c_str());
-      ImGui::PopFont();
+  }
+  // The octaves' names over the finished keys (the keys after a C were painted over its name). Where a key is narrower
+  // than its name, the name stands on a plain base below the black keys, as in Folio.
+  if (keyW * 12 > cv.d(30.0f)) {
+    ImGui::PushFont(app().fontMono, cv.font(9.0f));
+    for (int k = static_cast<int>(ed.viewLo) / 12 * 12; k <= static_cast<int>(ed.viewLo + ed.viewKeys) && k < 128; k += 12) {
+      const std::string nm = noteName(k);
+      const ImVec2 b0(kx(k), ky1 - cv.d(12.0f)), b1(kx(k) + cv.d(4.0f) + ui::TextSizeExact(nm.c_str()).x, ky1);
+      if (b1.x > kx(k + 1) - 1.0f) cv.dl->AddRectFilled(b0, b1, C.dark ? theme::mix(C.cardTop, C.raisedTop, 0.45f) : P.keyWhite);
+      cv.dl->AddText(ImVec2(b0.x + cv.d(2.0f), b0.y), C.dark ? C.text : P.ink, nm.c_str());
+      togglelog::noteBox("multisampler::key", nm.c_str(), b0, b1);
     }
+    ImGui::PopFont();
   }
   cv.dl->PopClipRect();
   {
@@ -337,7 +348,7 @@ void zonesCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
     const float vel = std::clamp(0.35f + 0.65f * (io.MousePos.y - ky0) / std::max(1.0f, ky1 - ky0), 0.1f, 1.0f);
     keyglide::follow(a, t.isChannel() ? t.owner : kNoId, ImGui::IsItemActive(), k, ed.kbKey, vel);
     keyglide::devNoteStrip("multisampler", ImVec2(mx0, ky0), ImVec2(mx1, ky1), 0, kx(0), keyW, ed.kbKey);
-    if (khov) a.setHint("Click or drag across the keys to play " + (k >= 0 ? noteName(k) : std::string()) + "   (lower on a key = louder; marks: root keys)");
+    if (khov) a.setHint(keycaps::fill(i18n::N_("Click or drag across the keys to play %s   (lower on a key = louder; marks: root keys)"), {k >= 0 ? noteName(k) : std::string()}));
   }
 }
 
@@ -390,6 +401,7 @@ void zoneCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginState
     const ImVec2 g0(w0.x + cv.d(4.0f), w0.y + cv.d(16.0f)), g1(w1.x - cv.d(4.0f), w1.y - cv.d(14.0f));
     ImGui::SetCursorScreenPos(g0);
     ImGui::InvisibleButton("##wave", ImVec2(g1.x - g0.x, g1.y - g0.y));
+    gsf::live::item("zoneWave");
     const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     if (n > 1) {
       const float ww = g1.x - g0.x;
@@ -447,17 +459,17 @@ void zoneCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginState
         preview(a, t, z.root, 0.8f, true);
       }
       if (act && ed.marker >= 0) {
-        const int64_t f = std::clamp<int64_t>(static_cast<int64_t>((io.MousePos.x - g0.x) / ww * static_cast<float>(n)), 0, n);
+        const int64_t f = gl::clampSafe<int64_t>(static_cast<int64_t>((io.MousePos.x - g0.x) / ww * static_cast<float>(n)), 0, n);
         const Zone o = z;
         switch (ed.marker) {
-          case 0: z.start = std::clamp<int64_t>(f, 0, endF - 2); break;
-          case 1: z.loopStart = std::clamp<int64_t>(f, 0, le - 2); break;
+          case 0: z.start = gl::clampSafe<int64_t>(f, 0, endF - 2); break;
+          case 1: z.loopStart = gl::clampSafe<int64_t>(f, 0, le - 2); break;
           case 2:
-            z.loopEnd = std::clamp<int64_t>(f, ls + 2, endF);
+            z.loopEnd = gl::clampSafe<int64_t>(f, ls + 2, endF);
             if (z.loopEnd >= n) z.loopEnd = 0;
             break;
           default:
-            z.end = std::clamp<int64_t>(f, z.start + 2, n);
+            z.end = gl::clampSafe<int64_t>(f, z.start + 2, n);
             if (z.end >= n) z.end = 0;
             break;
         }
@@ -479,7 +491,7 @@ void zoneCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginState
       if (pick >= LoopForward && z.loopEnd == 0 && z.loopStart == 0 && n > 4) z.loopStart = n / 4;
       commitMap(a, t, m, "zone loop mode");
     }
-    if (samplerui::dataToggle(a, cv, "##rev", x + 288, y + 180, 70, 24, "Reverse", z.reverse, colLoop, "Play this zone's sample backwards", true, 9.6f)) {
+    const bool revHit = samplerui::dataToggle(a, cv, "##rev", x + 288, y + 180, 70, 24, "Reverse", z.reverse, colLoop, "Play this zone's sample backwards", true, 9.6f); gsf::live::item("reverse"); if (revHit) {
       z.reverse = !z.reverse;
       commitMap(a, t, m, "zone reverse");
     }
@@ -582,7 +594,7 @@ void zoneCard(App& a, const PluginTarget& t, const Canvas& cv, const PluginState
 // The engine's state-variable filter (dsp::Svf, a trapezoidal SVF: the analog prototype through the bilinear
 // transform pre-warped at the cutoff) at `hz`, for the filter type (low, high, band, notch = low + high).
 double svfMagDb(int type, double fc, double reso, double hz, double sr) {
-  fc = std::clamp(fc, 10.0, sr * 0.49);
+  fc = gl::clampSafe(fc, 10.0, sr * 0.49);
   const double g = std::tan(3.14159265358979323846 * fc / sr), k = 2.0 - 1.98 * std::clamp(reso, 0.0, 1.0);
   const std::complex<double> z1 = std::polar(1.0, -2.0 * 3.14159265358979323846 * std::min(hz, sr * 0.49) / sr);
   const std::complex<double> s = (1.0 - z1) / (1.0 + z1) / g;
@@ -613,10 +625,11 @@ void programCards(App& a, const PluginTarget& t, const Canvas& cv, const PluginS
     duskx::segSwitchTone(a, t, cv, MsPlayMode, x + 10, y + 40, 144, 24, modes, 3, colVoice, 9.6f);
     duskx::valueBarCompact(a, t, cv, MsPolyphony, x + 162, y + 40, 144, 24, "Voices", colVoice, 9.6f,
                            [](double q) { return std::to_string(static_cast<int>(std::lround(q))); });
+    // (the first three parts of this row stand under those of the row above)
     static const char* rr[4] = {"Layer", "Cycle", "Random", "No rep"};
-    duskx::segSwitchTone(a, t, cv, MsRoundRobin, x + 10, y + 72, 190, 24, rr, 4, colVoice, 9.6f);
+    duskx::segSwitchTone(a, t, cv, MsRoundRobin, x + 10, y + 72, 192, 24, rr, 4, colVoice, 9.6f);
     static const char* ip[3] = {"Lin", "Cubic", "Sinc"};
-    duskx::segSwitchTone(a, t, cv, MsInterp, x + 208, y + 72, 98, 24, ip, 3, colVoice, 9.6f);
+    duskx::segSwitchTone(a, t, cv, MsInterp, x + 210, y + 72, 96, 24, ip, 3, colVoice, 9.6f);
     const float cell = 59.2f, ky = y + 104;
     auto cxAt = [&](int i) { return x + 10.0f + cell * (static_cast<float>(i) + 0.5f); };
     duskx::knobCompact(a, t, cv, MsVolume, cxAt(0), ky, 24, "Volume", cell - 2, colVoice, true, false, fmtPct);
@@ -662,7 +675,7 @@ void programCards(App& a, const PluginTarget& t, const Canvas& cv, const PluginS
           for (int i = 0; i <= N; ++i) {
             const double u = static_cast<double>(i) / N, hz = 20.0 * std::pow(1000.0, u);
             const double db = svfMagDb(type, cut, reso, hz, sr);
-            pts[i] = ImVec2(px0 + static_cast<float>(u) * (px1 - px0), std::clamp(y0 - static_cast<float>(db) * (bot - y0) / 36.0f, top, bot));
+            pts[i] = ImVec2(px0 + static_cast<float>(u) * (px1 - px0), gl::clampSafe(y0 - static_cast<float>(db) * (bot - y0) / 36.0f, top, bot));
           }
         };
         if (std::fabs(envAmt) > 0.01) {
@@ -822,14 +835,13 @@ void editorMultisampler(App& a, const PluginTarget& t, float width) {
       bx += bw[i] + 6.0f;
       return x0;
     };
-    if (samplerui::actionButton(a, cv, "##add", next(0), 8, bw[0], 24, "Add", "Add a sample as a zone (drop files on the zone list or on a key too)")) {
+    const bool addHit = samplerui::actionButton(a, cv, "##add", next(0), 8, bw[0], 24, "Add", "Add a sample as a zone (drop files on the zone list or on a key too)"); gsf::live::item("addZone"); if (addHit) {
       const bool am = ed.autoMapOnAdd;
       openDialog(a, "Add sample", kAudioExts, [&a, tt, am](const std::string& p) { addFiles(a, tt, {p}, false, am); });
     }
-    if (samplerui::actionButton(a, cv, "##url", next(1), 8, bw[1], 24, "From URL",
-                                       "Import from URL: a web link's audio added as a zone (each item of a playlist as its own zone)"))
+    const bool urlHit = samplerui::actionButton(a, cv, "##url", next(1), 8, bw[1], 24, "From URL",  "Import from URL: a web link's audio added as a zone (each item of a playlist as its own zone)"); gsf::live::item("importUrl"); if (urlHit)
       urlimportui::openForPlugin(a, t, 0);  // File > Import from URL, loading straight into this plugin
-    if (samplerui::actionButton(a, cv, "##folder", next(2), 8, bw[2], 24, "Folder", "Load a folder of samples (replaces the zones, mapped by their names)")) {
+    const bool folderHit = samplerui::actionButton(a, cv, "##folder", next(2), 8, bw[2], 24, "Folder", "Load a folder of samples (replaces the zones, mapped by their names)"); gsf::live::item("loadFolder"); if (folderHit) {
       openDialog(a, "Load folder of samples", {"/"}, [&a, tt](const std::string& dir) {
         std::vector<std::string> files;
         std::error_code ec;
@@ -861,12 +873,11 @@ void editorMultisampler(App& a, const PluginTarget& t, float width) {
         setPluginState(a, tt, ns, "load SFZ instrument");
       });
     }
-    if (samplerui::actionButton(a, cv, "##auto", next(5), 8, bw[5], 24, "Auto-map", "Map the zones by the note names in their files (velocity layers for equal roots)") &&
-        !sfz)
+    const bool autoHit = samplerui::actionButton(a, cv, "##auto", next(5), 8, bw[5], 24, "Auto-map", "Map the zones by the note names in their files (velocity layers for equal roots)"); gsf::live::item("autoMap"); if (autoHit && !sfz)
       autoMap(m.zones), commitMap(a, t, m, "auto-map zones");
     if (samplerui::actionButton(a, cv, "##drum", next(6), 8, bw[6], 24, "Drums", "Map the zones one key each from C2 (a drum kit)") && !sfz)
       mapAsDrumKit(m.zones, 36), commitMap(a, t, m, "map zones as drum kit");
-    if (samplerui::actionButton(a, cv, "##clear", next(7), 8, bw[7], 24, "Clear", "Remove every zone")) {
+    const bool clearHit = samplerui::actionButton(a, cv, "##clear", next(7), 8, bw[7], 24, "Clear", "Remove every zone"); gsf::live::item("clearZones"); if (clearHit) {
       ZoneMap e;
       commitMap(a, t, e, "clear zones");
     }
@@ -891,8 +902,14 @@ void editorMultisampler(App& a, const PluginTarget& t, float width) {
     iskin::bevel(k, 691, 396, 38, 225, theme::pal().surface800, k.c.panelLine, 2);
     iskin::text(k, 691, 398, 38, 12, "OUT", 9, k.c.label, 1, false, true);
     iskin::slider(a, t, k, MsVolume, 697, 412, 26, 150, k.c.fill, false);
-    iskin::wheel(a, t, k, MsVelAmp, 697, 572, 26, k.c.fill);
-    iskin::text(k, 691, 600, 38, 12, "VEL", 9, k.c.label, 1, false, true);
+    // K-535: an SFZ instrument sets its own velocity response (amp_veltrack), so this wheel, which acts on
+    // mapped zones only, is shown greyed and does not take input here.
+    ImGui::BeginDisabled();
+    iskin::wheel(a, t, k, MsVelAmp, 697, 572, 26, k.c.textDim);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      a.setHint("Velocity: set by the SFZ instrument itself; this wheel only shapes mapped zones");
+    iskin::text(k, 691, 600, 38, 12, "VEL", 9, k.c.textDim, 1, false, true);
     (void)C;
   } else {
     zonesCard(a, t, cv, st, m, ed, v);

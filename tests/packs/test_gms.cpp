@@ -104,7 +104,8 @@ int main() {
   expect(info != nullptr, "catalogue entry");
   if (!info) return finish();
   expect(static_cast<int>(info->params.size()) == GCount, "parameter count");
-  expect(info->presets.size() >= 2 && info->presets.size() <= 6, "2-6 factory presets");
+  constexpr size_t kHybridPresets = 48;  // K-481 batch 7 (target 48)
+  expect(info->presets.size() == kHybridPresets, "48 factory presets (K-481 batch 7)");
   bool sane = true;
   for (const auto& p : info->params) sane = sane && !p.name.empty() && p.def >= p.min && p.def <= p.max;
   expect(sane, "every parameter named, defaults in range");
@@ -342,6 +343,34 @@ int main() {
     }
   } else {
     std::printf("# FL Studio not installed: corpus checks skipped\n");
+  }
+  {  // K-535: velocity target LFO 1 rate (it did nothing): the shared LFO's rate follows the most recent note's velocity,
+     // ×2^(4·amount·velocity); other targets leave the rate alone. LFO 1 on the volume, measured as tremolo cycles.
+    auto tremoloHz = [&](int dest, float vel) {
+      PluginState s = base();
+      set(s, lfo(0, LfDest), LdVolume), set(s, lfo(0, LfAmt), 1), set(s, lfo(0, LfRate), 2), set(s, lfo(0, LfSync), LyFree);
+      set(s, GVelAmt, 0.5f), set(s, GVelDest, static_cast<float>(dest));
+      const int n = 44100 * 3;
+      Out o = render(s, {{0, true, 1, 60, vel}}, n, 256);
+      std::vector<double> rms;
+      for (int a = 22050; a + 441 <= n; a += 441) {
+        double e = 0;
+        for (int i = a; i < a + 441; ++i) e += static_cast<double>(o.L[static_cast<size_t>(i)]) * o.L[static_cast<size_t>(i)];
+        rms.push_back(std::sqrt(e / 441));
+      }
+      double m = 0;
+      for (double v : rms) m += v;
+      m /= static_cast<double>(rms.size());
+      int ups = 0;
+      for (size_t i = 1; i < rms.size(); ++i) ups += rms[i - 1] < m && rms[i] >= m;
+      return ups / (static_cast<double>(rms.size()) * 0.01);
+    };
+    const double soft = tremoloHz(VdLfo1Rate, 0.2f), hard = tremoloHz(VdLfo1Rate, 1.0f);
+    const double aSoft = tremoloHz(VdLfo1Amt, 0.2f), aHard = tremoloHz(VdLfo1Amt, 1.0f);
+    std::printf("# K-535 velocity -> LFO 1 rate: soft %.2f Hz, hard %.2f Hz (want 2.64 / 8.0); target LFO 1 amount: %.2f / %.2f Hz\n", soft, hard, aSoft,
+                aHard);
+    expect(std::fabs(soft - 2.64) < 0.5 && std::fabs(hard - 8.0) < 1.0, "GMS: velocity target LFO 1 rate speeds the LFO up for harder notes");
+    expect(std::fabs(aSoft - aHard) < 0.5, "GMS: other velocity targets leave the LFO rate alone");
   }
   return finish();
 }

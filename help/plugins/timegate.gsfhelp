@@ -1,0 +1,350 @@
+--- topic
+id: plugin[gl.timegate]
+kind: window
+title: Shuttle
+summary: A time effect with repeats, half speed, tape stop, reverse and a 16-step gate.
+keywords: [stutter, gate, tapestop, glitch]
+tags: [plugins, effects]
+status: draft
+---
+Time and volume slots play envelopes that change the playback time and level. Notes can trigger the slots, and Hold repeats the last bar. There are Legacy and Reference engines, which use different controls.
+
+--- topic
+id: plugin[gl.timegate]/params/timeEffect
+kind: pluginParam
+param: 0
+title: Time effect
+summary: A quick time effect: repeats, half speed, tape stop or reverse.
+keywords: [time effect, repeat, tape stop, reverse]
+tags: [plugins, effects]
+status: draft
+---
+It only plays while the song plays and no time slot or hold is on. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/gate
+kind: pluginParam
+param: 1
+title: Gate
+summary: Turns on the 16-step gate.
+keywords: [gate, steps]
+tags: [plugins, effects]
+status: draft
+---
+It only plays while the song plays and no volume slot is on. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/gateStep{n}
+kind: pluginParam
+param: 2
+title: Gate step {n}
+summary: Whether step {n} of the gate lets sound through.
+keywords: [gate, step]
+tags: [plugins, effects]
+status: draft
+---
+Each step is a 16th note. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/smoothing
+kind: pluginParam
+param: 18
+title: Smoothing
+summary: How softly the gate opens and closes.
+keywords: [gate, smoothing]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/mix
+kind: pluginParam
+param: 19
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/timeSlot
+kind: pluginParam
+param: 20
+title: Time slot
+summary: Which time envelope plays, or off.
+keywords: [time, slot, envelope]
+tags: [plugins, effects]
+status: draft
+---
+A new slot starts at the next trigger point.
+
+--- topic
+id: plugin[gl.timegate]/params/volumeSlot
+kind: pluginParam
+param: 21
+title: Volume slot
+summary: Which volume envelope plays, or off.
+keywords: [volume, slot, envelope]
+tags: [plugins, effects]
+status: draft
+---
+A new slot starts at the next trigger point.
+
+--- topic
+id: plugin[gl.timegate]/params/timeMix
+kind: pluginParam
+param: 22
+title: Time mix
+summary: How much of the time slot is heard against the dry sound.
+keywords: [time, mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.timegate]/params/volumeMix
+kind: pluginParam
+param: 23
+title: Volume mix
+summary: How strongly the volume slot shapes the sound.
+keywords: [volume, mix]
+tags: [plugins, effects]
+status: draft
+---
+The step gate ignores it.
+
+--- topic
+id: plugin[gl.timegate]/params/volumeAttack
+kind: pluginParam
+param: 24
+title: Volume attack
+summary: How fast the volume rises when the envelope goes up.
+keywords: [volume, attack]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/volumeRelease
+kind: pluginParam
+param: 25
+title: Volume release
+summary: How fast the volume falls when the envelope goes down.
+keywords: [volume, release]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/tension
+kind: pluginParam
+param: 26
+title: Tension
+summary: Bends the volume envelope's curves.
+keywords: [tension, curve]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.timegate]/params/hold
+kind: pluginParam
+param: 27
+title: Hold
+summary: Repeats the last bar for as long as it is on.
+keywords: [hold, repeat, loop]
+tags: [plugins, effects]
+status: draft
+---
+In Reference it starts and stops on the next bar line.
+
+--- topic
+id: plugin[gl.timegate]/params/triggerSync
+kind: pluginParam
+param: 28
+title: Trigger sync
+summary: When a newly chosen slot starts, unless the slot sets its own.
+keywords: [trigger, sync, quantize]
+tags: [plugins, effects]
+status: draft
+---
+Reference always waits for the bar. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/declick
+kind: pluginParam
+param: 29
+title: Declick
+summary: Smooths clicks when the time jumps.
+keywords: [declick, crossfade]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.timegate]/params/runWhenStopped
+kind: pluginParam
+param: 30
+title: Run when stopped
+summary: Keeps slots and hold running while the song is stopped.
+keywords: [run, stopped, transport]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/scratch
+kind: pluginParam
+param: 31
+title: Scratch
+summary: Moves the time slot's playback back or forward, up to 8 beats.
+keywords: [scratch, offset]
+tags: [plugins, effects]
+status: draft
+---
+It cannot move playback ahead of the live sound. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/removeDcOffset
+kind: pluginParam
+param: 32
+title: Remove DC offset
+summary: Removes any offset that pushes the wave off centre.
+keywords: [dc offset]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.timegate]/params/attackCompensation
+kind: pluginParam
+param: 33
+title: Attack compensation
+summary: Delays the time slot by the volume attack so they line up.
+keywords: [attack, compensation]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/hqResampling
+kind: pluginParam
+param: 34
+title: HQ resampling
+summary: Cleaner playback when the time slot changes speed.
+keywords: [quality, resampling]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.timegate]/params/triggerSlotsFromNotes
+kind: pluginParam
+param: 35
+title: Trigger slots from notes
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [notes, trigger, slots, fl projects]
+tags: [plugins, effects]
+status: draft
+---
+Notes do not reach effects on mixer tracks, so slots cannot be triggered by notes; the value is written back unchanged on export.
+
+--- topic
+id: plugin[gl.timegate]/params/engine
+kind: pluginParam
+param: 36
+title: Engine
+summary: Legacy or Reference: they use different controls.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.timegate]/params/attackRef
+kind: pluginParam
+param: 37
+title: Attack (Reference)
+summary: How fast the volume rises, up to half a second.
+keywords: [attack, volume]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/releaseRef
+kind: pluginParam
+param: 38
+title: Release (Reference)
+summary: How fast the volume falls, up to about 0.7 seconds.
+keywords: [release, volume]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/scratchRef
+kind: pluginParam
+param: 39
+title: Scratch (Reference)
+summary: Moves the time playback back, smoothly, like a scratch.
+keywords: [scratch]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.timegate]/params/latencyLaw
+kind: pluginParam
+param: 40
+title: Latency law
+summary: Whether the Reference engine's short delay is reported for compensation.
+keywords: [latency, compensation]
+tags: [plugins, effects]
+status: draft
+---
+Law 2 reports it; the sound is the same.
+
+--- topic
+id: plugin[gl.timegate]/params/followKerf
+kind: pluginParam
+param: 41
+title: Follow Kerf
+summary: Writes volume slot 36 from a Kerf channel's regions.
+keywords: [kerf, follow, gate]
+tags: [plugins, effects]
+status: draft
+---
+Turning it on also picks volume slot 36.
+
+--- topic
+id: plugin[gl.timegate]/params/kerfChannel
+kind: pluginParam
+param: 42
+title: Kerf channel
+summary: Which Kerf channel to follow.
+keywords: [kerf, channel]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.timegate]/params/gateOpen
+kind: pluginParam
+param: 43
+title: Gate open
+summary: How much of each Kerf region the gate stays open for.
+keywords: [kerf, gate, open]
+tags: [plugins, effects]
+status: draft
+---

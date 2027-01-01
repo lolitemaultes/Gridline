@@ -7,6 +7,7 @@
 #include "effector_ref.h"
 #include "modrack_ref.h"
 #include "pedal_ref.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::dynamics {
 
@@ -45,7 +46,7 @@ const double kSyncBeats[7] = {0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0};
 
 inline double lerp(double a, double b, double t) { return a + (b - a) * t; }
 inline double expMap(double lo, double hi, double t) { return lo * std::pow(hi / lo, clampd(t, 0, 1)); }
-inline int stepIndex(double v, int count) { return std::clamp(static_cast<int>(v * count), 0, count - 1); }
+inline int stepIndex(double v, int count) { return gl::clampSafe(static_cast<int>(v * count), 0, count - 1); }
 
 }  // namespace
 

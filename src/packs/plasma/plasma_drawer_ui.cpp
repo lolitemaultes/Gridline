@@ -16,6 +16,8 @@
 #include "../../core/I18n.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "plasma_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::plasma::ui {
 
@@ -178,9 +180,9 @@ void wheel(Ctx& c, int k, float x, float y, float w, float h, bool spring) {
     textMid(c, x - 8, x + w + 8, y + h + M(13), name, hov ? c.P.text : c.P.label, T(11), false);
   }
   if (hov)
-    c.a.setHint(paramLongName(k) + ": " + ptext(c, k) +
-                (spring ? "  (drag up or down; it springs back to the centre \xC2\xB7 double-click: reset \xC2\xB7 right-click: menu)"
-                        : "  (drag up or down; it stays where you leave it \xC2\xB7 double-click: reset \xC2\xB7 right-click: menu)"));
+    c.a.setHint(keycaps::fill(spring ? i18n::N_("%s: %s  (drag up or down; it springs back to the centre \xC2\xB7 double-click: reset \xC2\xB7 right-click: menu)")
+                                     : i18n::N_("%s: %s  (drag up or down; it stays where you leave it \xC2\xB7 double-click: reset \xC2\xB7 right-click: menu)"),
+                              {paramLongName(k), ptext(c, k)}));
   if (drawerReport()) (spring ? drawerDev().pitch : drawerDev().mod) = rectOf(a, b);
   ImGui::PopID();
   ImGui::PopID();
@@ -213,12 +215,12 @@ bool stepField(Ctx& c, int k, float x, float y, float w, float h, const char* la
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(c.p(bx, y));
     const bool can = i == 0 ? cur > lo : cur < hi;
-    if (ImGui::InvisibleButton("##pm", c.F.sz(bw, h)) && can) stepTo = std::clamp(cur + (i == 0 ? -1 : 1), lo, hi);
+    if (ImGui::InvisibleButton("##pm", c.F.sz(bw, h)) && can) stepTo = gl::clampSafe(cur + (i == 0 ? -1 : 1), lo, hi);
     tookItem();
     pm[i] = edzoomui::toScreenHere(c.p(bx + bw * 0.5f, y + h * 0.5f));
     const bool bh = ImGui::IsItemHovered(), ba = ImGui::IsItemActive();
     anyHov = anyHov || bh;
-    if (bh) c.a.setHint(paramLongName(k) + (i == 0 ? ": one step down" : ": one step up"));
+    if (bh) c.a.setHint(keycaps::fill(i == 0 ? i18n::N_("%s: one step down") : i18n::N_("%s: one step up"), {paramLongName(k)}));
     if (ba || bh) c.dl->AddRectFilled(c.p(bx + 1, y + 1), c.p(bx + bw - 1, y + h - 1), ba ? c.P.panelLo : c.P.panelHi, i == 1 ? c.s(M(3)) : 0.f,
                                       i == 1 ? ImDrawFlags_RoundCornersRight : ImDrawFlags_None);
     const ImU32 gc = !can ? c.P.textFaint : bh ? c.P.text : c.P.textDim;
@@ -241,8 +243,8 @@ bool stepField(Ctx& c, int k, float x, float y, float w, float h, const char* la
     const float sw = textW(c, s.c_str(), T(11.5f), false);
     labelBeside(c, fx1 - M(10) - sw, y, h, s.c_str(), act ? c.P.accentText : c.P.text, T(11.5f), false);
   }
-  if (hov) c.a.setHint(paramLongName(k) + ": " + (shown ? std::string(shown) : ptext(c, k)) +
-                       "  (drag up or down, the wheel, or minus and plus \xC2\xB7 double-click: reset \xC2\xB7 right-click: menu)");
+  if (hov) c.a.setHint(keycaps::fill(i18n::N_("%s: %s  (drag up or down, the wheel, or minus and plus \xC2\xB7 double-click: reset \xC2\xB7 right-click: menu)"),
+                                     {paramLongName(k), shown ? std::string(shown) : ptext(c, k)}));
   if (drawerReport()) {
     ImVec4& o = k == G_BendUp ? drawerDev().up : k == G_BendDown ? drawerDev().down : drawerDev().oct;
     o = ImVec4(pm[1].x, pm[1].y, pm[0].x, pm[0].y);
@@ -417,7 +419,7 @@ void keyboard(Ctx& c, float x, float y, float w, float h) {
   }
   if (hov) {
     if (hit >= 0)
-      c.a.setHint(keyName(hit) + ": click to play, drag across the keys to slide from one to the next (lower on a key plays louder)");
+      c.a.setHint(keycaps::fill(i18n::N_("%s: click to play, drag across the keys to slide from one to the next (lower on a key plays louder)"), {keyName(hit)}));
     else
       c.a.setHint("Click to play, drag across the keys to slide from one to the next (lower on a key plays louder)");
   }
@@ -477,7 +479,7 @@ void playedText(Ctx& c, float rx, float cy) {
   char b[64];
   if (c.u.heldKey >= 0) {
     std::snprintf(b, sizeof b, "%s  vel %d", keyName(c.u.heldKey).c_str(), static_cast<int>(std::lround(c.u.heldVel * 127.f)));
-    textR(c, rx, cy - T(11) * 0.68f, b, c.P.accentText, T(11), false);
+    textLR(c, rx, cy, b, c.P.accentText, T(11), false);
   }
 }
 void caps(Ctx& c, float x, float cy, const char* s) { capsText(c, x, cy - T(10) * 0.62f, s, c.P.textFaint, T(10), M(0.8f)); }

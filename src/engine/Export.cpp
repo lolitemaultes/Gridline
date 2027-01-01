@@ -14,6 +14,8 @@
 #include <mutex>
 #include "../packs/edison/edison.h"
 #include "../core/Platform.h"
+#include "../core/ClampSafe.h"
+#include "Spatial.h"
 
 namespace fs = std::filesystem;
 
@@ -105,7 +107,7 @@ void quantizeBuffer(AudioBuffer& buf, int bits, DitherMode dither, uint32_t seed
       if (dither == DitherMode::NoiseShaped) u -= h[0] * e[0] + h[1] * e[1] + h[2] * e[2];
       const double d = dither == DitherMode::None ? 0.0 : uni() - uni();
       double q = std::nearbyint(u + d);
-      q = std::clamp(q, -full, full - 1);
+      q = gl::clampSafe(q, -full, full - 1);
       if (dither == DitherMode::NoiseShaped) {
         const double err = std::clamp(q - u, -4.0, 4.0);  // bounded (clipping must not blow up the loop)
         e[2] = e[1];
@@ -168,13 +170,21 @@ bool writeWavFile(const std::string& path, const AudioBuffer& buf, int sampleRat
   put32(b, 0);
   putTag(b, "WAVE");
   putTag(b, "fmt ");
-  put32(b, 16);
-  put16(b, flt ? 3 : 1);
+  const bool ext = chans > 2;  // K-480 S7: WAVE_FORMAT_EXTENSIBLE above stereo (mono / stereo keep the plain header)
+  put32(b, ext ? 40 : 16);
+  put16(b, ext ? 0xFFFE : flt ? 3 : 1);
   put16(b, chans);
   put32(b, static_cast<uint32_t>(sampleRate));
   put32(b, static_cast<uint32_t>(sampleRate) * align);
   put16(b, align);
   put16(b, static_cast<uint32_t>(bits));
+  if (ext) {
+    put16(b, 22);                                  // cbSize
+    put16(b, static_cast<uint32_t>(bits));         // valid bits
+    put32(b, chans == 6 ? 0x60Fu : chans == 8 ? 0x63Fu : 0u);  // 5.1: FL FR FC LFE SL SR; 7.1: + BL BR order of Spatial.h
+    const uint8_t guid[16] = {static_cast<uint8_t>(flt ? 3 : 1), 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71};
+    b.insert(b.end(), guid, guid + 16);
+  }
   if (meta.tempo > 0) {  // tempo / beats for loop-aware hosts
     putTag(b, "acid");
     put32(b, 24);
@@ -372,6 +382,7 @@ bool encodeExternal(const std::string& path, const AudioBuffer& buf, int sampleR
     bits = prog == "lame" ? 16 : 24;
     quantizeBuffer(pcm, bits, o.dither, o.seed);
   }
+  // origin: caller (format conversion inside writeAudioFile; its callers write the origin)
   if (!writeWavFile(tmp, pcm, sampleRate, bits, {}, err)) return false;
   const std::string br = std::to_string(std::clamp(o.bitrate, 32, 512));
   std::vector<std::string> args;
@@ -402,19 +413,37 @@ bool encodeExternal(const std::string& path, const AudioBuffer& buf, int sampleR
 
 }  // namespace
 
+AudioBuffer foldForFormat(const AudioBuffer& buf, ExportFormat f) {
+  const bool lossless = f == ExportFormat::Wav || f == ExportFormat::Flac;
+  if (lossless || (buf.channels != 6 && buf.channels != 8)) return buf;
+  const float* in[spatial::kMaxBed] = {};
+  for (size_t c = 0; c < buf.channels; ++c) in[c] = buf.plane(c);
+  AudioBuffer out(2, buf.frames);
+  spatial::foldDown(buf.channels == 6 ? spatial::Layout::S51 : spatial::Layout::S71, in, out.plane(0), out.plane(1), static_cast<int>(buf.frames));
+  return out;
+}
+
 bool writeAudioFile(const std::string& path, const AudioBuffer& buf, int sampleRate, const AudioFileOptions& o, std::string* err) {
   if (buf.channels == 0) return fail(err, "no audio");
   switch (o.format) {
     case ExportFormat::Wav: {
+      // origin: caller (writeAudioFile; its callers write the origin)
       if (o.bits == 32) return writeWavFile(path, buf, sampleRate, 32, o.meta, err);
       AudioBuffer q = buf;
       quantizeBuffer(q, o.bits == 16 ? 16 : 24, o.dither, o.seed);
+      // origin: caller (writeAudioFile; its callers write the origin)
       return writeWavFile(path, q, sampleRate, o.bits == 16 ? 16 : 24, o.meta, err);
     }
     case ExportFormat::Flac: {
       const int bits = o.bits == 16 ? 16 : 24;
       AudioBuffer q = buf;
       quantizeBuffer(q, bits, o.dither, o.seed);
+      if (q.channels > 2) {  // K-480 S7: the surround bed, every channel
+        const float* planes[8] = {};
+        const int ch = static_cast<int>(std::min<size_t>(q.channels, 8));
+        for (int c = 0; c < ch; ++c) planes[c] = q.plane(static_cast<size_t>(c));
+        return packs::edison::writeFlacPlanes(path, planes, ch, static_cast<int64_t>(q.frames), sampleRate, bits, err);
+      }
       packs::edison::Audio a = packs::edison::makeAudio(sampleRate, q.channels > 1 ? 2 : 1, static_cast<int64_t>(q.frames));
       std::copy(q.plane(0), q.plane(0) + q.frames, a.L.begin());
       std::copy(q.plane(q.channels > 1 ? 1 : 0), q.plane(q.channels > 1 ? 1 : 0) + q.frames, a.R.begin());
@@ -423,7 +452,7 @@ bool writeAudioFile(const std::string& path, const AudioBuffer& buf, int sampleR
     case ExportFormat::Mp3:
     case ExportFormat::Ogg:
     case ExportFormat::M4a:
-    case ExportFormat::Opus: return encodeExternal(path, buf, sampleRate, o, err);
+    case ExportFormat::Opus: return encodeExternal(path, buf.channels > 2 ? foldForFormat(buf, o.format) : buf, sampleRate, o, err);
     default: return fail(err, "unknown format");
   }
 }

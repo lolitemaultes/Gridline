@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "LookPaint.h"
+#include "PlotLine.h"
 #include "Widgets.h"
 
 namespace gl::look {
@@ -131,14 +132,13 @@ class Hairline : public Painter {
   void meter(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Meter& m) override {
     const bool stereo = m.r >= 0;
     const int nch = stereo ? 2 : 1;
-    const float W = m.vertical ? p1.x - p0.x : p1.y - p0.y;
     const float gap = 1;
-    const float cw = std::max(1.0f, std::floor((W - gap * static_cast<float>(nch - 1)) / static_cast<float>(nch)));
     for (int ch = 0; ch < nch; ++ch) {
       const float lv = std::clamp(ch ? m.r : m.l, 0.0f, 1.0f), pk = ch ? m.peakR : m.peakL, rms = ch ? m.rmsR : m.rmsL;
       ImVec2 a, b;
-      if (m.vertical) a = ImVec2(p0.x + (cw + gap) * static_cast<float>(ch), p0.y), b = ImVec2(a.x + cw, p1.y);
-      else a = ImVec2(p0.x, p0.y + (cw + gap) * static_cast<float>(ch)), b = ImVec2(p1.x, a.y + cw);
+      const MeterLane q = meterLane(m.vertical ? p0.x : p0.y, m.vertical ? p1.x : p1.y, ch, nch, gap);
+      if (m.vertical) a = ImVec2(q.p0, p0.y), b = ImVec2(q.p1, p1.y);
+      else a = ImVec2(p0.x, q.p0), b = ImVec2(p1.x, q.p1);
       dl->AddRectFilled(a, b, rgb(0x1E2124));
       const float L = m.vertical ? b.y - a.y : b.x - a.x;
       if (m.reduction) {
@@ -162,10 +162,7 @@ class Hairline : public Painter {
         else dl->AddLine(ImVec2(std::round(a.x + pp) + 0.5f, a.y), ImVec2(std::round(a.x + pp) + 0.5f, b.y), tk.text, 1.0f);
       }
     }
-    if (m.clip) {
-      if (m.vertical) dl->AddRectFilled(ImVec2(p0.x, p0.y - 4), ImVec2(p1.x, p0.y - 2), tk.danger);
-      else dl->AddRectFilled(ImVec2(p1.x + 2, p0.y), ImVec2(p1.x + 4, p1.y), tk.danger);
-    }
+    if (m.clip) clipMark(dl, p0, p1, m.vertical, tk.danger);  // K-475 A2 (it was a bar)
   }
 
   void led(ImDrawList* dl, ImVec2 c, float r, bool on, float level, ImU32 role, int state) override {
@@ -342,7 +339,7 @@ class Hairline : public Painter {
     if (n < 2) return;
     const ImU32 c = roleOr(col, tk.value);
     if (fill) fillUnder(dl, pts, n, baseY, alpha(c, 0.09f), alpha(c, 0.09f));
-    dl->AddPolyline(pts, n, c, 1.5f, 0);
+    ui::plotLine(dl, pts, n, c, 1.5f);
   }
   void envelope(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const ImVec2* pts, int n, int sel, float playX, float playY) override {
     well(dl, p0, p1);

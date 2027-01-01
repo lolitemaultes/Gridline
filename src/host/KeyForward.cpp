@@ -329,6 +329,28 @@ std::atomic<bool> gTypingKeys{false};
 void setTypingKeysOn(bool on) { gTypingKeys.store(on, std::memory_order_relaxed); }
 bool typingKeysOn() { return gTypingKeys.load(std::memory_order_relaxed); }
 
+bool MacKeys::arriving(uint16_t code, uint32_t mods, bool textField, bool typingKeys) {
+  const int usage = hidUsageOfMacKey(code);
+  if (textField || forwardsToHost(usage, mods) || !forwardsToHost(usage, mods, typingKeys)) return false;
+  held_.insert(code);
+  copied_.insert(code);
+  return true;
+}
+bool MacKeys::passedOn(uint16_t code) {
+  held_.insert(code);
+  return copied_.count(code) == 0;
+}
+bool MacKeys::up(uint16_t code) {
+  copied_.erase(code);
+  return held_.erase(code) > 0;
+}
+std::set<uint16_t> MacKeys::releaseAll() {
+  copied_.clear();
+  std::set<uint16_t> h;
+  h.swap(held_);
+  return h;
+}
+
 bool KeyCopies::copy(int usage, uint32_t mods, bool down, bool textField, bool typingKeys) {
   if (usage <= 0 || usage >= kUsages) return false;
   if (!down) {

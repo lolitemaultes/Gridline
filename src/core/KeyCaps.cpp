@@ -256,11 +256,8 @@ bool glyphNotation() {
 
 std::string display(const keys::Chord& c) {
   if (!c.valid() || !glyphNotation()) return keycaps::format(c);
-  const bool separate = keys::keymap().separateCmd();
-  const bool ctrl = separate && (c.mods & keys::kCtrl);
-  const bool cmd = (c.mods & keys::kCmd) || (!separate && (c.mods & keys::kCtrl));
+  const bool cmd = (c.mods & keys::kCmd) || (c.mods & keys::kCtrl);  // (every set folds Command into Ctrl, K-534)
   std::string s;
-  if (ctrl) s += "\xE2\x8C\x83";                   // Control
   if (c.mods & keys::kAlt) s += "\xE2\x8C\xA5";    // Option
   if (c.mods & keys::kShift) s += "\xE2\x87\xA7";  // Shift
   if (cmd) s += "\xE2\x8C\x98";                    // Command
@@ -338,6 +335,14 @@ std::string fill(const char* text, std::initializer_list<std::string> keyTexts) 
     out += *q;
   }
   return out;
+}
+
+std::string conflictQuestion(const std::string& chord, const std::string& usedBy, const std::string& command) {
+  return fill(i18n::N_("%s is already used by %s. Use it for %s?"), {chord, usedBy, command});
+}
+
+std::string capturePrompt(const std::string& command) {
+  return fill(i18n::N_("Press the new shortcut for %s (%s cancels)"), {command, fixedKey("Esc")});
 }
 
 const char* withKeys(const char* text, std::initializer_list<std::string> keyTexts) {

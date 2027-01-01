@@ -1,6 +1,10 @@
 // Gridline — browser content in the app: content index, drag & drop of
 // browser files, double-click actions and tempo-synced preview (BrowserUi.h).
 #include <algorithm>
+#include "../core/PowerSource.h"
+#include "../core/MixerOps.h"
+#include "../core/EffectSlots.h"
+#include "../core/ClipLock.h"
 #include "../core/ThreadName.h"
 #include <iterator>
 #include <cctype>
@@ -43,11 +47,12 @@
 #include "../packs/PacksUi.h"
 #include "../packs/samplers/patchplayer.h"
 #include "../packs/samplers/samplers.h"
+#include "../packs/scribe/scribe.h"
+#include "../packs/scribe/scribe_ui.h"
+#include "../core/HeldFeatures.h"
 #include "App.h"
 #include "BrowserUi.h"
 #include "LayoutPresets.h"
-#include "LiveLook.h"
-#include "LogicPlugins.h"
 #include "TrackerPages.h"
 #include "../packs/tracker/tracker.h"
 #include "../core/TrackerGrid.h"
@@ -62,7 +67,10 @@
 #include "PluginUI.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "PreviewPlayer.h"
 #include "../core/SafeFs.h"
+#include "../core/ClampSafe.h"
+#include "../packs/modulation/modulation_ui.h"
 
 namespace gl::browserui {
 
@@ -116,8 +124,11 @@ bool patchRefFor(const std::string& item, packs::samplers::PatchRef& out) {
 struct InstrumentPreview {
   std::mutex mu;
   std::string want;   // the latest click
+  uint64_t wantAsk = 0;  // K-612: its request (AudioEngine::askPreview)
   SamplePtr ready;    // rendered, not yet played
-  std::string readyFor;
+  std::string done;   // the click `ready` is for (null `ready`: no note came of it); empty: nothing to hand over
+  uint64_t doneAsk = 0;
+  std::string from;  // where the latest click was
   bool busy = false;
 };
 InstrumentPreview& instrumentPreview() {
@@ -155,19 +166,24 @@ SamplePtr renderInstrumentNote(const std::string& path) {
   for (size_t i = 0; i < total; ++i) peak = std::max({peak, std::fabs(s->left[i]), std::fabs(s->right[i])});
   return peak > 1e-5f ? s : nullptr;
 }
-void previewInstrument(const std::string& path) {
+}  // namespace
+void previewInstrument(const std::string& path, uint64_t ask, const std::string& from) {
   InstrumentPreview& p = instrumentPreview();
   std::lock_guard<std::mutex> lk(p.mu);
+  p.from = from;
   p.want = path;
+  p.wantAsk = ask;
   if (p.busy) return;  // the worker picks the latest click up when it is done
   p.busy = true;
   std::thread([] { gl::threads::setName("gl-inst-preview");
     InstrumentPreview& q = instrumentPreview();
     for (;;) {
       std::string path;
+      uint64_t ask = 0;
       {
         std::lock_guard<std::mutex> lk(q.mu);
         path = q.want;
+        ask = q.wantAsk;
         q.want.clear();
         if (path.empty()) {
           q.busy = false;
@@ -177,22 +193,29 @@ void previewInstrument(const std::string& path) {
       SamplePtr s = renderInstrumentNote(path);
       std::lock_guard<std::mutex> lk(q.mu);
       q.ready = s;
-      q.readyFor = s ? std::string() : path;
+      q.done = path;
+      q.doneAsk = ask;
     }
   }).detach();
 }
+namespace {
 void tickInstrumentPreview(App& a) {
   InstrumentPreview& p = instrumentPreview();
   SamplePtr s;
-  std::string failed;
+  std::string done, from;
+  uint64_t ask = 0;
   {
     std::lock_guard<std::mutex> lk(p.mu);
+    from = p.from;
     s = std::move(p.ready);
     p.ready.reset();
-    failed.swap(p.readyFor);
+    done.swap(p.done);
+    ask = p.doneAsk;
   }
-  if (s) a.engine.preview(s);
-  else if (!failed.empty()) a.notify(std::string(i18n::tr("No note to preview in ")) + fs::path(failed).filename().string(), true);
+  if (done.empty() || !a.engine.previewAsked(ask)) return;  // K-612: something newer was started, or Stop pressed
+  if (s) return a.engine.preview(s, AudioEngine::PreviewOptions{}, PreviewInfo{from, done, kNoId});  // (Pitch and Speed reach it)
+  preview::failed(a, ask);
+  a.notify(std::string(i18n::tr("No note to preview in ")) + fs::path(done).filename().string(), true);
 }
 
 }  // namespace
@@ -218,6 +241,122 @@ std::vector<std::pair<std::string, bool>> indexRoots(App& a) {
   return roots;
 }
 
+namespace {
+browse::HiddenFolders quietDirs;  // (the same list of folders, for another purpose)
+fs::path quietFile(App& a) { return fs::path(a.configDir()) / "browser-quiet.txt"; }
+browse::HiddenFolders& quietFolders(App& a) {
+  static bool loaded = false;
+  if (!loaded) {
+    loaded = true;
+    std::ifstream in(quietFile(a), std::ios::binary);
+    if (in) quietDirs = browse::HiddenFolders::fromText(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+  }
+  return quietDirs;
+}
+void saveQuiet(App& a) {
+  std::error_code ec;
+  fs::create_directories(a.configDir(), ec);
+  std::ofstream(quietFile(a), std::ios::binary | std::ios::trunc) << quietDirs.toText();
+}
+void applyListening(App& a) {
+  browse::Index::Listening l;
+  l.on = a.settings.getBool("browser.listen");
+  l.quiet = quietFolders(a);
+  l.mayUsePower = [] { return !platform::onBattery(); };
+  index().setListening(l);
+}
+}  // namespace
+
+void setListening(App& a, bool on) {
+  a.settings.set("browser.listen", on);
+  refreshIndex(a);
+}
+bool listensTo(App& a, const std::string& folder) { return !quietFolders(a).covers(folder); }
+void setListensTo(App& a, const std::string& folder, bool on) {
+  if (on ? quietFolders(a).show(folder) : quietFolders(a).hide(folder)) {
+    saveQuiet(a);
+    refreshIndex(a);
+  }
+}
+void quietFolderMoved(App& a, const std::string& from, const std::string& to) {
+  if (quietFolders(a).moved(from, to)) saveQuiet(a);
+}
+
+void listenMenuItem(App& a, const std::string& folder) {
+  static bool heard = false, inside = false;
+  if (ImGui::IsWindowAppearing()) {  // (the folders are read from their files: once per opening)
+    heard = false;
+    for (const auto& [root, listen] : indexRoots(a)) heard = heard || (listen && (root == folder || folder.rfind((fs::path(root) / "").string(), 0) == 0));
+    const std::string by = quietFolders(a).coveringFolder(folder);
+    inside = !by.empty() && by != browse::HiddenFolders::normalise(folder);
+  }
+  if (!heard || remotefs::isRemote(folder)) return;
+  const bool on = listensTo(a, folder);
+  if (ImGui::MenuItem(i18n::tr("Analyse this folder"), nullptr, on, !inside)) setListensTo(a, folder, !on);
+  ui::Hint(inside ? "Off for a folder around this one"
+                  : "Gridline analyses the sounds in the background to find their kind, tempo, key and what they are like. Off: they are only listed");
+}
+
+namespace {
+std::string digits(size_t n) {  // 12,345
+  std::string s = std::to_string(n);
+  for (int i = static_cast<int>(s.size()) - 3; i > 0; i -= 3) s.insert(static_cast<size_t>(i), ",");
+  return s;
+}
+}  // namespace
+
+std::string libraryText(const browse::Index::Status& st) {
+  char b[160];
+  std::snprintf(b, sizeof b, i18n::tr("%s of %s sounds analysed"), digits(st.analysed).c_str(), digits(st.audio - st.quiet).c_str());
+  std::string line = b;
+  if (st.waiting && !st.off) {
+    const char* why = st.onBattery ? i18n::tr("waits for mains power") : st.held ? i18n::tr("paused while you play") : st.busy ? i18n::tr("analysing now") : "";
+    if (*why) line += std::string("  \xC2\xB7  ") + why;
+  }
+  return line;
+}
+
+void librarySettings(App& a) {
+  const auto& P = theme::pal();
+  static browse::Index::Status st;
+  static double at = -10;
+  if (a.now - at > 0.5) at = a.now, st = index().status();
+  const auto label = [&](const char* text) { ui::FormLabelFit(i18n::tr(text), 168.0f, P.textDim); };
+  ui::BeginSection(i18n::tr("SAMPLE LIBRARY"));
+  label("Library");
+  {
+    ImGui::PushTextWrapPos(0);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(theme::vec(P.text), "%s", libraryText(st).c_str());
+    if (st.capReached) {
+      char b[160];
+      std::snprintf(b, sizeof b, i18n::tr("The library is full: the first %s files are in it."), digits(browse::Index::kMaxFiles).c_str());
+      label("");
+      ImGui::TextColored(theme::vec(P.textDim), "%s", b);
+    }
+    ImGui::PopTextWrapPos();
+  }
+  label("Analysis");
+  bool on = a.settings.getBool("browser.listen");
+  if (ImGui::Checkbox(i18n::tr("Analyse the sample folders"), &on)) setListening(a, on), at = -10;
+  ui::Hint("Gridline analyses the sounds in the background to find their kind, tempo, key and what they are like. Off: they are only listed");
+  label("");
+  if (ui::TextButton(i18n::tr("Rebuild library..."), false, 0, "Lists and analyses every sound again")) {
+    a.confirm.open = true;
+    a.confirm.title = i18n::tr("Rebuild the sample library?");
+    a.confirm.subtitle = i18n::tr("Gridline lists your sample folders and analyses every sound again, in the background. Your tags and stars stay, and nothing in the folders changes.");
+    a.confirm.okLabel = i18n::N_("Rebuild");
+    a.confirm.action = [&a] {
+      ensureIndex(a);
+      applyListening(a);
+      index().setRoots(indexRoots(a));
+      index().rebuild();
+      at = -10;
+    };
+  }
+  ui::EndSection();
+}
+
 void ensureIndex(App& a) {
   if (indexStarted || thumbMode()) return;
   indexStarted = true;
@@ -226,8 +365,14 @@ void ensureIndex(App& a) {
   ix.load();
   ix.setRoots(indexRoots(a));
   ix.setPace(indexPace());  // GitHub #66: gently, in the background
+  applyListening(a);
   ix.stopAtExit();  // K-W: inside a plugin nothing calls shutdownIndex()
   ix.start();
+}
+
+void fitToSong(App& a) {
+  const Tick at = a.engine.mode() == PlayMode::Song ? static_cast<Tick>(std::max(0.0, a.engine.position())) : 0;
+  index().setSongContext(fit::contextAt(a.doc.song(), at));
 }
 
 namespace {
@@ -278,6 +423,11 @@ void holdIndexWhileBusy(App& a) {
   // GitHub #66: the song playing or recording, or a mouse button held (a drag, a knob turned): the
   // index waits for a moment after it, renewed each frame.
   if (a.engine.playing() || ImGui::IsAnyMouseDown()) index().holdFor(1.0);
+  // K-478 B5: also while the sound engine has been over 60 % busy for two seconds (an instrument played live, say).
+  static double busySince = -1;
+  if (a.engine.cpuLoad() <= 0.6f) busySince = -1;
+  else if (busySince < 0) busySince = a.now;
+  else if (a.now - busySince > 2.0) index().holdFor(3.0);
 }
 
 void tickIndex(App& a) {
@@ -298,6 +448,7 @@ void shutdownIndex() {
 void refreshIndex(App& a) {
   if (!indexStarted) return ensureIndex(a);
   index().setRoots(indexRoots(a));
+  applyListening(a);
   index().start();
 }
 
@@ -348,7 +499,7 @@ const Decoded& decodeItem(const std::string& path) {
         d.ok = loadPreset(path, d.item.pluginType, d.state);
       }
       if (!d.ok) d.item.kind = Kind::Other, d.error = "Not a preset Plasma can open";
-    } else if (standin::resolveSerumPreset(path, d.state, &d.notice)) {
+    } else if (packs::resolveSerumPreset(path, d.state, &d.notice)) {  // K-484: through the registry
       // K-399: Serum / Serum 2 preset prefers installed Serum / Serum 2, falling back to Plasma only when absent.
       d.item.pluginType = d.state.type;
       if (const PluginInfo* info = findPlugin(d.item.pluginType)) {
@@ -452,7 +603,7 @@ const PluginInfo* targetInfo(App& a, DropTarget target, const DropPlace& place) 
   if (target == DropTarget::PluginWindow) return PluginTarget{place.owner, place.pluginSlot}.info(s);
   if (target == DropTarget::Rack && place.channel != kNoId) return PluginTarget{place.channel, -1}.info(s);  // J-75: a channel row
   if (target == DropTarget::MixerSlot)
-    if (const MixerTrack* m = s.mixerTrack(place.mixer); m && place.slot >= 0 && place.slot < kEffectSlots)
+    if (const MixerTrack* m = s.mixerTrack(place.mixer); m && place.slot >= 0 && place.slot < static_cast<int>(m->slots.size()))
       return findPlugin(m->slots[static_cast<size_t>(place.slot)].plugin.type);
   return nullptr;
 }
@@ -476,11 +627,7 @@ void useFileSource(PluginState& st) {
           if (ci->params[i].choices[c] == "File") st.params[i] = static_cast<float>(c);
 }
 
-int freeSlot(const MixerTrack& m) {
-  for (int k = 0; k < kEffectSlots; ++k)
-    if (m.slots[static_cast<size_t>(k)].plugin.empty()) return k;
-  return -1;
-}
+int freeSlot(const MixerTrack& m) { return fxslots::firstFree(m, true); }  // K-525: a full track grows (up to 50)
 
 ObjectId mixerOf(App& a, const DropPlace& place) {
   if (place.mixer != kNoId) return place.mixer;
@@ -512,7 +659,11 @@ bool replaceChannel(App& a, ObjectId ch, const std::string& type, const PluginSt
         x.plugin = *preset;
         if (x.plugin.data.empty()) x.plugin.data = keep;  // presets without their own data keep the sample
       }
-      if (!sample.empty()) x.plugin.data = xdrop::withSample(x.plugin.type, x.plugin.data, sample);
+      if (!sample.empty()) {
+        const std::string before = x.plugin.data;
+        x.plugin.data = xdrop::withSample(x.plugin.type, x.plugin.data, sample);
+        if (x.plugin.type == packs::scribe::kType && x.plugin.data != before) x.plugin.model.clear();  // 0.8.0: new audio, its notes found afresh
+      }
       if (rename) x.name = newName;
     });
   a.doc.endGroup();
@@ -607,12 +758,11 @@ bool addFileToPlaylist(App& a, const std::string& path) {
   DropPlace pl;
   pl.tick = at;
   a.doc.beginGroup(i18n::tr("Add to the playlist"));
-  if (logicplug::active(a)) {  // the Tracks layout: audio goes on an audio track of its own
-    pl.track = trackmodes::addAudioTrack(a.doc);
-  } else {
+  {
     int track = 0;
     for (const Clip& c : s.playlist) track = std::max(track, c.track + 1);
     pl.track = std::min(track, std::max(0, static_cast<int>(s.tracks.size()) - 1));
+    if (cliplock::locked(s, pl.track)) pl.track = cliplock::freeTrack(s, -1, at, std::numeric_limits<Tick>::max());  // K-581
   }
   const bool ok = pl.track >= 0 && dropFiles(a, {path}, DropTarget::Playlist, pl);
   a.doc.endGroup();
@@ -623,10 +773,8 @@ bool addFileToPlaylist(App& a, const std::string& path) {
   a.showPlaylist = true;
   char b[96];
   std::snprintf(b, sizeof b, "%s %d",
-                livelook::active(a)       ? i18n::tr("Added to the arrangement on track")
-                : logicplug::active(a)    ? i18n::tr("Added on audio track")
-                : trackerpages::active(a) ? i18n::tr("Added to the song on track")
-                                          : i18n::tr("Added to the playlist on track"),
+                trackerpages::active(a) ? i18n::tr("Added to the song on track")
+                                        : i18n::tr("Added to the playlist on track"),
                 pl.track + 1);
   a.notify(b);
   return true;
@@ -636,20 +784,16 @@ bool addFileToRack(App& a, const std::string& path) {
   if (path.empty()) return false;
   const bool ok = dropFiles(a, {path}, DropTarget::Rack, DropPlace{});
   if (ok) a.notify(trackerpages::active(a) ? i18n::tr("Added to the steps")
-                   : livelook::active(a) || logicplug::active(a) ? i18n::tr("Added as a sampler track")
-                                                                  : i18n::tr("Added to the channel rack"));
+                                           : i18n::tr("Added to the channel rack"));
   else a.notify(std::string(i18n::tr("Could not add it to the channel rack:")) + " " + fs::u8path(path).filename().u8string(), true);
   return ok;
 }
 
-const char* playlistAddText(const App& a) {
-  if (livelook::active(a)) return i18n::tr("Add to the arrangement");
-  if (logicplug::active(a)) return i18n::tr("Add as an audio track");
+const char* playlistAddText(const App& /*a*/) {
   return i18n::tr("Add to the playlist");  // the Tracker's menus say "song" themselves
 }
 
-const char* rackAddText(const App& a) {
-  if (livelook::active(a) || logicplug::active(a)) return i18n::tr("Add as a sampler track");
+const char* rackAddText(const App& /*a*/) {
   return i18n::tr("Add to the channel rack");  // the Tracker's menus say "steps" themselves
 }
 
@@ -791,8 +935,45 @@ void drawTargetHighlight(const ImRect& r) {
   ImDrawList* dl = ImGui::GetForegroundDrawList();
   ImRect b = r;
   b.Expand(-1.5f);
-  dl->AddRectFilled(b.Min, b.Max, theme::withAlpha(P.hot, 0.08f), theme::kRadiusSm);
-  dl->AddRect(b.Min, b.Max, theme::withAlpha(P.hot, 0.85f), theme::kRadiusSm, 0, 2.0f);
+  dl->AddRectFilled(b.Min, b.Max, theme::withAlpha(P.hot, 0.08f), theme::radiusSm());
+  dl->AddRect(b.Min, b.Max, theme::withAlpha(P.hot, 0.85f), theme::radiusSm(), 0, 2.0f);
+}
+
+// 0.8.0: the Scribe a drop goes onto (its window, or its channel row's middle), else kNoId.
+ObjectId scribeTarget(const App& a, DropTarget target, const DropPlace& place) {
+  const ObjectId id = target == DropTarget::PluginWindow && place.pluginSlot < 0 ? place.owner : target == DropTarget::Rack ? place.channel : kNoId;
+  const Channel* c = id != kNoId ? a.doc.song().channel(id) : nullptr;
+  return c && c->plugin.type == packs::scribe::kType && held::scribe() ? id : kNoId;
+}
+
+// 0.8.0: the two sides of a drop on a Scribe with note edits (BrowserDrop: acceptFileDrop): "Replace the audio"
+// on the left, "New Scribe with this audio" on the right; the one under the pointer lit.
+// Phase B: `files` dropped (each further one a new Scribe below); a Scribe without edits (`sides` false) shows one
+// zone, the whole window, with what the drop does.
+void drawScribeZones(const ImRect& r, bool newSide, int files, bool sides) {
+  const auto& P = theme::pal();
+  ImDrawList* dl = ImGui::GetForegroundDrawList();
+  ImFont* font = ImGui::GetFont();
+  const float pad = std::round(ImGui::GetFontSize() * 0.9f), gap = pad;  // (scales with the interface)
+  const float fs = ImGui::GetFontSize() * 1.15f;
+  const float half = sides ? std::floor((r.GetWidth() - 2 * pad - gap) * 0.5f) : std::floor(r.GetWidth() - 2 * pad);
+  for (int k = 0; k < (sides ? 2 : 1); ++k) {
+    const bool on = !sides || (k == 1) == newSide;
+    const ImVec2 a0(std::round(r.Min.x + pad + k * (half + gap)), std::round(r.Min.y + pad));
+    const ImVec2 a1(a0.x + half, std::round(r.Max.y - pad));
+    dl->AddRectFilled(a0, a1, theme::withAlpha(P.hot, on ? 0.16f : 0.05f), theme::radiusSm());
+    dl->AddRect(a0, a1, theme::withAlpha(P.hot, on ? 0.95f : 0.35f), theme::radiusSm(), 0, on ? 2.0f : 1.0f);
+    const std::string zt = packs::scribe::dropZoneText(k == 1, files, sides);
+    const char* text = zt.c_str();
+    const ImVec2 ts = font->CalcTextSizeA(fs, 1e9f, 0, text);
+    // the side's name on a pill in its middle (lit: the side the drop takes), readable over any editor
+    const float px = std::round(fs * 0.7f), py = std::round(fs * 0.3f);
+    const ImVec2 tp(std::round((a0.x + a1.x - ts.x) * 0.5f), std::round((a0.y + a1.y - ts.y) * 0.5f));
+    const ImVec2 p0(tp.x - px, tp.y - py), p1(tp.x + ts.x + px, tp.y + ts.y + py);
+    dl->AddRectFilled(p0, p1, on ? P.hot : theme::withAlpha(P.surface900, 0.92f), (p1.y - p0.y) * 0.5f);
+    if (!on) dl->AddRect(p0, p1, theme::withAlpha(P.hot, 0.5f), (p1.y - p0.y) * 0.5f);
+    dl->AddText(font, fs, tp, on ? theme::contrastText(P.hot) : P.text, text);
+  }
 }
 
 }  // namespace
@@ -822,13 +1003,15 @@ void slotPlan(App& a, const std::vector<xdrop::Item>& items, const DropPlace& pl
   if (place.newTracks && n == 1)
     std::snprintf(buf, sizeof buf, i18n::tr("Drop to make a new track with %s"), xdrop::displayName(items[p.steps[0].item]).c_str());
   else if (place.newTracks)
-    std::snprintf(buf, sizeof buf, i18n::tr("Drop to make %d new tracks, one for each file"), n);
+    std::snprintf(buf, sizeof buf, "%s", i18n::plural(n, "Drop to make %d new track", "Drop to make %d new tracks, one for each file").c_str());
   else if (n == 1)
     std::snprintf(buf, sizeof buf, i18n::tr("Drop to put %s in scene %d of %s"), xdrop::displayName(items[p.steps[0].item]).c_str(), scene,
                   playlistTrackName(a.doc.song(), static_cast<size_t>(std::max(place.track, 0))).c_str());
   else
-    std::snprintf(buf, sizeof buf, i18n::tr("Drop to put %d clips in scenes %d to %d of %s"), n, scene, scene + n - 1,
-                  playlistTrackName(a.doc.song(), static_cast<size_t>(std::max(place.track, 0))).c_str());
+    std::snprintf(buf, sizeof buf, "%s",
+                  i18n::pluralf(n, "Drop to put %d clip in scenes %d to %d of %s", "Drop to put %d clips in scenes %d to %d of %s", n, scene, scene + n - 1,
+                                playlistTrackName(a.doc.song(), static_cast<size_t>(std::max(place.track, 0))).c_str())
+                      .c_str());
   p.label = buf;
 }
 
@@ -876,7 +1059,7 @@ void carryFrame(App& a) {
       if (const Clip* c = a.doc.song().clip(gCarry.clips.front())) label = cliptosampler::channelName(a.doc.song(), *c);
     } else {
       char buf[64];
-      std::snprintf(buf, sizeof buf, i18n::tr("%d audio clips"), n);
+      std::snprintf(buf, sizeof buf, "%s", i18n::plural(n, "%d audio clip", "%d audio clips").c_str());
       label = buf;
     }
     ui::DragPreview(ui::Icon::Wave, label.c_str());
@@ -936,6 +1119,18 @@ xdrop::Plan planFor(App& a, const std::vector<xdrop::Item>& items, DropTarget ta
   }
   xdrop::Plan p = xdrop::plan(items, kinds, ctx, mods);
   if (target == DropTarget::Playlist && place.slotTicks > 0) slotPlan(a, items, place, p);
+  // 0.8.0: files onto a Scribe: what happens to its notes (replaced, or a new Scribe beside it), and the new
+  // Scribes the further files make; refused files say why.
+  const ObjectId scribeCh = scribeTarget(a, target, place);
+  if (scribeCh != kNoId && p.unsupported.empty() && p.skipped.empty() && !p.steps.empty() &&
+      (p.steps[0].action == DropAction::LoadSample || p.steps[0].action == DropAction::ReplaceSample) &&
+      std::all_of(p.steps.begin() + 1, p.steps.end(), [](const xdrop::Step& st) { return st.action == DropAction::NewScribeChannel; }))
+    p.label = packs::scribe::dropLabel(a, scribeCh, xdrop::displayName(items[p.steps[0].item]), place.newScribe && packs::scribe::dropOffersNew(a, scribeCh),
+                                       static_cast<int>(p.steps.size()) - 1);
+  if (scribeCh != kNoId && !p.accepted() && !items.empty()) {
+    const xdrop::Item& it = items[!p.skipped.empty() ? p.skipped.front() : !p.unsupported.empty() ? p.unsupported.front() : 0];
+    if (!it.pending) p.label = packs::scribe::refusedLabel(xdrop::displayName(it), it.dir || xdrop::kindOf(it) == Kind::Folder);
+  }
   return p;
 }
 
@@ -945,18 +1140,6 @@ const HoverPlan* hoverPlan(DropTarget target) {
 }
 
 bool acceptFileDrop(App& a, DropTarget target, const DropPlace& place) { return acceptFileDrop(a, target, place, nullptr); }
-
-std::vector<std::string> draggedAudioFiles(const char** payloadType) {
-  const ImGuiPayload* pl = ImGui::GetDragDropPayload();
-  if (!pl || !(pl->IsDataType("GL_FILE") || pl->IsDataType("GL_FILES"))) return {};
-  if (payloadType) *payloadType = pl->IsDataType("GL_FILE") ? "GL_FILE" : "GL_FILES";
-  std::vector<std::string> out;
-  for (const xdrop::Item& it : payloadItems(pl)) {
-    if (it.path.empty() || it.dir || xdrop::kindOf(it) != browse::Kind::Audio) return {};
-    out.push_back(it.path);
-  }
-  return out;
-}
 
 bool dropFiles(App& a, const std::vector<std::string>& paths, DropTarget target, const DropPlace& place) {
   std::vector<xdrop::Item> items;
@@ -979,18 +1162,40 @@ bool acceptFileDrop(App& a, DropTarget target, const DropPlace& place, DropFeedb
   const bool rackPlace = target == DropTarget::Rack && (place.channel != kNoId || place.insertAt >= 0 || place.append);
   const bool clipSrc = cur->IsDataType("GL_CLIPSRC") && (target == DropTarget::PluginWindow || rackPlace);
   // Arrangement audio clips carried onto the rack (carryClips).
-  const bool carried = cur->IsDataType(kAudioClipPayload) && rackPlace;
+  // 0.8.0 (Scribe phase C): and onto a Scribe's window (the clip's audio with its trims goes into that Scribe)
+  const bool carried = cur->IsDataType(kAudioClipPayload) && (rackPlace || (target == DropTarget::PluginWindow && scribeTarget(a, target, place) != kNoId));
+  // 0.8.0: a channel rack row dragged onto a Scribe's window: the sample that channel plays.
+  const bool chanSrc = cur->IsDataType("GL_CHANNEL") && target == DropTarget::PluginWindow && scribeTarget(a, target, place) != kNoId;
   const char* type = cur->IsDataType("GL_FILE")    ? "GL_FILE"
                      : cur->IsDataType("GL_ITEM")  ? "GL_ITEM"
                      : cur->IsDataType("GL_FILES") ? "GL_FILES"
                      : clipSrc                     ? "GL_CLIPSRC"
                      : carried                     ? kAudioClipPayload
+                     : chanSrc                     ? "GL_CHANNEL"
                                                    : nullptr;
   if (!type) return false;
   std::vector<xdrop::Item> items;
   std::vector<CarryItem> carry;  // (clip sources and carried clips: what each item is)
   DropPlace at = place;
-  if (carried || (clipSrc && target == DropTarget::Rack)) {
+  if (chanSrc) {
+    ObjectId from = kNoId;
+    if (cur->Data && cur->DataSize == static_cast<int>(sizeof(ObjectId))) std::memcpy(&from, cur->Data, sizeof from);
+    std::string why;
+    const std::string file = from != place.owner ? draggedAudioFile(a, cur, &why) : std::string();
+    if (file.empty()) {
+      if (from != place.owner) {  // (its own row: nothing to say)
+        const std::string tip = why.empty() ? std::string(i18n::tr("This channel plays no audio file Scribe could take")) : why;
+        ImGui::SetTooltip("%s", tip.c_str());
+        a.setHint(tip);
+        ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
+      }
+      return false;
+    }
+    xdrop::Item it;
+    it.path = file;
+    it.name = fs::path(file).filename().string();
+    items.push_back(it);
+  } else if (carried || (clipSrc && target == DropTarget::Rack)) {
     std::string why;
     if (carried) {
       items = carriedItems(a, carry, why);
@@ -1068,24 +1273,7 @@ bool acceptFileDrop(App& a, DropTarget target, const DropPlace& place, DropFeedb
         std::vector<std::string> paths;
         for (const xdrop::Item& it : items)
           if (!it.path.empty()) paths.push_back(it.path);
-        const auto res = packs::plasma::importIntoUserPresets(a.configDir(), paths);
-        if (res.imported <= 0 || res.firstFile.empty()) {
-          a.notify(res.errors.empty() ? std::string(i18n::tr("No Plasma-compatible presets found in drop")) : res.errors.front(), true);
-          return false;
-        }
-        PluginState ns;
-        packs::plasma::ImportReport rep;
-        if (packs::plasma::openPresetFile(res.firstFile, ns, rep)) {
-          PluginTarget pt{place.owner, place.pluginSlot};
-          setPluginState(a, pt, ns, "Import preset");
-          const std::string pname = rep.presetName.empty() ? fs::u8path(res.firstFile).stem().u8string() : rep.presetName;
-          pui::presetLoaded(pt, packs::plasma::kType, pname);
-        }
-        char msg[160];
-        if (res.imported == 1) std::snprintf(msg, sizeof msg, "%s", i18n::tr("Imported 1 preset into Plasma's preset folder"));
-        else std::snprintf(msg, sizeof msg, i18n::tr("Imported %d presets into Plasma's preset folder"), res.imported);
-        a.notify(msg);
-        return true;
+        return packs::importDroppedPresets(a, PluginTarget{place.owner, place.pluginSlot}, paths);  // K-484: the pack's own (RegistryUi.cpp)
       }
     }
     // K-396: dropping any hosted preset format (.fxp/.fxb/.vstpreset/.aupreset/.clap-preset) onto
@@ -1120,11 +1308,16 @@ bool acceptFileDrop(App& a, DropTarget target, const DropPlace& place, DropFeedb
     }
   }
   const xdrop::Mods mods = currentMods();
+  // 0.8.0: audio over the window of a Scribe with note edits: its left half replaces the audio, its right half
+  // makes a new Scribe with it (the channel row decides its own zones, ChannelRack.cpp).
+  const bool scribeWin = target == DropTarget::PluginWindow && scribeTarget(a, target, place) != kNoId;
+  const bool scribeZones = scribeWin && packs::scribe::dropOffersNew(a, place.owner);
+  if (scribeZones) {
+    const ImRect r = GImGui->DragDropTargetRect;
+    at.newScribe = ImGui::GetIO().MousePos.x >= (r.Min.x + r.Max.x) * 0.5f;
+  }
   const xdrop::Plan p = planFor(a, items, target, at, mods);
-  std::string label = p.label;  // R07-11: the Tracks layout says "region"
-  if (logicplug::active(a))
-    for (const char* w : {"clips", "clip"})
-      for (size_t at = label.find(w); at != std::string::npos; at = label.find(w, at + 1)) label.replace(at, std::strlen(w), std::strcmp(w, "clips") == 0 ? "regions" : "region");
+  std::string label = p.label;
   if (!p.accepted()) {
     if (!label.empty()) {
       ImGui::SetTooltip("%s", label.c_str());
@@ -1139,9 +1332,15 @@ bool acceptFileDrop(App& a, DropTarget target, const DropPlace& place, DropFeedb
   if (!pl->Delivery) {
     // J-160: only the target that takes the drop lights up (a smaller target inside this one,
     // such as a Platter deck inside its plugin window, wins and draws its own)
-    if (pl->Preview && (!fb || fb->highlight)) drawTargetHighlight(rect);
+    const bool zones = scribeWin && p.steps[0].action == DropAction::LoadSample;
+    if (pl->Preview && (!fb || fb->highlight)) {
+      if (zones) drawScribeZones(rect, at.newScribe, static_cast<int>(p.steps.size()), scribeZones);
+      else drawTargetHighlight(rect);
+    }
     if (fb) fb->hovering = true;
-    ImGui::SetTooltip("%s", label.c_str());
+    // (a Scribe's window names what the drop does on its zones; the whole sentence goes to the hint line only,
+    // so no long tooltip runs over the zones or past the window's edge)
+    if (!zones) ImGui::SetTooltip("%s", label.c_str());
     a.setHint(label);
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     gHover.plan = HoverPlan{target, p, items};
@@ -1161,8 +1360,11 @@ void pluginWindowDropTarget(App& a, const PluginTarget& t) {
   ImGuiWindow* w = ImGui::GetCurrentWindow();
   if (!w || !ImGui::GetDragDropPayload()) return;
   const ImGuiPayload* pl = ImGui::GetDragDropPayload();
+  // 0.8.0: a Scribe's window also takes a channel row (the sample that channel plays)
+  const bool scribeWin = t.slot < 0 && t.state(a.doc.song()) && t.state(a.doc.song())->type == packs::scribe::kType;
+  const bool scribeChan = scribeWin && (pl->IsDataType("GL_CHANNEL") || pl->IsDataType(kAudioClipPayload));  // (phase C: placed clips too)
   if (!pl->IsDataType("GL_FILE") && !pl->IsDataType("GL_ITEM") && !pl->IsDataType("GL_FILES") && !pl->IsDataType("GL_PLUGIN") &&
-      !pl->IsDataType("GL_CLIPSRC"))  // J-110: audio clip sources from the playlist picker
+      !pl->IsDataType("GL_CLIPSRC") && !scribeChan)  // J-110: audio clip sources from the playlist picker
     return;
   if (ImGui::BeginDragDropTargetCustom(w->Rect(), w->ID)) {
     DropPlace place;
@@ -1221,7 +1423,7 @@ bool slicedLoop(const loopfile::Info& li) { return li.format == loopfile::Format
 // when `track` >= 0). One undo step with the rest of the drop.
 bool addSlicedLoop(App& a, const std::string& path, const loopfile::Info& li, int track, Tick start, int insertAt, ObjectId* made) {
   loopimport::Result r;
-  a.doc.editSong("add sliced loop", [&](Song& sg) { r = loopimport::addSlicedLoop(sg, path, li, track, start); });
+  if (!a.doc.editSong("add sliced loop", [&](Song& sg) { r = loopimport::addSlicedLoop(sg, path, li, track, start); })) return false;
   if (r.channel == kNoId) {
     a.notify(i18n::tr("This loop has no slices"), true);
     return false;
@@ -1232,9 +1434,13 @@ bool addSlicedLoop(App& a, const std::string& path, const loopfile::Info& li, in
   if (made && r.clip != kNoId) *made = r.clip;
   char msg[160];
   if (r.joined > 0)
-    std::snprintf(msg, sizeof msg, i18n::tr("%d slices on a new slicer channel (%d short ones joined to fit the keys)"), r.slices, r.joined);
+    std::snprintf(msg, sizeof msg, "%s",
+                  i18n::pluralf(r.slices, "%d slice on a new slicer channel (%s)", "%d slices on a new slicer channel (%s)", r.slices,
+                                i18n::plural(r.joined, "%d short one joined to fit the keys", "%d short ones joined to fit the keys").c_str())
+                      .c_str());
   else
-    std::snprintf(msg, sizeof msg, i18n::tr("%d slices on a new slicer channel, playing in time with the song"), r.slices);
+    std::snprintf(msg, sizeof msg, "%s", i18n::plural(r.slices, "%d slice on a new slicer channel, playing in time with the song",
+                                                      "%d slices on a new slicer channel, playing in time with the song").c_str());
   a.notify(msg);
   return true;
 }
@@ -1321,30 +1527,13 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
       browse::FileMeta meta;
       const bool ownTempo = facts && li.loop && li.bpm > 0;  // K-161: the file states its tempo
       double bpm = ownTempo ? li.bpm : index().lookup(path, meta) && meta.bpm > 0 ? meta.bpm : browse::bpmFromName(fname);
-      // C44-24: in Clips a dropped loop follows the set's tempo, as the reference warps loops on
-      // import: its tempo from the file, its name, or else its length (whole 1 to 16 bars of 4/4
-      // between 75 and 165 BPM, the reading nearest the set's tempo).
-      const bool clipsWarp = livelook::active(a);
-      // Checkpoint 55 (N54-02): in Clips, after the file's own tempo: its name's, then whole bars at the
-      // Set's tempo, then the detector's reading nearest the Set's tempo (a 20 s "Long 120" is 10 bars
-      // at 120, not 8 at 96).
-      if (clipsWarp && !ownTempo) {
-        const double detected = index().lookup(path, meta) && meta.bpm > 0 ? meta.bpm : 0.0;
-        // Checkpoint 58 (N57-02): the kicks' beat settles half or double tempo.
-        std::vector<float> mono(s->left.size());
-        const std::vector<float>& rv = s->right.vec();
-        for (size_t i = 0; i < mono.size(); ++i) {
-          mono[i] = 0.5f * (s->left[i] + (i < rv.size() ? rv[i] : s->left[i]));
-        }
-        bpm = browse::warpTempo(fname, s->seconds(), a.doc.song().tempo, detected, sound::kickTempo(mono, s->sampleRate));
-      }
       a.doc.beginGroup("add audio clip");
       ObjectId ch = a.addInstrument("gl.sampler", path);
       const int track = std::clamp(place.track, 0, kMaxPlaylistTracks - 1);
       const Tick start = std::max<Tick>(0, place.tick);
-      const bool sync = ownTempo || ((previewSync() || clipsWarp) && bpm > 0);
+      const bool sync = ownTempo || (previewSync() && bpm > 0);
       const bool carryPitch = previewCarryPitch() && std::fabs(previewPitchSt()) > 1e-4f;
-      if (ownTempo || (clipsWarp && sync) || carryPitch)  // K-161 / K-417: stretched to the song tempo / carried preview pitch
+      if (ownTempo || carryPitch)  // K-161 / K-417: stretched to the song tempo / carried preview pitch
         a.doc.editChannel(ch, "", [bpm, sync, carryPitch](Channel& c) {
           if (c.plugin.params.size() > static_cast<size_t>(pp::SmpStretchMode)) c.plugin.params[pp::SmpStretchMode] = 1.0f;
           if (sync && bpm > 0 && c.plugin.params.size() > static_cast<size_t>(pp::SmpFitTempo))
@@ -1352,7 +1541,8 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
           if (carryPitch && c.plugin.params.size() > static_cast<size_t>(pp::SmpPitchShift))
             c.plugin.params[pp::SmpPitchShift] = std::clamp(previewPitchSt() * 100.0f, -1200.0f, 1200.0f);
         });
-      a.doc.editSong("add audio clip", [&](Song& sg) {
+      ObjectId added = kNoId;
+      const EditResult done = a.doc.editSong("add audio clip", [&](Song& sg) {
         Clip c;
         c.id = sg.allocateId();
         c.kind = ClipKind::Audio;
@@ -1369,22 +1559,23 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
         const double beats = seconds * (sync ? bpm : sg.tempo) / 60.0;
         c.length = std::max<Tick>(1, static_cast<Tick>(std::llround(beats * sg.ppq)));
         if (sync) c.syncBpm = bpm;
-        // Checkpoint 54 (N53-02): in Clips a sample it does not warp is a one-shot, as the reference's short
-        // samples (Loop off): launched, it plays once (no retriggering at its own length).
-        if (clipsWarp && !sync) c.launchOnce = true;
         if (!sg.tracks.empty()) c.track = std::min(track, static_cast<int>(sg.tracks.size()) - 1);
         c.track = trackmodes::placeAudioClip(sg, c.track, ch);  // PL-08: audio tracks route it, instrument tracks pass it on
         sg.playlist.push_back(c);
-        a.playlist.selected = {c.id};
-        if (made) *made = c.id;
+        added = c.id;
       });
       a.doc.endGroup();
+      if (!done) return false;
+      a.playlist.selected = {added};
+      if (made) *made = added;
       if (ownTempo) notifyFollows(a, bpm);
       return true;
     }
     case DropAction::ReplaceSample:
     case DropAction::LoadSample: {
       PluginTarget t = act == DropAction::ReplaceSample ? PluginTarget{place.channel, -1} : PluginTarget{place.owner, place.pluginSlot};
+      if (t.isChannel() && place.newScribe && packs::scribe::dropOffersNew(a, t.owner))  // 0.8.0: the hover's "New Scribe" side
+        return (place.insertAt >= 0 ? packs::scribe::newScribeAt(a, t.owner, path, place.insertAt, false) : packs::scribe::newScribeBelow(a, t.owner, path)) != kNoId;
       if (t.isChannel()) {  // J-97: the channel keeps a name the user gave it
         if (!loadChannelSample(a, t.owner, path, act == DropAction::ReplaceSample ? "replace sample" : "load sample", act == DropAction::LoadSample)) return false;
         if (act == DropAction::ReplaceSample) a.selectChannel(t.owner);
@@ -1405,7 +1596,7 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
         if (c && c->plugin.type == "gl.slicer" && loopFacts(path, li) && loopimport::slicerFor(path, li, sl)) {
           a.doc.editChannel(t.owner, "", [&](Channel& x) { x.plugin = sl.state; });
           char msg[120];
-          std::snprintf(msg, sizeof msg, i18n::tr("Cut at the file's own %d slices"), static_cast<int>(sl.slices.size()));
+          std::snprintf(msg, sizeof msg, "%s", i18n::plural(static_cast<long>(sl.slices.size()), "Cut at the file's own %d slice", "Cut at the file's own %d slices").c_str());
           a.notify(msg);
         }
         return true;
@@ -1445,10 +1636,10 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
       const PluginState* st = t.state(a.doc.song());
       if (!st) return false;
       PluginState ns = d.state;
-      if (ns.data.empty()) ns.data = st->data;  // presets without their own data keep the sample
+      if (const PluginInfo* pi = findPlugin(ns.type)) ns.data = loadedPresetData(*pi, ns.data, st->data);  // presets without their own data keep the sample
       setPluginState(a, t, ns, "load preset");
       pui::presetLoaded(t, ns.type, d.name);  // J-213: the header shows the dropped preset
-      a.notify("Loaded preset " + d.name);
+      a.notify(i18n::tr("Loaded preset ") + d.name);
       return true;
     }
     case DropAction::NewChannelFromPreset: {
@@ -1489,15 +1680,15 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
       ObjectId mid = mixerOf(a, place);
       if (!a.doc.song().mixerTrack(mid)) return false;
       const ChainPreset c = d.chain;
-      a.doc.editMixerTrack(mid, "load effect chain", [&c](MixerTrack& m) {
-        m.slots.assign(kEffectSlots, EffectSlot{});
+      mixops::replaceChain(a.doc, mid, "load effect chain", [&c](MixerTrack& m) {
+        m.slots.assign(std::clamp(c.slots.size(), static_cast<size_t>(kDefaultEffectSlots), static_cast<size_t>(kMaxEffectSlots)), EffectSlot{});  // K-525
         for (size_t k = 0; k < c.slots.size() && k < m.slots.size(); ++k) {
           m.slots[k].plugin = c.slots[k];
           if (k < c.mix.size()) m.slots[k].mix = c.mix[k];
         }
       });
       a.selMixer = mid;
-      a.notify("Loaded effect chain " + d.name);
+      a.notify(i18n::tr("Loaded effect chain ") + d.name);
       return true;
     }
     case DropAction::ImportMidiChannels:
@@ -1517,14 +1708,14 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
       o.placeInPlaylist = act == DropAction::ImportMidiChannels;
       o.tempo = o.timeSignature = o.markers = false;  // a dropped file adds a pattern; the song keeps its tempo and meter
       MidiImportResult r;
-      a.doc.editSong("import MIDI", [&](Song& s) { r = importMidiIntoSong(s, m, fs::path(path).stem().string(), o); });
+      if (!a.doc.editSong("import MIDI", [&](Song& s) { r = importMidiIntoSong(s, m, fs::path(path).stem().string(), o); })) return false;
       if (!r.error.empty() || r.pattern == kNoId) {
         a.notify("MIDI import: " + (r.error.empty() ? std::string("no notes") : r.error), true);
         return false;
       }
       if (act == DropAction::MidiPatternClip) {
         const int tracks = std::max(1, static_cast<int>(a.doc.song().tracks.size()));
-        const ObjectId id = a.doc.addClip(r.pattern, std::clamp(place.track, 0, tracks - 1), std::max<Tick>(0, place.tick));
+        const ObjectId id = a.doc.addClip(r.pattern, gl::clampSafe(place.track, 0, tracks - 1), std::max<Tick>(0, place.tick));
         if (made) *made = id;
       }
       a.selectPattern(r.pattern);
@@ -1561,7 +1752,7 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
         }
       std::stable_sort(notes.begin(), notes.end(), [](const Note& x, const Note& y) { return x.start < y.start; });
       a.doc.setNotes(pat, ch, notes, "import MIDI notes");
-      a.notify("Imported " + std::to_string(added) + " notes from " + fname);
+      a.notify(i18n::plural(static_cast<long>(added), "Imported %d note from %s", "Imported %d notes from %s", fname));
       return added > 0;
     }
     case DropAction::OpenProject:
@@ -1653,6 +1844,10 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
       if (target == DropTarget::Rack) a.selectChannel(place.channel);
       return true;
     }
+    case DropAction::NewScribeChannel: {  // 0.8.0: a further file dropped on a Scribe: a new Scribe below it
+      const ObjectId beside = target == DropTarget::Rack ? place.channel : place.owner;
+      return packs::scribe::newScribeAt(a, beside, path, place.insertAt, false) != kNoId;
+    }
   }
   return false;
 }
@@ -1682,7 +1877,7 @@ bool performDrop(App& a, const std::string& path, DropTarget target, const DropP
 namespace {
 
 // One step of a carried drop: an arrangement clip or a whole clip source onto the rack.
-bool runCarry(App& a, const CarryItem& ci, DropAction act, const DropPlace& place) {
+bool runCarry(App& a, const CarryItem& ci, DropAction act, DropTarget target, const DropPlace& place) {
   const Song& s = a.doc.song();
   const Clip* c = ci.clip != kNoId ? s.clip(ci.clip) : nullptr;
   const Channel* src = s.channel(c ? c->source : ci.source);
@@ -1695,12 +1890,41 @@ bool runCarry(App& a, const CarryItem& ci, DropAction act, const DropPlace& plac
   }
   const PluginState st = c ? cliptosampler::samplerFor(*c, *src, w) : cliptosampler::samplerForSource(*src);
   const std::string name = c ? cliptosampler::channelName(s, *c) : src->name;
+  if (const ObjectId sc = scribeTarget(a, target, place); sc != kNoId) {  // 0.8.0: onto a Scribe (its row or its window)
+    const bool makeNew = act == DropAction::NewScribeChannel ||
+                         ((act == DropAction::ReplaceSample || act == DropAction::LoadSample) && place.newScribe && packs::scribe::dropOffersNew(a, sc));
+    if (!makeNew && act != DropAction::ReplaceSample && act != DropAction::LoadSample) return false;
+    if (c) {  // phase C: a placed clip: its audio with the clip's trims, fades, gain, place and notes
+      const int at = place.insertAt >= 0 ? place.insertAt : a.doc.song().channelIndex(sc) + 1;
+      const ObjectId made = packs::scribe::clipIntoScribe(a, c->id, makeNew ? kNoId : sc, makeNew ? at : -1);
+      if (made == kNoId) return false;
+      if (makeNew)  // (beside the Scribe it was dropped on: its mixer track and display group)
+        if (const Channel* b = a.doc.song().channel(sc)) {
+          const ObjectId mixer = b->mixerTrack;
+          const int group = b->group;
+          a.doc.editChannel(made, "new Scribe", [&](Channel& x) { x.mixerTrack = mixer, x.group = group; });
+        }
+      a.selectChannel(sc);
+      return true;
+    }
+    const std::string file = st.data.substr(0, st.data.find('\n'));
+    if (makeNew) return (place.insertAt >= 0 ? packs::scribe::newScribeAt(a, sc, file, place.insertAt, false) : packs::scribe::newScribeBelow(a, sc, file)) != kNoId;
+    if (!packs::scribe::loadAudioIntoPlugin(a, PluginTarget{sc, -1}, file)) return false;
+    a.selectChannel(sc);
+    return true;
+  }
   if (act == DropAction::NewSamplerChannel) {
+    const Clip clip = c ? *c : Clip{};  // (a copy: adding the channel changes the song)
+    const bool fromClip = c != nullptr;
+    const float gain = src->gain, pan = src->pan;
+    const ObjectId output = src->mixerTrack;
     const ObjectId id = addChannelAt(a, "gl.sampler", st.data, rackInsertAt(a, DropTarget::Rack, place));
     if (id == kNoId) return false;
     a.doc.editChannel(id, "sampler from audio clip", [&](Channel& ch) {
       ch.plugin = st;
       ch.name = name;
+      if (fromClip) cliptosampler::applyLevels(ch, gain, pan, a.doc.song(), clip, w);  // K-563: as loud and as placed as the clip played
+      if (fromClip) cliptosampler::applyOutput(ch, a.doc.song(), output);  // and through the same mixer track
     });
     a.showNewInstrument(id);
     return true;
@@ -1765,6 +1989,7 @@ bool performItemsImpl(App& a, const std::vector<xdrop::Item>& items, const std::
   Tick prevEnd = -1;
   int inserted = 0;  // J-97: new channels of a rack drop keep the drop order
   std::set<ObjectId> before;  // the channels before the drop (the new ones join the rack's display group)
+  const ObjectId scribeAt = scribeTarget(a, target, place);
   if (target == DropTarget::Rack)
     for (const Channel& c : a.doc.song().channels) before.insert(c.id);
   for (const xdrop::Step& s : p.steps) {
@@ -1779,12 +2004,16 @@ bool performItemsImpl(App& a, const std::vector<xdrop::Item>& items, const std::
       else if (row >= 0) pl.insertAt = row + 1 + inserted++;
       else if (place.append) pl.insertAt = static_cast<int>(a.doc.song().channels.size());
     }
+    // 0.8.0: new Scribes of a drop of several files on a Scribe go right below it, in the drop's order.
+    if (scribeAt != kNoId && p.steps.size() > 1 &&
+        (s.action == DropAction::NewScribeChannel || (place.newScribe && (s.action == DropAction::LoadSample || s.action == DropAction::ReplaceSample))))
+      pl.insertAt = a.doc.song().channelIndex(scribeAt) + 1 + inserted++;
     // One after another: each clip starts where the one before really ends.
     if (!slots && mods.shift && prevEnd >= 0 && (s.action == DropAction::AudioClip || s.action == DropAction::MidiPatternClip)) pl.tick = prevEnd;
     ObjectId made = kNoId;
     gPlainLoopClip = mods.ctrl;  // K-161
     if (carry && s.item < carry->size())
-      any = runCarry(a, (*carry)[s.item], s.action, pl) || any;
+      any = runCarry(a, (*carry)[s.item], s.action, target, pl) || any;
     else
       any = runAction(a, items[s.item].path, s.action, target, pl, midi > 1, &made) || any;
     gPlainLoopClip = false;
@@ -1794,13 +2023,7 @@ bool performItemsImpl(App& a, const std::vector<xdrop::Item>& items, const std::
       if (const Clip* c = sg.clip(made)) prevEnd = c->start + sg.clipLength(*c);
     }
   }
-  if (livelook::active(a))  // checkpoint 52 (N51-09): an audio clip on a new (unassigned) track makes it an audio track
-    a.doc.editSong("new audio track", [&](Song& sg) {
-      for (ObjectId id : clips)
-        if (const Clip* c = sg.clip(id); c && c->kind == ClipKind::Audio && trackmodes::modeOf(sg, c->track) == TrackMode::Unassigned)
-          trackmodes::makeNamedAudioTrack(sg, c->track);
-    });
-  if (slots || livelook::active(a))  // N47-14 / N49-08: in Clips a dropped audio clip takes its track's colour, in both views (refs 455, 531)
+  if (slots)  // N47-14 / N49-08: a dropped audio clip takes its track's colour (refs 455, 531)
     a.doc.editSong("clip colour", [&](Song& sg) {
       for (ObjectId id : clips)
         if (const Clip* c = sg.clip(id); c && c->kind == ClipKind::Audio && c->track >= 0 && c->track < static_cast<int>(sg.tracks.size()))
@@ -1834,7 +2057,7 @@ bool performItems(App& a, const std::vector<xdrop::Item>& items, DropTarget targ
 
 namespace {
 
-enum class PlugAct { None, ReplaceChannel, NewChannel, InsertChannel, FreeSlot, Slot, NewTrackInstrument, ReplaceTrackInstrument, NewAudioTrackEffect };
+enum class PlugAct { None, ReplaceChannel, NewChannel, InsertChannel, FreeSlot, Slot, NewTrackInstrument, ReplaceTrackInstrument, NewAudioTrackEffect, NoteEffect };
 
 struct PlugPlan {
   PlugAct act = PlugAct::None;
@@ -1867,19 +2090,35 @@ PlugPlan planPlugin(App& a, const std::string& type, DropTarget target, const Dr
   const char* genOnly = i18n::tr("Effects go into mixer slots");
   const char* fxOnly = i18n::tr("Instruments go into the channel rack");
   if (info->kind == PluginKind::NoteFx) {
-    p.why = i18n::tr("Note effects go into a channel's note effect slots");
+    // K-630: onto a channel (its rack row, its window, its instrument in the Device chain, the track that plays it): it
+    // joins that channel's note effects.
+    ObjectId ch = target == DropTarget::Rack ? place.channel : target == DropTarget::PluginWindow && place.pluginSlot < 0 ? place.owner : kNoId;
+    if (target == DropTarget::Playlist && place.track >= 0)
+      if (const Channel* lc = trackmodes::linkedChannel(s, place.track)) ch = lc->id;
+    const Channel* c = ch != kNoId ? s.channel(ch) : nullptr;
+    if (!c) {
+      p.why = i18n::tr("Note effects go in front of an instrument: drop this one on a channel, on its window or on its instrument in the Device chain");
+      return p;
+    }
+    if (c->noteFx.size() >= static_cast<size_t>(kMaxNoteFx)) {
+      p.why = packs::modulation::noteFxFullText();
+      return p;
+    }
+    p.act = PlugAct::NoteEffect;
+    p.owner = ch;
+    p.label = fmtSS(i18n::tr("Drop to add %s to the note effects of %s"), info->name, c->name);
     return p;
   }
   auto slotTarget = [&](ObjectId track, int k) {
     const MixerTrack* m = s.mixerTrack(track);
-    if (!fx || !m || k < 0 || k >= kEffectSlots) {
+    if (!fx || !m || k < 0 || k >= kMaxEffectSlots) {
       if (!fx) p.why = fxOnly;
       return;
     }
     p.act = PlugAct::Slot;
     p.owner = track;
     p.slot = k;
-    const PluginInfo* cur = findPlugin(m->slots[static_cast<size_t>(k)].plugin.type);
+    const PluginInfo* cur = static_cast<size_t>(k) < m->slots.size() ? findPlugin(m->slots[static_cast<size_t>(k)].plugin.type) : nullptr;
     p.label = cur ? fmtSS(i18n::tr("Drop to replace %s with %s"), cur->name, info->name)
                   : fmtS(i18n::tr("Drop to insert %s into this slot"), info->name);
   };
@@ -1895,30 +2134,10 @@ PlugPlan planPlugin(App& a, const std::string& type, DropTarget target, const Dr
       p.why = i18n::tr("This track is locked");
       return p;
     }
-    // R11-09: Smooth: a track is its channel strip, as the reference's: an effect goes on the strip
-    // the header shows (a bus track: its bus; a MIDI region track: the strip its sound plays into),
-    // and the refusals speak of regions.
-    const bool smooth = logicplug::active(a);
-    const logicplug::AutoFold* fold = smooth ? &logicplug::autoFold(a) : nullptr;
     if (fx) {
       const MixerTrack* m = trackmodes::linkedMixer(s, tr);
-      // N52-09: in Clips an audio effect dropped past the tracks (the drop area) makes a new audio
-      // track with the effect on it, as the reference's.
-      if (livelook::active(a) && tr >= trackmodes::usedTrackCount(s)) {
-        p.act = PlugAct::NewAudioTrackEffect;
-        p.track = tr;
-        p.label = fmtS(i18n::tr("Drop to make a new audio track with %s"), info->name);
-        return p;
-      }
-      if (!m && fold && fold->isBus(tr)) m = s.mixerTrack(fold->busStrip[static_cast<size_t>(tr)]);
-      else if (!m && fold && !fold->takesNoRegions(tr)) m = logicplug::trackStrip(a, tr);
-      if (!m && fold) {
-        p.why = i18n::tr("This track has no channel strip: drop the effect on an instrument, audio or bus track");
-        return p;
-      }
       if (!m) {
-        p.why = livelook::active(a) ? i18n::tr("Audio effects go onto audio tracks, onto a MIDI track with an instrument, or past the tracks for a new audio track")
-                                    : i18n::tr("Effects go onto instrument and audio tracks (their mixer track) or into mixer slots");
+        p.why = i18n::tr("Effects go onto instrument and audio tracks (their mixer track) or into mixer slots");
         return p;
       }
       const int k = freeSlot(*m);
@@ -1930,9 +2149,7 @@ PlugPlan planPlugin(App& a, const std::string& type, DropTarget target, const Dr
       p.owner = m->id;
       p.slot = k;
       p.track = tr;
-      // R12 gap 9: on a bus track the hint names the aux that takes the effect, not the track.
-      const std::string onName = fold && fold->isBus(tr) && !m->name.empty() ? m->name : tname;
-      p.label = fmtSS(i18n::tr("Drop to insert %s on %s"), info->name, onName);
+      p.label = fmtSS(i18n::tr("Drop to insert %s on %s"), info->name, tname);
       return p;
     }
     if (!gen) {
@@ -1941,11 +2158,6 @@ PlugPlan planPlugin(App& a, const std::string& type, DropTarget target, const Dr
     }
     if (mode == TrackMode::Audio && trackmodes::isGroupTrack(s, tr)) {  // checkpoint 52
       p.why = i18n::tr("A group track plays its tracks: drop the instrument on one of them");
-      return p;
-    }
-    if (fold && fold->takesNoRegions(tr)) {
-      p.why = fold->isBus(tr) ? i18n::tr("A bus track takes effects, not instruments: drop the instrument on a software instrument track")
-                              : i18n::tr("This track holds automation only: drop the instrument on a software instrument track");
       return p;
     }
     if (mode == TrackMode::Audio) {
@@ -1963,8 +2175,7 @@ PlugPlan planPlugin(App& a, const std::string& type, DropTarget target, const Dr
     }
     for (const auto& c : s.playlist)
       if (c.track == tr && c.kind != ClipKind::Pattern) {
-        p.why = smooth ? i18n::tr("This track holds audio or automation regions: drop the instrument on another track")
-                       : i18n::tr("This track holds audio or automation clips: drop the instrument on another track");
+        p.why = i18n::tr("This track holds audio or automation clips: drop the instrument on another track");
         return p;
       }
     p.act = PlugAct::NewTrackInstrument;
@@ -2054,11 +2265,12 @@ bool performPluginDrop(App& a, const std::string& type, DropTarget target, const
       return false;
     case PlugAct::ReplaceChannel:
       if (!replaceChannel(a, p.owner, type, nullptr, "", info ? info->name : type, "replace instrument")) return false;
-      if (!livelook::instrumentDropped(a, p.owner, info ? info->name : type)) a.showNewInstrument(p.owner);  // K-125: a new instrument opens its editor, wherever it is dropped
+      a.showNewInstrument(p.owner);  // K-125: a new instrument opens its editor, wherever it is dropped
       return true;
+    case PlugAct::NoteEffect: return packs::modulation::addNoteFxTo(a, p.owner, type);
     case PlugAct::NewChannel: {
       const ObjectId id = a.addInstrument(type);
-      if (!livelook::instrumentDropped(a, id, "")) a.showNewInstrument(id);
+      a.showNewInstrument(id);
       return id != kNoId;
     }
     case PlugAct::InsertChannel: {
@@ -2070,13 +2282,12 @@ bool performPluginDrop(App& a, const std::string& type, DropTarget target, const
       std::string why;
       a.doc.beginGroup("new instrument track");  // N52-04: Clips' naming of the track in the same step
       const ObjectId ch = trackmodes::newInstrumentTrack(a.doc, p.track, type, &why);
-      const bool shown = ch != kNoId && livelook::instrumentDropped(a, ch, info ? info->name : type);
       a.doc.endGroup();
       if (ch == kNoId) {
         a.notify(why.empty() ? std::string(i18n::tr("This instrument can't play on that track")) : why, true);
         return false;
       }
-      if (!shown) a.showNewInstrument(ch);
+      a.showNewInstrument(ch);
       return true;
     }
     case PlugAct::ReplaceTrackInstrument: {
@@ -2089,10 +2300,9 @@ bool performPluginDrop(App& a, const std::string& type, DropTarget target, const
       // Checkpoint 52: a track in a group plays into the group (as it would have at grouping).
       if (const int t = trackmodes::instrumentTrackOf(a.doc.song(), p.owner); ok && t >= 0 && trackmodes::groupTrackOf(a.doc.song(), t) >= 0)
         a.doc.editSong("group routing", [t](Song& sg) { trackmodes::routeIntoItsGroup(sg, t); });
-      const bool shown = ok && livelook::instrumentDropped(a, p.owner, info ? info->name : type);  // (its renaming in the same step)
       a.doc.endGroup();
       if (!ok) return false;
-      if (!shown) a.showNewInstrument(p.owner);
+      a.showNewInstrument(p.owner);
       return true;
     }
     case PlugAct::FreeSlot:
@@ -2251,12 +2461,6 @@ void openFiles(App& a, const std::vector<xdrop::Item>& items) {
     }
     rest.push_back(it);
   }
-  // N46-06: in Clips, files let go where no track, slot or device takes them make nothing (the
-  // reference ignores them); a hidden sampler channel was made before.
-  if (livelook::active(a) && !rest.empty()) {
-    a.notify(i18n::tr("Drop files on a track, a slot or the empty column to make clips"));
-    return;
-  }
   if (rest.size() == 1 && !rest[0].dir) {
     const Kind k = dropItemFor(rest[0]).kind;
     if (k == Kind::Other || k == Kind::Image)  // J-184: a picture let go where nothing takes it: as before
@@ -2270,22 +2474,18 @@ void openFiles(App& a, const std::vector<xdrop::Item>& items) {
 
 // ----------------------------------------------------------------- preview
 
-namespace {
-std::string gPreviewActivePath;
-}  // namespace
-
 bool& previewSync() {
-  static bool on = false;
+  static bool on = app().settings.getBool("browser.previewSync");
   return on;
 }
 
 int& previewQuant() {
-  static int q = static_cast<int>(AudioEngine::PreviewQuant::Bar);
+  static int q = std::clamp(static_cast<int>(app().settings.getNumber("browser.previewStart")), 0, static_cast<int>(AudioEngine::PreviewQuant::Bar));
   return q;
 }
 
 int& previewSpeedIdx() {
-  static int idx = 1;  // 0=x1/2, 1=x1, 2=x2
+  static int idx = std::clamp(static_cast<int>(app().settings.getNumber("browser.previewSpeed")), 0, 2);  // 0=x1/2, 1=x1, 2=x2
   return idx;
 }
 
@@ -2300,46 +2500,85 @@ float& previewPitchSt() {
 }
 
 bool& previewCarryPitch() {
-  static bool carry = true;
+  static bool carry = app().settings.getBool("browser.previewCarryPitch");
   return carry;
 }
 
-const std::string& previewActivePath() {
-  return gPreviewActivePath;
+void keepPreviewChoices(App& a) {
+  Settings& st = a.settings;
+  if (st.getBool("browser.previewSync") != previewSync()) st.set("browser.previewSync", previewSync());
+  if (static_cast<int>(st.getNumber("browser.previewStart")) != previewQuant()) st.set("browser.previewStart", previewQuant());
+  if (static_cast<int>(st.getNumber("browser.previewSpeed")) != previewSpeedIdx()) st.set("browser.previewSpeed", previewSpeedIdx());
+  if (st.getBool("browser.previewCarryPitch") != previewCarryPitch()) st.set("browser.previewCarryPitch", previewCarryPitch());
+}
+
+const std::string& previewActivePath(App& a) {
+  return a.engine.previewInfo().path;
 }
 
 void syncPreviewControls(App& a) {
-  a.engine.setPreviewPitch(previewPitchSt());
-  a.engine.setPreviewSpeed(previewSpeedMult());
+  const preview::Now n = preview::now(a);
+  if (n && !n.inSong) {  // (the song's own sound keeps the song's pitch and length; an editor's take is its own)
+    a.engine.setPreviewPitch(previewPitchSt());
+    a.engine.setPreviewSpeed(previewSpeedMult());
+  }
   a.engine.setPreviewQuant(static_cast<AudioEngine::PreviewQuant>(std::clamp(previewQuant(), 0, static_cast<int>(AudioEngine::PreviewQuant::Count) - 1)));
 }
 
-void scrubPreview(App& a, const std::string& path, double normPos) {
-  const double clamped = std::clamp(normPos, 0.0, 0.999);
-  if (a.engine.previewing() && gPreviewActivePath == path) {
-    a.engine.seekPreview(clamped);
-  } else {
-    previewFile(a, path, clamped, true);
-  }
+void scrubPreview(App& a, const std::string& path, double normPos) { preview::jump(a, preview::fileSource(path), "browser", std::clamp(normPos, 0.0, 0.999), 1.0, false); }
+
+void previewFile(App& a, const std::string& path, double startNorm) { preview::play(a, preview::fileSource(path), "browser", startNorm); }
+
+namespace {
+AudioEngine::PreviewQuant quantNow() {
+  return static_cast<AudioEngine::PreviewQuant>(std::clamp(previewQuant(), 0, static_cast<int>(AudioEngine::PreviewQuant::Count) - 1));
+}
+// K-407: a loop follows the tempo and the song's beat, a one-shot does not. `m`: what the index knows of the file.
+SoundTempo tempoFrom(const std::string& path, const browse::FileMeta& m, double seconds, loopfile::Info& li, bool& hasLoopInfo) {
+  SoundTempo t;
+  hasLoopInfo = loopFacts(path, li);
+  auto tagged = [&m](const char* w) { return std::find(m.fileTags.begin(), m.fileTags.end(), w) != m.fileTags.end(); };
+  const bool says = (hasLoopInfo && (li.loop || slicedLoop(li))) || tagged("loop");
+  t.bpm = hasLoopInfo && li.bpm > 0 ? li.bpm : m.bpm;
+  if (t.bpm <= 0) t.bpm = browse::bpmFromName(fs::path(path).filename().string());
+  t.repeats = !tagged("one-shot") && (says || seconds >= 0.9);
+  t.follows = (t.repeats && t.bpm > 0) || (hasLoopInfo && slicedLoop(li) && li.beats > 0);
+  if (hasLoopInfo && (li.loop || slicedLoop(li)) && li.beats > 0) t.beats = li.beats * 4.0 / (li.sigDen > 0 ? li.sigDen : 4);  // K-627: its own word on its length
+  return t;
+}
+}  // namespace
+
+SoundTempo soundTempo(const std::string& path, double seconds) {
+  browse::FileMeta m;
+  if (!index().lookup(path, m)) m = browse::Index::describe(path, false);
+  loopfile::Info li;
+  bool has = false;
+  return tempoFrom(path, m, seconds, li, has);
 }
 
-void previewFile(App& a, const std::string& path, double startNorm, bool immediate) {
-  if (browse::kindOf(path) == Kind::Instrument && !remotefs::isRemote(path)) {  // K-144: a note of the map, rendered on a worker
-    gPreviewActivePath = path;
-    previewInstrument(path);
-    return;
-  }
-  if (remotefs::isRemote(path)) {  // K-42: read on a background decoder and heard when it has arrived
-    gPreviewActivePath = path;
-    a.previewWhenReady(path);
-    return;
-  }
-  SamplePtr s = sampleCache().get(path);
-  if (!s) {
-    a.notify("Cannot decode " + fs::path(path).filename().string(), true);
-    return;
-  }
-  gPreviewActivePath = path;
+PreviewStart previewStart(App& a, const std::string& path) {
+  if (!previewSync()) return PreviewStart::SyncOff;
+  static std::string known;  // (the file is read once per selection and once more when its facts are in)
+  static bool knownMeta = false, follows = false;
+  browse::FileMeta meta;
+  const bool has = index().lookup(path, meta) && meta.analysed;
+  if (known != path || knownMeta != has) known = path, knownMeta = has, follows = soundTempo(path, meta.seconds).follows;
+  if (!follows) return PreviewStart::NoTempo;
+  return a.engine.playing() ? PreviewStart::Waits : PreviewStart::Stopped;
+}
+
+void previewRendered(App& a, const std::string& path, SamplePtr s, const PreviewInfo& info, const Song& one, double startNorm, bool exact) {
+  AudioEngine::PreviewOptions opt;
+  opt.sampleBpm = one.tempo;
+  opt.loopBeats = one.playlist.empty() ? 0.0 : static_cast<double>(one.playlist[0].length) / one.ppq;
+  opt.synced = previewSync() && soundTempo(path, s->seconds()).repeats;
+  opt.quant = quantNow();
+  opt.startNorm = startNorm;
+  opt.exact = exact;
+  a.engine.preview(std::move(s), opt, info);
+}
+
+void previewDecoded(App& a, const std::string& path, SamplePtr s, const PreviewInfo& info, double startNorm, bool exact) {
   // Remember what we learnt (files outside the indexed folders too).
   browse::FileMeta meta;
   if (!index().lookup(path, meta) || !meta.analysed) {
@@ -2356,15 +2595,9 @@ void previewFile(App& a, const std::string& path, double startNorm, bool immedia
     }
     index().put(meta);
   }
-  // Classify loop vs one-shot (K-407): one-shots stay unsynced; loops sync to tempo & transport phase.
   loopfile::Info li;
-  const bool hasLoopInfo = loopFacts(path, li);
-  const bool taggedOneShot = std::find(meta.fileTags.begin(), meta.fileTags.end(), "one-shot") != meta.fileTags.end();
-  const bool taggedLoop = (hasLoopInfo && (li.loop || slicedLoop(li))) ||
-                          std::find(meta.fileTags.begin(), meta.fileTags.end(), "loop") != meta.fileTags.end();
-  double loopBpm = (hasLoopInfo && li.bpm > 0) ? li.bpm : meta.bpm;
-  if (loopBpm <= 0) loopBpm = browse::bpmFromName(fs::path(path).filename().string());
-  const bool isLoop = !taggedOneShot && loopBpm > 0.0 && (taggedLoop || s->seconds() >= 0.9);
+  bool hasLoopInfo = false;
+  const SoundTempo t = tempoFrom(path, meta, s->seconds(), li, hasLoopInfo);
 
   // K-161: a sliced loop previews at the song tempo (with K-407 phase lock + K-417 pitch).
   if (previewSync() && hasLoopInfo && slicedLoop(li) && li.beats > 0 && a.doc.song().tempo > 0 && s->sampleRate > 0) {
@@ -2400,25 +2633,27 @@ void previewFile(App& a, const std::string& path, double startNorm, bool immedia
     AudioEngine::PreviewOptions opt;
     opt.synced = true;
     opt.sampleBpm = songBpm;  // already rendered at songBpm; AudioEngine tracks live tempo changes + phase lock
-    opt.quant = static_cast<AudioEngine::PreviewQuant>(std::clamp(previewQuant(), 0, static_cast<int>(AudioEngine::PreviewQuant::Count) - 1));
+    opt.loopBeats = t.beats;
+    opt.quant = quantNow();
+    opt.exact = exact;
     opt.speedMult = previewSpeedMult();
     opt.pitchSemitones = previewPitchSt();
     opt.startNorm = startNorm;
-    opt.immediate = immediate;
-    a.engine.preview(last, opt);
+    a.engine.preview(last, opt, info);
     return;
   }
 
   // K-407 + K-416 + K-417: realtime stretched preview on the audio thread (zero RT allocs).
   AudioEngine::PreviewOptions opt;
-  opt.synced = previewSync() && isLoop;
-  opt.sampleBpm = opt.synced ? loopBpm : 0.0;
-  opt.quant = static_cast<AudioEngine::PreviewQuant>(std::clamp(previewQuant(), 0, static_cast<int>(AudioEngine::PreviewQuant::Count) - 1));
+  opt.synced = previewSync() && t.repeats && t.bpm > 0;
+  opt.sampleBpm = opt.synced ? t.bpm : 0.0;
+  opt.loopBeats = opt.synced ? t.beats : 0.0;
+  opt.quant = quantNow();
+  opt.exact = exact;
   opt.speedMult = previewSpeedMult();
   opt.pitchSemitones = previewPitchSt();
   opt.startNorm = startNorm;
-  opt.immediate = immediate || !opt.synced;
-  a.engine.preview(s, opt);
+  a.engine.preview(s, opt, info);
 }
 
 }  // namespace gl::browserui

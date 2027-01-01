@@ -305,7 +305,7 @@ void testHexCorpus() {
 // ----------------------------------------------------------- Pocket Synth
 void testPocketSynth() {
   const PluginInfo* info = findPlugin("gl.pocketsynth");
-  expect(info && info->params.size() == 43, "pocket: 43 reference parameters");
+  expect(info && info->params.size() == 44, "pocket: 43 reference parameters + Level (K-481)");
   if (!info) return;
   PluginState s = defaultPluginState("gl.pocketsynth");
   Buf b = render(s, {{60, 0.8f}}, 1.0, 0.5);
@@ -534,6 +534,17 @@ void testTwinRef() {
   s.params[st::TsDlyOn] = 1, s.params[st::TsDlyWet] = 0.5f, s.params[st::TsDlyFb] = 0.5f;
   const Buf f = render(s, {{57, 1.f}, {64, 0.7f}}, 2.0, 0.5);
   expect(f.finite() && f.rms(30000, 88000) > 1e-4, "twin ref: FX chain renders (tails after release)");
+  // K-535 F1: the Level law spans -36..+60 dB (the reference's own law, kept); the output is clipped to ±1
+  // like the drum reference, so full Level can no longer put +53 dBFS into the mix or a float render.
+  PluginState loud = defaultPluginState("gl.twinstring");
+  loud.params[st::TsLevel] = 1.f;
+  const Buf h = render(loud, {{60, 0.78125f}}, 2.0, 1.5);
+  std::printf("# twin ref full Level peak %.3f\n", h.peak());
+  expect(h.finite() && h.rms(4410, 60000) > 1e-3 && h.peak() <= 1.0001, "twin ref: full Level sounds, clipped to ±1 (K-535 F1)");
+  // Below full scale nothing changes: the default patch peaks well under 1 and renders as before.
+  const Buf q = render(defaultPluginState("gl.twinstring"), {{60, 0.78125f}}, 1.0, 0.8);
+  std::printf("# twin ref default peak %.4f\n", q.peak());
+  expect(q.peak() > 0.05 && q.peak() < 0.9, "twin ref: the default patch stays below full scale (unclipped)");
 }
 
 // ------------------------------------------------- Kepler reference effects

@@ -15,6 +15,10 @@
 //                               [max] items (default 3000); a swept window that scrolls is
 //                               scrolled on and swept again until its end. Ends with "idsweep done ..."
 //                               and the signal idsweep-done ("waitfor idsweep-done <s>")
+//   popupcheck on|off           (K-678) reports every popup id that two controls ask for in one frame
+//                               ("popupshare": their menus or lists come up as one) and every popup
+//                               that was opened but that nothing shows ("popuplost")
+//   popups                      (K-678) the open popups: the string id, how many controls drew into it
 //   idsweep stop                ends the sweep now
 //   idsweep demo [frames]       a small window with two buttons of one ID, for [frames] frames
 //                               (default 600): the check's own check

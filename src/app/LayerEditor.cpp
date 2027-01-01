@@ -1,5 +1,6 @@
 // Gridline — K-169: the layer editor (see LayerEditor.h).
 #include "LayerEditor.h"
+#include "A11yTree.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -12,8 +13,11 @@
 #include "../core/Params.h"
 #include "../core/Presets.h"
 #include "App.h"
+#include "PluginUI.h"
+#include "CountBadge.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace fs = std::filesystem;
 
@@ -178,6 +182,7 @@ void toolbar(App& a, const Channel& l, float width) {
     ImGui::SetNextItemWidth(260);
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     const bool enter = ImGui::InputText("##lsname", gUi.saveName, sizeof gUi.saveName, ImGuiInputTextFlags_EnterReturnsTrue);
+    a11ytree::node(a11y::Role::TextField, i18n::tr("Preset name"), gUi.saveName);  // K-475
     std::vector<std::string> leftOut;
     layer::presetToJson(a.doc.song(), id, &leftOut);
     for (const auto& n : leftOut) ImGui::TextDisabled(i18n::tr("%s shares its mixer track: its effects are not saved"), n.c_str());
@@ -255,7 +260,7 @@ void zoneBar(App& a, const Channel& l, const Channel& c, ImVec2 p, float w, floa
   // Fade handles: small squares on the top corners.
   dl->AddRectFilled(ImVec2(fl - 3, top - 3), ImVec2(fl + 3, top + 3), P.paper);
   dl->AddRectFilled(ImVec2(fh - 3, top - 3), ImVec2(fh + 3, top + 3), P.paper);
-  dev = {p.x, p.y, p.x + w, p.y + h, x0, x1};
+  dev.x0 = p.x, dev.y0 = p.y, dev.x1 = p.x + w, dev.y1 = p.y + h, dev.zx0 = x0, dev.zx1 = x1;
   // Range text inside the bar when it fits.
   {
     const std::string r = vel ? std::to_string(lo) + " - " + std::to_string(hi) : tools::pitchName(lo) + " - " + tools::pitchName(hi);
@@ -303,14 +308,14 @@ void zoneBar(App& a, const Channel& l, const Channel& c, ImVec2 p, float w, floa
     const int width = zhi - zlo;
     switch (gUi.dragPart) {
       case 1: {
-        const int nlo = std::clamp(zlo + d, 0, 127 - width);
+        const int nlo = gl::clampSafe(zlo + d, 0, 127 - width);
         zlo = nlo, zhi = nlo + width;
         break;
       }
-      case 2: zlo = std::clamp(zlo + d, 0, zhi); break;
-      case 3: zhi = std::clamp(zhi + d, zlo, 127); break;
-      case 4: zfl = std::clamp(zfl + d, 0, width + 1); break;
-      case 5: zfh = std::clamp(zfh - d, 0, width + 1); break;
+      case 2: zlo = gl::clampSafe(zlo + d, 0, zhi); break;
+      case 3: zhi = gl::clampSafe(zhi + d, zlo, 127); break;
+      case 4: zfl = gl::clampSafe(zfl + d, 0, width + 1); break;
+      case 5: zfh = gl::clampSafe(zfh - d, 0, width + 1); break;
       default: break;
     }
     layer::setZone(a.doc, l.id, nz, 0x4C5A000000000000ull ^ c.id);
@@ -364,12 +369,13 @@ void lanes(App& a, const Channel& l, float width) {
     const ObjectId kid = c->id;
     ImGui::PushID(static_cast<int>(kid));
     const ImVec2 r0 = ImGui::GetCursorScreenPos();
-    const float cy = r0.y + kRowH * 0.5f;
+    const float cy = r0.y + (kRowH - 2) * 0.5f;  // the middle of the row's face: every control stands on it
+    const float buttonY = std::floor(cy - ImGui::GetFrameHeight() * 0.5f);
     dl->AddRectFilled(r0, ImVec2(r0.x + kLeftW - 6, r0.y + kRowH - 2), i % 2 ? P.surface800 : P.surface700, 3);
     // Grip: drag to reorder.
     ImGui::SetCursorScreenPos(ImVec2(r0.x + 2, r0.y + 6));
     ImGui::InvisibleButton("##grip", ImVec2(16, kRowH - 14));
-    ui::drawIcon(dl, ui::Icon::GripDots, ImVec2(r0.x + 10, cy - 1), 14, ImGui::IsItemHovered() ? P.text : P.textFaint);
+    ui::drawIcon(dl, ui::Icon::GripDots, ImVec2(r0.x + 10, cy), 14, ImGui::IsItemHovered() ? P.text : P.textFaint);
     ui::Hint("Drag to reorder the children (the order the Cycle mode follows)");
     if (ImGui::BeginDragDropSource()) {
       const int idx = static_cast<int>(i);
@@ -392,28 +398,36 @@ void lanes(App& a, const Channel& l, float width) {
       // The overlap check counts the clipped boxes only.
       for (size_t t = gTexts.size() - 2; t < gTexts.size(); ++t) gTexts[t].b.x = std::min(gTexts[t].b.x, r0.x + 170);
     }
+    DevState::Lane dev;
+    dev.mid = cy;
+    auto centre = [&] { dev.centres.push_back((ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f); };
     // Activity lamp.
     float peak = 0;
     if (auto rt = a.builder.channelRuntime(kid)) peak = rt->peak.load(std::memory_order_relaxed);
     ui::Led(dl, ImVec2(r0.x + 166, cy), 3, peak > 1e-4f, std::min(1.0f, peak * 2));
+    dev.centres.push_back(cy);
     // Mute / solo.
     const LayerZone z = layer::zoneOf(l, kid);
-    ImGui::SetCursorScreenPos(ImVec2(r0.x + 174, cy - 10));
+    ImGui::SetCursorScreenPos(ImVec2(r0.x + 174, buttonY));
     if (ui::TextButton(c->muted ? "M##m" : "M##u", c->muted, 22, "Mute this child (its channel)"))
       a.doc.editChannel(kid, "mute channel", [](Channel& x) { x.muted = !x.muted; });
-    ImGui::SetCursorScreenPos(ImVec2(r0.x + 200, cy - 10));
+    centre();
+    ImGui::SetCursorScreenPos(ImVec2(r0.x + 200, buttonY));
     if (ui::TextButton(z.solo ? "S##s" : "S##n", z.solo, 22, "Solo this child inside the layer (the other children go quiet)")) {
       LayerZone nz = z;
       nz.solo = !nz.solo;
       layer::setZone(a.doc, l.id, nz);
     }
+    centre();
     // Level / pan knobs (the child's channel strip).
     ImGui::SetCursorScreenPos(ImVec2(r0.x + 232, cy - 12));
     ui::ParamKnob("##lvl", channelParam(kid, ChannelParam::Volume), 12);
+    centre();
     ImGui::SetCursorScreenPos(ImVec2(r0.x + 268, cy - 12));
     ui::ParamKnob("##pan", channelParam(kid, ChannelParam::Pan), 12, nullptr, true);
+    centre();
     // Transpose (the layer's notes only).
-    ImGui::SetCursorScreenPos(ImVec2(r0.x + 300, cy - ImGui::GetFrameHeight() * 0.5f));
+    ImGui::SetCursorScreenPos(ImVec2(r0.x + 300, buttonY));
     int tr = z.transpose;
     ImGui::SetNextItemWidth(44);
     if (ImGui::DragInt("##tr", &tr, 0.15f, -48, 48, tr > 0 ? "+%d" : "%d")) {
@@ -423,8 +437,8 @@ void lanes(App& a, const Channel& l, float width) {
     }
     if (ImGui::IsItemDeactivated()) a.doc.endGesture();
     ui::Hint("Transpose: semitones added to the notes this child plays from the layer");
+    centre();
     // Zone bar.
-    DevState::Lane dev;
     zoneBar(a, l, *c, ImVec2(zoneX, r0.y + 1), zoneW, kRowH - 4, dev);
     gBuild.lanes.push_back(dev);
     // Row context menu and drop target (reorder).
@@ -464,7 +478,7 @@ void lanes(App& a, const Channel& l, float width) {
   const bool full = l.layer.size() >= static_cast<size_t>(kMaxLayerChildren);
   ImGui::InvisibleButton("##adddrop", ImVec2(width, addH));
   const bool hov = ImGui::IsItemHovered() || (ImGui::GetDragDropPayload() && ImGui::IsMouseHoveringRect(r0, ImVec2(r0.x + width, r0.y + addH)));
-  dl->AddRect(ImVec2(r0.x + 0.5f, r0.y + 3.5f), ImVec2(r0.x + width - 0.5f, r0.y + addH - 0.5f), hov ? P.accent : P.line, 4.0f, 0, 1.0f);
+  dl->AddRect(ImVec2(r0.x, r0.y + 3.0f), ImVec2(r0.x + width, r0.y + addH), hov ? P.accent : P.line, 4.0f, 0, 1.0f);
   if (ImGui::BeginDragDropTarget()) {
     if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("GL_CHANNEL")) {
       const ObjectId cid = *static_cast<const ObjectId*>(pl->Data);
@@ -492,7 +506,7 @@ void lanes(App& a, const Channel& l, float width) {
     }
     if (ImGui::BeginMenu(i18n::tr("New instrument"))) {
       for (const CatalogGroup& g : catalogGroups(PluginKind::Generator)) {  // each category once
-        ui::Label(g.category.c_str());
+        ui::Label(i18n::tr(g.category.c_str()));
         for (const PluginInfo* p : g.items)
           if (ImGui::MenuItem((p->name + "##n" + p->type).c_str()))
             a.later([&a, lid = l.id, name = p->name, type = p->type] { addNewChild(a, lid, name, type); });  // next frame, as above
@@ -584,12 +598,7 @@ void macros(App& a, const Channel& l, float width) {
       else ImGui::OpenPopup("##mapmenu");
     }
     noteItem(learning ? "learn" : "Map");
-    if (n > 0) {
-      const std::string cnt = std::to_string(n);
-      dl->AddCircleFilled(ImVec2(cx + r + 4, row.y + 8), 7, P.accent);
-      const ImVec2 ts = mono->CalcTextSizeA(fs, 1e9f, 0, cnt.c_str());
-      dl->AddText(mono, fs, ImVec2(std::round(cx + r + 4 - ts.x * 0.5f), std::round(row.y + 8 - ts.y * 0.5f)), P.paper, cnt.c_str());
-    }
+    if (n > 0) ui::CountBadge(dl, mono, ImVec2(cx + r + 4, row.y + 8), n);
     if (ImGui::BeginPopup("##mapmenu")) {
       if (ImGui::MenuItem(i18n::tr("Learn: move a control now"))) {
         gUi.learning = k;
@@ -638,29 +647,39 @@ void macros(App& a, const Channel& l, float width) {
     ImGui::Dummy(ImVec2(width, ImGui::GetFontSize() + 4));
   }
   std::vector<ParamId> remove;
+  // K-570 g: From [track] 0%   To [track] 100%, the words before the tracks; room for them in every language.
+  const char* const fromT = i18n::tr(C_("range", "From"));
+  const char* const toT = i18n::tr(C_("range", "To"));
+  const float fromW = ImGui::CalcTextSize(fromT).x, toW = ImGui::CalcTextSize(toT).x, rangeW = 186.0f;
+  const float rangesW = fromW + toW + 2.0f * rangeW + 4.0f * theme::kS2 + theme::kS4 + ImGui::GetFrameHeight();
   for (const ModLink* ml : links) {
     const ParamId t{ml->owner, ml->index};
-    ImGui::PushID(static_cast<int>(t.packed() & 0x7FFFFFFF));
+    const pui::ParamIds ids(t);  // K-680
     const ImVec2 q = ImGui::GetCursorScreenPos();
     const float h = ImGui::GetFrameHeight();
-    dl->PushClipRect(q, ImVec2(q.x + width - 300, q.y + h), true);
+    dl->PushClipRect(q, ImVec2(q.x + width - rangesW - 12.0f, q.y + h), true);
     text(dl, ImVec2(q.x + 4, q.y + (h - ImGui::GetFontSize()) * 0.5f), P.text, paramDisplayName(s, t));
     dl->PopClipRect();
-    gTexts.back().b.x = std::min(gTexts.back().b.x, q.x + width - 300);
+    gTexts.back().b.x = std::min(gTexts.back().b.x, q.x + width - rangesW - 12.0f);
     float mn = ml->min * 100, mx = ml->max * 100;
     const uint64_t key = t.packed() ^ 0x4C4D000000000000ull;
-    ImGui::SetCursorScreenPos(ImVec2(q.x + width - 292, q.y));
-    ImGui::SetNextItemWidth(118);
-    if (ImGui::SliderFloat("##min", &mn, 0, 100, i18n::tr("from %.0f%%"))) a.doc.editModLink(t, "change link range", [&](ModLink& x) { x.min = mn / 100; }, key ^ 1);
-    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+    ImGui::SetCursorScreenPos(ImVec2(q.x + width - rangesW, q.y));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(theme::vec(P.textDim), "%s", fromT);
     ImGui::SameLine(0, theme::kS2);
-    ImGui::SetNextItemWidth(118);
-    if (ImGui::SliderFloat("##max", &mx, 0, 100, i18n::tr("to %.0f%%"))) a.doc.editModLink(t, "change link range", [&](ModLink& x) { x.max = mx / 100; }, key ^ 2);
+    ImGui::SetNextItemWidth(rangeW);
+    if (ImGui::SliderFloat("##min", &mn, 0, 100, "%.0f%%")) a.doc.editModLink(t, "change link range", [&](ModLink& x) { x.min = mn / 100; }, key ^ 1);
+    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+    ImGui::SameLine(0, theme::kS4);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(theme::vec(P.textDim), "%s", toT);
+    ImGui::SameLine(0, theme::kS2);
+    ImGui::SetNextItemWidth(rangeW);
+    if (ImGui::SliderFloat("##max", &mx, 0, 100, "%.0f%%")) a.doc.editModLink(t, "change link range", [&](ModLink& x) { x.max = mx / 100; }, key ^ 2);
     if (ImGui::IsItemDeactivated()) a.doc.endGesture();
     ImGui::SameLine(0, theme::kS2);
     if (ui::IconButton("##rm", ui::Icon::Close, false, h, "Remove this target")) remove.push_back(t);
     ImGui::SetCursorScreenPos(ImVec2(q.x, q.y + h + 4));
-    ImGui::PopID();
   }
   for (const ParamId& t : remove) a.doc.removeModLink(t);
   ImGui::Dummy(ImVec2(width, 2));

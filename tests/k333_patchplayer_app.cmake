@@ -1,5 +1,5 @@
 # Gridline - K-333: the Patch Player in the real app (hidden, isolated config and HOME, SDL's dummy
-# audio driver), in the Studio, Clips, Smooth and Tracker layouts, with an SF2 bank the pack test writes:
+# audio driver), in the Studio and Tracker layouts, with an SF2 bank the pack test writes:
 #   1. a patch of the bank dragged from the browser onto the rack makes a Patch Player channel playing
 #      it (named after it), and its window opens on the Patches tab;
 #   2. the patch list's search, a row picked in the list, the Sound tab;
@@ -45,7 +45,7 @@ function(check msg)
   message(STATUS "ok - ${msg}")
 endfunction()
 
-foreach(layout studio live logic tracker)
+foreach(layout studio tracker)
   set(tag pp_${layout})
   run(${tag} ${layout} "4 browser drag \"${SF}#patch=0:48\"
 6 patchplayer open
@@ -82,4 +82,4 @@ foreach(layout studio live logic tracker)
   check("${layout}: Sends to mixer routes reverb and chorus to tracks with Gridline's effects"
         out MATCHES "PATCHPLAYER [^\n]*sends=gl.reverb,gl.chorus undo=\"send reverb and chorus to mixer tracks\"")
 endforeach()
-message(STATUS "k333: the Patch Player from the browser, its editor, patch drops, undo and sends in every layout")
+message(STATUS "k333: the Patch Player from the browser, its editor, patch drops, undo and sends in Studio and the Tracker")

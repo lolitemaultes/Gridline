@@ -28,7 +28,7 @@ std::string PercentText(double frac);
 // One row, always: `text` fitted to `w` (ellipsis at the end, or in the middle for a path; the
 // whole text on hover when cut), or an empty row when there is no text. Exactly `w` wide.
 void Line(const char* text, float w, ImU32 col, bool path = false);
-// `rows` rows of `w` reserved at the cursor, `text` wrapped inside them (cut past the last row);
+// `rows` rows of `w` reserved at the cursor, `text` wrapped inside them (it ends with the last row, whose tails stay whole);
 // empty text leaves the rows blank. The window never grows or shrinks for it.
 void WrappedRows(const char* text, float w, int rows, ImU32 col);
 // The height of `rows` text rows as WrappedRows reserves them.

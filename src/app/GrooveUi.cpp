@@ -1,7 +1,6 @@
 // Gridline — K-151: swing presets in the interface (see GrooveUi.h).
 #include "GrooveUi.h"
 #include "../core/Lanes.h"
-#include "LiveLook.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -10,8 +9,10 @@
 #include <map>
 #include "../../third_party/imgui/imgui.h"
 #include "../core/I18n.h"
+#include "../core/KeyCaps.h"
 #include "../core/Params.h"
 #include "../core/Presets.h"
+#include "../core/GsfPath.h"
 #include "../engine/WarpOps.h"
 #include "../host/net/Http.h"
 #include "App.h"
@@ -19,6 +20,8 @@
 #include "DialogLayout.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "GsfLive.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::grooveui {
 
@@ -68,6 +71,7 @@ void presetRow(App& a, const gv::Preset& p, const std::string& label) {
   const Song& s = a.doc.song();
   const bool on = s.groove.preset == fullName(p) && gv::matches(s, p);
   if (ImGui::MenuItem(label.c_str(), nullptr, on)) applyLater(a, p);
+  { const std::string k = p.factory ? gsf::camel(p.name) : std::string(); gsf::live::item(((p.factory ? "preset[#preset:" : "userPreset[#preset:") + (k.empty() ? gsf::live::idKey(ImGui::GetItemID()) : k) + "]").c_str()); }  // K-482 H1: preset[#preset:gentle16ths]; a user's preset by its id: its file name is the user's text
   devRec("item " + fullName(p));
   ui::Hint(gv::feelText(p.shape, p.amount));
 }
@@ -148,17 +152,30 @@ void presetMenuItems(App& a) {
     fs::create_directories(fs::u8path(gv::grooveFolder(libraryRoot(a))), ec);
     http::reveal(gv::grooveFolder(libraryRoot(a)));
   }
-  if (!livelook::active(a)) {  // checkpoint 52 (N50-09): a piano roll row, Studio's
-    ImGui::Separator();
-    const bool notes = a.doc.song().swingNotes;
-    if (ImGui::MenuItem(i18n::tr("Swing piano roll notes"), nullptr, notes)) toggleSwingNotesLater(a);
-    devRec("menu notes");
-  }
+  // checkpoint 52 (N50-09): a piano roll row
+  ImGui::Separator();
+  const bool notes = a.doc.song().swingNotes;
+  if (ImGui::MenuItem(i18n::tr("Swing piano roll notes"), nullptr, notes)) toggleSwingNotesLater(a);
+  devRec("menu notes");
+}
+
+// The chip's name in the interface language: the built-in states translated, a preset's own name kept.
+std::string chipText(const Song& s, const std::string& label) {
+  const std::string& preset = s.groove.preset;
+  if (!preset.empty()) return label == preset ? preset : keycaps::fill(i18n::N_("%s (edited)"), {preset});
+  if (label == "Straight") return i18n::tr(C_("swing", "Straight"));
+  if (label == "Step swing") return i18n::tr("Step swing");
+  return i18n::tr("Custom groove");
+}
+
+float chipNeed(App& a) {
+  const Song& s = a.doc.song();
+  return std::ceil(ImGui::CalcTextSize(("      " + chipText(s, gv::chipLabel(s, presets(a)))).c_str()).x) + theme::kS2 * 2 + 16;
 }
 
 void chip(App& a, float width) {
   const Song& s = a.doc.song();
-  const std::string label = gv::chipLabel(s, presets(a));
+  const std::string label = chipText(s, gv::chipLabel(s, presets(a)));
   const float fh = ImGui::GetFrameHeight();
   const ImVec2 p = ImGui::GetCursorScreenPos();
   ImDrawList* dl = ImGui::GetWindowDrawList();  // (once open, the current window is the popup)
@@ -300,7 +317,7 @@ bool swingClip(App& a, ObjectId clip, const TempoMap& tm, double strength) {
   Clip after = *c;
   const int n = grooveAudioClip(a.doc.song(), after, tm, strength);
   if (!(after.warp == c->warp)) a.doc.editClip(clip, "swing the audio clip", [&after](Clip& k) { k.warp = after.warp; });
-  a.setHint(std::to_string(n) + " " + i18n::tr("transients moved to the swing"));
+  a.setHint(i18n::plural(n, "%d transient moved to the swing", "%d transients moved to the swing"));
   return n > 0;
 }
 
@@ -364,7 +381,7 @@ void lane(App& a, int which, ImVec2 size) {
   }
   if (E.dragLane == which && ImGui::IsItemActive()) {
     const ImVec2 m = ImGui::GetIO().MousePos;
-    const int k = std::clamp(static_cast<int>((m.x - p0.x) / cw), 0, n - 1);
+    const int k = gl::clampSafe(static_cast<int>((m.x - p0.x) / cw), 0, n - 1);
     float v = std::clamp((mid - m.y) / (size.y * 0.5f - 4), -1.0f, 1.0f);
     if (ImGui::GetIO().KeyAlt) v = std::round(v * 20.0f) / 20.0f;  // Alt: steps of 2.5 %
     if (std::fabs(v) < 0.03f) v = 0;  // the centre line catches
@@ -438,7 +455,7 @@ void drawEditor(App& a) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("Grid"));
     ImGui::SameLine(0, 6);
-    static const char* const grids[] = {i18n::N_("Step"), i18n::N_("8ths"), i18n::N_("16ths"), i18n::N_("32nds")};
+    static const char* const grids[] = {C_("grid step", "Step"), i18n::N_("8ths"), i18n::N_("16ths"), i18n::N_("32nds")};
     static const char* const gridHints[] = {i18n::N_("The pattern's step (16ths in a 16-step pattern)"), i18n::N_("Eighth notes"),
                                             i18n::N_("Sixteenth notes, whatever the pattern's steps"), i18n::N_("Thirty-second notes")};
     int grid = s.groove.shape.grid;

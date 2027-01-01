@@ -58,15 +58,25 @@ bool assigned(const Song& s, ObjectId owner, int k) {
 }
 
 std::vector<ParamId> assignedMacros(const Song& s) {
+  // K-471 P4: read every frame (browser, pattern automation menu). The same answer as assigned() for each
+  // owner and macro, but from each owner's own macros and one pass over the links, with no look-up of the
+  // owner in the song's lists (each mixer track's id used to be searched through every channel first).
+  // Ids are unique in a song, so an owner's own macros are what find() returns for it.
+  std::set<std::pair<ObjectId, int>> linked;
+  for (const auto& l : s.modLinks)
+    if (l.sourceSlot == kLayerMacroSlot && l.sourceOutput >= 0 && l.sourceOutput < kLayerMacros) linked.insert({l.sourceOwner, l.sourceOutput});
+  auto on = [&](ObjectId owner, int k, const LayerMacro& m) { return !m.name.empty() || linked.count({owner, k}) > 0; };
   std::vector<ParamId> out;
   for (int k = 0; k < kPerfMacros; ++k)  // K-100: the performance macros first
-    if (assigned(s, kSongId, k)) out.push_back(layerMacroParam(kSongId, k));
+    if (on(kSongId, k, s.perform.macros[static_cast<size_t>(k)])) out.push_back(layerMacroParam(kSongId, k));
   for (const auto& c : s.channels)
-    for (int k = 0; k < kLayerMacros; ++k)
-      if (assigned(s, c.id, k)) out.push_back(layerMacroParam(c.id, k));
+    if (c.id != kNoId)
+      for (int k = 0; k < kLayerMacros; ++k)
+        if (on(c.id, k, c.macros[static_cast<size_t>(k)])) out.push_back(layerMacroParam(c.id, k));
   for (const auto& m : s.mixer)
-    for (int k = 0; k < kLayerMacros; ++k)
-      if (assigned(s, m.id, k)) out.push_back(layerMacroParam(m.id, k));
+    if (m.id != kNoId)
+      for (int k = 0; k < kLayerMacros; ++k)
+        if (on(m.id, k, m.macros[static_cast<size_t>(k)])) out.push_back(layerMacroParam(m.id, k));
   return out;
 }
 

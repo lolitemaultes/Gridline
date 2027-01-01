@@ -20,12 +20,14 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "../../core/TimeWarp.h"
 #include "../../core/Types.h"
 #include "../../engine/Sample.h"
 
 namespace gl {
 struct Song;
 class Generator;
+class Document;
 }
 
 namespace gl::packs::seltmann {
@@ -138,6 +140,7 @@ void buildPeaks(const Sample& s, Peaks& p);
 // cached in memory and, with a cache directory, on disk.
 struct Job {
   std::string path;
+  bool folded = false;  // the 5.1 / 7.1 file is read folded to stereo (as the song that asked reads it)
   std::atomic<float> progress{0};
   std::atomic<int> state{0};  // 0 running, 1 done, 2 failed
   std::atomic<bool> cancel{false};
@@ -177,10 +180,12 @@ void setWarpCapsForTest(int64_t fileBytes, int64_t totalBytes);
 WarpStats warpStatsForTest();
 void resetWarpPeakForTest();  // (and worstLateSeconds)
 // Tests: a log of the renders the warp service makes (when each was there, in seconds on
-// std::chrono::steady_clock, its tempo and the beats it covers), kept while on; turning it on or
-// off clears it.
+// std::chrono::steady_clock, its tempo, the beats it covers and the file it is of), kept while on;
+// turning it on or off clears it. The renders of every file are in it, also one the worker still
+// finishes for an instrument that is gone (K-610): only `file`'s own can be played by its voices.
 struct WarpLogEntry {
   double at = 0, tempo = 0, beatA = 0, beatB = 0;
+  const Sample* file = nullptr;  // (to compare, never to read: it may be freed)
 };
 void setWarpLogForTest(bool on);
 std::vector<WarpLogEntry> warpLogForTest();
@@ -504,6 +509,33 @@ ObjectId sendPatternToSong(Song& s, ObjectId channel, const Model& m, const std:
                            Tick at = 0, bool link = false);
 // Bars a rendered pattern loop lasts at its pattern speed (in the song's bars).
 double patternBars(const Model& m, const std::vector<float>& params, int beatsPerBar);
+
+// ------------------------------------------------------------------ K-505 a Kerf loop in Seltmann
+// What Kerf shows of its loop, in the frames of the sample it shows: with warp markers playing
+// (`warp.active()`), the warped sample, else the file itself. `cuts` are its region starts
+// (ascending), `end` the end of the last region (0: the shown sample's end). `beats`, when set,
+// are Kerf's detected beats (its beat-grid slicing; same frames, beat 0 on bar 1), else the grid
+// is straight at `bpm` from the loop's first frame. Per-region settings (pitch in semitones, gain
+// in dB, reverse) carry over where given.
+struct KerfLoop {
+  std::vector<int64_t> cuts;
+  int64_t end = 0;
+  double bpm = 0;
+  int beatsPerBar = 4;
+  std::shared_ptr<const Analysis> beats;
+  std::vector<WarpMarker> warp;  // Kerf's playing warp markers (empty: none)
+  std::vector<float> pitch, gain;
+  std::vector<bool> reverse;
+};
+// The Seltmann model of a Kerf loop on `src` (the file, never the warped render): one region per
+// Kerf region with the same start and end (warped frames mapped back to the file), the beat grid
+// at Kerf's tempo (with warp markers: the beats where the warped loop plays them), cut by hand,
+// and the sequence that plays every region once, in order. False when there is nothing to send.
+bool modelFromKerf(const Sample& src, const KerfLoop& k, Model& out);
+// One undo step ("Send to Seltmann"): `target` (a Seltmann channel) takes the file and the model,
+// or (target kNoId) a new Seltmann channel right after `kerf`, on the same mixer track, named
+// after the file. The Kerf channel never changes. Returns the Seltmann channel (kNoId: nothing done).
+ObjectId sendKerfLoop(Document& d, ObjectId kerf, ObjectId target, const std::string& path, const Model& m);
 
 // ------------------------------------------------------------------ live view (UI <- audio)
 // Generator::displayStep() packs what is playing: -1 idle, else

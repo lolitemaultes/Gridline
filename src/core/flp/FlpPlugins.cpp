@@ -9,22 +9,7 @@
 
 namespace gl::flp {
 
-std::map<std::string, PluginDecoder>& decoders() {
-  static std::map<std::string, PluginDecoder> d = [] {
-    std::map<std::string, PluginDecoder> m;
-    registerEffectDecoders(m);
-    registerGeneratorDecoders(m);
-    registerEffectDecoders2(m);     // second wave; never overrides the first
-    registerGeneratorDecoders2(m);
-    registerDecoders3(m);
-    registerDecoders4(m);
-    registerDecodersJ22(m);  // J-22: replaces earlier approximate instrument decoders
-    registerDecodersJ33(m);  // J-33: instrument exactness tier D
-    registerWrapperDecoder(m);  // third-party plugins (FlpWrapper.cpp)
-    return m;
-  }();
-  return d;
-}
+// decoders(): FlpDecoderTable.cpp (K-484: a single-plugin file has a table of its own).
 
 const Event* pluginState(const std::vector<Event>& events) { return find(events, 213); }
 

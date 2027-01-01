@@ -1,0 +1,286 @@
+--- topic
+id: plugin[gl.cvctl]
+kind: window
+title: Voltage Out
+summary: Turns the notes it plays into control voltages on audio outputs, for modular gear.
+keywords: [cv, voltage, modular, gate, pitch]
+tags: [plugins, controls]
+status: draft
+---
+Each of the two outputs sends pitch, gate, velocity, clock, trigger, a fixed value, run or reset. Pitch scale, voltage range, glide and the interface calibration set how the voltages come out.
+
+--- topic
+id: plugin[gl.cvctl]/params/leftSource
+kind: pluginParam
+param: 1
+title: Left source
+summary: What the left output sends: pitch, gate, velocity, clock, trigger, value, run or reset.
+keywords: [cv, source]
+tags: [plugins, instruments]
+status: draft
+---
+Pitch is 0 V at C4.
+
+--- topic
+id: plugin[gl.cvctl]/params/leftOffset
+kind: pluginParam
+param: 3
+title: Left offset
+summary: Shifts the left voltage up or down.
+keywords: [cv, offset]
+tags: [plugins, instruments]
+status: draft
+---
+In bipolar mode it moves by up to the full range either way. In unipolar mode the knob covers 0 to the top of the range, but exactly 0 adds nothing.
+
+--- topic
+id: plugin[gl.cvctl]/params/leftScale
+kind: pluginParam
+param: 5
+title: Left scale
+summary: Turns the left voltage down before the offset.
+keywords: [cv, scale, attenuate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvctl]/params/leftBipolar
+kind: pluginParam
+param: 7
+title: Left bipolar
+summary: How the left offset works: up and down, or upwards only.
+keywords: [cv, bipolar, unipolar]
+tags: [plugins, instruments]
+status: draft
+---
+It only changes the offset, not the source.
+
+--- topic
+id: plugin[gl.cvctl]/params/leftTrim
+kind: pluginParam
+param: 17
+title: Left trim
+summary: Adds up to 500 mV to the left output, up or down.
+keywords: [cv, trim, calibrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvctl]/params/leftFineScale
+kind: pluginParam
+param: 19
+title: Left fine scale
+summary: Scales the left output up or down by up to 10%.
+keywords: [cv, scale, calibrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvctl]/params/leftValue
+kind: pluginParam
+param: 21
+title: Left value
+summary: The fixed voltage the left output sends with the value source.
+keywords: [cv, value]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the source set to value.
+
+--- topic
+id: plugin[gl.cvctl]/params/rightSource
+kind: pluginParam
+param: 2
+title: Right source
+summary: What the right output sends: pitch, gate, velocity, clock, trigger, value, run or reset.
+keywords: [cv, source]
+tags: [plugins, instruments]
+status: draft
+---
+Pitch is 0 V at C4.
+
+--- topic
+id: plugin[gl.cvctl]/params/rightOffset
+kind: pluginParam
+param: 4
+title: Right offset
+summary: Shifts the right voltage up or down.
+keywords: [cv, offset]
+tags: [plugins, instruments]
+status: draft
+---
+In bipolar mode it moves by up to the full range either way. In unipolar mode the knob covers 0 to the top of the range, but exactly 0 adds nothing.
+
+--- topic
+id: plugin[gl.cvctl]/params/rightScale
+kind: pluginParam
+param: 6
+title: Right scale
+summary: Turns the right voltage down before the offset.
+keywords: [cv, scale, attenuate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvctl]/params/rightBipolar
+kind: pluginParam
+param: 8
+title: Right bipolar
+summary: How the right offset works: up and down, or upwards only.
+keywords: [cv, bipolar, unipolar]
+tags: [plugins, instruments]
+status: draft
+---
+It only changes the offset, not the source.
+
+--- topic
+id: plugin[gl.cvctl]/params/rightTrim
+kind: pluginParam
+param: 18
+title: Right trim
+summary: Adds up to 500 mV to the right output, up or down.
+keywords: [cv, trim, calibrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvctl]/params/rightFineScale
+kind: pluginParam
+param: 20
+title: Right fine scale
+summary: Scales the right output up or down by up to 10%.
+keywords: [cv, scale, calibrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvctl]/params/rightValue
+kind: pluginParam
+param: 22
+title: Right value
+summary: The fixed voltage the right output sends with the value source.
+keywords: [cv, value]
+tags: [plugins, instruments]
+status: draft
+---
+Only with the source set to value.
+
+--- topic
+id: plugin[gl.cvctl]/params/outputEnabled
+kind: pluginParam
+param: 0
+title: Output enabled
+summary: Turns the voltage output on.
+keywords: [output, enable]
+tags: [plugins, instruments]
+status: draft
+---
+It starts off. You need a DC-coupled audio interface.
+
+--- topic
+id: plugin[gl.cvctl]/params/pitchScale
+kind: pluginParam
+param: 9
+title: Pitch scale
+summary: Volts per octave: 1 or 1.2.
+keywords: [pitch, volts per octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvctl]/params/voltageRange
+kind: pluginParam
+param: 10
+title: Voltage range
+summary: The output range: ±5 V, ±10 V or 0 to 10 V.
+keywords: [range, volts]
+tags: [plugins, instruments]
+status: draft
+---
+Gates and pulses use the top of the range. In 0 to 10 V, pitches below C4 stay at 0 V.
+
+--- topic
+id: plugin[gl.cvctl]/params/clockRate
+kind: pluginParam
+param: 11
+title: Clock rate
+summary: How many clock pulses make a quarter note.
+keywords: [clock, ppq]
+tags: [plugins, instruments]
+status: draft
+---
+The clock only runs while the song plays.
+
+--- topic
+id: plugin[gl.cvctl]/params/pulseLength
+kind: pluginParam
+param: 12
+title: Pulse length
+summary: How long trigger, clock and reset pulses last.
+keywords: [pulse, length, trigger]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvctl]/params/glide
+kind: pluginParam
+param: 13
+title: Glide
+summary: How long the pitch voltage glides to a new note, up to a second.
+keywords: [glide, slew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvctl]/params/outputMode
+kind: pluginParam
+param: 14
+title: Output mode
+summary: Sends the voltages through the mixer or straight to an extra output pair.
+keywords: [output, mode, direct]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvctl]/params/outputPair
+kind: pluginParam
+param: 15
+title: Output pair
+summary: Which extra output pair the direct mode uses.
+keywords: [output, pair]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the direct output mode.
+
+--- topic
+id: plugin[gl.cvctl]/params/interfaceFullScale
+kind: pluginParam
+param: 16
+title: Interface full scale
+summary: The voltage your audio interface gives at full level.
+keywords: [interface, full scale, volts]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.cvctl]/params/useCalibration
+kind: pluginParam
+param: 23
+title: Use calibration
+summary: Applies this computer's saved calibration for the interface.
+keywords: [calibration]
+tags: [plugins, instruments]
+status: draft
+---

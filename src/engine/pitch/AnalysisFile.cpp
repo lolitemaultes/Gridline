@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include "PolyAnalysis.h"
 
 namespace gl::pitch {
 
@@ -126,8 +127,10 @@ std::string analysisKey(const std::string& sourceId, const MelodicSettings& s, u
   Writer w;
   for (char c : sourceId) w.u8(static_cast<uint8_t>(c));
   w.u8(0);
+  if (ver == 0) ver = s.mode != 0 ? kPolyAnalyserVersion : kMelodicAnalyserVersion;  // (the newest of the mode)
   w.u32(ver);
   w.f64(s.fminHz), w.f64(s.fmaxHz), w.f64(s.sensitivity), w.f64(s.hopSeconds), w.f64(s.a4);
+  if (s.mode != 0) w.u8(s.mode);  // (K-470 K6: chords and parts; a melodic key keeps its bytes)
   const uint64_t h = fnv1a64(w.b.data(), w.b.size());
   char buf[17];
   std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(h));
@@ -138,7 +141,7 @@ std::vector<uint8_t> encodeAnalysis(const MelodicAnalysis& a, const std::string&
   Writer w;
   for (char c : kMagic) w.u8(static_cast<uint8_t>(c));
   w.u32(kAnalysisFormatVersion);
-  w.u32(kMelodicAnalyserVersion);
+  w.u32(a.analyserVersion);
   size_t at = w.open(tag("SRC "));
   for (char c : sourceId) w.u8(static_cast<uint8_t>(c));
   w.close(at);
@@ -162,9 +165,16 @@ std::vector<uint8_t> encodeAnalysis(const MelodicAnalysis& a, const std::string&
   w.u64(a.notes.size());
   for (const Note& n : a.notes) {
     w.i64(n.start), w.i64(n.end);
-    for (float v : {n.pitch, n.levelDb, n.drift, n.vibRate, n.vibDepth, n.vibStart, n.vibEnd, n.vibOnset, n.confidence, 0.f}) w.f32(v);
+    for (float v : {n.pitch, n.levelDb, n.drift, n.vibRate, n.vibDepth, n.vibStart, n.vibEnd, n.vibOnset, n.confidence, static_cast<float>(n.doubt)}) w.f32(v);  // (the last: 0 before analyser 3)
   }
   w.close(at);
+  if (a.mode == 1) {  // polyphonic (written only then: a melodic file keeps its bytes)
+    at = w.open(tag("POLY"));
+    w.u8(a.mode);
+    w.u64(a.notes.size());
+    for (const Note& n : a.notes) w.u8(n.voice), w.u8(n.doubled ? 1 : 0);
+    w.close(at);
+  }
   at = w.open(tag("KEY "));
   for (const KeyGuess& k : {a.key, a.key2}) w.u32(static_cast<uint32_t>(k.root)), w.u8(k.minor ? 1 : 0), w.f32(k.score);
   w.close(at);
@@ -188,6 +198,7 @@ bool decodeAnalysis(const uint8_t* p, size_t n, MelodicAnalysis& out, AnalysisFi
   if (fi.formatVersion == 0 || fi.formatVersion > kAnalysisFormatVersion) return fail("analysis file from a newer version");
   MelodicAnalysis a;
   bool hashed = false, meta = false;
+  std::vector<std::pair<uint8_t, bool>> polyNotes;  // POLY: voice and doubled per note
   while (r.at < n) {
     const size_t chunkAt = r.at;
     const uint32_t t = r.u32();
@@ -242,8 +253,18 @@ bool decodeAnalysis(const uint8_t* p, size_t n, MelodicAnalysis& out, AnalysisFi
           m.start = c.i64(), m.end = c.i64();
           m.pitch = c.f32(), m.levelDb = c.f32(), m.drift = c.f32(), m.vibRate = c.f32(), m.vibDepth = c.f32();
           m.vibStart = c.f32(), m.vibEnd = c.f32(), m.vibOnset = c.f32(), m.confidence = c.f32();
-          (void)c.f32();
+          const float dbt = c.f32();
+          m.doubt = std::isfinite(dbt) && dbt > 0 && dbt <= 4 ? static_cast<uint8_t>(dbt) : 0;
         }
+      }
+    } else if (t == tag("POLY")) {
+      const uint8_t md = c.u8();
+      const uint64_t k = c.u64();
+      ok = c.ok && md == 1 && k <= kMaxCount && k * 2 + 9 == len;
+      if (ok) {
+        a.mode = 1;
+        polyNotes.resize(static_cast<size_t>(k));
+        for (auto& v : polyNotes) v.first = c.u8(), v.second = c.u8() != 0;
       }
     } else if (t == tag("KEY ")) {
       for (KeyGuess* k : {&a.key, &a.key2}) k->root = static_cast<int>(c.u32() % 12), k->minor = c.u8() != 0, k->score = c.f32();
@@ -255,11 +276,16 @@ bool decodeAnalysis(const uint8_t* p, size_t n, MelodicAnalysis& out, AnalysisFi
   }
   if (!hashed) return fail("analysis file has no hash");
   if (!meta) return fail("analysis file has no header");
+  if (a.mode == 1) {
+    if (polyNotes.size() != a.notes.size()) return fail("analysis file has a bad chunk");
+    for (size_t i = 0; i < polyNotes.size(); ++i) a.notes[i].voice = polyNotes[i].first, a.notes[i].doubled = polyNotes[i].second;
+  }
   const size_t F = a.f0.size();
   if (a.centre.size() != F || a.voicing.size() != F || a.levelDb.size() != F) return fail("analysis file arrays differ in length");
   if (static_cast<int64_t>(F) != (a.frames + a.hop - 1) / a.hop) return fail("analysis file frame count is wrong");
   for (const Note& m : a.notes)
     if (m.start < 0 || m.end < m.start || m.end > a.frames) return fail("analysis file note out of range");
+  a.analyserVersion = fi.analyserVersion;  // (K-470 K1: encoded again, it keeps the analyser that made it)
   out = std::move(a);
   if (info) *info = std::move(fi);
   return true;

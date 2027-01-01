@@ -2,6 +2,7 @@
 // encoding and the free-filter design. Part of the core library (no UI).
 #include <cstdio>
 #include "utility_rt.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::utility {
 
@@ -75,7 +76,7 @@ void LoudnessMeter::process(const float* L, const float* R, int n) {
 }
 
 namespace {
-int binOf(float lufs, int bins) { return std::clamp(static_cast<int>((lufs + 70.0f) * 10.0f), 0, bins - 1); }
+int binOf(float lufs, int bins) { return gl::clampSafe(static_cast<int>((lufs + 70.0f) * 10.0f), 0, bins - 1); }
 float binCentre(int b) { return -70.0f + (static_cast<float>(b) + 0.5f) * 0.1f; }
 }  // namespace
 
@@ -197,7 +198,7 @@ float TruePeak::process(const float* x, int n) {
 
 Coefs freeFilterCoefs(int type, double sr, double hz, double q, double gainDb) {
   const double pi = 3.14159265358979323846;
-  hz = std::clamp(hz, 10.0, sr * 0.49);
+  hz = gl::clampSafe(hz, 10.0, sr * 0.49);
   q = std::max(q, 0.05);
   double A = std::pow(10.0, gainDb / 40.0), w = 2 * pi * hz / sr, cw = std::cos(w), sw = std::sin(w);
   double alpha = sw / (2 * q);

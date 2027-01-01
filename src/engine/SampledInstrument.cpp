@@ -8,7 +8,9 @@
 #include "../core/Project.h"
 #include "../core/WavWriter.h"
 #include "../packs/samplers/dwave.h"
+#include "ProvenanceRender.h"
 #include "Render.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::sampled {
 
@@ -46,7 +48,7 @@ void keyRange(const std::vector<int>& roots, size_t i, int& lo, int& hi) {
 
 void velocityLayer(int layers, int k, int& lo, int& hi) {
   layers = std::clamp(layers, 1, 8);
-  k = std::clamp(k, 0, layers - 1);
+  k = gl::clampSafe(k, 0, layers - 1);
   hi = static_cast<int>(std::lround(127.0 * (k + 1) / layers));
   lo = k == 0 ? 1 : static_cast<int>(std::lround(127.0 * k / layers)) + 1;
 }
@@ -58,6 +60,7 @@ Song sourceSong(const Song& song, ObjectId channel) {
   s.ppq = song.ppq;
   s.timeSigNum = 4, s.timeSigDen = 4;
   s.swing = 0, s.masterPitch = 0;
+  s.surround.foldFiles = song.surround.foldFiles;  // K-480 Q6: a 5.1 / 7.1 file sampled as the project plays it
   const Channel* src = song.channel(channel);
   if (!src) return s;
   auto strip = [&](const Channel& c) {
@@ -230,11 +233,13 @@ bool renderTakes(const Song& song, ObjectId channel, const Options& o, std::vect
     p.notes[chId] = ns;
     const Tick len = static_cast<Tick>(count) * slot;
     p.bars = static_cast<int>(std::min<Tick>(kMaxPatternBars, (len + s.barTicks() - 1) / s.barTicks()));
+    const prov::Recorder rec(s);  // K-321 c: each take's trail
     RenderOptions ro;
     ro.sampleRate = sr;
     ro.patternMode = true;
     ro.pattern = pat;
     ro.tail = 0;
+    ro.tapPass = rec.pass();
     AudioBuffer buf = renderSong(s, ro);
     for (size_t k = 0; k < count; ++k) {
       Take& t = out[first + k];
@@ -255,6 +260,7 @@ bool renderTakes(const Song& song, ObjectId channel, const Options& o, std::vect
         const int64_t h = std::min<int64_t>(t.holdFrames, static_cast<int64_t>(t.audio.frames));
         if (findLoop(t.audio, h * 3 / 10, h - sr / 50, sr, ls, le)) t.loopStart = ls, t.loopEnd = le;
       }
+      t.origin = rec.origin(static_cast<double>(t.audio.frames) / sr, 0.0, "sampled", static_cast<double>(static_cast<int64_t>(a) + t.trimmedStart) / sr);
     }
     if (progress) progress(static_cast<double>(first + count) / static_cast<double>(total));
   }
@@ -362,10 +368,11 @@ Result renderToSampler(const Song& song, ObjectId channel, const Options& o, con
     std::string f = stem + "_" + noteLabel(t.note) + "_v" + std::to_string(t.velocity);
     if (std::clamp(o.roundRobins, 1, 4) > 1) f += "_rr" + std::to_string(t.roundRobin + 1);
     t.file = (fs::path(dir) / (f + ".wav")).string();
-    if (!writeWav(t.file, t.audio, o.sampleRate, o.bits == 16 ? 16 : 24)) {
+    if (!writeWav(t.file, t.audio, o.sampleRate, o.bits == 16 ? 16 : 24)) {  // origin: prov
       r.error = "Could not write " + t.file;
       return r;
     }
+    prov::write(t.file, t.origin);  // K-321 c
   }
   r.state = programState(r.takes, o);
   Json j = Json::makeObject();

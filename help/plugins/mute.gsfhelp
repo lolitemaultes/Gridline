@@ -1,0 +1,43 @@
+--- topic
+id: plugin[gl.mute]
+kind: window
+title: Mute
+summary: Silences both sides, or only the left or right, with a short fade.
+keywords: [mute, silence, utility, fade]
+tags: [plugins, effects]
+status: draft
+---
+Mute turns the silence on, Side picks which side is silenced, and Fade sets how long the change takes, from half a millisecond to a quarter of a second.
+
+--- topic
+id: plugin[gl.mute]/params/mute
+kind: pluginParam
+param: 0
+title: Mute
+summary: Silences the chosen side or sides.
+keywords: [mute]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.mute]/params/side
+kind: pluginParam
+param: 1
+title: Side
+summary: Which side Mute silences: both, left or right.
+keywords: [side, channel]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.mute]/params/fade
+kind: pluginParam
+param: 2
+title: Fade
+summary: How long the mute takes to fade in and out.
+keywords: [fade, click]
+tags: [plugins, effects]
+status: draft
+---

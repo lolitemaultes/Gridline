@@ -1,4 +1,6 @@
 // Gridline - K-255: the lane controls (see LaneUi.h).
+#include "PixelGrid.h"
+#include "GsfLive.h"
 #include "LaneUi.h"
 #include <algorithm>
 #include <cctype>
@@ -11,6 +13,7 @@
 #include "App.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::laneui {
 
@@ -24,6 +27,7 @@ bool gOpenGrid = false, gOpenLen = false;
 int gUnit = 0;      // 0 steps per bar, 1 per beat, 2 per pattern
 int gRegrid = 0;    // 0 keep where they sound, 1 keep their order
 int gOther = 0;     // the Other field (0: not edited yet)
+int gFeel = 0;      // the note values' feel: 0 straight, 1 triplets, 2 quintuplets
 int gLenField = 0;  // the length field
 constexpr uint64_t kLaneDragKey = 0x4C414E4500000000ull;  // "LANE"
 
@@ -71,7 +75,7 @@ void caption(const char* text) {
   ImGui::Dummy(ImVec2(0, 2));
   ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(P.textDim));
   std::string up = i18n::tr(text);
-  for (auto& ch : up) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+  up = i18n::upper(up);
   ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.86f);
   ImGui::TextUnformatted(up.c_str());
   ImGui::PopFont();
@@ -124,6 +128,31 @@ void gridPopover(App& a) {
     ImGui::EndDisabled();
     ImGui::PopID();
   }
+  // Note values (GitHub #94): 1/4 to 1/32, straight, as triplets or as quintuplets, in this pattern's meter.
+  caption("Note values");
+  {
+    const char* feels[] = {i18n::tr("Straight"), i18n::tr("Triplets"), i18n::tr("Quintuplets")};
+    const char* feelHints[] = {i18n::tr("Notes of that length, as written"), i18n::tr("Three in the time of two"),
+                               i18n::tr("Five in the time of four")};
+    ui::Segmented("##lanefeel", feels, 3, &gFeel, 0.0f, 0.0f, feelHints);
+    static const int divisions[] = {4, 8, 16, 32};
+    const int tuplet = gFeel == 1 ? 3 : gFeel == 2 ? 5 : 1;
+    for (int i = 0; i < 4; ++i) {
+      const int g = lanes::noteValueGrid(s, *p, divisions[i], tuplet);
+      if (i > 0) ImGui::SameLine(0, 4);
+      ImGui::PushID(100 + i);
+      ImGui::BeginDisabled(g <= 0);
+      char lab[16];
+      std::snprintf(lab, sizeof lab, "1/%d", divisions[i]);
+      char hint[96];
+      if (g > 0) std::snprintf(hint, sizeof hint, "%s", i18n::plural(g, "%d step a bar", "%d steps a bar").c_str());
+      else std::snprintf(hint, sizeof hint, "%s", i18n::tr("A bar of this pattern holds no whole number of them"));
+      if (ui::TextButton(lab, g > 0 && g == cur, 44.0f, hint) && g > 0) apply(g);
+      ImGui::EndDisabled();
+      ImGui::PopID();
+    }
+  }
+  ImGui::Dummy(ImVec2(0, 2));
   // Other: any count of the unit.
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(i18n::tr("Other"));
@@ -193,7 +222,7 @@ void lengthPopover(App& a) {
   if (ui::IconButton("lendn", ui::Icon::Minus, false, 22, "One step shorter") && gLenField > 1) setLen(--gLenField);
   ImGui::SameLine(0, 4);
   ImGui::SetNextItemWidth(48);
-  if (ImGui::InputInt("##lanelen", &gLenField, 0, 0)) gLenField = std::clamp(gLenField, 1, total);
+  if (ImGui::InputInt("##lanelen", &gLenField, 0, 0)) gLenField = gl::clampSafe(gLenField, 1, total);
   if (ImGui::IsItemDeactivatedAfterEdit()) setLen(gLenField);
   ImGui::SameLine(0, 4);
   if (ui::IconButton("lenup", ui::Icon::Plus, false, 22, "One step longer") && gLenField < total) setLen(++gLenField);
@@ -281,7 +310,7 @@ std::string lineUpText(const Song& s, const Pattern& p) {
   if (!lanes::anyRunOn(p)) return {};
   const int64_t bars = lanes::lineUpBars(s, p, 100000);
   if (bars >= 100000) return i18n::tr("The lanes line up again only after a very long time");
-  return std::string(i18n::tr("Every lane lines up again after")) + " " + std::to_string(bars) + " " + (bars == 1 ? i18n::tr("bar") : i18n::tr("bars"));
+  return i18n::plural(bars, "Every lane lines up again after %d bar", "Every lane lines up again after %d bars");
 }
 
 void beginRows() {
@@ -317,7 +346,7 @@ void chip(App& a, const Pattern& p, const Channel& c, ImVec2 p0, ImVec2 size) {
   const ImVec2 p1(p0.x + size.x, p0.y + size.y);
   const float r = size.y * 0.5f;
   dl->AddRectFilled(p0, p1, hov ? theme::mix(P.field, P.surface700, 0.5f) : P.field, r);
-  if (own) dl->AddRect(ImVec2(p0.x + 0.5f, p0.y + 0.5f), ImVec2(p1.x - 0.5f, p1.y - 0.5f), theme::withAlpha(hot, 0.85f), r, 0, 1.2f);
+  if (own) dl->AddRect(p0, p1, theme::withAlpha(hot, pixelgrid::hairline(0.85f, 0.65f)), r, 0, 1.0f);
   char buf[8];
   std::snprintf(buf, sizeof buf, "%d", g);
   const ImVec2 ts = a.fontMono->CalcTextSizeA(theme::kFontNumber, 1e9f, 0, buf);
@@ -415,10 +444,12 @@ void popovers(App& a) {
   }
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS3, theme::kS3));
   if (ImGui::BeginPopupEx(gGridId, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings)) {
+    gsf::live::namePopup("gridMenu");  // K-482 H1
     gridPopover(a);
     ImGui::EndPopup();
   }
   if (ImGui::BeginPopupEx(gLenId, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings)) {
+    gsf::live::namePopup("lengthMenu");  // K-482 H1
     lengthPopover(a);
     ImGui::EndPopup();
   }

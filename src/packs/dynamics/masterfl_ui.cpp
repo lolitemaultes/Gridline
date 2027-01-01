@@ -1,6 +1,7 @@
 // Gridline — "dynamics" pack: the editors of Crest (gl.master; one grid,
 // masterfl_layout.h, with the palette taken from the theme's roles) and Enhance
 // (gl.enhance, reference-layout), drawn with Gridline's skin kit.
+#include "app/GsfLive.h"
 #include "../../core/I18n.h"
 #include "maximus_ref.h"
 #include <cfloat>
@@ -17,6 +18,7 @@
 #include "dyn_widgets.h"
 #include "dyn_dusk_ui.h"
 #include "hb2_parts.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::dynamics {
 
@@ -108,9 +110,9 @@ ImU32 bandText(int b, const Pal& P) { return lift(bandCol(b, P), P.text, 4.5f, {
 // A display: the well with its inner shade and border.
 void wellFrame(ImDrawList* dl, const skin::Form& f, ImVec2 p0, ImVec2 p1, const Pal& P) {
   audit::group(p0, p1, "display");
-  skin::gradientRect(dl, p0, p1, P.well, P.wellHi, f.d(theme::kRadiusSm));
+  skin::gradientRect(dl, p0, p1, P.well, P.wellHi, f.d(theme::kRadiusSmBase));
   dl->AddRectFilledMultiColor(p0, ImVec2(p1.x, p0.y + f.d(4)), IM_COL32(0, 0, 0, theme::isDark() ? 60 : 18), IM_COL32(0, 0, 0, theme::isDark() ? 60 : 18), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0));
-  dl->AddRect(p0, p1, P.line, f.d(theme::kRadiusSm));
+  dl->AddRect(p0, p1, P.line, f.d(theme::kRadiusSmBase));
 }
 // One band tab: its name, a stripe in its colour while selected, and what the band takes off now.
 bool bandTabButton(const skin::Form& f, int band, const crest::Rect& r, bool selected, float gain, const Pal& P) {
@@ -119,16 +121,23 @@ bool bandTabButton(const skin::Form& f, int band, const crest::Rect& r, bool sel
   ImGui::PushID(band);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton("##maxband", ImVec2(p1.x - p0.x, p1.y - p0.y));
-  const bool hov = ImGui::IsItemHovered();
+  gsf::live::item(("bands/band[#band:" + std::to_string(band + 1) + "]").c_str());
+  static const char* const kSpoken[4] = {i18n::N_("Low band"), i18n::N_("Mid band"), i18n::N_("High band"), i18n::N_("Master band")};
+  a11ytree::node(a11y::Role::Tab, i18n::tr(kSpoken[band & 3]));
+  a11ytree::states(selected ? a11y::state::Selected : 0);
+  const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
   ImGui::PopID();
-  const float rad = f.d(theme::kRadius);
-  if (selected) skin::insetField(dl, p0, p1, P.field, rad);
-  else skin::raisedFace(dl, p0, p1, hov ? skin::lighten(P.face, 0.06f) : P.face, rad);
-  if (selected) dl->AddRectFilled(ImVec2(p0.x + f.d(1), p0.y + f.d(3)), ImVec2(p0.x + f.d(4), p1.y - f.d(3)), bandCol(band, P), f.d(1));
+  // K-544 (batch 4): the four tabs are one track (the caller draws it); the chosen tab is the soft tint of its band's
+  // colour, inset 2 px at the track's ends and 1 px at a joint (they were separate raised boxes with a side stripe)
+  const ImVec2 f0(p0.x + f.d(band == 0 ? 2.0f : 1.0f), p0.y + f.d(2.0f)), f1(p1.x - f.d(band == kMsBands - 1 ? 2.0f : 1.0f), p1.y - f.d(2.0f));
+  const theme::FaceLook l = gl::ui::face::segment(dl, f0, f1, f.d(3.0f), selected, hov, held, false, bandCol(band, P), "crest::bandTab");
   const float barH = 4, barPad = 8;
-  skin::label(dl, f, r.x, r.y + 2, r.w, r.h - barH - barPad, kBand[band], selected ? bandText(band, P) : P.label, 0, 11.0f, 1, true);
+  skin::label(dl, f, r.x, r.y + 2, r.w, r.h - barH - barPad, kBand[band], l.text, 0, 11.0f, 1, true);
   const ImVec2 g0 = f.p(r.x + barPad, r.y1() - barH - barPad * 0.75f), g1 = f.p(r.x1() - barPad, r.y1() - barPad * 0.75f);
-  dl->AddRectFilled(g0, g1, selected ? P.well : P.field, f.d(1));
+  // The band's gain-reduction meter (what it takes off now, 0 to 18 dB, from the right): its empty track is a faint wash
+  // of the text colour on whatever face is under it, so it reads as a meter in both themes and on a chosen or plain tab
+  // (it was the field colour: a dark bar in Dark, all but gone in Light, and it read as an underline)
+  dl->AddRectFilled(g0, g1, theme::withAlpha(P.text, 0.16f), f.d(1));
   const float q = std::clamp(-gain / 18.0f, 0.0f, 1.0f);
   if (q > 0.002f) dl->AddRectFilled(ImVec2(g1.x - (g1.x - g0.x) * q, g0.y), g1, bandCol(band, P), f.d(1));
   return clicked;
@@ -359,7 +368,7 @@ void curveArea(App& a, const PluginTarget& t, const PluginState& st, MaxUi& u, c
     if (u.dragPt >= 0 && u.dragPt < e.n) {
       int k = u.dragPt;
       double lo = k == 0 ? 0.0 : e.x[k - 1], hi = k == e.n - 1 ? 1.0 : e.x[k + 1];
-      e.x[k] = k == 0 ? 0.0 : std::clamp(static_cast<double>(invX(io.MousePos.x)), lo, hi);
+      e.x[k] = k == 0 ? 0.0 : gl::clampSafe(static_cast<double>(invX(io.MousePos.x)), lo, hi);
       e.y[k] = invY(io.MousePos.y);
       writeCurve(a, t, st, b, e, ref, "move curve point");
     } else if (u.dragTen > 0 && u.dragTen < e.n) {
@@ -398,7 +407,7 @@ void curveArea(App& a, const PluginTarget& t, const PluginState& st, MaxUi& u, c
   if (ImGui::BeginPopup("##mxpt")) {
     const int k = u.menuPt;
     if (k > 0 && k < c.n) {
-      static const char* shapes[13] = {i18n::N_("Single bend"), i18n::N_("Double bend"), i18n::N_("Hold"), i18n::N_("Stairs"), i18n::N_("Smooth stairs"), i18n::N_("Pulse"), i18n::N_("Wave"), i18n::N_("Single bend 2"), i18n::N_("Double bend 2"), i18n::N_("Half sine"), i18n::N_("Smooth"), i18n::N_("Single bend 3"), i18n::N_("Double bend 3")};
+      static const char* shapes[13] = {i18n::N_("Single bend"), i18n::N_("Double bend"), i18n::N_("Hold"), i18n::N_("Stairs"), i18n::N_("Smooth stairs"), i18n::N_("Pulse"), i18n::N_("Wave"), i18n::N_("Single bend 2"), i18n::N_("Double bend 2"), i18n::N_("Half sine"), C_("curve shape", "Smooth"), i18n::N_("Single bend 3"), i18n::N_("Double bend 3")};
       for (int i = 0; i < 13; ++i)
         if (ImGui::MenuItem(i18n::tr(shapes[i]), nullptr, c.type[k] == i)) {
           Pts e = c;
@@ -420,6 +429,12 @@ void curveArea(App& a, const PluginTarget& t, const PluginState& st, MaxUi& u, c
     dl->AddCircleFilled(q, f.d(hl ? 5.5f : 4.4f), hl ? P.text : band, 16);
     dl->AddCircle(q, f.d(hl ? 5.5f : 4.4f), P.well, 16, 1.0f);
   }
+  {  // K-538 (--dev-input "sdlpt / pts crest.curve"): the points where they are drawn
+    pui::DevPoints dp;
+    dp.x0 = q0.x, dp.y0 = q0.y, dp.x1 = q1.x, dp.y1 = q1.y, dp.drag = u.dragPt, dp.hot = nearPt;
+    for (int k = 0; k < c.n; ++k) dp.pts.push_back({c.x[k], c.y[k], c.t[k]}), dp.at.push_back(ptPos(k));
+    pui::devPointsSet("crest.curve", dp);
+  }
   // Exact values of the point under the pointer.
   const int shown = u.dragPt >= 0 ? u.dragPt : nearPt;
   if (shown >= 0 && shown < c.n) {
@@ -434,12 +449,16 @@ void curveArea(App& a, const PluginTarget& t, const PluginState& st, MaxUi& u, c
 }
 
 // A monitor label over the traces: on its own dark plate, so it reads whatever runs behind it.
+// K-539: a band's name fits whole in its band (a narrow band's ran into the next one's, or over the edge).
+bool bandNameFits(App& a, const skin::Form& f, float x0, float x1, const char* name) {
+  return x1 - x0 >= a.fontMono->CalcTextSizeA(std::max(10.f, f.d(kTextPx)), FLT_MAX, 0.f, name).x + f.d(4 + 7 + 2);
+}
 void monitorTag(App& a, ImDrawList* dl, const skin::Form& f, float x, float y, const char* text, ImU32 col, const Pal& P, bool rightAligned = false) {
   const float size = std::max(10.f, f.d(kTextPx));
   const ImVec2 ts = a.fontMono->CalcTextSizeA(size, FLT_MAX, 0.f, text);
   const float padX = f.d(3.5f), padY = f.d(0.7f);
   const float x0 = rightAligned ? x - ts.x - 2 * padX : x;
-  dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + ts.x + 2 * padX, y + ts.y + 2 * padY), P.plate, f.d(theme::kRadiusSm));
+  dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + ts.x + 2 * padX, y + ts.y + 2 * padY), P.plate, f.d(theme::kRadiusSmBase));
   dl->AddText(a.fontMono, size, ImVec2(x0 + padX, y + padY), col, text);
 }
 
@@ -622,7 +641,7 @@ void monitorRef(App& a, const PluginTarget& t, const PluginState& st, MaxUi& u, 
       }
     for (int b = 0; b < 3; ++b) {
       const float xl = b == 0 ? p0.x : b == 1 ? x1 : x2;
-      monitorTag(a, dl, f, xl + f.d(4), p1.y - f.d(18), kBand[b], b == u.band ? bandText(b, P) : P.dim, P);
+      if (bandNameFits(a, f, xl, b == 0 ? x1 : b == 1 ? x2 : p1.x, kBand[b])) monitorTag(a, dl, f, xl + f.d(4), p1.y - f.d(18), kBand[b], b == u.band ? bandText(b, P) : P.dim, P);
     }
     dbScale();
   } else {
@@ -641,6 +660,7 @@ void monitorRef(App& a, const PluginTarget& t, const PluginState& st, MaxUi& u, 
   dl->PopClipRect();
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##maxmon", ImVec2(p1.x - p0.x, p1.y - p0.y));
+  a11ytree::node(a11y::Role::Image, i18n::tr("Monitor"));  // K-475 A8g
   static int drag = -1;
   if (u.view == 0) {
     if (ImGui::IsItemActivated()) {
@@ -691,7 +711,7 @@ void monitorArea(App& a, const PluginTarget& t, const PluginState& st, MaxUi& u,
       float hh = std::min(1.0f, -gr[b] / 24.0f) * (p1.y - p0.y - 24);
       if (hh > 1) dl->AddRectFilled(ImVec2(xs[b] + 5, p0.y + 4), ImVec2(xs[b + 1] - 5, p0.y + 4 + hh), theme::withAlpha(bandCol(b, P), 0.35f), 2);
     }
-    monitorTag(a, dl, f, xs[b] + f.d(4), p1.y - f.d(18), kBand[b], b == u.band ? bandText(b, P) : P.dim, P);
+    if (bandNameFits(a, f, xs[b], xs[b + 1], kBand[b])) monitorTag(a, dl, f, xs[b] + f.d(4), p1.y - f.d(18), kBand[b], b == u.band ? bandText(b, P) : P.dim, P);
   }
   // J-68: scrolling gain envelopes of all four bands in their colours (the
   // reference's main monitor layer): newest at the right, 0 dB at the top,
@@ -731,6 +751,7 @@ void monitorArea(App& a, const PluginTarget& t, const PluginState& st, MaxUi& u,
   if (hm > 1) dl->AddRectFilled(ImVec2(p1.x - f.d(8), p0.y), ImVec2(p1.x - f.d(1), p0.y + hm), theme::withAlpha(bandCol(3, P), 0.7f));
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##maxmon", ImVec2(p1.x - p0.x, p1.y - p0.y));
+  a11ytree::node(a11y::Role::Image, i18n::tr("Monitor"));  // K-475 A8g
   ImGuiIO& io = ImGui::GetIO();
   static int drag = -1;
   if (ImGui::IsItemActivated()) {
@@ -926,6 +947,7 @@ void editorMasterFl(App& a, const PluginTarget& t, float width) {
   // editor drawn alone (a device chain card) keeps its band.
   const bool hdr = pui::headerDrawn(t);
   const dusk::Canvas cv = dusk::begin(width, kCrW, kCrH, hdr ? 40.0f : 0.0f);
+  dusk::lg::traceCanvas(cv);  // K-544: the canvas rect for the layout checks (only with GRIDLINE_EDITOR_GEO)
   skin::Form f;
   f.o = cv.o, f.s = cv.s, f.w = cv.d(kCrW), f.h = cv.d(kCrH);
   static const bool trace = std::getenv("GL_CREST_TRACE") != nullptr;
@@ -965,9 +987,18 @@ void editorMasterFl(App& a, const PluginTarget& t, float width) {
     char cap[48];
     std::snprintf(cap, sizeof cap, "%s  %s", kBand[b], drawn ? tr("DRAWN") : tr("PARAMETRIC"));
     dk::cardHead(cv, 12, 44, 340, 318, tr("Transfer curve"), bandCol(b, P), cap, tBand);
-    const float tw = (320.0f - 9.0f) / 4.0f;
+    const float tw = 320.0f / 4.0f;
+    dusk::segTrack(cv, cv.p(22, 72), cv.p(342, 106));
     for (int k = 0; k < kMsBands; ++k)
-      if (bandTabButton(f, k, crest::Rect{22 + static_cast<float>(k) * (tw + 3), 72, tw, 34}, k == b, gr[k], P) && k != u.band) selectBand(a, t, u, k, ref);
+    {
+      if (bandTabButton(f, k, crest::Rect{22 + static_cast<float>(k) * tw, 72, tw, 34}, k == b, gr[k], P) && k != u.band) selectBand(a, t, u, k, ref);
+      if (ImGui::IsItemHovered()) {  // what the bar under the name is
+        char h[128];
+        std::snprintf(h, sizeof h, i18n::tr("%s: %.1f dB taken off now (the meter under the name). Click to edit this band"), kBand[k],
+                      static_cast<double>(std::max(0.0f, -gr[k])));
+        a.setHint(h);
+      }
+    }
     float inDb = b == 3 ? inLevel : -120.f;
     if (scope) {  // the level the band's curve is reading now
       float lv = 0;
@@ -993,7 +1024,7 @@ void editorMasterFl(App& a, const PluginTarget& t, float width) {
     dk::cardHead(cv, 360, 44, 608, 318, ref ? tr("Band monitor") : tr("Monitor"), tPost, ref ? (u.view == 0 ? tr("LEVELS AND GAIN") : tr("BANDS")) : nullptr);
     if (ref) monitorRef(a, t, st, u, f, crest::Rect{370, 72, 588, 236}, scope, gr, P);
     else monitorArea(a, t, st, u, f, crest::Rect{370, 72, 588, 236}, gr, P);
-    if (dk::button(a, cv, "##mxopt", 370, 316, 28, 28, "...", true, false, 0, "Monitor options: spectrum, heatmap, spare state")) ImGui::OpenPopup("##maxopt");
+    if (dk::button(a, cv, "##mxopt", 370, 316, 28, 28, "...", true, false, 0, i18n::N_("Monitor options: spectrum, heatmap, spare state"))) ImGui::OpenPopup("##maxopt");
     if (devOpens(u, 1, cv.p(370, 140))) ImGui::OpenPopup("##maxopt");
     if (ImGui::BeginPopup("##maxopt")) {
       ImGui::MenuItem(i18n::tr("Lock the spare state"), nullptr, &u.lockSpare);
@@ -1029,46 +1060,56 @@ void editorMasterFl(App& a, const PluginTarget& t, float width) {
       ImGui::EndPopup();
     }
     // Layers: a glyph on its own face, lit in the colour of what it shows.
+    // K-544 (batch 4): the layer glyphs are one track of joined cells (each still its own on/off), 8 px after "..."
+    const int ng = ref ? 8 : 4;
+    const float gx0 = 406, gw = 28;
+    dusk::segTrack(cv, cv.p(gx0, 316), cv.p(gx0 + gw * static_cast<float>(ng), 344));
     auto glyph = [&](const char* id, float x, bool& on, uint32_t role, void (*draw)(ImDrawList*, ImVec2, float, ImU32), const char* hint) {
-      const ImVec2 p0 = cv.p(x, 316), p1 = cv.p(x + 26, 344);
+      const ImVec2 p0 = cv.p(x, 316), p1 = cv.p(x + gw, 344);
+      const int gi = static_cast<int>((x - gx0) / gw + 0.5f);
       ImGui::PushID(id);
       ImGui::SetCursorScreenPos(p0);
       ImGui::InvisibleButton("##g", ImVec2(p1.x - p0.x, p1.y - p0.y));
+      gsf::live::autoItem(id);
+      a11ytree::node(a11y::Role::Toggle, hint ? hint : "");
+      a11ytree::states(on ? a11y::state::Pressed : 0);
       if (ImGui::IsItemClicked()) on = !on;
       const bool hov = ImGui::IsItemHovered();
       if (hint && hov) a.setHint(hint);
       ImGui::PopID();
       const ImU32 lit = theme::litRole(role);
-      if (on) dk::litFace(cv, p0, p1, lit);
-      else dk::plainFace(cv, p0, p1, hov);
-      draw(cv.dl, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f - (on ? cv.d(1) : 0)), std::min(p1.x - p0.x, p1.y - p0.y),
+      const ImVec2 f0(p0.x + cv.d(gi == 0 ? 2.0f : 1.0f), p0.y + cv.d(2.0f)), f1(p1.x - cv.d(gi == ng - 1 ? 2.0f : 1.0f), p1.y - cv.d(2.0f));
+      gl::ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), on, hov, ImGui::IsItemActive(), false, lit, "crest::layer");
+      draw(cv.dl, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), std::min(f1.x - f0.x, f1.y - f0.y),
            on ? lit : theme::mix(lit, cv.c.textDim, 0.55f));
     };
-    float gx = 402;
+    float gx = gx0;
     if (ref) {
-      glyph("mvm", gx, u.vis[0], 0x609E98, glyphBars, i18n::tr("Main input peaks")), gx += 29;
-      glyph("mvi", gx, u.vis[1], 0xC9B465, glyphBars, i18n::tr("Band input peaks")), gx += 29;
-      glyph("mvo", gx, u.vis[2], 0xDDE67A, glyphBars, i18n::tr("Band output peaks")), gx += 29;
-      glyph("mva", gx, u.vis[3], 0xFFBC40, glyphLine, i18n::tr("Level the curve reads")), gx += 29;
-      glyph("mvg", gx, u.vis[4], 0xDD4AEB, glyphLine, i18n::tr("Gain of this band")), gx += 29;
-      glyph("mve", gx, u.vis[5], 0xC9B465, glyphLine, i18n::tr("Gain of all the bands")), gx += 29;
-      glyph("mvk", gx, u.vis[6], 0x9FB3BD, glyphDots, i18n::tr("Level markers")), gx += 29;
+      glyph("mvm", gx, u.vis[0], 0x609E98, glyphBars, i18n::tr("Main input peaks")), gx += gw;
+      glyph("mvi", gx, u.vis[1], 0xC9B465, glyphBars, i18n::tr("Band input peaks")), gx += gw;
+      glyph("mvo", gx, u.vis[2], 0xDDE67A, glyphBars, i18n::tr("Band output peaks")), gx += gw;
+      glyph("mva", gx, u.vis[3], 0xFFBC40, glyphLine, i18n::tr("Level the curve reads")), gx += gw;
+      glyph("mvg", gx, u.vis[4], 0xDD4AEB, glyphLine, i18n::tr("Gain of this band")), gx += gw;
+      glyph("mve", gx, u.vis[5], 0xC9B465, glyphLine, i18n::tr("Gain of all the bands")), gx += gw;
+      glyph("mvk", gx, u.vis[6], 0x9FB3BD, glyphDots, i18n::tr("Level markers")), gx += gw;
       glyph("mvh", gx, u.heat, 0x38BCD8, glyphHeat, i18n::tr("Spectrum heatmap"));
     } else {
-      glyph("mvi", gx, u.vis[0], 0x609E98, glyphDots, "Show input level on the curve"), gx += 29;
-      glyph("mvs", gx, u.vis[2], 0x8BFC56, glyphLine, "Show the output spectrum"), gx += 29;
-      glyph("mvg", gx, u.vis[4], 0xDD4AEB, glyphBars, "Show band gain reduction"), gx += 29;
+      glyph("mvi", gx, u.vis[0], 0x609E98, glyphDots, "Show input level on the curve"), gx += gw;
+      glyph("mvs", gx, u.vis[2], 0x8BFC56, glyphLine, "Show the output spectrum"), gx += gw;
+      glyph("mvg", gx, u.vis[4], 0xDD4AEB, glyphBars, "Show band gain reduction"), gx += gw;
       glyph("mve", gx, u.vis[5], 0xC9B465, glyphLine, i18n::tr("Show the bands' gain envelopes over time"));
     }
     dk::tag(cv, 639, 324, tr("SPEED"), cv.c.textDim);
     skin::slider(f, "mxspeed", 674, 322, 66, 16, u.speed, cv.c.fieldBg, cv.c.textDim, "Monitor speed");
     if (ref) {
-      if (dk::button(a, cv, "##mxmon", 748, 316, 56, 28, tr("Monitor"), true, u.view == 0, tPost)) u.view = 0;
-      if (dk::button(a, cv, "##mxbands", 806, 316, 56, 28, tr("Bands"), true, u.view == 1, tPost)) u.view = 1;
-      if (dk::button(a, cv, "##mxpause", 866, 316, 26, 28, "II", true, u.paused, cv.c.hot, "Pause the monitor")) u.paused = !u.paused;
+      // K-544 (batch 4): Monitor | Bands is one choice, so one track; the buttons after it 8 px apart
+      const char* views[2] = {tr("Monitor"), tr("Bands")};
+      const int v = dk::segUi(cv, "##mxview", 748, 316, 108, 28, views, 2, u.view, tPost, "crest::view");
+      if (v >= 0) u.view = v;
+      if (dk::button(a, cv, "##mxpause", 864, 316, 24, 28, "II", true, u.paused, cv.c.hot, "Pause the monitor")) u.paused = !u.paused;
     }
-    if (dk::button(a, cv, "##mxstore", 896, 316, 24, 28, "S", true, false, 0, "Store in spare state") && !u.lockSpare) u.spare = st.params;
-    if (dk::button(a, cv, "##mxflip", 924, 316, 34, 28, "A/B", !u.spare.empty(), false, 0, "Flip with spare state (A/B compare)") && !u.spare.empty()) {
+    if (dk::button(a, cv, "##mxstore", 896, 316, 22, 28, "S", true, false, 0, "Store in spare state") && !u.lockSpare) u.spare = st.params;
+    if (dk::button(a, cv, "##mxflip", 926, 316, 32, 28, "A/B", !u.spare.empty(), false, 0, "Flip with spare state (A/B compare)") && !u.spare.empty()) {
       PluginState ns = st;
       std::vector<float> keep = st.params;
       ns.params = u.spare;
@@ -1127,7 +1168,7 @@ void editorMasterFl(App& a, const PluginTarget& t, float width) {
     } else if (ref) {  // the saturation word's sign picks the shape: shown here, set with the knob above
       const double v = ui::val(st, RB(maxref::TSatThr));
       const int cur = v == 0 ? 0 : v < 0 ? 1 : 2;
-      for (int q = 0; q < 3; ++q) dk::badge(cv, 240 + static_cast<float>(q) * 68.0f, y2 + 194, 64, 26, sm[q], tSat, q == cur);
+      dk::segUi(cv, nullptr, 240, y2 + 194, 200, 26, sm, 3, cur, tSat, "crest::satShape");  // shown only: one track
     } else {
       dk::note(cv, 240, y2 + 194, 200, 26, tr("Shape A or B: drawn curves only"));
     }
@@ -1194,13 +1235,13 @@ void editorMasterFl(App& a, const PluginTarget& t, float width) {
     dusk::card(cv, 12, 610, 956, 44);
     if (ref) {
       dk::toggleTone(a, t, cv, MsRef0 + MrMasterMid, 22, 619, 172, 26, tr("Master on whole input"), true, tPost, true);
-      dk::toggleTone(a, t, cv, MsRef0 + MrFir, 198, 619, 172, 26, tr("Older linear phase"), true, tPost, true);
+      dk::toggleTone(a, t, cv, MsRef0 + MrFir, 202, 619, 172, 26, tr("Older linear phase"), true, tPost, true);
       static const char* qn[6] = {"Lowest", "Low", "Normal", "High", "Higher", "Highest"};
-      dk::listField(a, t, cv, MsRef0 + MrLinQuality, 374, 619, 170, 26, qn, 6, tPost, tr("Quality"), 0, true);
+      dk::listField(a, t, cv, MsRef0 + MrLinQuality, 382, 619, 160, 26, qn, 6, tPost, tr("Quality"), 0, true);
       static const char* sn[4] = {"Normal", "Fast", "Faster", "Ultra"};
-      dk::listField(a, t, cv, MsRef0 + MrLinSpeed, 548, 619, 160, 26, sn, 4, tPost, tr("Change"));
+      dk::listField(a, t, cv, MsRef0 + MrLinSpeed, 550, 619, 150, 26, sn, 4, tPost, tr("Change"));
       static const char* laws[2] = {"Older laws", "Current"};
-      dk::segTone(a, t, cv, MsRef0 + MrRevision, 712, 619, 156, 26, laws, 2, cv.c.hot, 9.6f, 1, true);
+      dk::segTone(a, t, cv, MsRef0 + MrRevision, 708, 619, 156, 26, laws, 2, cv.c.hot, 9.6f, 1, true);
     } else {
       static const char* cm[2] = {"Parametric", "Drawn"};
       char lb[32];

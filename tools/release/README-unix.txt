@@ -20,10 +20,10 @@ Contents (an install tree; extract anywhere, or into /usr/local):
   install.sh                       installs bin/ and share/ (see above)
   lib/vst3/Gridline.vst3, lib/clap/Gridline.clap   Gridline as a plugin for other hosts
                                                     (copy to ~/.vst3 and ~/.clap)
-  lib/vst3/Gridline Suite.vst3, lib/clap/Gridline Suite.clap   the Gridline Suite: Gridline's
-                                   instruments and effects as plugins for other hosts; Gridline
-                                   offers to copy them to ~/.vst3 and ~/.clap the first time
-                                   it starts (or: gridline suite install)
+  (no Gridline Suite)               Gridline's instruments and effects as plugins for other
+                                   hosts: Gridline downloads the ones you tick into ~/.vst3
+                                   and ~/.clap (Settings > Files > Plugins for other programs,
+                                   or: gridline suite install --plugins ...)
 
 Needs the system's SDL2 (and on Linux ALSA; @DEPS@).
 Wayland: the interfaces of hosted plugins are X11 windows, so Gridline runs through XWayland

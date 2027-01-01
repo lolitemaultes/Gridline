@@ -1,4 +1,6 @@
+#include "ClipLock.h"
 #include "Document.h"
+#include "EffectSlots.h"
 #include "TrackOrder.h"
 #include "TrackModes.h"
 #include "Meter.h"
@@ -11,10 +13,35 @@
 #include "Arrangements.h"
 #include "ExternalDrop.h"
 #include "../engine/ClipOps.h"
+#include "../packs/modulation/braid.h"
 #include "PluginParams.h"
 #include "Lfo.h"
+#include "ClampSafe.h"
 
 namespace gl {
+
+struct ReplacedParts {
+  int frames = 0;
+  std::vector<std::unique_ptr<Song>> songs;  // (what an edit did not change is empty in them)
+  void keep(Song& old) {
+    if (frames > 0 && songs.size() < Document::kReplacedMax) songs.push_back(std::make_unique<Song>(std::move(old)));
+  }
+  // The LFO board and the links, before they grow or shrink (an edit that keeps their number writes in place).
+  void keepBoard(Song& s, size_t lfos, size_t links) {
+    if (s.lfos.size() == lfos && s.modLinks.size() == links) return;
+    Song old;
+    if (s.lfos.size() != lfos) old.lfos.swap(s.lfos);
+    if (s.modLinks.size() != links) old.modLinks.swap(s.modLinks);
+    keep(old);
+  }
+};
+
+std::shared_ptr<ReplacedParts> Document::newReplacedParts() { return std::make_shared<ReplacedParts>(); }
+size_t Document::replacedKept() const { return replaced_->songs.size(); }
+Document::FrameScope::FrameScope(Document& d) : parts_(d.replaced_) { ++parts_->frames; }
+Document::FrameScope::~FrameScope() {
+  if (--parts_->frames == 0) parts_->songs.clear();
+}
 
 namespace {
 
@@ -41,6 +68,7 @@ size_t approxOf(const MixerTrack& m) {
 }
 size_t approxOf(const Clip& c) { return sizeof(Clip) + c.warp.size() * sizeof(WarpMarker); }  // K-85: its warp markers
 size_t approxOf(const AutomationClip& a) { return sizeof(AutomationClip) + a.points.size() * sizeof(AutoPoint); }
+size_t approxOf(const OwnWord& w) { return sizeof(OwnWord) + w.word.size() + w.split.size() + w.sounds.size(); }  // K-603
 size_t approxOf(const std::string& t) { return sizeof(std::string) + t.size(); }
 size_t approxOf(const FlOrigin& o) {  // an FL import's raw event data: megabytes
   size_t n = sizeof(FlOrigin);
@@ -80,7 +108,7 @@ class ParamCommand final : public Command {
   ParamId id_;
   double before_, after_;
   bool mergeable_;
-  bool channelOwned_;  // a channel parameter: never the tempo
+  bool channelOwned_;  // a channel's or (K-471 P2) a mixer track's parameter: never the tempo
 };
 
 // Replaces one object (found by id) with a before/after copy.
@@ -117,13 +145,24 @@ class ObjectEdit final : public Command {
   uint64_t key_;
 };
 
-// Replaces the internal controller link list; consecutive edits with the same key merge.
+// Replaces the internal controller link list; consecutive edits with the same key merge. K-476 M6: the song's
+// next id is part of the step, because keying new links hands out ids (undo gives them back).
 class ModLinksCommand final : public Command {
  public:
-  ModLinksCommand(std::string label, std::vector<ModLink> before, std::vector<ModLink> after, uint64_t key)
-      : label_(std::move(label)), before_(std::move(before)), after_(std::move(after)), key_(key) {}
-  void apply(Song& s) override { s.modLinks = after_; }
-  void revert(Song& s) override { s.modLinks = before_; }
+  ModLinksCommand(std::string label, std::vector<ModLink> before, std::vector<ModLink> after, uint64_t key, ObjectId nextBefore,
+                  ObjectId nextAfter, std::shared_ptr<ReplacedParts> replaced)
+      : label_(std::move(label)), before_(std::move(before)), after_(std::move(after)), key_(key), nextBefore_(nextBefore),
+        nextAfter_(nextAfter), replaced_(std::move(replaced)) {}
+  void apply(Song& s) override {
+    replaced_->keepBoard(s, s.lfos.size(), after_.size());
+    s.modLinks = after_;
+    s.nextId = nextAfter_;
+  }
+  void revert(Song& s) override {
+    replaced_->keepBoard(s, s.lfos.size(), before_.size());
+    s.modLinks = before_;
+    s.nextId = nextBefore_;
+  }
   std::string label() const override { return label_; }
   size_t approxBytes() const override { return 64 + (before_.size() + after_.size()) * sizeof(ModLink); }
   uint64_t mergeKey() const override { return key_; }
@@ -131,6 +170,7 @@ class ModLinksCommand final : public Command {
     auto* n = dynamic_cast<const ModLinksCommand*>(&next);
     if (!n) return false;
     after_ = n->after_;
+    nextAfter_ = n->nextAfter_;
     return true;
   }
 
@@ -138,7 +178,20 @@ class ModLinksCommand final : public Command {
   std::string label_;
   std::vector<ModLink> before_, after_;
   uint64_t key_;
+  ObjectId nextBefore_, nextAfter_;
+  std::shared_ptr<ReplacedParts> replaced_;
 };
+
+// K-476 M6: keys `links` from a copy of the song's id counter and returns the counter after it, so the
+// step that applies the links records it (keying on the song itself moved nextId outside undo).
+ObjectId keyLinksOnCopy(const Song& song, std::vector<ModLink>& links) {
+  Song ids;  // only its id fields
+  ids.nextId = song.nextId;
+  ids.idSlot = song.idSlot;
+  ids.idStride = song.idStride;
+  keyModLinks(links, ids);
+  return ids.nextId;
+}
 
 // K-247: the LFO board (Song::lfos), its links and the next id, as one step; consecutive edits with
 // the same key merge (a knob drag on the board).
@@ -149,8 +202,8 @@ class LfoBoardCommand final : public Command {
     std::vector<ModLink> links;
     ObjectId nextId = kNoId;
   };
-  LfoBoardCommand(std::string label, State before, State after, uint64_t key)
-      : label_(std::move(label)), before_(std::move(before)), after_(std::move(after)), key_(key) {}
+  LfoBoardCommand(std::string label, State before, State after, uint64_t key, std::shared_ptr<ReplacedParts> replaced)
+      : label_(std::move(label)), before_(std::move(before)), after_(std::move(after)), key_(key), replaced_(std::move(replaced)) {}
   void apply(Song& s) override { put(s, after_); }
   void revert(Song& s) override { put(s, before_); }
   std::string label() const override { return label_; }
@@ -167,7 +220,8 @@ class LfoBoardCommand final : public Command {
   }
 
  private:
-  static void put(Song& s, const State& st) {
+  void put(Song& s, const State& st) const {
+    replaced_->keepBoard(s, st.lfos.size(), st.links.size());  // (a menu of one LFO reads on after "Duplicate")
     s.lfos = st.lfos;
     s.modLinks = st.links;
     s.nextId = st.nextId;
@@ -175,6 +229,7 @@ class LfoBoardCommand final : public Command {
   std::string label_;
   State before_, after_;
   uint64_t key_;
+  std::shared_ptr<ReplacedParts> replaced_;
 };
 
 // K-102: the song's harmony and the next id, as one step; consecutive edits with the same key merge.
@@ -219,7 +274,7 @@ bool slotOf(uint32_t index, uint32_t& slot) {
   return true;
 }
 bool noteFxOf(uint32_t index, uint32_t& fx) {
-  if (index < kNoteFxBase) return false;
+  if (index < kNoteFxBase || isChannelCc(index)) return false;
   fx = (index - kNoteFxBase) / kNoteFxStride;
   return true;
 }
@@ -429,14 +484,27 @@ void Document::tagSlots() {
   for (const auto& [e, w] : where) slotAt_[e->uid] = w;
 }
 
+void Document::followTracks(bool tell) {
+  if (!tracksMoved && !tracksPlaced) return;
+  std::vector<uint64_t> now = trackorder::trackTrace(song_.tracks, song_.playlist);
+  if (now == trackTrace_ && traceArrangement_ == song_.currentArrangement) return;
+  tell = tell && traceArrangement_ == song_.currentArrangement;
+  const std::vector<int> to = tell && tracksMoved ? trackorder::trackMoves(trackTrace_, now) : std::vector<int>{};
+  const std::vector<int> places = tell && tracksPlaced ? trackorder::trackPlaces(trackTrace_, now) : std::vector<int>{};
+  trackTrace_ = std::move(now), traceArrangement_ = song_.currentArrangement;
+  if (!to.empty()) tracksMoved(to);
+  if (!places.empty()) tracksPlaced(places);
+}
+
 void Document::reset(Song song) {
-  song_ = std::move(song);
+  song_ = std::move(song);  // (K-476 M6: as given: a loaded project's links have their ids from the loader)
   groups_.clear();
   placed_.clear();
   undo_.clear();
   savedSerial_ = undo_.stateSerial();
   ++revision_;
   tagSlots();
+  followTracks(false);
   ++projectEpoch_;
 }
 
@@ -459,6 +527,16 @@ void Document::exec(CommandPtr cmd, bool mayJoin, bool clipLevels) {
   } else if (!cmd->mayMoveTempo()) {  // K-64: a mute, a solo, a channel knob: the tempo map stays valid if it was
     const bool mapCurrent = tempoMapOk_ && tempoMapRev_ == revision_;
     cmd->apply(song_);
+    if (hasVideoClips(song_)) {  // K-94: a channel given another speed: its clips no longer follow the video
+      TempoMap map;
+      map.build(song_);
+      const std::vector<Clip> was = song_.playlist;
+      std::vector<TempoRefitCommand::Patch> patches;
+      if (keepClipsWithVideo(song_, was, videoHold(song_), map, map) > 0)
+        for (size_t i = 0; i < was.size(); ++i)
+          if (!(was[i] == song_.playlist[i])) patches.push_back({was[i].id, was[i], song_.playlist[i]});
+      if (!patches.empty()) cmd = std::make_unique<TempoRefitCommand>(std::move(cmd), std::move(patches));
+    }
     ++revision_;
   tagSlots();
     tempoMapRev_ = revision_;
@@ -467,6 +545,7 @@ void Document::exec(CommandPtr cmd, bool mayJoin, bool clipLevels) {
     cmd = applyWithTempoRefit(std::move(cmd));  // (applied)
     ++revision_;
   tagSlots();
+  followTracks();
     tempoMapRev_ = revision_;
   }
   if (!clipLevels) {
@@ -489,31 +568,36 @@ CommandPtr Document::applyWithTempoRefit(CommandPtr cmd) {
   std::vector<Clip> before;
   for (const Clip& c : song_.playlist)
     if (c.kind == ClipKind::Audio && c.syncBpm <= 0) before.push_back(c);
-  if (before.empty()) {  // nothing to refit (the tempo map is rebuilt when needed)
-    cmd->apply(song_);
+  const VideoHold hold = videoHold(song_);  // K-94
+  if (!before.empty() && (!tempoMapOk_ || tempoMapRev_ != revision_)) tempoMap_.build(song_), ++tempoMapBuilds_;
+  cmd->apply(song_);
+  const bool withVideo = hasVideoClips(song_);
+  if (before.empty() && !withVideo) {  // nothing to refit (the tempo map is rebuilt when needed)
     tempoMapOk_ = false;
     return cmd;
   }
-  if (!tempoMapOk_ || tempoMapRev_ != revision_) tempoMap_.build(song_), ++tempoMapBuilds_;
-  const int ppq = song_.ppq;
-  cmd->apply(song_);
   TempoMap map;
   map.build(song_), ++tempoMapBuilds_;
   tempoMapOk_ = true;
-  if (map.signature() == tempoMap_.signature() || song_.ppq != ppq) {  // (a PPQ change keeps every clip's seconds itself)
+  if (before.empty()) tempoMap_ = map;
+  const bool refit = map.signature() != tempoMap_.signature() && song_.ppq == hold.ppq;  // (a PPQ change keeps every clip's seconds itself)
+  if (!refit && !withVideo) {
     tempoMap_ = map;
     return cmd;
   }
   std::vector<TempoRefitCommand::Patch> patches;
   {
     const std::vector<Clip> was = song_.playlist;
-    if (refitClipsToTempo(song_, before, tempoMap_, map) > 0)
+    int n = refit ? refitClipsToTempo(song_, before, tempoMap_, map) : 0;
+    if (withVideo) n += keepClipsWithVideo(song_, before, hold, tempoMap_, map);
+    if (n > 0)
       for (size_t i = 0; i < was.size() && i < song_.playlist.size(); ++i)
         if (!(was[i] == song_.playlist[i])) patches.push_back({was[i].id, was[i], song_.playlist[i]});
   }
   // The refit can move the song's end (the map's extent with tempo automation).
   if (!patches.empty() && !map.constant()) map.build(song_);
   tempoMap_ = map;
+  if (!refit && patches.empty()) return cmd;
   return std::make_unique<TempoRefitCommand>(std::move(cmd), std::move(patches));
 }
 
@@ -566,7 +650,9 @@ void Document::endGroup(bool joinGesture) {
       undo_.breakMerge();
     }
     if (pointerGesture_) gestureSerial_ = undo_.stateSerial();
+    for (auto& [slot, n] : commitNotes_) undo_.setNote(undo_.position() - 1, slot, std::move(n));  // K-479 P6b
   }
+  commitNotes_.clear();
   flushPlaced();  // the outermost group ended: what it put on a track is told now
 }
 
@@ -583,6 +669,14 @@ void Document::flushPlaced() {
   if (p.size() == 1 && !p[0].quiet && quietPlacements_ == 0 && onPluginPlaced) onPluginPlaced(p[0].owner, p[0].slot, p[0].type);
 }
 
+void Document::setStepNoteOnCommit(NoteSlot slot, StepNotePtr n) {
+  if (groups_.empty()) {
+    if (undo_.position() > 0) undo_.setNote(undo_.position() - 1, slot, std::move(n));
+    return;
+  }
+  commitNotes_.push_back({slot, std::move(n)});
+}
+
 void Document::cancelGroup() {
   if (groups_.empty()) return;
   auto g = std::move(groups_.back());
@@ -590,10 +684,12 @@ void Document::cancelGroup() {
   // Its placements are undone: nothing of the action is told (a quiet mark keeps an outer group from it).
   placed_.clear();
   if (!groups_.empty()) placed_.push_back(Placement{kNoId, -1, "-", true});
+  if (groups_.empty()) commitNotes_.clear();  // K-479 P6b: the step they were for is not made
   if (g->empty()) return;
   g->revert(song_);
   ++revision_;
   tagSlots();
+  followTracks();
 }
 
 void Document::recordMark(const std::string& label) {
@@ -604,6 +700,7 @@ bool Document::stepHistory(int dir, Song* scratch) {
   if (!groups_.empty() || !undo_.stepPosition(dir, scratch)) return false;
   ++revision_;
   tagSlots();
+  followTracks();
   moveSerial_ = undo_.stateSerial();
   if (onHistoryMove) onHistoryMove(dir, dir < 0 ? undo_.position() : undo_.position() - 1);
   return true;
@@ -637,6 +734,7 @@ void Document::replaceSong(Song song) {
   song_ = std::move(song);
   ++revision_;
   tagSlots();
+  followTracks();
 }
 
 bool Document::undo() {
@@ -645,6 +743,7 @@ bool Document::undo() {
   if (!groups_.empty() || !undo_.undo(song_)) return false;
   ++revision_;
   tagSlots();
+  followTracks();
   moveSerial_ = undo_.stateSerial();
   if (onHistoryMove) onHistoryMove(-1, undo_.position());
   return true;
@@ -656,6 +755,7 @@ bool Document::redo() {
   if (!groups_.empty() || !undo_.redo(song_)) return false;
   ++revision_;
   tagSlots();
+  followTracks();
   moveSerial_ = undo_.stateSerial();
   if (onHistoryMove) onHistoryMove(1, undo_.position() - 1);
   return true;
@@ -676,6 +776,7 @@ void Document::jumpTo(size_t position) {
   undo_.jumpTo(song_, position);
   ++revision_;
   tagSlots();
+  followTracks();
   moveSerial_ = undo_.stateSerial();
   if (onHistoryMove && from != position) onHistoryMove(position < from ? -1 : 1, position < from ? position : position - 1);
 }
@@ -705,6 +806,10 @@ bool Document::editClip(ObjectId id, const std::string& label, const std::functi
   Clip after = *obj;
   fn(after);
   if (after == *obj) return true;
+  if (!pastLocks_ && ((cliplock::locked(song_, *obj) && cliplock::changes(*obj, after)) || (after.track != obj->track && cliplock::locked(song_, after)))) {
+    refuseLocked(cliplock::locked(song_, *obj) ? obj->track : after.track);  // K-581
+    return false;
+  }
   const bool levels = clipLevelsOnly(*obj, after);  // J-196
   exec(std::make_unique<ObjectEdit<Clip>>(label, getClip, id, *obj, std::move(after), mergeKey), true, levels);
   return true;
@@ -719,6 +824,7 @@ bool Document::editMixerTrack(ObjectId id, const std::string& label, const std::
   if (!obj) return false;
   MixerTrack after = *obj;
   fn(after);
+  fxslots::normalize(after);  // K-525: the slot list runs to its last effect (10 at least)
   // 0.7.8: two of the same effect with the same saved settings swapped places are equal, but their
   // running instances are not (EffectSlot::uid): the swap is an edit, so each instance follows.
   bool same = after == *obj;
@@ -763,20 +869,24 @@ namespace {
   X(historyCheckpoints)       \
   X(lfos)                     \
   X(rackAutoLanes)            \
+  X(ownWords)                 \
   X(keptSends)                \
   X(trackReceipt)             \
   X(flExportGridline)         \
   X(flOrigin)                 \
   X(pluginWindows)            \
+  X(unknownParts)             \
   X(workspaceCopy)            \
   X(collabChat)               \
   X(portLinks)                \
+  X(videoRow)                 \
   X(ara)
 
 class SongDeltaCommand final : public Command {
  public:
   // `cur` is the song before the edit (left unchanged), `after` the edited copy.
-  SongDeltaCommand(std::string label, Song& cur, Song after) : label_(std::move(label)) {
+  SongDeltaCommand(std::string label, Song& cur, Song after, std::shared_ptr<ReplacedParts> replaced)
+      : label_(std::move(label)), replaced_(std::move(replaced)) {
 #define GL_TAKE(f)                                  \
   if (!(cur.f == after.f)) {                        \
     f##_.changed = true;                            \
@@ -827,9 +937,12 @@ class SongDeltaCommand final : public Command {
     next.f = std::move(s.f);
     GL_SONG_BIG_FIELDS(GL_SET)
 #undef GL_SET
-    s = std::move(next);
+    // What this edit replaces is moved aside, not freed: the frame that is being drawn may still read it (FrameScope).
+    std::swap(s, next);
+    replaced_->keep(next);
   }
   std::string label_;
+  std::shared_ptr<ReplacedParts> replaced_;
   Song restBefore_, restAfter_;
 #define GL_FIELD(f) Field<decltype(Song::f)> f##_;
   GL_SONG_BIG_FIELDS(GL_FIELD)
@@ -856,12 +969,33 @@ bool Document::editHarmony(const std::string& label, const std::function<void(Ha
   return true;
 }
 
-void Document::editSong(const std::string& label, const std::function<void(Song&)>& fn) {
+void Document::refuseLocked(int track, const std::string& kept, int arrangement) {
+  lockedTrack_ = track, lockedArrangement_ = arrangement;
+  lockedText_ = cliplock::trackText(song_, {track, arrangement});
+  ++lockedCount_;
+  if (onLocked) onLocked(lockedText_, kept.empty() || arrangement < 0 ? kept : kept + " (" + arrangementName(song_, arrangement) + ")");
+}
+
+EditResult Document::attempt(const std::function<void()>& edits) {
+  const uint64_t before = lockedCount_;
+  edits();
+  return {lockedCount_ == before ? std::string() : "This track is locked: " + lockedText_};
+}
+
+EditResult Document::editSong(const std::string& label, const std::function<void(Song&)>& fn) {
+  return attempt([&] { applySong(label, fn); });
+}
+
+void Document::applySong(const std::string& label, const std::function<void(Song&)>& fn) {
   Song after = song_;
   fn(after);
+  // K-476 M6: an edit of the links (layer rack, menu commands, MCP patch) keys the new ones; others never add ids.
+  if (after.modLinks != song_.modLinks) keyModLinks(after);
   if (after == song_) return;
+  if (const int t = pastLocks_ ? -1 : cliplock::touched(song_, after); t >= 0) return refuseLocked(t);  // K-581
+  if (const cliplock::Held h = pastLocks_ ? cliplock::Held{} : cliplock::touchedParked(song_, after)) return refuseLocked(h.track, {}, h.arrangement);
   // The edit is already in `after`: record it, then take it over.
-  auto cmd = std::make_unique<SongDeltaCommand>(label, song_, std::move(after));
+  auto cmd = std::make_unique<SongDeltaCommand>(label, song_, std::move(after), replaced_);
   exec(std::move(cmd));
 }
 
@@ -878,12 +1012,25 @@ Rgb Document::newPatternColor() const {
 
 // --- channels ---------------------------------------------------------------
 
+namespace {
+// K-477 H5: a new instance made in a song that has a key starts on "Song key" (PluginInfo::keyFromParam).
+PluginState newPluginState(const Song& song, const std::string& type) {
+  PluginState st = defaultPluginState(type);
+  const PluginInfo* info = findPlugin(type);
+  if (!info || info->keyFromParam < 0 || static_cast<size_t>(info->keyFromParam) >= st.params.size()) return st;
+  bool hasKey = !song.harmony.keys.empty();
+  for (const Marker& m : song.markers) hasKey = hasKey || m.isKey();
+  if (hasKey) st.params[static_cast<size_t>(info->keyFromParam)] = 1.0f;
+  return st;
+}
+}  // namespace
+
 ObjectId Document::addChannel(const std::string& name, const std::string& pluginType, int index) {
   Channel c;
   c.id = song_.peekId();  // allocated in apply so redo reproduces the same ID
   c.name = name;
   c.color = newChannelColor();
-  c.plugin = defaultPluginState(pluginType);
+  c.plugin = newPluginState(song_, pluginType);
   c.mixerTrack = song_.masterId();
   ObjectId id = c.id;
   exec(std::make_unique<LambdaCommand>(
@@ -903,6 +1050,8 @@ ObjectId Document::addChannel(const std::string& name, const std::string& plugin
 bool Document::removeChannel(ObjectId id) {
   int idx = song_.channelIndex(id);
   if (idx < 0) return false;
+  if (const cliplock::Held h = pastLocks_ ? cliplock::Held{} : cliplock::holder(song_, ClipKind::Audio, id))  // K-581: its clips would go with it
+    return refuseLocked(h.track, song_.channels[static_cast<size_t>(idx)].name, h.arrangement), false;
   Channel saved = song_.channels[static_cast<size_t>(idx)];
   // Pattern data that belongs to the channel goes with it.
   std::vector<std::pair<ObjectId, std::vector<uint8_t>>> steps;
@@ -970,7 +1119,7 @@ bool Document::removeChannel(ObjectId id) {
   for (const auto& t : song_.tracks) refs = refs || trackRef(t);
   for (const auto& ar : song_.arrangements)
     for (const auto& t : ar.tracks) refs = refs || trackRef(t);
-  for (const auto& lf : song_.lfos) refs = refs || lf.noteChannel == id;
+  for (const auto& lf : song_.lfos) refs = refs || lf.noteChannel == id || lf.home == id;  // (K-476 M4: home)
   if (refs)
     editSong("delete channel", [&](Song& s) {
       auto drop = [&](std::vector<Clip>& v) { v.erase(std::remove_if(v.begin(), v.end(), audioOf), v.end()); };
@@ -991,8 +1140,10 @@ bool Document::removeChannel(ObjectId id) {
         cleanTracks(a.tracks);
       }
       s.rackAutoLanes.erase(std::remove_if(s.rackAutoLanes.begin(), s.rackAutoLanes.end(), rackLaneOf), s.rackAutoLanes.end());
-      for (auto& lf : s.lfos)
+      for (auto& lf : s.lfos) {
         if (lf.noteChannel == id) lf.noteChannel = kNoId;
+        if (lf.home == id) lf.home = kNoId;  // K-476 M4
+      }
       for (auto& ch : s.channels) {
         ch.layer.erase(std::remove(ch.layer.begin(), ch.layer.end(), id), ch.layer.end());
         ch.layerZones.erase(std::remove_if(ch.layerZones.begin(), ch.layerZones.end(), [id](const LayerZone& z) { return z.child == id; }),
@@ -1052,6 +1203,12 @@ bool Document::setChannelPlugin(ObjectId id, const std::string& pluginType) {
   if (!info) return false;
   const Channel* old = song_.channel(id);
   bool typeChanged = old && old->plugin.type != pluginType;
+  // Only a sample player hands over its sample: the data of any other instrument (a Junction's modules, an
+  // installed plugin's state) means nothing to the new one.
+  // Projects saved before 0.8.0 can still hold such data in a sample player; it is kept on load. Only a Junction's
+  // (it begins with {"v":3,) is certain not to be a sample, should it ever be dropped there.
+  const PluginInfo* oldInfo = old ? findPlugin(old->plugin.type) : nullptr;
+  const bool keepsData = info->usesSample && oldInfo && oldInfo->usesSample;
   // J-213: an automatic name follows the instrument (a sample's name stays
   // while the new instrument keeps that sample).
   bool rename = false;
@@ -1063,8 +1220,8 @@ bool Document::setChannelPlugin(ObjectId id, const std::string& pluginType) {
   beginGroup("replace channel instrument");
   bool ok = editChannel(id, "replace channel instrument", [&](Channel& c) {
     std::string data = c.plugin.data;
-    c.plugin = defaultPluginState(pluginType);
-    if (info->usesSample) c.plugin.data = data;
+    c.plugin = newPluginState(song_, pluginType);
+    if (keepsData) c.plugin.data = data;
     if (rename) c.name = info->name;
   });
   if (ok && typeChanged) {  // the old instrument's parameters and outputs are gone
@@ -1213,11 +1370,43 @@ bool Document::setParam(ParamId id, double value, bool merge) {
   }
   if (after == *before) return true;
   if (!merge) undo_.breakMerge();
-  exec(std::make_unique<ParamCommand>(id, *before, after, merge, song_.channel(id.owner) != nullptr));
+  const uint64_t revBefore = revision_;
+  const std::vector<KeptSend> keptBefore = song_.keptSends;  // (usually none)
+  // K-471 P2: a channel's or a mixer track's parameter never moves the tempo map (no refit to look for).
+  exec(std::make_unique<ParamCommand>(id, *before, after, merge, song_.channel(id.owner) != nullptr || song_.mixerTrack(id.owner) != nullptr));
+  noteParamEdit(id, revBefore, !(song_.keptSends == keptBefore));
   if (!merge) undo_.breakMerge();
   paramBefore = *before;
   if (paramObserver) paramObserver(id, after);
   return true;
+}
+
+// K-471 P2: a plain parameter edit just made (revBefore: the revision before it) joins the run of them,
+// or starts one; anything more than one plain value change (a group, kept sends restored with it) leaves
+// the run ended (the revision moved past its tail).
+void Document::noteParamEdit(ParamId id, uint64_t revBefore, bool keptSendsMoved) {
+  // (K-471 P5: the group setParam opens for a linked mixer group holds nothing but such edits.)
+  const bool alone = groups_.empty() || (gGroupLinking && groups_.size() == 1);
+  if (!alone || keptSendsMoved || revision_ != revBefore + 1 || (!song_.channel(id.owner) && !song_.mixerTrack(id.owner))) return;
+  if (paramTail_ != revBefore) {
+    paramRun_.clear();
+    paramRunStart_ = revBefore;
+    paramRunShapes_ = false;
+  }
+  paramTail_ = revision_;
+  // A send level may add or drop the send (routing): it changes the song's shape (shapeRevision).
+  if (id.index >= kSendBase && id.index < kSlotEnable && song_.mixerTrack(id.owner)) paramRunShapes_ = true;
+  for (auto& [was, at] : paramRun_)
+    if (was == id) {
+      at = revision_;
+      return;
+    }
+  if (paramRun_.size() >= kParamRunMax) {
+    paramTail_ = ~uint64_t{0};
+    paramRun_.clear();
+    return;
+  }
+  paramRun_.emplace_back(id, revision_);
 }
 
 // --- patterns -----------------------------------------------------------------
@@ -1258,6 +1447,8 @@ bool Document::removePattern(ObjectId id) {
   std::vector<std::pair<int, Clip>> clips;  // (index, clip) in ascending order
   for (size_t i = 0; i < song_.playlist.size(); ++i)
     if (song_.playlist[i].pattern == id) clips.push_back({static_cast<int>(i), song_.playlist[i]});
+  if (const cliplock::Held h = pastLocks_ ? cliplock::Held{} : cliplock::holder(song_, ClipKind::Pattern, id))  // K-581
+    return refuseLocked(h.track, saved.name, h.arrangement), false;
   std::vector<Arrangement> parked = song_.arrangements;  // other arrangements lose their clips of it too
   std::vector<PatternGroup> groups = song_.patternGroups;  // J-36: it leaves its pattern group too
   exec(std::make_unique<LambdaCommand>(
@@ -1370,6 +1561,7 @@ bool Document::addNote(ObjectId pattern, ObjectId channel, const Note& note) {
 
 ObjectId Document::addClip(ObjectId pattern, int track, Tick start, Tick length) {
   if (!song_.pattern(pattern) || track < 0 || track >= kMaxPlaylistTracks || start < 0 || length < 0) return kNoId;
+  if (!pastLocks_ && cliplock::locked(song_, track)) return refuseLocked(track), kNoId;  // K-581
   Clip c;
   c.id = song_.peekId();
   c.pattern = pattern;
@@ -1396,6 +1588,7 @@ ObjectId Document::addClip(ObjectId pattern, int track, Tick start, Tick length)
 bool Document::removeClip(ObjectId id) {
   int idx = song_.clipIndex(id);
   if (idx < 0) return false;
+  if (!pastLocks_ && cliplock::locked(song_, id)) return refuseLocked(song_.playlist[static_cast<size_t>(idx)].track), false;  // K-581
   Clip saved = song_.playlist[static_cast<size_t>(idx)];
   exec(std::make_unique<LambdaCommand>(
       "delete clip", [id](Song& s) { s.playlist.erase(s.playlist.begin() + s.clipIndex(id)); },
@@ -1490,9 +1683,17 @@ bool Document::editClips(const std::string& label, const std::function<void(std:
                                                         : song_.pattern(c.pattern) != nullptr;
     if (c.id != song_.playlist[i].id) return false;
     if (!valid && !(c == song_.playlist[i])) return false;  // untouched dangling clips don't block the edit
-    after[i].track = std::clamp(after[i].track, 0, static_cast<int>(song_.tracks.size()) - 1);
+    after[i].track = gl::clampSafe(after[i].track, 0, static_cast<int>(song_.tracks.size()) - 1);
     after[i].start = std::max<Tick>(0, after[i].start);
     after[i].length = std::max<Tick>(0, after[i].length);
+  }
+  int refused = -1;  // K-581: a locked track's clips stay, the others change
+  for (size_t i = 0; !pastLocks_ && i < after.size(); ++i) {
+    const Clip& was = song_.playlist[i];
+    const bool from = cliplock::locked(song_, was) && cliplock::changes(was, after[i]);
+    if (!from && (after[i].track == was.track || !cliplock::locked(song_, after[i]))) continue;
+    if (refused < 0) refused = from ? was.track : after[i].track;
+    after[i] = was;
   }
   std::vector<ClipsEdit::Change> changes;
   bool levels = true;
@@ -1501,7 +1702,10 @@ bool Document::editClips(const std::string& label, const std::function<void(std:
       levels = levels && clipLevelsOnly(song_.playlist[i], after[i]);  // J-196
       changes.push_back({i, song_.playlist[i], std::move(after[i])});
     }
-  if (changes.empty()) return true;
+  if (changes.empty()) {
+    if (refused >= 0) refuseLocked(refused);
+    return refused < 0;
+  }
   exec(std::make_unique<ClipsEdit>(label, std::move(changes), mergeKey), true, levels);
   return true;
 }
@@ -1554,6 +1758,8 @@ bool Document::removeMixerTrack(ObjectId id) {
     // number keep naming them (core/TrackOrder.h).
     trackorder::reorderMixer(s, trackorder::mixerOrderAfterMove(s, {id}, static_cast<int>(s.mixer.size())));
     s.mixer.erase(s.mixer.begin() + s.mixerIndex(id));
+    for (auto& lf : s.lfos)
+      if (lf.home == id) lf.home = kNoId;  // K-476 M4
     s.modLinks.erase(std::remove_if(s.modLinks.begin(), s.modLinks.end(),
                                     [&](const ModLink& l) { return l.owner == id || (l.sourceOwner == id && l.sourceSlot >= 0); }),
                      s.modLinks.end());
@@ -1583,19 +1789,23 @@ bool Document::setSend(ObjectId from, ObjectId to, float level) {
 }
 
 bool Document::setSlotPlugin(ObjectId track, int slot, const std::string& pluginType) {
-  if (slot < 0 || slot >= kEffectSlots) return false;
+  if (!fxslots::validSlot(slot)) return false;  // K-525: slots 1..50 (the list grows to reach it)
   if (!pluginType.empty()) {
     const PluginInfo* p = findPlugin(pluginType);
     if (!p || p->kind != PluginKind::Effect) return false;
   }
   const char* label = pluginType.empty() ? "remove effect" : "insert effect";
   const MixerTrack* before = song_.mixerTrack(track);
-  const bool typeChanged = before && before->slots[static_cast<size_t>(slot)].plugin.type != pluginType;
+  const std::string beforeType = before && static_cast<size_t>(slot) < before->slots.size() ? before->slots[static_cast<size_t>(slot)].plugin.type : std::string();
+  const bool typeChanged = before && beforeType != pluginType;
   beginGroup(label);
   bool ok = editMixerTrack(track, label, [&](MixerTrack& t) {
+    fxslots::reach(t, slot);
+    const MixerTrack was = typeChanged && !t.braid.empty() ? t : MixerTrack{};
     EffectSlot& s = t.slots[static_cast<size_t>(slot)];
     s = EffectSlot{};
-    if (!pluginType.empty()) s.plugin = defaultPluginState(pluginType);
+    if (!pluginType.empty()) s.plugin = newPluginState(song_, pluginType);
+    if (typeChanged && !t.braid.empty()) braid::dropReplaced(was, t);  // K-641: its Front panel knobs go with it
   });
   if (ok) {  // links to or from the replaced plugin no longer apply
     std::vector<ModLink> links = song_.modLinks;
@@ -1620,11 +1830,14 @@ bool Document::setSlotPlugin(ObjectId track, int slot, const std::string& plugin
 }
 
 bool Document::moveSlot(ObjectId track, int from, int to) {
-  if (from < 0 || to < 0 || from >= kEffectSlots || to >= kEffectSlots) return false;
+  const MixerTrack* mt = song_.mixerTrack(track);
+  if (!mt || from < 0 || static_cast<size_t>(from) >= mt->slots.size() || !fxslots::validSlot(to)) return false;
   for (Placement& pl : placed_)  // K-112: a copy put in a free slot, then moved into place
     if (pl.owner == track && pl.slot >= 0) pl.slot = movedIndex(pl.slot, from, to);
   beginGroup("move effect");
   bool ok = editMixerTrack(track, "move effect", [&](MixerTrack& t) {
+    t.braid = braid::recordAfterMove(t, [&](int slot) { return movedIndex(slot, from, to); });  // K-631
+    fxslots::reach(t, to);  // K-525: a move past the last slot grows the list
     EffectSlot s = t.slots[static_cast<size_t>(from)];
     t.slots.erase(t.slots.begin() + from);
     t.slots.insert(t.slots.begin() + to, s);
@@ -1657,6 +1870,7 @@ bool Document::moveSlot(ObjectId track, int from, int to) {
     for (const auto& p : song_.patterns)
       for (const auto& l : p.automation) any = any || hits(l.owner, l.index);
     for (const auto& l : song_.links) any = any || hits(l.owner, l.index);
+    for (const auto& l : song_.rackAutoLanes) any = any || hits(l.owner, l.index);  // K-641
     for (const auto& c : song_.smooth.controls) {  // K-112D D7 (R13-01)
       any = any || hits(c.owner, c.index);
     }
@@ -1666,6 +1880,7 @@ bool Document::moveSlot(ObjectId track, int from, int to) {
         for (auto& p : x.patterns)
           for (auto& l : p.automation) remap(l.owner, l.index);
         for (auto& l : x.links) remap(l.owner, l.index);
+        for (auto& l : x.rackAutoLanes) remap(l.owner, l.index);
         for (auto& c : x.smooth.controls) {  // Smart Controls follow their plugin
           remap(c.owner, c.index);
         }
@@ -1714,8 +1929,9 @@ bool Document::setSendSidechain(ObjectId from, ObjectId to, bool sidechainOnly) 
 // --- internal controller links ------------------------------------------------
 
 void Document::setModLinks(std::vector<ModLink> after, const std::string& label) {
-  if (after == song_.modLinks) return;
-  exec(std::make_unique<ModLinksCommand>(label, song_.modLinks, std::move(after), 0));
+  const ObjectId next = keyLinksOnCopy(song_, after);  // K-476 M6
+  if (after == song_.modLinks && next == song_.nextId) return;
+  exec(std::make_unique<ModLinksCommand>(label, song_.modLinks, std::move(after), 0, song_.nextId, next, replaced_));
 }
 
 bool Document::setModLink(const ModLink& link) {
@@ -1735,7 +1951,9 @@ bool Document::setModLink(const ModLink& link) {
   bool replaced = false;
   for (auto& l : links)
     if (same(l)) {
+      const ObjectId keep = l.id;  // K-476 M6: the link it replaces keeps its id
       l = link;
+      if (l.id == kNoId) l.id = keep;
       replaced = true;
     }
   if (!replaced) links.push_back(link);
@@ -1764,7 +1982,9 @@ bool Document::editModLink(ParamId target, const std::string& label, const std::
   for (auto& x : links)
     if (x.owner == target.owner && x.index == target.index && !x.isLfo()) l = &x;
   if (!l) return false;
+  const ObjectId keep = l->id;
   fn(*l);
+  l->id = keep;  // K-476 M6
   l->owner = target.owner;  // the target identifies the link
   l->index = target.index;
   l->min = std::clamp(l->min, 0.0f, 1.0f);
@@ -1773,7 +1993,8 @@ bool Document::editModLink(ParamId target, const std::string& label, const std::
   if (static_cast<unsigned>(l->curve) >= static_cast<unsigned>(ModCurve::Count)) l->curve = ModCurve::Linear;
   normalizeCurveShape(l->curveShape);  // 0.7.9
   if (links == song_.modLinks) return true;
-  exec(std::make_unique<ModLinksCommand>(label, song_.modLinks, std::move(links), mergeKey));
+  const ObjectId next = keyLinksOnCopy(song_, links);  // K-476 M6: the first link edit keys a list loaded without ids
+  exec(std::make_unique<ModLinksCommand>(label, song_.modLinks, std::move(links), mergeKey, song_.nextId, next, replaced_));
   return true;
 }
 
@@ -1809,15 +2030,28 @@ void clampLfo(SongLfo& l) {
   if (static_cast<unsigned>(l.trigger) >= static_cast<unsigned>(RandomTrigger::Count)) l.trigger = RandomTrigger::Tempo;
   l.quantise = l.quantise < 2 ? 0 : std::min(l.quantise, 16);
   if (l.kind == LfoKind::Random) l.tempoSync = l.trigger != RandomTrigger::Hz;  // (its rate follows the trigger)
+  // K-476 M2: an Envelope's settings.
+  l.attackMs = std::clamp(l.attackMs, 0.0f, 10000.0f);
+  l.decayMs = std::clamp(l.decayMs, 0.0f, 10000.0f);
+  l.sustain = std::clamp(l.sustain, 0.0f, 1.0f);
+  l.releaseMs = std::clamp(l.releaseMs, 0.0f, 10000.0f);
+  l.velAmount = std::clamp(l.velAmount, 0.0f, 1.0f);
+  if (l.kind == LfoKind::Envelope) l.unipolar = true, l.restart = LfoRestart::EachNote;
 }
 }  // namespace
 
 void Document::setLfoBoard(std::vector<SongLfo> lfos, std::vector<ModLink> links, ObjectId nextId, const std::string& label, uint64_t mergeKey) {
+  {  // K-476 M6: new links get ids from the board's next id (recorded in the step, so undo gives it back)
+    const ObjectId saved = song_.nextId;
+    song_.nextId = std::max(nextId, saved);
+    if (keyModLinks(links, song_)) nextId = song_.nextId;
+    song_.nextId = saved;
+  }
   if (lfos == song_.lfos && links == song_.modLinks && nextId == song_.nextId) return;
   LfoBoardCommand::State before{song_.lfos, song_.modLinks, song_.nextId};
   LfoBoardCommand::State after{std::move(lfos), std::move(links), nextId};
   if (!mergeKey) undo_.breakMerge();
-  exec(std::make_unique<LfoBoardCommand>(label, std::move(before), std::move(after), mergeKey));
+  exec(std::make_unique<LfoBoardCommand>(label, std::move(before), std::move(after), mergeKey, replaced_));
   if (!mergeKey) undo_.breakMerge();
 }
 
@@ -1826,6 +2060,7 @@ ObjectId Document::addLfo(SongLfo lfo, int index, const std::string& label) {
   lfo.id = song_.peekId();  // the id allocateId gives (collaborators' id partitions)
   clampLfo(lfo);
   if (lfo.noteChannel != kNoId && !song_.channel(lfo.noteChannel)) lfo.noteChannel = kNoId;
+  if (lfo.home != kNoId && !song_.channel(lfo.home) && !song_.mixerTrack(lfo.home)) lfo.home = kNoId;  // K-476 M4
   std::vector<SongLfo> lfos = song_.lfos;
   const int n = static_cast<int>(lfos.size());
   if (index < 0 || index > n) index = n;
@@ -1856,6 +2091,7 @@ bool Document::editLfo(ObjectId id, const std::string& label, const std::functio
   l.id = id;
   clampLfo(l);
   if (l.noteChannel != kNoId && !song_.channel(l.noteChannel)) l.noteChannel = kNoId;
+  if (l.home != kNoId && !song_.channel(l.home) && !song_.mixerTrack(l.home)) l.home = kNoId;  // K-476 M4
   if (lfos == song_.lfos) return true;
   setLfoBoard(std::move(lfos), song_.modLinks, song_.nextId, label, mergeKey);
   return true;
@@ -1865,7 +2101,7 @@ bool Document::moveLfo(ObjectId id, int to) {
   const int i = song_.lfoIndex(id);
   const int n = static_cast<int>(song_.lfos.size());
   if (i < 0) return false;
-  to = std::clamp(to, 0, n - 1);
+  to = gl::clampSafe(to, 0, n - 1);
   if (to == i) return true;
   std::vector<SongLfo> lfos = song_.lfos;
   SongLfo l = lfos[static_cast<size_t>(i)];
@@ -1895,7 +2131,9 @@ bool Document::editLfoLink(ObjectId lfo, ParamId target, const std::string& labe
   for (auto& x : links)
     if (x.isLfo() && x.sourceOwner == lfo && x.owner == target.owner && x.index == target.index) l = &x;
   if (!l) return false;
+  const ObjectId keep = l->id;
   fn(*l);
+  l->id = keep;  // K-476 M6
   l->sourceOwner = lfo;  // the LFO and the target identify the link
   l->sourceSlot = kSongLfoSlot;
   l->sourceOutput = 0;
@@ -1910,11 +2148,24 @@ bool Document::editLfoLink(ObjectId lfo, ParamId target, const std::string& labe
   if (static_cast<unsigned>(l->curve) >= static_cast<unsigned>(ModCurve::Count)) l->curve = ModCurve::Linear;
   normalizeCurveShape(l->curveShape);  // 0.7.9
   if (links == song_.modLinks) return true;
-  exec(std::make_unique<ModLinksCommand>(label, song_.modLinks, std::move(links), mergeKey));
+  const ObjectId next = keyLinksOnCopy(song_, links);  // K-476 M6: the first link edit keys a list loaded without ids
+  exec(std::make_unique<ModLinksCommand>(label, song_.modLinks, std::move(links), mergeKey, song_.nextId, next, replaced_));
   return true;
 }
 
 // --- channel note processors --------------------------------------------------
+
+namespace {
+// K-630: the switched-off bits follow their effects when one is added, removed or moved.
+uint32_t offInserted(uint32_t off, int at, bool isOff = false) {
+  const uint32_t low = (1u << at) - 1u;
+  return (off & low) | ((off & ~low) << 1) | (isOff ? 1u << at : 0u);
+}
+uint32_t offErased(uint32_t off, int at) {
+  const uint32_t low = (1u << at) - 1u;
+  return (off & low) | ((off >> 1) & ~low);
+}
+}  // namespace
 
 bool Document::addNoteFx(ObjectId channel, const std::string& type, int index) {
   const PluginInfo* info = findPlugin(type);
@@ -1922,16 +2173,17 @@ bool Document::addNoteFx(ObjectId channel, const std::string& type, int index) {
   if (!info || info->kind != PluginKind::NoteFx || !c || c->noteFx.size() >= static_cast<size_t>(kMaxNoteFx)) return false;
   int n = static_cast<int>(c->noteFx.size());
   if (index < 0 || index > n) index = n;
-  beginGroup("add note processor");
-  editChannel(channel, "add note processor", [&](Channel& x) {
+  beginGroup("add note effect");
+  editChannel(channel, "add note effect", [&](Channel& x) {
     x.noteFx.insert(x.noteFx.begin() + index, defaultPluginState(type));
+    x.noteFxOff = offInserted(x.noteFxOff, index);
   });
   std::vector<ModLink> links = song_.modLinks;
   for (auto& l : links) {
     uint32_t fx = 0;
     if (l.owner == channel && noteFxOf(l.index, fx) && fx >= static_cast<uint32_t>(index)) l.index += kNoteFxStride;
   }
-  setModLinks(std::move(links), "add note processor");
+  setModLinks(std::move(links), "add note effect");
   endGroup();
   return true;
 }
@@ -1939,8 +2191,11 @@ bool Document::addNoteFx(ObjectId channel, const std::string& type, int index) {
 bool Document::removeNoteFx(ObjectId channel, int index) {
   const Channel* c = song_.channel(channel);
   if (!c || index < 0 || index >= static_cast<int>(c->noteFx.size())) return false;
-  beginGroup("remove note processor");
-  editChannel(channel, "remove note processor", [&](Channel& x) { x.noteFx.erase(x.noteFx.begin() + index); });
+  beginGroup("remove note effect");
+  editChannel(channel, "remove note effect", [&](Channel& x) {
+    x.noteFx.erase(x.noteFx.begin() + index);
+    x.noteFxOff = offErased(x.noteFxOff, index);
+  });
   std::vector<ModLink> links;
   for (auto l : song_.modLinks) {
     uint32_t fx = 0;
@@ -1950,7 +2205,7 @@ bool Document::removeNoteFx(ObjectId channel, int index) {
     }
     links.push_back(l);
   }
-  setModLinks(std::move(links), "remove note processor");
+  setModLinks(std::move(links), "remove note effect");
   endGroup();
   return true;
 }
@@ -1960,11 +2215,13 @@ bool Document::moveNoteFx(ObjectId channel, int from, int to) {
   int n = c ? static_cast<int>(c->noteFx.size()) : 0;
   if (!c || from < 0 || to < 0 || from >= n || to >= n) return false;
   if (from == to) return true;
-  beginGroup("move note processor");
-  editChannel(channel, "move note processor", [&](Channel& x) {
+  beginGroup("move note effect");
+  editChannel(channel, "move note effect", [&](Channel& x) {
     PluginState p = x.noteFx[static_cast<size_t>(from)];
     x.noteFx.erase(x.noteFx.begin() + from);
     x.noteFx.insert(x.noteFx.begin() + to, p);
+    const bool off = !x.noteFxOn(static_cast<size_t>(from));
+    x.noteFxOff = offInserted(offErased(x.noteFxOff, from), to, off);
   });
   std::vector<ModLink> links = song_.modLinks;
   for (auto& l : links) {
@@ -1974,9 +2231,36 @@ bool Document::moveNoteFx(ObjectId channel, int from, int to) {
       l.index = kNoteFxBase + static_cast<uint32_t>(movedIndex(static_cast<int>(fx), from, to)) * kNoteFxStride + k;
     }
   }
-  setModLinks(std::move(links), "move note processor");
+  setModLinks(std::move(links), "move note effect");
   endGroup();
   return true;
+}
+
+// K-630: a copy of an effect (its settings and its switch) goes right behind it.
+bool Document::copyNoteFx(ObjectId channel, int from, int to) {
+  const Channel* c = song_.channel(channel);
+  if (!c || from < 0 || from >= static_cast<int>(c->noteFx.size())) return false;
+  const PluginState st = c->noteFx[static_cast<size_t>(from)];
+  const bool on = c->noteFxOn(static_cast<size_t>(from));
+  if (to < 0) to = from + 1;
+  beginGroup("copy note effect");
+  const bool ok = addNoteFx(channel, st.type, to);
+  if (ok) {
+    setNoteFxState(channel, to, st, "copy note effect");
+    if (!on) setNoteFxOn(channel, to, false);
+  }
+  endGroup();
+  return ok;
+}
+
+bool Document::setNoteFxOn(ObjectId channel, int index, bool on) {
+  const Channel* c = song_.channel(channel);
+  if (!c || index < 0 || index >= static_cast<int>(c->noteFx.size())) return false;
+  if (c->noteFxOn(static_cast<size_t>(index)) == on) return true;
+  return editChannel(channel, on ? "switch note effect on" : "switch note effect off", [&](Channel& x) {
+    if (on) x.noteFxOff &= ~(1u << index);
+    else x.noteFxOff |= 1u << index;
+  });
 }
 
 bool Document::setNoteFxState(ObjectId channel, int index, const PluginState& state, const std::string& label,
@@ -1995,6 +2279,7 @@ bool Document::setPpq(int ppq, int* roundedOut) {
   if (roundedOut) *roundedOut = countPpqRoundings(song_, ppq);
   if (ppq == song_.ppq) return true;
   // Rescaling can round, so revert restores an exact snapshot.
+  const PastLocks whole(*this);  // K-581: every clip stays at its beat
   editSong("change PPQ", [ppq](Song& s) { changePpq(s, ppq); });
   return true;
 }

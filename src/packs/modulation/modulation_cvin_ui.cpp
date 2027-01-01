@@ -16,6 +16,8 @@
 #include "modulation_dsp.h"
 #include "modulation_editors.h"
 #include "modulation_skin.h"
+#include "modulation_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation {
 
@@ -136,7 +138,7 @@ void startRun(App& a, CalMode m) {
     a.engine.setInputTap(r.input, false);
     r.tapFrom = a.engine.inputTap().written();
   } else {
-    r.steps = {std::min(5.0, hi)};
+    r.steps.assign(1, std::min(5.0, hi));
   }
   r.status = i18n::tr("Running...");
 }
@@ -416,6 +418,7 @@ void openCalibration(App& a, ObjectId channel, bool input) {
   if (input) r.inCh = channel;
   else r.outCh = channel;
 }
+void closeCalibration() { cal().open = false; }  // (drawCalibration stops a run on the next frame)
 
 // ------------------------------------------------------------- Voltage In (round 22, option B)
 namespace {
@@ -488,7 +491,7 @@ void cvInEditorB(App& a, const PluginTarget& t, float width) {
       std::vector<const Channel*> ls;
       if (me) {
         ls = listeners(s, *me);
-        cur = ls.empty() ? i18n::tr("Nothing") : ls.size() == 1 ? ls[0]->name : std::to_string(ls.size()) + " " + i18n::tr("channels");
+        cur = ls.empty() ? i18n::tr("Nothing") : ls.size() == 1 ? ls[0]->name : i18n::plural(static_cast<long>(ls.size()), "%d channel", "%d channels");
       }
       if (lg::field(cv, "##playinto", ix, ry, q, lg::kCtl, cur.c_str(), true, 0, "The channel Voltage In's notes play on (pitch and gate inputs)") && me)
         ImGui::OpenPopup("##pip");
@@ -521,7 +524,7 @@ void cvInEditorB(App& a, const PluginTarget& t, float width) {
     const float cy = y + 34;
     caption(x0, cy, "Input");
     caption(x1, cy, "Range");
-    caption(x2, cy, "Trim");
+    caption(x2, cy, C_("input gain", "Trim"));
     caption(x3, cy, "Fine");
     caption(x4, cy, "Level");
     caption(x5, cy, "Now");
@@ -530,7 +533,7 @@ void cvInEditorB(App& a, const PluginTarget& t, float width) {
       ImGui::PushID(s);
       const float ry = y + 52 + static_cast<float>(s) * rh;
       const bool used = static_cast<int>(prm(cvInParam(s, CfSource), 0) + 0.5f) > 0;
-      lg::text(cv, app().fontBold, lg::kFBody, kM + kIn, ry + 6, used ? C.text : C.textDim, i18n::tr(kSlot[s]));
+      lg::textInRow(cv, app().fontBold, lg::kFBody, kM + kIn, ry, lg::kCtl, used ? C.text : C.textDim, i18n::tr(kSlot[s]));  // level with its fields
       lg::combo(a, t, cv, cvInParam(s, CfSource), x0, ry, wIn, lg::kCtl, "");
       lg::combo(a, t, cv, cvInParam(s, CfRange), x1, ry, wRg, lg::kCtl, "");
       lg::valueBar(a, t, cv, cvInParam(s, CfOffset), x2, ry, wTr, lg::kCtl, "", inCol, [](double v) { return b21::fmt("%+.2f mV", v); });
@@ -541,8 +544,8 @@ void cvInEditorB(App& a, const PluginTarget& t, float width) {
         const ImVec2 p0 = cv.p(x4, ry + 8), p1 = cv.p(x4 + wLv, ry + 18);
         cv.dl->AddRectFilled(p0, p1, C.fieldBg, cv.d(3));
         cv.dl->AddRect(p0, p1, C.fieldBorder, cv.d(3), 0, 1.0f);
-        auto X = [&](double q) { return p0.x + cv.d(2) + static_cast<float>((std::clamp(q, lo, hi) - lo) / (hi - lo)) * (p1.x - p0.x - cv.d(4)); };
-        const float z = X(std::clamp(0.0, lo, hi)), xv = X(v);
+        auto X = [&](double q) { return p0.x + cv.d(2) + static_cast<float>((gl::clampSafe(q, lo, hi) - lo) / (hi - lo)) * (p1.x - p0.x - cv.d(4)); };
+        const float z = X(gl::clampSafe(0.0, lo, hi)), xv = X(v);
         cv.dl->AddLine(ImVec2(z, p0.y + 2), ImVec2(z, p1.y - 2), C.gridLine, 1.0f);
         if (used) cv.dl->AddRectFilled(ImVec2(std::min(z, xv), p0.y + cv.d(2)), ImVec2(std::max(z, xv) + cv.d(1.5f), p1.y - cv.d(2)), theme::withAlpha(inCol, 0.8f), cv.d(2));
       }
@@ -555,7 +558,7 @@ void cvInEditorB(App& a, const PluginTarget& t, float width) {
   // ---- Notes (with the pitch law and the gate drawn) and Clock
   const float nw = 600, h = kH - kM - y;
   {
-    lg::card(cv, "notes", kM, y, nw, h, "Notes", noteCol, i18n::tr("one audio block after the input"));
+    lg::card(cv, "notes", kM, y, nw, h, C_("musical notes", "Notes"), noteCol, i18n::tr("one audio block after the input"));
     const float ix = kM + kIn, iw = nw - 2 * kIn, gw = (iw - kG) / 2.0f, gy = y + 34, gh = 90;
     // Pitch law: the note for -1 .. +1 V around 0 V, snapped as set.
     {
@@ -564,7 +567,7 @@ void cvInEditorB(App& a, const PluginTarget& t, float width) {
       const double vpo = prm(CiPitchScale, 0) >= 0.5f ? 1.2 : 1.0, zero = prm(CiZeroNote, 60);
       const int mode = static_cast<int>(prm(CiQuantise, 1) + 0.5f), root = static_cast<int>(prm(CiRoot, 0) + 0.5f);
       const auto& sc = scales();
-      const int si = std::clamp(static_cast<int>(prm(CiScale, 1) + 0.5f), 0, static_cast<int>(sc.size()) - 1);
+      const int si = gl::clampSafe(static_cast<int>(prm(CiScale, 1) + 0.5f), 0, static_cast<int>(sc.size()) - 1);
       const unsigned mask = sc.empty() ? 0u : sc[static_cast<size_t>(si)].mask;
       const double n0 = voltsToPitch(-1.0, vpo, zero), n1 = voltsToPitch(1.0, vpo, zero);
       const float ix0 = p0.x + cv.d(4), ix1 = p1.x - cv.d(4), iy0 = p0.y + cv.d(16), iy1 = p1.y - cv.d(16);

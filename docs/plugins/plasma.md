@@ -101,6 +101,12 @@ Movement, Room and echo, Level, Split into bands) and how many of the 24 slots a
 lane are its level and where it goes (a send returns to the main lane or feeds the other send);
 **Keep** on the main lane keeps the effects when another sound loads.
 
+A splitter has a button for each of its bands under it (**Low** and **High**, **Mid**, or **Mid** and
+**Side**): it puts an effect into that band. The buttons are grey while the splitter is off or all 24
+places are in use. The **...** at a lane's top right copies, pastes or empties the lane, and holds the
+lane's switch: **Keep on preset load** on Main, feeding the other send on Send A and Send B. An
+**Impulse space** shows the name of its loaded file beside its own name.
+
 ### Links
 
 Every link, **By source**, **By target** or **By slot**, with a search and **New link**. Select a

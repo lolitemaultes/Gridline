@@ -1,8 +1,8 @@
 # Gridline: every built-in plugin shows its own icon wherever a plugin is listed or opened.
-# Hidden app runs (isolated config and home) of the test song in the four layouts, Dark and Light,
+# Hidden app runs (isolated config and home) of the test song in Studio and the Tracker, Dark and Light,
 # at 100% and 200%, with an instrument window and an effect window open, the mixer's slot view,
 # the browser's plugin lists, the command palette and the plugin picker; plugin windows docked as
-# tabs (none selected), a second effect window in Smooth, the Device chain's chips, the Tracker's
+# tabs (none selected), the Device chain's chips, the Tracker's
 # effect menu and its instrument menu's search; the picker's header (no part overlapping another
 # or outside it, also at the smallest main window). Each run asks the app
 # (dev input "plugicons") how many plugin icons each surface drew, how many times a surface fell
@@ -91,19 +91,14 @@ endmacro()
 
 # What each layout shows: the surfaces that must draw icons (the window titles and the palette in all).
 set(want_studio browser rack mixer)
-set(want_live browser deviceband)
-set(want_logic smooth)
 set(want_tracker tracker)
 
 foreach(theme dark light)
   foreach(scale 1 2)
-    foreach(lay studio live logic tracker)
+    foreach(lay studio tracker)
       set(args --layout ${lay} --ui-scale ${scale})
       if(theme STREQUAL "light")
         list(APPEND args --light)
-      endif()
-      if(lay STREQUAL "live")
-        list(APPEND args --pane browser)  # (Clips' browser is a drawer since c080-clips-c: opened)
       endif()
       set(tag "${lay}_${theme}_${scale}x")
       run(${tag} "5 toasts clear\n20 plugicons reset\n40 plugicons\n50 palette open\n56 text comp\n70 palette close\n72 plugicons\n80 quit discard\n"
@@ -127,14 +122,6 @@ foreach(theme dark light)
         counts(${tag}_more 60)
         clean(${tag}_more)
         expect(${tag}_more "c_window_own;GREATER;35" "the docked plugin tabs drew ${c_window_own} icons in 20 frames (both tabs: 40)")
-        expect(${tag}_more "c_deviceband_own;GREATER;0" "the Device chain's chips drew no plugin icons")
-      elseif(lay STREQUAL "logic")
-        # A second effect window kept open (Smooth keeps the earlier effect in its own window): three
-        # plugin windows a frame; the Device chain's chips.
-        run(${tag}_more "5 toasts clear\n10 fxopen 0 1\n12 openwin Device chain\n40 plugicons reset\n60 plugicons\n66 quit discard\n" ${args} --chan 5 --fx 0 0)
-        counts(${tag}_more 60)
-        clean(${tag}_more)
-        expect(${tag}_more "c_window_own;GREATER;55" "the plugin windows drew ${c_window_own} title icons in 20 frames (three windows: 60)")
         expect(${tag}_more "c_deviceband_own;GREATER;0" "the Device chain's chips drew no plugin icons")
       elseif(lay STREQUAL "tracker")
         # The Mix page's effect menu (its slots), then the add-instrument menu searched.

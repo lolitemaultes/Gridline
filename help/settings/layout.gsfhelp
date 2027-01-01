@@ -1,0 +1,81 @@
+--- topic
+id: settings/layout/studio/panes
+kind: setting
+title: Studio windows
+summary: The windows open in Studio when you quit, opened again at the next start.
+keywords: [layout, studio, windows]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/layout/studio/state
+kind: setting
+title: Studio regions
+summary: Studio's region state: hidden regions and their sizes.
+keywords: [layout, studio, regions]
+tags: [settings]
+status: draft
+---
+Studio's windows dock freely, so it is usually empty.
+
+--- topic
+id: settings/layout/studio/toolbar
+kind: setting
+title: Studio control bar
+summary: Your Studio control bar: its parts, their order and pinned commands; empty as designed.
+keywords: [layout, studio, toolbar]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/layout/studio/workspaces
+kind: setting
+title: Studio workspaces
+summary: Studio's named workspaces; empty is one workspace.
+keywords: [layout, studio, workspaces]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/layout/tracker/panes
+kind: setting
+title: Tracker windows
+summary: The windows open in the Tracker when you quit, opened again at the next start.
+keywords: [layout, tracker, windows]
+tags: [settings]
+status: draft
+---
+The order list always opens.
+
+--- topic
+id: settings/layout/tracker/state
+kind: setting
+title: Tracker regions
+summary: The Tracker's regions: which are hidden, which group members show, and their sizes.
+keywords: [layout, tracker, regions]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/layout/tracker/toolbar
+kind: setting
+title: Tracker control bar
+summary: Your Tracker control bar: its parts, their order and pinned commands.
+keywords: [layout, tracker, toolbar]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/layout/tracker/workspaces
+kind: setting
+title: Tracker workspaces
+summary: The Tracker's named workspaces; empty is one workspace.
+keywords: [layout, tracker, workspaces]
+tags: [settings]
+status: draft
+---

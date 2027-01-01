@@ -1,6 +1,8 @@
 // Gridline — J-82: clip source usage and deletion (see ClipSources.h).
 #include "ClipSources.h"
 #include <algorithm>
+#include "ClipLock.h"
+#include "NameMatch.h"
 #include <set>
 
 namespace gl::ops {
@@ -67,6 +69,22 @@ std::vector<ObjectId> unusedClipSources(const Song& s, ClipKind kind) {
   return out;
 }
 
+bool clipSourceMatches(const Song& s, ClipKind kind, ObjectId source, const std::string& query) {
+  if (kind == ClipKind::Pattern) {
+    const Pattern* p = s.pattern(source);
+    return p && namematch::hasWords(p->name, query);
+  }
+  if (kind == ClipKind::Audio) {
+    const Channel* c = s.channel(source);
+    if (!c) return false;
+    const std::string& file = c->plugin.data;  // a word may be in the channel's name, another in the file's
+    const size_t cut = file.find_last_of("/\\");
+    return namematch::hasWords(c->name + "\n" + (cut == std::string::npos ? file : file.substr(cut + 1)), query);
+  }
+  const AutomationClip* ac = s.automation(source);
+  return ac && namematch::hasWords(ac->name, query);
+}
+
 int deleteClipSources(Document& d, ClipKind kind, const std::vector<ObjectId>& sources) {
   int n = 0;
   d.beginGroup("delete clip sources");
@@ -77,7 +95,11 @@ int deleteClipSources(Document& d, ClipKind kind, const std::vector<ObjectId>& s
       if (d.song().patterns.size() > 1 && d.removePattern(id)) ++n;
     } else if (kind == ClipKind::Audio) {
       if (d.removeChannel(id)) ++n;
-    } else if (d.song().automation(id)) {
+    } else if (const AutomationClip* ac = d.song().automation(id)) {
+      if (const cliplock::Held h = cliplock::holder(d.song(), ClipKind::Automation, id)) {  // K-581: a clip of it is on a locked track
+        d.refuseLocked(h.track, ac->name, h.arrangement);
+        continue;
+      }
       d.editSong("delete automation clip", [id](Song& s) {
         s.automations.erase(std::remove_if(s.automations.begin(), s.automations.end(), [id](const AutomationClip& a) { return a.id == id; }),
                             s.automations.end());

@@ -18,6 +18,8 @@
 #include "../../third_party/imgui/imgui_internal.h"
 #include "plasma_dsp.h"
 #include "plasma_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::plasma::ui {
 namespace fs = std::filesystem;
@@ -53,12 +55,19 @@ enum Part : int { PLayer = 0, PRoot, PTexture, PFilter, PLfo, PEnv, PMacro, PKey
 constexpr int kAmpTile = 90;  // the sidebar's Amp tile (always 1 of 1, not a part to add)
 constexpr int kPartFx = 100, kPartTable = 200, kPartShape = 1000;
 const char* partName(int p) {
-  static const char* const n[PCount] = {"Layer", "Root", "Texture", "Filter", "LFO", "Envelope", "Macro", "Key and touch", "Chance"};
+  static const char* const n[PCount] = {i18n::N_("Layer"), i18n::N_("Root"), i18n::N_("Texture"), i18n::N_("Filter"), i18n::N_("LFO"), i18n::N_("Envelope"), i18n::N_("Macro"), i18n::N_("Key and touch"), i18n::N_("Chance")};
   return p >= 0 && p < PCount ? n[p] : "";
 }
-const char* partPlural(int p) {
-  static const char* const n[PCount] = {"layers", "Root", "Texture", "filters", "LFOs", "envelopes", "macros", "Key and touch", "Chance"};
-  return p >= 0 && p < PCount ? n[p] : "";
+// K-545e: "every place of this part is in use", one whole sentence per part (%s: the count) for translators.
+const char* partFullHint(int p) {
+  switch (p) {
+    case PLayer: return i18n::N_("All %s layers are in use: remove one to add another");
+    case PFilter: return i18n::N_("All %s filters are in use: remove one to add another");
+    case PLfo: return i18n::N_("All %s LFOs are in use: remove one to add another");
+    case PEnv: return i18n::N_("All %s envelopes are in use: remove one to add another");
+    case PMacro: return i18n::N_("All %s macros are in use: remove one to add another");
+    default: return "";  // (the synth has one of each other part: see partTile)
+  }
 }
 
 bool differsFromDefault(const Ctx& c, int k0, int n) {
@@ -267,9 +276,9 @@ void partTile(Ctx& c, int part, float x, float y, float w, float h) {
   if (hv) {
     if (amp) c.a.setHint("Amp: every sound has one, it is in the Shape section");
     else if (full)
-      c.a.setHint(of == 1 ? std::string(nm) + " is already in the synth (remove it there to add it again)"
-                          : std::string("All ") + std::to_string(of) + " " + partPlural(part) + " are in use: remove one to add another");
-    else c.a.setHint(std::string("Drag ") + nm + " into the synth, or click to add it");
+      c.a.setHint(of == 1 ? keycaps::fill(i18n::N_("%s is already in the synth (remove it there to add it again)"), {i18n::tr(nm)})
+                          : keycaps::fill(partFullHint(part), {std::to_string(of)}));
+    else c.a.setHint(keycaps::fill(i18n::N_("Drag %s into the synth, or click to add it"), {i18n::tr(nm)}));
   }
   if (click && !full && !amp) {
     const int id = addPart(c, part);
@@ -283,7 +292,8 @@ void partTile(Ctx& c, int part, float x, float y, float w, float h) {
   c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), fade(hv && !full ? c.P.lineHi : c.P.line), c.s(M(4)));
   const int fam = amp ? 20 : part == PLayer ? 0 : part == PRoot ? 3 : part == PTexture ? 4 : part == PFilter ? 10 : part == PLfo ? 100 : part == PEnv ? 200 : part == PMacro ? 300 : part == PKeys ? 310 : 320;
   partGlyph(c, amp ? PEnv : part, x + M(8), y + h * 0.5f - M(8), M(22), M(16), fade(partCol(c, fam)));
-  const float tx = x + M(8 + 22 + 8), tw = x + w - M(6) - tx;
+  float tx = x + M(8 + 22 + 8);
+  const float tw = x + w - M(6) - tx;
   // the name (two lines when it is long), then in use / slots
   std::string l1 = nm, l2;
   if (textW(c, nm, T(11.5f), false) > tw) {
@@ -297,19 +307,19 @@ void partTile(Ctx& c, int part, float x, float y, float w, float h) {
     }
   }
   char cnt[32];
-  std::snprintf(cnt, sizeof cnt, "%d of %d", n, of);
+  std::snprintf(cnt, sizeof cnt, i18n::tr("%d of %d"), n, of);
   // lines as tall as their text; a two-line name steps down a little (to 80 %) when the tile is short
   const auto lineOf = [&](float px) { return std::max(M(12.6f) * px / T(11.5f), font(c, px) / std::max(1e-3f, c.F.s) * 0.92f); };
   float npx = T(11.5f), cpx = T(10);
   float lh = lineOf(npx), ch = std::max(M(13) * 0.85f, lineOf(cpx)), tot = lh * (l2.empty() ? 1 : 2) + ch;
   while (tot > h - M(3) && npx > T(11.5f) * 0.8f) npx -= 0.25f, cpx = std::max(T(9), cpx - 0.2f), lh = lineOf(npx), ch = lineOf(cpx), tot = lh * (l2.empty() ? 1 : 2) + ch;
   float ty = y + (h - tot) * 0.5f;
-  text(c, tx, ty + lh * 0.5f - npx * 0.68f, l1.c_str(), fade(c.P.text), npx, false);
-  if (!l2.empty()) ty += lh, text(c, tx, ty + lh * 0.5f - npx * 0.68f, l2.c_str(), fade(c.P.text), npx, false);
+  textL(c, tx, ty + lh * 0.5f, l1.c_str(), fade(c.P.text), npx, false);
+  if (!l2.empty()) ty += lh, textL(c, tx, ty + lh * 0.5f, l2.c_str(), fade(c.P.text), npx, false);
   ty += lh;
   {
     MonoText mono;
-    text(c, tx, ty + ch * 0.5f - cpx * 0.68f, cnt, fade(c.P.textFaint), cpx, false);
+    textL(c, tx, ty + ch * 0.5f, cnt, fade(c.P.textFaint), cpx, false);
   }
   ImGui::PopID();
 }
@@ -325,7 +335,7 @@ void fxTile(Ctx& c, int type, float x, float y, float w, float h, bool full) {
     ImGui::Text("%s %s", i18n::tr("Add"), nm);
     ImGui::EndDragDropSource();
   }
-  if (hv) c.a.setHint(full ? std::string("All effect places are in use: remove an effect to add another") : std::string("Drag ") + nm + " into a lane, or click to add it to the open lane");
+  if (hv) c.a.setHint(full ? std::string(i18n::tr("All effect places are in use: remove an effect to add another")) : keycaps::fill(i18n::N_("Drag %s into a lane, or click to add it to the open lane"), {trs(nm)}));
   if (click && !full) addFxAt(c, type, c.u.fxRack, -1);
   layoutBox(c, x, y, w, h, nm);
   const float a = full ? 0.5f : 1.f;
@@ -333,30 +343,40 @@ void fxTile(Ctx& c, int type, float x, float y, float w, float h, bool full) {
   if (!full) c.dl->AddRectFilled(c.p(x, y + M(1)), c.p(x + w, y + h + M(1)), IM_COL32(0, 0, 0, c.P.dark ? 50 : 18), c.s(M(4)));
   c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h), fade(hv && !full ? c.P.panelHi : c.P.panel), c.s(M(4)));
   c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), fade(hv && !full ? c.P.lineHi : c.P.line), c.s(M(4)));
-  fxTypeGlyphPublic(c, type, x + M(8), y + h * 0.5f - M(8), M(22), M(16), fade(fxCol(c, type)));
-  const float tx = x + M(8 + 22 + 8), tw = x + w - M(6) - tx;
-  std::string l1 = nm, l2;  // two lines when it is long, never a cut word
-  if (textW(c, nm, T(11.5f), false) > tw) {
+  // the name: whole on one line, else two lines at a word break, never a cut word; a word too wide beside
+  // the glyph even at the smallest type gives the tile to the words (the glyph steps aside)
+  auto split = [&](float tw, std::string& l1, std::string& l2) {
+    l1 = nm, l2.clear();
+    if (textW(c, nm, T(11.5f), false) <= tw) return;
     const std::string s = nm;
-    for (size_t sp = s.rfind(' '); sp != std::string::npos && sp > 0; sp = s.rfind(' ', sp - 1)) {
+    for (size_t sp = s.rfind(' '); sp != std::string::npos && sp > 0; sp = s.rfind(' ', sp - 1))
       if (textW(c, s.substr(0, sp).c_str(), T(11.5f), false) <= tw) {
         l1 = s.substr(0, sp), l2 = s.substr(sp + 1);
-        break;
+        return;
       }
-    }
-    if (l2.empty())  // even the first word is wider than the tile ("Frequency shift"): split at the first space
-      if (const size_t sp = s.find(' '); sp != std::string::npos) l1 = s.substr(0, sp), l2 = s.substr(sp + 1);
+    if (const size_t sp = s.find(' '); sp != std::string::npos) l1 = s.substr(0, sp), l2 = s.substr(sp + 1);
+  };
+  auto widest = [&](const std::string& l1, const std::string& l2, float fs) {
+    return std::max(textW(c, l1.c_str(), fs, false), l2.empty() ? 0.f : textW(c, l2.c_str(), fs, false));
+  };
+  float tx = x + M(7 + 18 + 7), tw = x + w - M(6) - tx;  // (a narrower glyph: the words fit beside it on every tile)
+  std::string l1, l2;
+  split(tw, l1, l2);
+  bool glyph = true;
+  if (widest(l1, l2, kTypeFloor) > tw) {  // no room beside the glyph even at the smallest type: the words take the tile
+    glyph = false, tx = x + M(7), tw = x + w - M(6) - tx;
+    split(tw, l1, l2);
   }
-  // a word still wider than the tile: the type shrinks to fit (never below the editor's smallest size)
-  float fs = T(11.5f);
-  if (const float widest = std::max(textW(c, l1.c_str(), fs, false), l2.empty() ? 0.f : textW(c, l2.c_str(), fs, false)); widest > tw && widest > 0)
-    fs = std::max(kTypeFloor, fs * tw / widest);
-  const float lh = M(12.6f);
+  if (glyph) fxTypeGlyphPublic(c, type, x + M(7), y + h * 0.5f - M(7), M(18), M(14), fade(fxCol(c, type)));
+  // one line at the tile's size; two lines a little smaller (10.5) so the pair sits in the tile with a
+  // real line gap (1.3 type sizes), centred on it
+  float fs = l2.empty() ? T(11.5f) : std::min(T(11.5f), T(10.5f));
+  if (const float wd = widest(l1, l2, fs); wd > tw && wd > 0) fs = std::max(kTypeFloor, fs * tw / wd);
   if (l2.empty()) labelBeside(c, tx, y, h, l1.c_str(), fade(c.P.text), fs, false);
   else {
-    const float ty = y + h * 0.5f - lh;
-    text(c, tx, ty + lh * 0.5f - fs * 0.68f, l1.c_str(), fade(c.P.text), fs, false);
-    text(c, tx, ty + lh * 1.5f - fs * 0.68f, l2.c_str(), fade(c.P.text), fs, false);
+    const float th = textH(c, fs, false), lh = th * 1.08f, top = y + (h - (lh + th)) * 0.5f;
+    text(c, tx, top, l1.c_str(), fade(c.P.text), fs, false);
+    text(c, tx, top + lh, l2.c_str(), fade(c.P.text), fs, false);
   }
   ImGui::PopID();
 }
@@ -396,9 +416,9 @@ float libraryList(Ctx& c, float x, float y, float w) {
     MonoText mono;
     const float cw = textW(c, cnt, T(10), false);
     std::string shown = name;
-    while (shown.size() > 3 && textW(c, shown.c_str(), T(10), false) > w - M(16) - cw - M(8)) shown.pop_back();
-    text(c, x + M(14), y + M(11) - T(10) * 0.68f, shown.c_str(), hv ? c.P.text : c.P.label, T(10), false);
-    text(c, x + w - cw - M(4), y + M(11) - T(10) * 0.68f, cnt, c.P.textFaint, T(10), false);
+    shown = fitCut(c, shown, w - M(16) - cw - M(8), T(10), false, 3);  // (translated, whole characters)
+    textL(c, x + M(14), y + M(11), shown.c_str(), hv ? c.P.text : c.P.label, T(10), false);
+    textL(c, x + w - cw - M(4), y + M(11), cnt, c.P.textFaint, T(10), false);
     y += M(22) + gap;
     return !fold;
   };
@@ -428,7 +448,7 @@ float libraryList(Ctx& c, float x, float y, float w) {
       tx = x + M(8 + 30 + 10);
     }
     std::string shown = name;
-    while (shown.size() > 3 && textW(c, shown.c_str(), T(11.5f), false) > x + w - M(6) - tx) shown.pop_back();
+    shown = fitCut(c, shown, x + w - M(6) - tx, T(11.5f), false, 3);  // (translated, whole characters)
     if (shown.size() < name.size()) {  // never a cut word: the full name is in the hint
       while (!shown.empty() && shown.back() != ' ') shown.pop_back();
       if (shown.empty()) shown = name.substr(0, 1);
@@ -584,7 +604,7 @@ Thumb makeThumb(const Table& t) {
   float peak = 1e-6f;
   for (int r = 0; r < th.rows; ++r) {
     const int f = th.rows == 1 ? 0 : static_cast<int>(std::lround(r * (t.frames - 1) / static_cast<float>(th.rows - 1)));
-    const float* d = t.frame(std::clamp(f, 0, t.frames - 1));
+    const float* d = t.frame(gl::clampSafe(f, 0, t.frames - 1));
     for (int j = 0; j < kThumbPts; ++j) {
       const float v = d[j * kFrameSize / kThumbPts];
       th.pts[static_cast<size_t>(r * kThumbPts + j)] = v;
@@ -692,11 +712,12 @@ void searchField(Ctx& c, const char* id, float x, float y, float w, float h, std
   const ImVec2 m = c.p(x + M(16), y + h * 0.5f - M(1));
   c.dl->AddCircle(m, c.s(M(4.2f)), c.P.textFaint, 14, std::max(1.f, c.s(M(1.3f))));
   c.dl->AddLine(ImVec2(m.x + c.s(M(3.2f)), m.y + c.s(M(3.2f))), ImVec2(m.x + c.s(M(6.5f)), m.y + c.s(M(6.5f))), c.P.textFaint, std::max(1.f, c.s(M(1.3f))));
-  ImGui::SetCursorScreenPos(c.p(x + M(30), y + M(2)));
+  const ImVec2 at = c.p(x + M(30), y);
+  ImGui::SetCursorScreenPos(ImVec2(at.x, std::round(at.y)));
   ImGui::PushItemWidth(c.s(w - M(36)));
   char buf[96];
   std::snprintf(buf, sizeof buf, "%s", s.c_str());
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(c.s(M(2)), (c.s(h - M(4)) - ImGui::GetFontSize()) * 0.5f));
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(c.s(M(2)), std::max(0.f, fieldPadY(c, y, h, T(11.5f), ImGui::GetFont(), ImGui::GetFontSize()))));
   ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
   ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(0, 0, 0, 0));
   ImGui::PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32(0, 0, 0, 0));
@@ -716,11 +737,11 @@ bool folderRow(Ctx& c, const char* id, float y, const char* label, int count, bo
   const bool hit = ImGui::InvisibleButton("##fr", c.F.sz(w, h));
   const bool hv = ImGui::IsItemHovered();
   ImGui::PopID();
-  if (on || hv) c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h - 1), on ? c.P.panelHi : theme::withAlpha(c.P.panelHi, 0.5f), c.s(M(4)));
-  if (on) c.dl->AddRectFilled(c.p(x, y + M(3)), c.p(x + M(2.5f), y + h - M(4)), c.P.accent, c.s(M(1)));
+  const ImU32 ink = on ? onFace(c, c.p(x, y), c.p(x + w, y + h - 1), c.s(M(4)), c.P.hot, underFace(c), "plasma::folderRow") : c.P.textDim;
+  if (!on && hv) c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h - 1), theme::withAlpha(c.P.panelHi, 0.5f), c.s(M(4)));
   const float fx = x + M(10) + depth * M(20);
   {  // a folder mark
-    const ImU32 fc = on ? c.P.textDim : c.P.textFaint;
+    const ImU32 fc = on ? ink : c.P.textFaint;
     const float fy = y + h * 0.5f;
     c.dl->AddRect(c.p(fx, fy - M(3.5f)), c.p(fx + M(11), fy + M(4.5f)), fc, c.s(M(1)), 0, std::max(1.f, c.s(M(1))));
     c.dl->AddLine(c.p(fx, fy - M(3.5f)), c.p(fx + M(4), fy - M(3.5f)), fc, std::max(1.f, c.s(M(2))));
@@ -732,10 +753,16 @@ bool folderRow(Ctx& c, const char* id, float y, const char* label, int count, bo
     std::snprintf(cnt, sizeof cnt, "%d", count);
     MonoText mono;
     cw = textW(c, cnt, T(10), false);
-    textR(c, x + w - M(8), y + h * 0.5f - T(10) * 0.68f, cnt, c.P.textFaint, T(10), false);
+    textLR(c, x + w - M(8), y + h * 0.5f, cnt, on ? ink : c.P.textFaint, T(10), false);
   }
   c.dl->PushClipRect(c.p(tx, y), c.p(x + w - M(14) - cw, y + h), true);
-  text(c, tx, y + h * 0.5f - T(12) * 0.68f, label, on ? c.P.text : c.P.textDim, depth ? T(11.5f) : T(12), false);
+  const float lp = depth ? T(11.5f) : T(12), room = x + w - M(14) - cw - tx;
+  if (textW(c, label, lp, false) > room) {  // K-545i: a long name (es "Encontrado en este ordenador") on two smaller lines
+    const float sp = T(10.5f), lh = textH(c, sp, false);
+    textWrap(c, tx, y + h * 0.5f - lh, room, label, ink, sp, false);
+  } else {
+    textL(c, tx, y + h * 0.5f, label, ink, lp, false);
+  }
   c.dl->PopClipRect();
   return hit;
 }
@@ -752,9 +779,15 @@ bool chip(Ctx& c, const char* id, float x, float y, float& w, const char* label,
   const bool hv = ImGui::IsItemHovered();
   ImGui::PopID();
   layoutBox(c, x, y, w, h, label);
-  c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h), on ? c.P.accentSoft : (hv ? c.P.headOn : c.P.panelHi), c.s(h * 0.5f));
-  c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), on ? c.P.accent : c.P.line, c.s(h * 0.5f));
-  textMid(c, x, x + w, y + h * 0.5f, label, on ? c.P.accentText : c.P.textDim, T(11.5f), false);
+  const ImVec2 a = c.p(x, y), b = c.p(x + w, y + h);
+  ImU32 ink = c.P.textDim;
+  if (on) {
+    ink = onFace(c, a, b, c.s(h * 0.5f), c.P.hot, underFace(c), "plasma::filterChip");
+  } else {
+    c.dl->AddRectFilled(a, b, hv ? c.P.headOn : c.P.panelHi, c.s(h * 0.5f));
+    c.dl->AddRect(a, b, c.P.line, c.s(h * 0.5f));
+  }
+  textMid(c, x, x + w, y + h * 0.5f, label, ink, T(11.5f), false);
   return hit;
 }
 
@@ -782,23 +815,36 @@ bool card(Ctx& c, int i, float x, float y, float w, float h, bool on, const char
   const bool hv = ImGui::IsItemHovered();
   dbl = hv && ImGui::IsMouseDoubleClicked(0);
   ImGui::PopID();
-  c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h), on ? theme::mix(c.P.panelHi, c.P.accent, 0.06f) : (hv ? c.P.headOn : c.P.panelHi), c.s(M(5)));
-  c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), on ? c.P.accent : (hv ? c.P.lineHi : c.P.line), c.s(M(5)), 0, on ? std::max(1.f, c.s(M(1.2f))) : 1.f);
+  if (on) {
+    onFace(c, c.p(x, y), c.p(x + w, y + h), c.s(M(5)), c.P.hot, underFace(c), "plasma::card");
+  } else {
+    c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h), hv ? c.P.headOn : c.P.panelHi, c.s(M(5)));
+    c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), hv ? c.P.lineHi : c.P.line, c.s(M(5)), 0, 1.f);
+  }
   wellLook(c, x + M(8), y + M(8), w - M(16), M(84));
   c.dl->PushClipRect(c.p(x + M(8), y + M(8)), c.p(x + w - M(8), y + M(92)), true);
   pic(x + M(8), y + M(8), w - M(16), M(84));
   c.dl->PopClipRect();
+  // the name line only when the scroll body shows all of it: a card half out of view keeps its frame and
+  // picture, never a word cut at the body's edge (plasma_fit_app, the library's bottom row)
+  {
+    const float top = c.p(0, y + M(107) - T(12) * 0.68f).y, bot = top + font(c, T(12)) * 1.3f;
+    if (top < c.dl->GetClipRectMin().y || bot > c.dl->GetClipRectMax().y) {
+      if (hv) c.a.setHint(keycaps::fill(i18n::N_("%s: click to choose it, double-click to load it"), {std::string(name)}));
+      return hit;
+    }
+  }
   float nw = 0;
   if (note && *note) {
     MonoText mono;
     nw = textW(c, note, T(10), false) + M(8);
-    textR(c, x + w - M(8), y + M(107) - T(10) * 0.68f, note, c.P.textFaint, T(10), false);
+    textLR(c, x + w - M(8), y + M(107), note, c.P.textFaint, T(10), false);
   }
   std::string nm = name;
-  while (nm.size() > 3 && textW(c, nm.c_str(), T(12), false) > w - M(16) - nw) nm.pop_back();
+  nm = fitCut(c, nm, w - M(16) - nw, T(12), false, 3);  // (translated, whole characters)
   if (nm.size() < std::strlen(name)) nm += "\xE2\x80\xA6";
-  text(c, x + M(8), y + M(107) - T(12) * 0.68f, nm.c_str(), on ? c.P.text : c.P.textDim, T(12), false);
-  if (hv) c.a.setHint(std::string(name) + ": click to choose it, double-click to load it");
+  textL(c, x + M(8), y + M(107), nm.c_str(), on ? c.P.text : c.P.textDim, T(12), false);
+  if (hv) c.a.setHint(keycaps::fill(i18n::N_("%s: click to choose it, double-click to load it"), {name}));
   return hit;
 }
 
@@ -806,7 +852,7 @@ bool card(Ctx& c, int i, float x, float y, float w, float h, bool on, const char
 float tag(const Ctx& c, float x, float y, const char* s) {
   const float w = textW(c, s, T(10.5f), false) + M(18);
   c.dl->AddRect(c.p(x, y), c.p(x + w, y + M(20)), c.P.line, c.s(M(10)));
-  text(c, x + M(9), y + M(10) - T(10.5f) * 0.68f, s, c.P.textDim, T(10.5f), false);
+  textL(c, x + M(9), y + M(10), s, c.P.textDim, T(10.5f), false);
   return w;
 }
 
@@ -870,8 +916,9 @@ void tablesTab(Ctx& c) {
   {  // a note: read in place, and Read again
     const float ny = kLibY1 - M(96), nx = kLibX0 + M(16), nw = kLibSideW - M(32);
     c.dl->AddRect(c.p(nx, ny), c.p(nx + nw, ny + M(80)), theme::withAlpha(c.P.line, 0.8f), c.s(M(4)));
-    text(c, nx + M(10), ny + M(12), libN ? "Read in place, nothing is copied." : "No installed tables found.", c.P.textFaint, T(10.5f), false);
-    if (btnLook(c, "rescan", nx + M(10), ny + M(40), M(100), M(26), "Read again", false, false, T(11))) tableCatalogUi(c, true);
+    // K-545h: wrapped to the note's width (de "Keine installierten Wavetables gefunden."); the button below it
+    const float ty = textWrap(c, nx + M(10), ny + M(12), nw - M(20), libN ? "Read in place, nothing is copied." : "No installed tables found.", c.P.textFaint, T(10.5f), false);
+    if (btnLook(c, "rescan", nx + M(10), std::max(ny + M(40), ty + M(4)), M(100), M(26), "Read again", false, false, T(11))) tableCatalogUi(c, true);
     if (ImGui::IsItemHovered()) c.a.setHint("Lists the tables again: your table folder and the installed wavetable library");
   }
   // what is shown: the folder (or every table while searching), the chip, the sort
@@ -889,14 +936,16 @@ void tablesTab(Ctx& c) {
   }
   if (az) std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) { return lower(cat.entries[static_cast<size_t>(a)].name) < lower(cat.entries[static_cast<size_t>(b)].name); });
   {  // chips: all, single cycles, short and long tables (by their frames, known once read)
-    static const char* const names[4] = {"All", "Single cycle", "Up to 16 frames", "Long tables"};
+    static const char* const names[4] = {i18n::N_("All"), i18n::N_("Single cycle"), i18n::N_("Up to 16 frames"), i18n::N_("Long tables")};
     float cx = kLibX0 + kLibSideW + M(16);
     for (int k = 0; k < 4; ++k) {
       float w = 0;
       if (chip(c, names[k], cx, kLibBodyY + M(14), w, names[k], u.libChip == k)) u.libChip = k, u.libScroll = 0;
       cx += w + M(6);
     }
-    if (btnLook(c, "sort", kLibInfoX - M(16) - M(84), kLibBodyY + M(14), M(84), M(26), az ? "Sort: Name" : "Sort: Folder", false, false, T(11)))
+    // K-545i: as wide as the longer of its two labels in the interface language needs (de "Sortierung: Ordner"), 84 at least
+    const float sw = std::max(M(84), std::ceil(std::max(textW(c, "Sort: Name", T(11), false), textW(c, "Sort: Folder", T(11), false)) + M(20)));
+    if (btnLook(c, "sort", kLibInfoX - M(16) - sw, kLibBodyY + M(14), sw, M(26), az ? "Sort: Name" : "Sort: Folder", false, false, T(11)))
       az = !az;
   }
   int budget = 4;
@@ -948,8 +997,8 @@ void tablesTab(Ctx& c) {
   if (sel < 0 || sel >= static_cast<int>(cat.entries.size())) return;
   const TableEntry& e = cat.entries[static_cast<size_t>(sel)];
   c.dl->PushClipRect(c.p(x, iy - M(4)), c.p(x + w, iy + M(24)), true);
-  text(c, x, iy + M(10) - T(15) * 0.68f, e.name.c_str(), c.P.text, T(15), true);
-  text(c, x + textW(c, e.name.c_str(), T(15), true) + M(8), iy + M(11) - T(11) * 0.68f, e.group.c_str(), c.P.textFaint, T(11), false);
+  textL(c, x, iy + M(10), e.name.c_str(), c.P.text, T(15), true);
+  textL(c, x + textW(c, e.name.c_str(), T(15), true) + M(8), iy + M(11), e.group.c_str(), c.P.textFaint, T(11), false);
   c.dl->PopClipRect();
   const float wy = iy + M(24), wh = M(200);
   wellLook(c, x, wy, w, wh);
@@ -961,7 +1010,7 @@ void tablesTab(Ctx& c) {
   float ty = wy + wh + M(12), tx = x;
   if (th) {
     char b[32];
-    std::snprintf(b, sizeof b, th->frames == 1 ? "%d frame" : "%d frames", th->frames);
+    std::snprintf(b, sizeof b, "%s", i18n::plural(th->frames, "%d frame", "%d frames").c_str());
     tx += tag(c, tx, ty, b) + M(6);
     std::snprintf(b, sizeof b, "%d points", kFrameSize);
     tx += tag(c, tx, ty, b) + M(6);
@@ -975,7 +1024,7 @@ void tablesTab(Ctx& c) {
   if (e.factory == 0 && e.ref.rfind("file:", 0) == 0) {
     if (btnLook(c, "where", x, by, bw, M(30), "Show in folder", false, false, T(12))) openFolderOf(e.ref.substr(5));
   } else {
-    text(c, x, by + M(15) - T(11) * 0.68f, "Built in", c.P.textFaint, T(11), false);
+    textL(c, x, by + M(15), "Built in", c.P.textFaint, T(11), false);
   }
   if (btnLook(c, "load", x + bw + M(8), by, bw, M(30), "Load", false, true, T(12))) loadSel();
   if (ImGui::IsItemHovered()) c.a.setHint("Load the table into the chosen layer (or double-click its card)");
@@ -1044,8 +1093,8 @@ void shapesTab(Ctx& c) {
   if (sel < 0 || sel >= static_cast<int>(items.size())) return;
   const ShapeItem& s = items[static_cast<size_t>(sel)];
   const float x = kLibInfoX + M(16), w = kLibX1 - M(16) - x, iy = kLibBodyY + M(16);
-  text(c, x, iy + M(10) - T(15) * 0.68f, s.name.c_str(), c.P.text, T(15), true);
-  text(c, x + textW(c, s.name.c_str(), T(15), true) + M(8), iy + M(11) - T(11) * 0.68f, kinds[s.kind], c.P.textFaint, T(11), false);
+  textL(c, x, iy + M(10), s.name.c_str(), c.P.text, T(15), true);
+  textL(c, x + textW(c, s.name.c_str(), T(15), true) + M(8), iy + M(11), kinds[s.kind], c.P.textFaint, T(11), false);
   const float wy = iy + M(24), wh = M(200);
   wellLook(c, x, wy, w, wh);
   gridLook(c, x, wy, w, wh, 8, 4, true);
@@ -1081,18 +1130,20 @@ void libraryPage(Ctx& c) {
   vline(c, X0 + kLibSideW, kLibBodyY, Y1, c.P.line);
   vline(c, kLibInfoX, kLibBodyY, Y1, c.P.line);
   // the header: Back, the title, the search, the kind, Import
-  if (btnLook(c, "back", X0 + M(16), Y0 + M(14), M(62), M(28), "Back", false, false, T(12))) closeOverlay(u);
+  if (btnLook(c, "back", X0 + M(16), Y0 + M(14), M(62), M(28), C_("go back", "Back"), false, false, T(12))) closeOverlay(u);
   if (ImGui::IsItemHovered()) c.a.setHint("Back to where you were (Esc)");
-  text(c, X0 + M(90), Y0 + M(28) - T(16) * 0.68f, "Library", c.P.text, T(16), true);
+  textL(c, X0 + M(90), Y0 + M(28), "Library", c.P.text, T(16), true);
   {
     char hint[96];
-    if (u.sbLib == 0) std::snprintf(hint, sizeof hint, i18n::tr("Search %d tables by name or folder"), static_cast<int>(tableCatalogUi(c).entries.size()));
-    else if (u.sbLib == 1) std::snprintf(hint, sizeof hint, i18n::tr("Search %d shapes"), static_cast<int>(shapeItems().size()));
+    if (u.sbLib == 0) std::snprintf(hint, sizeof hint, "%s", i18n::plural(static_cast<long>(tableCatalogUi(c).entries.size()), "Search %d table by name or folder", "Search %d tables by name or folder").c_str());
+    else if (u.sbLib == 1) std::snprintf(hint, sizeof hint, "%s", i18n::plural(static_cast<long>(shapeItems().size()), "Search %d shape", "Search %d shapes").c_str());
     else std::snprintf(hint, sizeof hint, "%s", i18n::tr("Search sounds by name or folder"));
-    searchField(c, "##libfind", X0 + M(158), Y0 + M(13), M(420), M(30), u.sbLib == 2 ? u.browserFilter : u.sbFilter, hint);
+    // K-545h: the search starts after the title in the interface language (de "Bibliothek"), its right edge stays
+    const float sx0 = std::max(M(158), M(90) + std::ceil(textW(c, "Library", T(16), true)) + M(14));
+    searchField(c, "##libfind", X0 + sx0, Y0 + M(13), M(420) - (sx0 - M(158)), M(30), u.sbLib == 2 ? u.browserFilter : u.sbFilter, hint);
   }
   {
-    const float iw = M(62), sw = M(194), ix = X1 - M(16) - iw, sx = ix - M(12) - sw;
+    const float iw = std::max(M(62), std::ceil(textW(c, "Import", T(12), false)) + M(20)), sw = segWidth(c, M(194), {"Tables", "Shapes", "Sounds"}, false, T(11.5f)), ix = X1 - M(16) - iw, sx = ix - M(12) - sw;
     const int hit = segPick(c, "libkind", sx, Y0 + M(14), sw, M(28), {"Tables", "Shapes", "Sounds"}, u.sbLib, false, T(11.5f));
     if (hit >= 0 && hit != u.sbLib) u.sbLib = hit, u.libScroll = 0, u.libInto = 0;
     if (btnLook(c, "import", ix, Y0 + M(14), iw, M(28), "Import", false, false, T(12))) {
@@ -1161,9 +1212,17 @@ void synthTab(Ctx& c) {
 void effectsTab(Ctx& c) {
   Ui& u = c.u;
   const Pal& P = c.P;
+  if (u.devFx > 0) {  // dev (fit tests): Drive, Chorus and Echo on the main chain, one a frame until they are there
+    static const int kTypes[3] = {FxDistortion, FxChorus, FxDelay};
+    int have = 0;
+    for (const auto& n : resolvedFx(c.m, c.st.params))
+      if (n.rack == 0 && vali(c, fxP(n.slot, X_Type)) != FxNone) ++have;
+    if (have >= 3) u.devFx = 0;
+    else if (c.t.state(c.a.doc.song())) addFxAt(c, kTypes[have], 0, -1);
+  }
   panelRect(c, 0, kTopH, kW, kPlayY - kTopH, P.frame);
   const auto nodes = resolvedFx(c.m, c.st.params);
-  static const char* const names[3] = {"Main", "Send A", "Send B"};
+  static const char* const names[3] = {C_("main chain", "Main"), "Send A", "Send B"};
   static const char* const subs[3] = {"every sound goes through it", "fed by each part's send", "fed by each part's send"};
   const float x0 = M(20), x1 = kW - sidebarW(u), gap = M(12), lw = (x1 - x0 - gap * 2) / 3;
   const float y0 = kTopH + M(16), y1 = kPlayY - M(16) - drawerH(u);
@@ -1175,33 +1234,49 @@ void effectsTab(Ctx& c) {
     int n = 0;
     for (const auto& q : nodes) n += q.rack == r && vali(c, fxP(q.slot, X_Type)) != FxNone;
     const float ix = x + M(12), iw = lw - M(24), hy = y0 + M(12), hh = M(28), hc = hy + hh * 0.5f;
-    text(c, ix, hc - T(14) * 0.68f, names[r], P.text, T(14), true);
+    textL(c, ix, hc, names[r], P.text, T(14), true);
     float rx = ix + iw;
+    {  // "...": copy, paste or empty the lane (before the head's own button, which would take the click)
+      const float bw = M(22), by = hc - M(11);
+      rx -= M(kDotsEnd);  // (the dots end with the lane's blocks, the button around them reaches further)
+      const bool open = btnLook(c, "lanemenu", rx, by, bw, bw, "", true, false, T(11.5f));
+      const bool mhv = ImGui::IsItemHovered();
+      sgA11y(r == 0 ? i18n::N_("Main chain menu") : r == 1 ? i18n::N_("Send A menu") : i18n::N_("Send B menu"));
+      if (open) ImGui::OpenPopup("##lanemenu");
+      if (mhv) c.a.setHint("Copy, paste or empty this chain");
+      moreDots(c, rx, by, mhv ? P.text : P.textFaint);
+      menuUnder(c, "##lanemenu", rx, by, bw, bw);
+      if (ImGui::BeginPopup("##lanemenu")) {
+        fxLaneMenu(c, r);
+        ImGui::EndPopup();
+      }
+      rx -= M(4);
+    }
     {  // its level setting as a small bar (Main: the output, a send: its return)
-      const float mw = M(40), mh = M(10);
+      const float mw = M(30), mh = M(10);
       rx -= mw;
       const int lk = r == 0 ? G_MasterVol : (r == 1 ? G_Bus1Vol : G_Bus2Vol);
       const float by = hc - mh * 0.5f, fw = mw * std::clamp(valf(c, lk), 0.f, 1.f);
       c.dl->AddRectFilled(c.p(rx, by), c.p(rx + mw, by + mh), P.field, c.s(M(1)));
       if (fw > 0.5f) c.dl->AddRectFilled(c.p(rx, by), c.p(rx + fw, by + mh), n ? P.good : P.textFaint, c.s(M(1)));
-      rx -= M(10);
+      rx -= M(8);
     }
     {
       char b[24];
-      std::snprintf(b, sizeof b, n == 1 ? "%d effect" : "%d effects", n);
+      std::snprintf(b, sizeof b, "%s", i18n::plural(n, "%d effect", "%d effects").c_str());
       MonoText mono;
       const float bw = textW(c, b, T(10.5f), false);
       rx -= bw;
-      text(c, rx, hc - T(10.5f) * 0.68f, b, P.textFaint, T(10.5f), false);
-      rx -= M(10);
+      textL(c, rx, hc, b, P.textFaint, T(10.5f), false);
+      rx -= M(8);
     }
     {
       const float tx = ix + textW(c, names[r], T(14), true) + M(10);
-      if (textW(c, subs[r], T(11.5f), false) < rx - tx) text(c, tx, hc - T(11.5f) * 0.68f, subs[r], P.textFaint, T(11.5f), false);
+      if (textW(c, subs[r], T(11.5f), false) < rx - tx) textL(c, tx, hc, subs[r], P.textFaint, T(11.5f), false);
     }
     ImGui::SetCursorScreenPos(c.p(x, y0));
     if (ImGui::InvisibleButton("##lanehead", c.F.sz(lw, M(48)))) u.fxRack = r;
-    if (ImGui::IsItemHovered()) c.a.setHint(std::string(names[r]) + ": click to make it the lane the sidebar adds to");
+    if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("%s: click to make it the lane the sidebar adds to"), {trs(names[r])}));
     // the foot, then the effects between
     const float fy = y1 - M(18) - M(28);
     hline(c, ix, ix + iw, fy - M(15), P.line);
@@ -1226,15 +1301,15 @@ void sidebar(Ctx& c) {
   auto head = [&](const char* title, const char* note) {  // a mono capitals head with a note at the right
     {
       MonoText mono;
-      capsText(c, ix, y + M(7.5f) - T(10.5f) * 0.68f, title, P.label, T(10.5f), M(1.05f));
+      capsLine(c, ix, y + M(7.5f), title, P.label, T(10.5f), M(1.05f));
     }
-    if (note && *note) textR(c, ix + iw, y + M(7.5f) - T(10.5f) * 0.68f, note, P.textFaint, T(10.5f), false);
+    if (note && *note) textLR(c, ix + iw, y + M(7.5f), note, P.textFaint, T(10.5f), false);
     y += M(15) + M(12);
   };
   auto group = [&](const char* title) {
     MonoText mono;
     y += M(2);
-    capsText(c, ix, y + M(6.75f) - T(10) * 0.68f, title, P.textFaint, T(10), M(0.8f));
+    capsLine(c, ix, y + M(6.75f), title, P.textFaint, T(10), M(0.8f));
     y += M(13.5f) - M(4) + M(12) - M(2);
   };
   if (fxTab) {  // the effect types by what they do
@@ -1298,11 +1373,12 @@ void sidebar(Ctx& c) {
       c.dl->AddCircle(m, c.s(M(3.8f)), P.textFaint, 14, std::max(1.f, c.s(M(1.3f))));
       c.dl->AddLine(ImVec2(m.x + c.s(M(2.9f)), m.y + c.s(M(2.9f))), ImVec2(m.x + c.s(M(6)), m.y + c.s(M(6))), P.textFaint, std::max(1.f, c.s(M(1.3f))));
     }
-    ImGui::SetCursorScreenPos(c.p(ix + M(9 + 12 + 6), y + M(2)));
+    const ImVec2 at = c.p(ix + M(9 + 12 + 6), y);
+    ImGui::SetCursorScreenPos(ImVec2(at.x, std::round(at.y)));
     ImGui::PushItemWidth(c.s(iw - M(9 + 12 + 6 + 6)));
     char buf[64];
     std::snprintf(buf, sizeof buf, "%s", u.sbFilter.c_str());
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(c.s(M(2)), (c.s(h - M(4)) - ImGui::GetFontSize()) * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(c.s(M(2)), std::max(0.f, fieldPadY(c, y, h, T(11.5f), ImGui::GetFont(), ImGui::GetFontSize()))));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32(0, 0, 0, 0));

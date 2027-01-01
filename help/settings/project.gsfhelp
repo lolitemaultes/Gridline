@@ -1,0 +1,59 @@
+--- topic
+id: settings/project/defaultAuthor
+kind: setting
+title: Author
+summary: The name filled into the project info of new projects.
+keywords: [project, author]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/project/defaultDen
+kind: setting
+title: Time signature beat
+summary: The beat of new projects' time signature: 2, 4, 8 or 16.
+keywords: [project, time signature]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/project/defaultNum
+kind: setting
+title: Beats per bar
+summary: How many beats a bar has in new projects, 1 to 16.
+keywords: [project, time signature]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/project/defaultPatternBars
+kind: setting
+title: Pattern length
+summary: How long new patterns are in new projects, 1 to 16 bars.
+keywords: [project, pattern, length]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/project/defaultPpq
+kind: setting
+title: Timebase
+summary: Ticks per quarter note in new projects.
+keywords: [project, ppq, timebase]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/project/defaultTempo
+kind: setting
+title: Tempo
+summary: The tempo of new projects, 10 to 522 BPM.
+keywords: [project, tempo, bpm]
+tags: [settings]
+status: draft
+---

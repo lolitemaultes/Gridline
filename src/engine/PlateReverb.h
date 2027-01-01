@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include "../core/ClampSafe.h"
 
 namespace gl::plate {
 
@@ -139,7 +140,7 @@ class Plate {
       len_[k] = std::min(scaled(kLen[k]), static_cast<int>(line_[k].size()));
       if (pos_[k] >= len_[k]) pos_[k] = 0;
     }
-    preLen_ = std::clamp(static_cast<int>(std::lround(s.preDelayMs)) * static_cast<int>(sr_) / 1000, 1, static_cast<int>(pre_.size()));
+    preLen_ = gl::clampSafe(static_cast<int>(std::lround(s.preDelayMs)) * static_cast<int>(sr_) / 1000, 1, static_cast<int>(pre_.size()));
     if (prePos_ >= preLen_) prePos_ = 0;
     if (s.lowCutHz <= 20.5) {
       cLc_ = 0;

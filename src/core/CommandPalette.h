@@ -16,8 +16,8 @@
 
 namespace gl::cmdpal {
 
-enum class Kind : uint8_t { Command, Window, Setting, Plugin, Count };
-const char* kindName(Kind k);  // English, translatable: "Commands", "Windows", "Settings", "Plugins"
+enum class Kind : uint8_t { Command, Window, Setting, Plugin, Help, Count };  // K-482 H6b: Help = help topics
+const char* kindName(Kind k);  // English, translatable: "Commands", "Windows", "Settings", "Plugins", "Help"
 
 struct Entry {
   std::string id;        // stable over runs and languages: "cmd:file.save", "menu:Options/Song mode", "win:Mixer", ...
@@ -28,8 +28,10 @@ struct Entry {
   std::string pathEn;    // English path (empty: same as path)
   std::string alias;     // more words it is found by (the keymap's description, a settings group), shown nowhere
   std::string aliasEn;
+  std::string note;      // help topics of the same name and place: what this one is about, shown after the place
   std::string shortcut;  // "Ctrl+S", empty when unbound
   std::string hint;      // what it does; for a disabled row the reason, when the menu gives one
+  bool hintIsAbout = false;  // the hint is a menu item's own text (what it does), also while it is disabled
   std::string commandId; // keymap command behind the row ("" when none)
   bool enabled = true;
   bool checkable = false, checked = false;  // on / off items show their state
@@ -43,6 +45,14 @@ int wordScore(const std::string& word, const std::string& text, std::vector<int>
 // Score of the whole query for a row (< 0: no match). `labelHits` gets the matched byte
 // offsets in the row's shown label (for highlighting).
 int entryScore(const Entry& e, const std::string& query, std::vector<int>* labelHits = nullptr);
+
+// The hits worth lighting in the shown name: runs of two or more characters and single ones that start a word. Letters
+// matched here and there say nothing (K-563). Drawing only: the ranking uses every hit.
+std::vector<int> shownHits(const std::string& label, const std::vector<int>& hits);
+
+// "Settings > Interface" without its first step ("Interface"); "" for a place of one step (K-563: a place too long for
+// its row loses whole steps from the left).
+std::string shorterPlace(const std::string& place);
 
 struct Ranked {
   int index = 0;            // into the entries
@@ -61,6 +71,22 @@ std::vector<Ranked> rank(const std::vector<Entry>& entries, const std::string& q
 // K-256: a row a person can pin: a command, a menu item or a window (not a setting, a plugin, a project's
 // own channel or effect window, or a row without an id).
 bool pinnableRow(const Entry& e);
+
+// ---- help topics that would read the same (K-563) ----
+struct HelpTopic {
+  std::string place, longPlace;  // as shown ("Swirl"); its longer form ("Mixer > Inspector > Sends"), or the same
+  std::string summary, body;     // English
+};
+struct HelpRow {
+  bool keep = true;       // false: the same text as an earlier topic of the group
+  bool useLong = false;   // show the longer place
+  int sentence = -1;      // >= 0: show this sentence of the body (its index in sentences())
+};
+// Topics with one title and place: topics with the same text fold to the first; the others show their longer places
+// when those tell them apart, else the sentence of the body the others do not have (the one naming an engine or
+// model when there is one). A group no short sentence tells apart is left as it is.
+std::vector<HelpRow> tellApart(const std::vector<HelpTopic>& group);
+std::vector<std::string> sentences(const std::string& text);  // split after ". ", "! ", "? " and the CJK full stop
 
 // ---- recent rows (a settings value: one id per line, newest first) ----
 constexpr size_t kRecentMax = 8;

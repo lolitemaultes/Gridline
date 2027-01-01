@@ -75,6 +75,8 @@ ReportInfo gSample;           // the watchdog's look at the UI thread
 std::atomic<int> gSampleState{0};
 ReportInfo gFatalInfo;        // static: a report must fit on any stack
 char gThreadText[64];
+char gPluginLine[256];  // K-473: the faulting thread's plugin call
+char gUiLines[960];     // #37: the "ui …:" lines
 
 // ---- safe reads ----
 // `pipe`: gProbe, or the watchdog's own (it reads another thread's stack while that thread may be
@@ -323,6 +325,8 @@ void onFatal(int sig, siginfo_t* si, void* ctx) {
   }
   describeThread(gThreadText, sizeof gThreadText);
   info.thread = gThreadText;
+  if (formatPluginLine(plat::threadKey(), gPluginLine, sizeof gPluginLine) > 0) info.plugin = gPluginLine;  // K-473
+  if (formatUi(gUiLines, sizeof gUiLines) > 0) info.ui = gUiLines;  // #37: the interface element in play
   walk(regs, info);
 
   // Any stale report from a freeze makes way.
@@ -391,6 +395,7 @@ void refreshApple() {
     m.execStart = m.execEnd = 0;
     m.idLen = 0;
     copyText(m.name, sizeof m.name, baseName(name ? name : "?"));
+    tagModule(m, name, i == 0);  // K-473: dyld's first image is the program
     const intptr_t slide = _dyld_get_image_vmaddr_slide(i);
     auto cmd = reinterpret_cast<uintptr_t>(h + 1);
     for (uint32_t c = 0; c < h->ncmds; ++c) {
@@ -426,6 +431,7 @@ int onImage(struct dl_phdr_info* info, size_t, void* data) {
   m.idLen = 0;
   const char* name = info->dlpi_name;
   copyText(m.name, sizeof m.name, name && *name ? baseName(name) : gProgramName);
+  tagModule(m, name, !name || !*name);  // K-473: the program has no name here
   for (int i = 0; i < info->dlpi_phnum; ++i) {
     const auto& ph = info->dlpi_phdr[i];
     const uintptr_t start = m.base + static_cast<uintptr_t>(ph.p_vaddr);
@@ -466,6 +472,14 @@ const char* threadRole() noexcept {
   if (pthread_equal(self, gUiThread)) return "ui";
   if (gAudioSeen.load(std::memory_order_relaxed) && pthread_equal(self, gAudioThread.load(std::memory_order_relaxed))) return "audio";
   return "worker";
+}
+
+uint64_t threadKey() noexcept {
+  // (pthread_t is a pointer or a nonzero integer, depending on the system)
+  uint64_t k = 0;
+  const pthread_t self = pthread_self();
+  std::memcpy(&k, &self, sizeof self < sizeof k ? sizeof self : sizeof k);
+  return k ? k : 1;
 }
 
 void noteAudioThread() noexcept {
@@ -929,6 +943,55 @@ int64_t currentPid() noexcept { return static_cast<int64_t>(::getpid()); }
 
 void rescueNow() { rescueFork(false); }
 
+std::string kernelLogAbout(int64_t pid, const std::string& path) {
+#if defined(__linux__)
+  // /dev/kmsg gives one record per read and ends with EAGAIN; a plain file (tests) gives lines in
+  // chunks. Both are split on new lines. Unreadable (dmesg_restrict, no permission): say so, never ask.
+  const std::string from = path.empty() ? std::string("/dev/kmsg") : path;
+  const int fd = ::open(from.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) return "not readable";
+  const std::string a = "Killed process " + std::to_string(pid) + " ", b = ",pid=" + std::to_string(pid) + ",";
+  const std::string c = "Kill process " + std::to_string(pid) + " ";
+  bool oom = false, any = false;
+  std::string pending;
+  char buf[8192];
+  size_t total = 0;
+  auto look = [&](const std::string& line) {
+    if (line.find(a) != std::string::npos || line.find(c) != std::string::npos ||
+        (line.find(b) != std::string::npos && line.find("oom") != std::string::npos))
+      oom = true;
+  };
+  for (int records = 0; records < 200000 && total < (size_t{32} << 20); ++records) {
+    const ssize_t n = ::read(fd, buf, sizeof buf);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && errno == EPIPE) continue;  // records overwritten while reading: go on with the next
+    if (n <= 0) {
+      if (n < 0 && errno != EAGAIN && !any) {
+        ::close(fd);
+        return "not readable";
+      }
+      break;
+    }
+    any = true;
+    total += static_cast<size_t>(n);
+    pending.append(buf, static_cast<size_t>(n));
+    size_t at = 0, nl;
+    while ((nl = pending.find('\n', at)) != std::string::npos) {
+      look(pending.substr(at, nl - at));
+      at = nl + 1;
+    }
+    pending.erase(0, at);
+  }
+  if (!pending.empty()) look(pending);
+  ::close(fd);
+  return oom ? "out of memory" : "nothing";
+#else
+  (void)pid;
+  (void)path;
+  return "";
+#endif
+}
+
 void sleepMs(int ms) {
   struct timespec t = {ms / 1000, static_cast<long>(ms % 1000) * 1000000L}, left;
   while (nanosleep(&t, &left) != 0 && errno == EINTR) t = left;  // (the watchdog's look at a stack interrupts it)
@@ -973,6 +1036,7 @@ void forceCrash(const std::string& kind) {
     for (;;) sleepMs(1000);
   }
   if (kind.rfind("stall:", 0) == 0) sleepMs(std::atoi(kind.c_str() + 6) * 1000);
+  if (kind == "kill") ::kill(::getpid(), SIGKILL);  // K-495: no handler runs, as when the system ends it
 }
 
 }  // namespace plat

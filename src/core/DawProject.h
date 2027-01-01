@@ -14,6 +14,10 @@
 #include "Song.h"
 #include "XmlDom.h"
 
+namespace gl {
+struct ExportControl;  // ProjectInterop.h
+}
+
 namespace gl::dawproject {
 
 struct Report {
@@ -40,8 +44,9 @@ struct Source {
 bool fromParts(const xml::Node& project, const xml::Node* metadata, const Source& src, Song& out, Report* report = nullptr,
                std::string* err = nullptr);
 
-// Whole files. Import puts the archive's audio files into `audioDir` (created when needed).
-bool exportFile(const Song& song, const std::string& path, Report* report = nullptr, std::string* err = nullptr);
+// Whole files. An export with a `control` reports its progress and can be cancelled: false then, `err` empty; the file
+// at `path` stays as it was until the whole new one takes its place. Import puts the archive's audio files into `audioDir` (created when needed).
+bool exportFile(const Song& song, const std::string& path, Report* report = nullptr, std::string* err = nullptr, const ExportControl* control = nullptr);
 bool importFile(const std::string& path, const std::string& audioDir, Song& out, Report* report = nullptr, std::string* err = nullptr);
 bool isDawProject(const std::string& path);  // by extension
 

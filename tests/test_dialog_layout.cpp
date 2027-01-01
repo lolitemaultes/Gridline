@@ -358,15 +358,34 @@ void testPathFit() {
   const char* path = "/Users/somebody/Music/Gridline/Collaborative projects/A very long project name/Song";
   bool cut = false, whole = true;
   float w = 0;
-  std::string shown;
+  std::string shown, folders, prefix, lastOnly, tiny, site, plain;
+  bool allFit = true;
   run("pathfit", [&]() {
     ImGui::Begin("pathfit", nullptr, ImGuiWindowFlags_NoSavedSettings);
     whole = !ui::PathFit("/tmp/short", 300, theme::pal().text);
     cut = ui::PathFit(path, 220, theme::pal().text);
     w = ImGui::GetItemRectSize().x;
     shown = theme::fitTextMiddle(path, 220);
+    // K-677: whole folders go, never a part of a name
+    const std::string kick = "/home/you/Music/Gridline/Night drive, long version/Rendered instruments/Kick";
+    auto width = [](const char* s) { return ImGui::CalcTextSize(s).x + 0.5f; };
+    folders = ui::FitPath(kick, width("/home/you/\xE2\x80\xA6/Rendered instruments/Kick"));
+    prefix = ui::FitPath("Saved in " + kick, width("Saved in /home/\xE2\x80\xA6/Rendered instruments/Kick"));
+    lastOnly = ui::FitPath(kick, width("\xE2\x80\xA6/Kick"));
+    tiny = ui::FitPath("/home/you/A very long project name", 90);
+    site = ui::FitPath("https://example.org/packs/drums/one/two/kick.wav", width("https://example.org/\xE2\x80\xA6/two/kick.wav"));
+    plain = ui::FitPath("a long line of words that is no path at all", 120);
+    for (float max = 60; max < 600; max += 7) allFit = allFit && width(ui::FitPath(kick, max).c_str()) <= max + 1.0f;
     ImGui::End();
   });
+  const std::string dots = "\xE2\x80\xA6";
+  expect(folders == "/home/you/" + dots + "/Rendered instruments/Kick", (std::string("a path loses whole folders: ") + folders).c_str());
+  expect(prefix == "Saved in /home/" + dots + "/Rendered instruments/Kick", (std::string("words before a path stay: ") + prefix).c_str());
+  expect(lastOnly == dots + "/Kick" || lastOnly == "/" + dots + "/Kick", (std::string("the last folder stays whole: ") + lastOnly).c_str());
+  expect(tiny.rfind(dots + "/A", 0) == 0 && tiny.find(dots, 3) != std::string::npos, (std::string("only a last name without room is cut: ") + tiny).c_str());
+  expect(site == "https://example.org/" + dots + "/two/kick.wav", (std::string("a web address keeps its site: ") + site).c_str());
+  expect(plain.find(dots) != std::string::npos && plain.rfind("a long", 0) == 0, (std::string("words that are no path are cut in the middle: ") + plain).c_str());
+  expect(allFit, "a shortened path fits at every width");
   expect(whole, "a short path is shown whole");
   expect(cut, "a long path is cut");
   expect(w <= 220 + 0.5f, "the cut path fits its width");
@@ -376,6 +395,89 @@ void testPathFit() {
 }
 
 }  // namespace
+
+// K-849: a window the user resized opens at that size again (in the middle, within the screen), also
+// after a restart; its default only counts until then.
+void testKeptSize() {
+  gDisplay = ImVec2(1440, 900);
+  const char* name = "Einstellungen###Kept";
+  bool force = false;
+  const auto body = [&] {
+    ui::PlaceNextDialog(ImVec2(860, 560), ImGuiCond_Appearing, ImVec2(660, 360));
+    if (force) ImGui::SetNextWindowSize(ImVec2(700, 400), ImGuiCond_Always);
+    ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::End();
+  };
+  const auto reopen = [&]() {
+    run(name, [] {}, 3);
+    return run(name, body);
+  };
+  const auto drag = [&](ImVec2 by) {
+    const ImGuiWindow* w = ImGui::FindWindowByName(name);
+    const ImVec2 at(w->Pos.x + w->Size.x - 3, w->Pos.y + w->Size.y - 3);
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(at.x, at.y);
+    run(name, body, 2);
+    io.AddMouseButtonEvent(0, true);
+    run(name, body, 2);
+    io.AddMousePosEvent(at.x + by.x, at.y + by.y);
+    run(name, body, 2);
+    io.AddMouseButtonEvent(0, false);
+    run(name, body, 2);
+    io.AddMousePosEvent(-1000, -1000);
+  };
+  const auto sized = [&](const ImGuiWindow* w, float x, float y) {
+    const bool ok = w && near(w->Size.x, x) && near(w->Size.y, y);
+    if (!ok && w) std::printf("  size %.0f x %.0f, expected %.0f x %.0f\n", static_cast<double>(w->Size.x), static_cast<double>(w->Size.y), static_cast<double>(x), static_cast<double>(y));
+    return ok;
+  };
+  ui::SetDialogSizes("");
+  expect(sized(run(name, body), 860, 560), "a resizable dialog opens at its default size first");
+  expect(ui::DialogSizes().empty(), "opening one notes no size");
+  drag(ImVec2(120, 80));
+  expect(sized(ImGui::FindWindowByName(name), 980, 640), "dragged by its corner it is larger");
+  const ImGuiWindow* w = reopen();
+  expect(sized(w, 980, 640), "reopened it has the size the user gave it");
+  expect(w && near(w->Pos.x + w->Size.x * 0.5f, 720, 1.0f), "reopened it is in the middle");
+  expect(ui::DialogSizes() == "Kept=980x640\n", "the size is noted under the name that no language changes");
+  gDisplay = ImVec2(900, 600);
+  w = reopen();
+  expect(w && w->Size.x <= 900 && w->Size.y <= 600 && w->Pos.x >= 0 && w->Pos.y >= 0 && w->Size.x < 980, "on a smaller screen it fits");
+  expect(ui::DialogSizes() == "Kept=980x640\n", "the smaller screen does not change the noted size");
+  gDisplay = ImVec2(1440, 900);
+  expect(sized(reopen(), 980, 640), "back on the larger screen it is as the user left it");
+  force = true;
+  expect(sized(reopen(), 700, 400), "a size set from outside wins");
+  expect(ui::DialogSizes() == "Kept=980x640\n", "and is not noted");
+  force = false;
+  run(name, [] {}, 3);
+  ui::SetDialogSizes("junk\n=5x5\nKept=0x9\nKept=1000x700\nOther=3\n");  // as read after a restart
+  expect(sized(run(name, body), 1000, 700), "a stored size counts, broken lines do not");
+  ui::SetDialogSizes("");
+  expect(sized(reopen(), 860, 560), "forgotten, the default counts again");
+  drag(ImVec2(-600, -600));
+  expect(ui::DialogSizes() == "Kept=660x360\n", "dragged far too small, its smallest size is noted");
+  expect(sized(reopen(), 660, 360), "never below the window's smallest size");
+  ui::SetDialogSizes("");
+  // Two Gridlines in one host: each stores the sizes in settings of its own, read at different times.
+  std::string one = "Kept=700x500\n", two, seenOne, seenTwo;
+  const auto frames = [&] {
+    for (int i = 0; i < 2; ++i) {
+      if (ui::SyncDialogSizes(one, seenOne)) one = seenOne;
+      if (ui::SyncDialogSizes(two, seenTwo)) two = seenTwo;
+    }
+  };
+  frames();
+  expect(one == "Kept=700x500\n" && two == one, "two Gridlines in one host: a stored size counts in both");
+  expect(sized(reopen(), 700, 500), "and is used");
+  drag(ImVec2(100, 60));
+  frames();
+  expect(one == "Kept=800x560\n" && two == one, "a new size is stored by both, neither puts the old one back");
+  one = "";
+  frames();
+  expect(ui::DialogSizes().empty() && two.empty(), "settings put back to their defaults forget it");
+  ui::SetDialogSizes("");
+}
 
 int main() {
   IMGUI_CHECKVERSION();
@@ -398,6 +500,7 @@ int main() {
   testFormLabels();
   testTextFit();
   testPathFit();
+  testKeptSize();
   ImGui::DestroyContext();
   return finish();
 }

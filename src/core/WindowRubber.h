@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include "SmoothScroll.h"
+#include "ClampSafe.h"
 
 namespace gl::rubber {
 
@@ -36,7 +37,7 @@ struct Range {
 inline Range range(float a0, float a1, float size) { return Range{a0, std::max(a0, a1 - size)}; }
 
 // Its resting place: `v` clamped into the range.
-inline float rest(float v, Range r) { return std::clamp(v, r.lo, r.hi); }
+inline float rest(float v, Range r) { return gl::clampSafe(v, r.lo, r.hi); }
 
 // Where a window dragged to `raw` is drawn: in range 1:1, past an edge by the damped stretch
 // (|result - edge| < maxOver). Hard edges when elastic is off.

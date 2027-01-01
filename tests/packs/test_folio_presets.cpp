@@ -150,7 +150,7 @@ int main(int argc, char** argv) {
   }
 
   const size_t n = info->presets.size();
-  expect(n >= 3 && n <= 5, "Folio has 3 to 5 factory presets");
+  expect(n == 16, "Folio has 16 factory presets (K-481 batch 10)");
   std::set<std::string> names;
   for (const auto& p : info->presets) names.insert(p.name);
   expect(names.size() == n && !names.count(""), "preset names are unique and not empty");

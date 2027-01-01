@@ -71,7 +71,7 @@ std::string formatText(const std::string& text);
 // ---- K-452: one shortcut notation, the system's own ----
 // A chord as menus, tooltips and the palette show it: on macOS the system's glyphs, modifiers in the order
 // Control, Option, Shift, Command and then the key ("Ctrl+Shift+Z" as "⇧⌘Z": the shortcut sets' Ctrl is the
-// Command key there unless the set keeps them apart, keys::Keymap::separateCmd); elsewhere format() as it
+// Command key there); elsewhere format() as it
 // was ("Ctrl+Shift+Z"). GRIDLINE_DEV_KEY_TEXT=1 keeps the text notation on macOS too (tests).
 bool glyphNotation();
 std::string display(const keys::Chord& c);
@@ -96,6 +96,11 @@ std::string fixedKey(const char* fixed);
 std::string fill(const char* text, std::initializer_list<std::string> keyTexts);
 // The same as a pointer that stays valid for the whole run (for widgets that take const char*).
 const char* withKeys(const char* text, std::initializer_list<std::string> keyTexts);
+// K-545b: the Keys page's lines, each one whole translatable sentence (a language words them in its own order):
+// "<chord> is already used by <commands>. Use it for <command>?" and "Press the new shortcut for <command>
+// (Esc cancels)". The names go in as given (already translated).
+std::string conflictQuestion(const std::string& chord, const std::string& usedBy, const std::string& command);
+std::string capturePrompt(const std::string& command);
 // A key list as the Tracker help writes it ("Ctrl+X C V", "G P T X Y R I", "0 ... 9, A ... F"): each
 // chord and each single key named as the keys say; `byPlace`: the keys play notes by where they sit
 // (named after what the chosen keys print at that place, as the typing keyboard names them; at

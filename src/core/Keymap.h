@@ -37,9 +37,8 @@ enum class Key : uint8_t {
 const char* keyName(Key k);       // "S", "F4", "PgUp", "Num +", ...
 Key keyFromName(const std::string& name);  // case-insensitive; Key::None if unknown
 
-// kCmd (K-79): the macOS Command key, told apart from Control only by the
-// "tracks" shortcut set on macOS (Keymap::separateCmd). Everywhere else Cmd
-// is folded into kCtrl, as before.
+// kCmd (K-79): the macOS Command key. Every shortcut set folds it into kCtrl
+// (K-534: the set that told the two apart went with Smooth).
 enum Mod : uint8_t { kCtrl = 1, kShift = 2, kAlt = 4, kCmd = 8 };
 
 struct Chord {
@@ -63,7 +62,8 @@ Chord parse(const std::string& text);
 
 // Waveform (K-248): the views that edit a sample's waveform (the audio clip editor, the sampler, Kerf, pads, Loupe).
 // Notes (c080): the Notes page editor while it has the keyboard (app/NoteEdit; keys::pressedInText).
-enum class Context : uint8_t { Global, Playlist, PianoRoll, ChannelRack, Mixer, Automation, Stage, Waveform, Notes, Count };
+// Sounds (K-612): a list of sounds (the Browser, the file dialog), on a sound's row.
+enum class Context : uint8_t { Global, Playlist, PianoRoll, ChannelRack, Mixer, Automation, Stage, Waveform, Notes, Sounds, Count };
 const char* contextName(Context c);  // English, for the shortcut editor ("Piano roll", ...)
 
 struct Command {
@@ -77,15 +77,17 @@ struct Command {
 // The default command table (FL's default shortcuts), in display order.
 const std::vector<Command>& commands();
 const Command* findCommand(const std::string& id);
+// K-563: the longer English name a command had before ("" when it was not renamed): searches still find it by those
+// words. `id`: "playlist.fades" or a palette row's "cmd:playlist.fades" or "set:<page>/<name>" (a setting).
+const char* formerName(const std::string& id);
 
 // K-79: shortcut sets. Studio is the table above; the others start from it
 // with their own rows replaced, and a Studio chord another command of the set
 // claims (in its context, or globally) is dropped from the command that had
-// it. separateCmd: the macOS Command key is its own modifier (kCmd) and the
-// set's command chords use it (the tracks set on macOS only).
-enum class Profile : uint8_t { Studio, Live, Logic, Tracker, Count };
-const char* profileId(Profile p);  // "studio" | "live" | "logic" | "tracker" ("performance", "tracks": the working names)
-Profile profileFromId(const std::string& id);  // unknown = Studio
+// it. separateCmd: unused since K-534 (every set folds Command into Ctrl).
+enum class Profile : uint8_t { Studio, Tracker, Count };
+const char* profileId(Profile p);  // "studio" | "tracker"
+Profile profileFromId(const std::string& id);  // unknown = Studio (K-534: so are Clips' and Smooth's "live", "logic")
 // Default chords of every command in a set (ids of commands(), all present).
 const std::map<std::string, std::vector<Chord>>& profileDefaults(Profile p, bool separateCmd);
 
@@ -95,7 +97,6 @@ class Keymap {
   // the set's own overrides after switching. Bumps version().
   void setProfile(Profile p, bool separateCmd = false);
   Profile profile() const { return profile_; }
-  bool separateCmd() const { return separateCmd_; }
   // Default chords of a command in the current set (empty for unknown ids).
   const std::vector<Chord>& defaults(const std::string& id) const;
 
@@ -133,7 +134,6 @@ class Keymap {
  private:
   std::map<std::string, std::vector<Chord>> overrides_;
   Profile profile_ = Profile::Studio;
-  bool separateCmd_ = false;
   const std::map<std::string, std::vector<Chord>>* profileDefaults_ = nullptr;  // null = Studio
   uint32_t version_ = 1;
 };

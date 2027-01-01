@@ -595,6 +595,19 @@ void testPluginCheck() {
   const bool parsed = jsonParse(rep, j);
   const Json* plugins = parsed ? j.find("plugins") : nullptr;
   expect(rc == 0 && plugins && plugins->array.size() == 4, "gridline plugin-check: 4 classes (CLAP, VST3 x instrument, effect), none fails");
+  // K-878: one audio thread for a whole check. A new one for every block (about 8,400 in the VST3 instrument's
+  // parameter sweep) took minutes on Windows.
+  int kept = 0;
+  if (plugins)
+    for (const Json& p : plugins->array) {
+      const Json* info = p.find("info");
+      kept += info && info->text("audioThreads") == "1";
+      if (const Json* checks = p.find("checks"))
+        for (const Json& c : checks->array)
+          if (c.text("check") == "parameter sweep")
+            std::printf("# %s %s: %s, %.0f ms\n", p.text("format").c_str(), p.text("kind").c_str(), c.text("detail").c_str(), c.num("ms"));
+    }
+  expect(kept == 4, "gridline plugin-check: each check plays all its blocks on one audio thread");
 }
 
 // ---------------------------------------------------------------- nested interfaces

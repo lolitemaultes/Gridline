@@ -6,6 +6,7 @@
 #include <mutex>
 #include "../Dylib.h"
 #include "../PluginScan.h"
+#include "../../core/Crash.h"
 #include "../../core/Platform.h"
 #include "Vst3HostObjects.h"
 #if defined(__APPLE__)
@@ -222,6 +223,7 @@ std::unique_ptr<Module> Module::load(const std::string& bundlePath, std::string*
     return fail(why);
   }
   m->handle_ = bundle;
+  gl::crash::modulesChanged();  // K-473: named (and its plugin tagged) in a crash report from here on
   void* entry = CFBundleGetFunctionPointerForName(bundle, CFSTR("bundleEntry"));
   if (!entry) entry = CFBundleGetFunctionPointerForName(bundle, CFSTR("BundleEntry"));
   if (entry && !toFunction<bool (*)(CFBundleRef)>(entry)(bundle)) {

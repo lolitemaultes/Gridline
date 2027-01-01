@@ -217,7 +217,7 @@ int main() {
     s = strat(InstallKind::MacApp, "/Applications/Gridline.app", mac);
     expect(s.method == Method::ReplaceFolder && s.asset && s.asset->name == "Gridline-0.9.0-macos-universal.dmg", "macOS: the app from the new disk image");
     s = strat(InstallKind::WindowsInstaller, "C:\\Program Files\\Gridline", winArm);
-    expect(s.method == Method::RunWindowsSetup && s.needsAdmin && s.asset && s.asset->name == "Gridline-0.9.0-windows-arm64-setup.exe",
+    expect(s.method == Method::RunWindowsSetup && s.needsAdmin && s.asset && s.asset->name == "Gridline-0.9.0-windows-arm64-installer.exe",
            "Windows: the setup for this processor");
     expect(strat(InstallKind::WindowsPortable, "D:\\Gridline", win).method == Method::ReplaceFolder, "Windows portable: the folder swapped");
   }

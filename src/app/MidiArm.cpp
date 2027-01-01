@@ -4,15 +4,13 @@
 #include "../core/I18n.h"
 #include "../core/MidiRecord.h"
 #include "App.h"
-#include "LiveLook.h"
-#include "LogicPlugins.h"
 #include "Theme.h"
 
 namespace gl::midiarm {
 
 using theme::pal;
 
-bool applies(const App& a) { return !livelook::active(a); }
+bool applies(const App&) { return true; }
 
 bool armed(const App& a, ObjectId channel) { return channel != kNoId && a.playlist.midiArm.count(channel) > 0; }
 
@@ -41,15 +39,11 @@ std::vector<ObjectId> armedChannels(const App& a) {
 }
 
 ObjectId liveChannel(const App& a) {
-  if (logicplug::active(a)) return logicplug::liveChannel(a);  // R10-03: Smooth's armed / monitored track
-  if (!applies(a)) return a.selChannel;
   return armedLiveChannel(armedChannels(a), a.selChannel);
 }
 
 std::vector<ObjectId> liveChannels(const App& a) {
-  if (logicplug::active(a)) return logicplug::liveChannels(a);
   std::vector<ObjectId> out{liveChannel(a)};
-  if (!applies(a)) return out;
   for (ObjectId id : armedChannels(a)) {
     if (std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
   }
@@ -57,16 +51,13 @@ std::vector<ObjectId> liveChannels(const App& a) {
 }
 
 bool records(const App& a, ObjectId channel) {
-  if (logicplug::active(a)) return logicplug::recordsChannel(a, channel);
-  if (!applies(a)) return true;
   return armedRecords(armedChannels(a), channel);
 }
 
-bool layering(const App& a) { return logicplug::active(a) || (applies(a) && !armedChannels(a).empty()); }
+bool layering(const App& a) { return !armedChannels(a).empty(); }
 
 bool layerNote(App& a, ObjectId channel, int pitch, int velocity, bool on, double tick) {
-  if (logicplug::active(a)) return logicplug::layerNote(a, channel, pitch, velocity, on, tick);
-  if (!applies(a) || !a.recorder.active() || !records(a, channel)) return false;
+  if (!a.recorder.active() || !records(a, channel)) return false;
   if (on) {
     a.recorder.noteOn(a.doc, channel, pitch, velocity, tick);
   } else {

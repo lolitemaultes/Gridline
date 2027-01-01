@@ -39,10 +39,10 @@ const char* kLatestSample = R"JSON({
   "assets": [
     {"id": 1, "name": "Gridline-0.6.1-macos-universal.dmg", "content_type": "application/x-apple-diskimage", "state": "uploaded",
      "size": 61234567, "download_count": 0, "browser_download_url": "https://github.com/lolitemaultes/Gridline/releases/download/v0.6.1/Gridline-0.6.1-macos-universal.dmg"},
-    {"id": 2, "name": "Gridline-0.6.1-windows-x64-setup.exe", "size": 40111222,
-     "browser_download_url": "https://github.com/lolitemaultes/Gridline/releases/download/v0.6.1/Gridline-0.6.1-windows-x64-setup.exe"},
-    {"id": 3, "name": "Gridline-0.6.1-windows-arm64-setup.exe", "size": 39111222,
-     "browser_download_url": "https://github.com/lolitemaultes/Gridline/releases/download/v0.6.1/Gridline-0.6.1-windows-arm64-setup.exe"},
+    {"id": 2, "name": "Gridline-0.6.1-windows-x64-installer.exe", "size": 40111222,
+     "browser_download_url": "https://github.com/lolitemaultes/Gridline/releases/download/v0.6.1/Gridline-0.6.1-windows-x64-installer.exe"},
+    {"id": 3, "name": "Gridline-0.6.1-windows-arm64-installer.exe", "size": 39111222,
+     "browser_download_url": "https://github.com/lolitemaultes/Gridline/releases/download/v0.6.1/Gridline-0.6.1-windows-arm64-installer.exe"},
     {"id": 4, "name": "Gridline-0.6.1-windows-arm64.zip", "size": 39000000,
      "browser_download_url": "https://github.com/lolitemaultes/Gridline/releases/download/v0.6.1/Gridline-0.6.1-windows-arm64.zip"},
     {"id": 5, "name": "Gridline-0.6.1-linux-x86_64.AppImage", "size": 70000000,
@@ -106,8 +106,15 @@ void parsing() {
   };
   expect(pick("macos", "aarch64") == "Gridline-0.6.1-macos-universal.dmg" && pick("macos", "x86_64") == "Gridline-0.6.1-macos-universal.dmg",
          "macOS: the universal disk image");
-  expect(pick("windows", "x86_64") == "Gridline-0.6.1-windows-x64-setup.exe", "Windows x64: setup");
-  expect(pick("windows", "aarch64") == "Gridline-0.6.1-windows-arm64-setup.exe", "Windows ARM64: setup (not the zip)");
+  expect(pick("windows", "x86_64") == "Gridline-0.6.1-windows-x64-installer.exe", "Windows x64: setup");
+  expect(pick("windows", "aarch64") == "Gridline-0.6.1-windows-arm64-installer.exe", "Windows ARM64: setup (not the zip)");
+  // K-789: the name up to 0.7.9 is never used again (0.7.9 cannot install it and would not start any more).
+  {
+    Release old;
+    old.version = parseVersion("0.9.0");
+    old.assets = {Asset{"Gridline-0.9.0-windows-x64-setup.exe", "x", 1}};
+    expect(pickAsset(old, Target{"windows", "x86_64"}) == nullptr, "Windows: the old setup name is not taken");
+  }
   expect(pick("linux", "x86_64") == "Gridline-0.6.1-linux-x86_64.AppImage", "Linux x86_64: AppImage");
   expect(pick("linux", "aarch64") == "Gridline-0.6.1-linux-aarch64.AppImage", "Linux aarch64: AppImage");
   expect(pick("freebsd", "x86_64") == "Gridline-0.6.1-freebsd-x86_64.tar.gz" && pick("openbsd", "x86_64") == "Gridline-0.6.1-openbsd-x86_64.tar.gz" &&
@@ -166,12 +173,12 @@ void checksums() {
       "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855  Gridline-0.6.1-linux-x86_64.AppImage\r\n"
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad *Gridline-0.6.1-macos-universal.dmg\n"
       "garbage line\n"
-      "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1  dist/Gridline-0.6.1-windows-x64-setup.exe\n";
+      "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1  dist/Gridline-0.6.1-windows-x64-installer.exe\n";
   expect(checksumFor(sums, "Gridline-0.6.1-linux-x86_64.AppImage") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
          "sums: text mode, upper case");
   expect(checksumFor(sums, "Gridline-0.6.1-macos-universal.dmg") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
          "sums: binary mode marker");
-  expect(checksumFor(sums, "Gridline-0.6.1-windows-x64-setup.exe").size() == 64, "sums: path prefix");
+  expect(checksumFor(sums, "Gridline-0.6.1-windows-x64-installer.exe").size() == 64, "sums: path prefix");
   expect(checksumFor(sums, "Gridline-0.6.1-linux-x86_64.AppImag").empty() && checksumFor("", "x").empty(), "sums: not listed");
 }
 
@@ -323,8 +330,8 @@ void prereleases() {
   // The beta's downloads (the release workflow's file names) are found for every system.
   Release real = b1;
   real.assets.clear();
-  for (const char* n : {"Gridline-0.7.0-beta.1-macos-universal.dmg", "Gridline-0.7.0-beta.1-windows-x64-setup.exe",
-                        "Gridline-0.7.0-beta.1-windows-x64.zip", "Gridline-0.7.0-beta.1-windows-arm64-setup.exe",
+  for (const char* n : {"Gridline-0.7.0-beta.1-macos-universal.dmg", "Gridline-0.7.0-beta.1-windows-x64-installer.exe",
+                        "Gridline-0.7.0-beta.1-windows-x64.zip", "Gridline-0.7.0-beta.1-windows-arm64-installer.exe",
                         "Gridline-0.7.0-beta.1-windows-arm64.zip", "Gridline-0.7.0-beta.1-linux-x86_64.AppImage",
                         "Gridline-0.7.0-beta.1-linux-aarch64.AppImage", "Gridline-0.7.0-beta.1-linux-x86_64.tar.gz",
                         "Gridline-0.7.0-beta.1-linux-amd64.deb", "Gridline-0.7.0-beta.1-linux-x86_64.rpm",
@@ -340,8 +347,8 @@ void prereleases() {
     return a ? a->name : std::string("-");
   };
   expect(pick("macos", "aarch64") == "Gridline-0.7.0-beta.1-macos-universal.dmg", "beta: macOS disk image");
-  expect(pick("windows", "x86_64") == "Gridline-0.7.0-beta.1-windows-x64-setup.exe" &&
-             pick("windows", "aarch64") == "Gridline-0.7.0-beta.1-windows-arm64-setup.exe",
+  expect(pick("windows", "x86_64") == "Gridline-0.7.0-beta.1-windows-x64-installer.exe" &&
+             pick("windows", "aarch64") == "Gridline-0.7.0-beta.1-windows-arm64-installer.exe",
          "beta: Windows setups");
   expect(pick("linux", "x86_64") == "Gridline-0.7.0-beta.1-linux-x86_64.AppImage" &&
              pick("linux", "aarch64") == "Gridline-0.7.0-beta.1-linux-aarch64.AppImage",
@@ -501,7 +508,7 @@ std::string everyAssetJson(bool withDeb) {
                          "linux-arm64.deb", "linux-x86_64.AppImage", "linux-x86_64.rpm", "linux-x86_64.tar.gz", "macos-universal.dmg",
                          "media-tools-linux-aarch64.zip", "media-tools-linux-x86_64.zip", "media-tools-macos-universal.zip",
                          "netbsd-x86_64.tar.gz", "openbsd-x86_64.tar.gz", "SHA256SUMS", "source.tar.gz", "symbols-linux-x86_64.zip",
-                         "windows-arm64-setup.exe", "windows-arm64.zip", "windows-x64-setup.exe", "windows-x64.zip"};
+                         "windows-arm64-installer.exe", "windows-arm64.zip", "windows-x64-installer.exe", "windows-x64.zip"};
   std::string j = R"({"tag_name":"v0.7.4","name":"Gridline 0.7.4","draft":false,"prerelease":false,"assets":[)";
   bool first = true;
   for (const char* f : files) {

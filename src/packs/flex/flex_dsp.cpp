@@ -13,6 +13,7 @@
 #include "../../engine/Effects.h"
 #include "../../engine/Program.h"
 #include "../Packs.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::flexpack {
 
@@ -122,6 +123,7 @@ class FlexGen final : public Generator {
     if (aux_->cat == Drums && !aux_->kit) pitch_ = (p_[Pitch] - 0.5) * 48.0;  // one pitched piece: FLEX pitch moves it
     clip_ = softClip(p_);
     fx_ = fxSettings(aux_->cat, p_);
+    const bool plainFx = p_[PPlainFx] >= 0.5f;  // a song from before 0.8.0: these four stay at the effects' own values
     using namespace pp;
     auto put = [](PluginState& s, int i, double v) {
       if (static_cast<size_t>(i) < s.params.size()) s.params[static_cast<size_t>(i)] = static_cast<float>(v);
@@ -130,10 +132,12 @@ class FlexGen final : public Generator {
       std::copy(aux_->rev.params.begin(), aux_->rev.params.end(), revWork_.params.begin());
       put(revWork_, RvbWet, fx_.revWet), put(revWork_, RvbSize, fx_.revSize), put(revWork_, RvbDecayTime, fx_.revDecay);
       put(revWork_, RvbHighCut, fx_.revHighCut);
+      if (!plainFx) put(revWork_, RvbModDepth, fx_.revModDepth), put(revWork_, RvbModRate, fx_.revModRate);  // K-535
     }
     if (dlyWork_.params.size() == aux_->dly.params.size()) {
       std::copy(aux_->dly.params.begin(), aux_->dly.params.end(), dlyWork_.params.begin());
       put(dlyWork_, pp::DlyWet, fx_.dlyWet), put(dlyWork_, pp::DlyFeedback, fx_.dlyFb), put(dlyWork_, pp::DlyTime, fx_.dlyDiv);
+      if (!plainFx) put(dlyWork_, pp::DlyModDepth, fx_.dlyModDepth), put(dlyWork_, pp::DlyTone, fx_.dlyTone);  // K-535
     }
   }
 
@@ -155,7 +159,7 @@ class FlexGen final : public Generator {
       const int len = std::min(kChunk, n - c0);
       for (; ei < count_ && evs_[ei].offset < c0 + len; ++ei) {
         const Ev& e = evs_[ei];
-        const int off = std::clamp(e.offset - c0, 0, len - 1);
+        const int off = gl::clampSafe(e.offset - c0, 0, len - 1);
         switch (e.kind) {
           case Ev::On: g->noteOn(e.id, e.pitch, e.vel, off, e.props); break;
           case Ev::Off: g->noteOff(e.id, off); break;

@@ -1,0 +1,13 @@
+# Layout audit (GSF G5/(b), coordinator 12-18): editors whose first page shows live audio-engine state, masked in the
+# two-run zero-pixel check (tests/audit_still_check.py). The engine runs on its own real-time thread, so these read
+# differently from run to run even with the frame clock. Shrink-only (gsf_baseline_shrink): type, box "x,y wxh"
+# in the editor's own px at full size (GRIDLINE_AUDIT_FULL), the live element and why.
+# Allowed by the user 12-18 until K-530: the offline lockstep engine for audit mode (the engine rendering exactly a
+# frame's samples per UI frame) freezes these and removes every row below. The 6 left: gl.formulactl (live values),
+# gl.scratcher (platter), gl.plasma x4 (LFO 1 and 2 activity and phase).
+gl.formulactl	250,170 356x68	the live values t, beat, bar, in (the engine's time)
+gl.scratcher	22,54 208x208	the platter's angle and its readouts (the engine's position)
+gl.plasma	41,670 18x18	LFO 1's activity dot
+gl.plasma	41,695 78x44	LFO 1's phase dot on its shape
+gl.plasma	209,670 18x18	LFO 2's activity dot
+gl.plasma	209,695 78x44	LFO 2's phase dot on its shape

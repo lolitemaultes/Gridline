@@ -36,6 +36,7 @@ struct Target {
   std::string name;          // the channel's name (the new file's name)
   int64_t a = 0, b = 0;      // the file frames the clip plays
   double rate = 0;           // the file's rate
+  int64_t frames = 0;        // its length, 0: not known
   bool reversed = false;     // the clip plays them backwards (the window is turned round)
   ed::Range part;            // inside the window (frames, as heard); empty: all of it
 };
@@ -63,6 +64,12 @@ struct Result {
 // Reads the source, runs the tool, writes the result into `dir` (named by its audio, so the same
 // result is the same file). Any thread. A stopped run returns no path.
 Result render(const Target& t, const ed::ToolParams& p, const std::string& dir, ed::Progress* prog = nullptr);
+
+// K-559: the clip's sound as a file for another program (the part it plays, as heard; its source is not touched): a clip
+// that plays all of its file forwards is that file, any other gets one in `dir`, whose name is known before it is written.
+std::string clipFilePath(const Target& t, const std::string& dir);
+// Writes it (any thread; an unfinished file never carries the name). True when it is there, `made` when this call made it.
+bool writeClipFile(const Target& t, const std::string& path, bool* made = nullptr, std::string* why = nullptr);
 
 // Points the clip at a rendered result (inside Document::editSong). False when the clip is gone
 // or plays another channel by now.

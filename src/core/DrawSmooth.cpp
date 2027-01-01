@@ -1,5 +1,6 @@
 // Gridline - J-99: smooth freehand drawing (see DrawSmooth.h).
 #include "DrawSmooth.h"
+#include "ClampSafe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -41,7 +42,7 @@ double OneEuro::filter(double x, double t) {
 
 int cellAt(const Axis& axis, int n, double x) {
   if (n <= 0) return -1;
-  if (static_cast<int>(axis.size()) != n) return std::clamp(static_cast<int>(std::floor(x * n)), 0, n - 1);
+  if (static_cast<int>(axis.size()) != n) return gl::clampSafe(static_cast<int>(std::floor(x * n)), 0, n - 1);
   // Nearest centre (cells end halfway between neighbouring centres).
   const auto it = std::lower_bound(axis.begin(), axis.end(), x);
   int i = static_cast<int>(it - axis.begin());
@@ -165,7 +166,7 @@ void Stroke::begin(const float* values, int n, const Options& o, Axis axis) {
 void Stroke::add(double x, double v, double t) {
   if (!active_) return;
   x = std::clamp(x, 0.0, 1.0);
-  v = std::clamp(v, static_cast<double>(std::min(opt_.lo, opt_.hi)), static_cast<double>(std::max(opt_.lo, opt_.hi)));
+  v = gl::clampSafe(v, static_cast<double>(std::min(opt_.lo, opt_.hi)), static_cast<double>(std::max(opt_.lo, opt_.hi)));
   double fv = v;
   if (opt_.raw || opt_.amount <= 0)
     fv_.reset();

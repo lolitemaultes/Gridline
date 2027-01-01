@@ -1,8 +1,7 @@
 # Gridline - 0.7.8: the audio clip editor's spectrum, made for the screen's pixels. Runs the app hidden
 # (isolated config, fixed frame time, SDL's dummy audio driver) on a copy of the test song with a sampler
-# channel playing an audio clip (clip 70) and, with the spectrum shown, checks in each layout (the Studio
-# window, Smooth's audio editor, the Clips clip band, the Tracker's Advanced Sample editor) and in Studio
-# at two pixels per point:
+# channel playing an audio clip (clip 70) and, with the spectrum shown, checks in Studio's window, in the
+# Tracker's Advanced Sample editor and in Studio at two pixels per point:
 #   1. the view gets an image of its own: one row per pixel of the spectrum's height and at least one
 #      column per pixel where the clip plays (no texel drawn wider than a screen pixel: stretch <= 1);
 #   2. zoomed in, a new image for the frames in view, as sharp (stretch <= 1, a shorter stretch of the
@@ -60,7 +59,7 @@ function(spec p n)
   set(${p}_qh ${CMAKE_MATCH_9} PARENT_SCOPE)
 endfunction()
 
-foreach(run studio logic live tracker studio2x)
+foreach(run studio tracker studio2x)
   set(layout ${run})
   set(scale 1)
   set(size 1440x900)
@@ -74,9 +73,7 @@ foreach(run studio logic live tracker studio2x)
   file(MAKE_DIRECTORY "${cfg}/gridline" "${cfg}/home")
   file(WRITE "${cfg}/gridline/settings.json"
        "{\"format\": \"gridline-settings\", \"values\": {\"ui.clipWindowView\": \"advanced\", \"ui.layoutChosen\": true, \"ui.layoutDev\": true, \"ui.layout\": \"${layout}\", \"keys.profile\": \"${layout}\", \"ui.menuStyle\": \"${layout}\", \"tracker.sampleView\": \"advanced\"}}\n")
-  if(layout STREQUAL "live")
-    set(open "6 clipeditor open 70\n10 clipeditor host clips\n")
-  elseif(layout STREQUAL "tracker")
+  if(layout STREQUAL "tracker")
     set(open "6 clipeditor dbl 70\n10 clipeditor tab 10\n")  # (the Advanced Sample editor's Waveform page)
   else()
     set(open "6 clipeditor dbl 70\n")

@@ -1,0 +1,189 @@
+--- topic
+id: cmd:stage.deselect
+kind: command
+title: Deselect tracks (keeps the focused one)
+summary: Clears the Stage selection, keeping the focused track.
+keywords: [deselect]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.down
+kind: command
+title: Move the selected tracks one row nearer
+summary: Moves the selected tracks one depth row nearer the front.
+keywords: [stage, depth]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.fromMarkers
+kind: command
+title: Tracks from a marker area...
+summary: Finds the mixer tracks that play in a marker range, to select or place them.
+keywords: [stage, markers]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.fromSelection
+kind: command
+title: Tracks from the playlist selection...
+summary: Finds the mixer tracks the selected clips play through, to select or place them.
+keywords: [stage, playlist]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.left
+kind: command
+title: Pan the selected tracks left
+summary: Pans the selected tracks a little to the left.
+keywords: [stage, pan]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.levelDown
+kind: command
+title: Level of the selected tracks down
+summary: Lowers the volume of the selected tracks a little.
+keywords: [stage, volume]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.levelUp
+kind: command
+title: Level of the selected tracks up
+summary: Raises the volume of the selected tracks a little.
+keywords: [stage, volume]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.mute
+kind: command
+title: Mute the selected tracks
+summary: Mutes or unmutes the selected tracks together.
+keywords: [stage, mute]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.narrower
+kind: command
+title: Narrower (stereo width)
+summary: Narrows the stereo width of the selected tracks.
+keywords: [stage, width, stereo]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.next
+kind: command
+title: Focus the next track
+summary: Selects only the next track on the Stage.
+keywords: [stage, next]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.previous
+kind: command
+title: Focus the previous track
+summary: Selects only the previous track on the Stage.
+keywords: [stage, previous]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.rename
+kind: command
+title: Rename the focused track
+summary: Renames the focused mixer track.
+keywords: [stage, rename]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.reset
+kind: command
+title: Reset the position of the selected tracks
+summary: Puts the selected tracks' pan and depth back to their defaults.
+keywords: [stage, reset]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.right
+kind: command
+title: Pan the selected tracks right
+summary: Pans the selected tracks a little to the right.
+keywords: [stage, pan]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.roomsPanel
+kind: command
+title: Open or close the rooms column
+summary: Shows or hides the Stage's rooms column.
+keywords: [stage, rooms]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.selectAll
+kind: command
+title: Select every track shown
+summary: Selects every track shown on the Stage.
+keywords: [stage, select]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.solo
+kind: command
+title: Solo the selected tracks
+summary: Solos or unsolos the selected tracks together.
+keywords: [stage, solo]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.up
+kind: command
+title: Move the selected tracks one row further back
+summary: Moves the selected tracks one depth row further back.
+keywords: [stage, depth]
+tags: [mixing]
+status: draft
+---
+
+--- topic
+id: cmd:stage.wider
+kind: command
+title: Wider (stereo width)
+summary: Widens the stereo width of the selected tracks.
+keywords: [stage, width, stereo]
+tags: [mixing]
+status: draft
+---

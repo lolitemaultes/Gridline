@@ -250,7 +250,7 @@ void body(App& a, uint64_t key, ModCurve c, const CurveShape& s, double input, c
     int n = std::clamp(s.steps, kCurveMinSteps, kCurveMaxSteps);
     ImGui::SetCursorScreenPos(ImVec2(x0 + labelW, y));
     ImGui::SetNextItemWidth(kBodyW - labelW);
-    if (ImGui::SliderInt("##steps", &n, kCurveMinSteps, kCurveMaxSteps, tr("%d values"), ImGuiSliderFlags_AlwaysClamp) && commit)
+    if (ImGui::SliderInt("##steps", &n, kCurveMinSteps, kCurveMaxSteps, i18n::pluralForm(n, "%d value", "%d values"), ImGuiSliderFlags_AlwaysClamp) && commit)
       commit("set curve steps", [n](ModCurve&, CurveShape& sh) { sh.steps = n; }, key ^ 0x5354455053ull);
     if (ImGui::IsItemDeactivated()) a.doc.endGesture();
     ui::Hint("How many even values the control can take, as on hardware with fixed settings");

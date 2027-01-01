@@ -35,6 +35,7 @@
 #include "../../engine/TimeStretch.h"
 #include "seltmann.h"
 #include "seltmann_editor.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::seltmann {
 
@@ -174,7 +175,7 @@ struct SpanMap {
   double beatA = 0, outBeat = 1;
   int64_t a = 0, n = 1;
   double operator()(int64_t j) const {
-    return std::clamp(frameAt(*g, beatA + static_cast<double>(j) / outBeat) - static_cast<double>(a), 0.0, static_cast<double>(n - 1));
+    return gl::clampSafe(frameAt(*g, beatA + static_cast<double>(j) / outBeat) - static_cast<double>(a), 0.0, static_cast<double>(n - 1));
   }
 };
 
@@ -295,17 +296,17 @@ struct WarpSlot {
 
 // 0.7.9: focused sub-span of `s` starting at `fromBeat` for `winBeats` beats, clamped to `s.region()`.
 Span focusWindowFor(const WarpSlot& s, double fromBeat, double winBeats) {
-  const double b0 = std::clamp(fromBeat, s.beatA, s.beatB);
+  const double b0 = gl::clampSafe(fromBeat, s.beatA, s.beatB);
   double end = fromBeat + winBeats;
   // A voice plays a render only when it covers its whole slice: the window ends where a slice of
   // the playing sequence ends (counted from the playing slice's start), not part way into one,
   // which a render that took a little longer than the ones before left on the plain source.
   const double act = s.activeBeat.load(std::memory_order_relaxed), slice = s.activeSliceBeats.load(std::memory_order_relaxed);
   if (slice > 1e-3 && end > act) end = act + std::ceil((end - act) / slice - 1e-6) * slice;
-  const double b1 = std::clamp(end, b0, s.beatB);
+  const double b1 = gl::clampSafe(end, b0, s.beatB);
   Span sp;
-  sp.a = std::clamp<int64_t>(static_cast<int64_t>(std::floor(frameAt(s.grid, b0))), s.a, std::max(s.a, s.b - 1));
-  sp.b = std::clamp<int64_t>(static_cast<int64_t>(std::ceil(frameAt(s.grid, b1))), sp.a + 1, s.b);
+  sp.a = gl::clampSafe<int64_t>(static_cast<int64_t>(std::floor(frameAt(s.grid, b0))), s.a, std::max(s.a, s.b - 1));
+  sp.b = gl::clampSafe<int64_t>(static_cast<int64_t>(std::ceil(frameAt(s.grid, b1))), sp.a + 1, s.b);
   sp.beatA = std::min(b0, beatAt(s.grid, static_cast<double>(sp.a)));
   sp.beatB = std::max(b1, beatAt(s.grid, static_cast<double>(sp.b)));
   return sp;
@@ -321,8 +322,8 @@ Span spanFor(const Analysis& g, int64_t nFrames, const Span& region) {
   const double endBeat = beatAt(g, static_cast<double>(nFrames));
   const double b1 = std::min(endBeat, region.beatA + want);
   const double b0 = std::max(beatAt(g, 0.0), std::min(region.beatA, b1 - want));
-  s.a = std::clamp<int64_t>(static_cast<int64_t>(std::floor(frameAt(g, b0))), 0, std::max<int64_t>(0, region.a));
-  s.b = std::clamp<int64_t>(static_cast<int64_t>(std::ceil(frameAt(g, b1))), region.b, std::max(region.b, nFrames));
+  s.a = gl::clampSafe<int64_t>(static_cast<int64_t>(std::floor(frameAt(g, b0))), 0, std::max<int64_t>(0, region.a));
+  s.b = gl::clampSafe<int64_t>(static_cast<int64_t>(std::ceil(frameAt(g, b1))), region.b, std::max(region.b, nFrames));
   s.beatA = std::min(region.beatA, beatAt(g, static_cast<double>(s.a)));
   s.beatB = std::max(region.beatB, beatAt(g, static_cast<double>(s.b)));
   return s;
@@ -531,7 +532,7 @@ class WarpService {
     gWarpRenders.fetch_add(1, std::memory_order_relaxed);
     if (gWarpLogOn.load(std::memory_order_relaxed)) {
       std::lock_guard<std::mutex> g(gWarpLogMu);
-      gWarpLog.push_back({std::chrono::duration<double>(now.time_since_epoch()).count(), r->tempo, r->beatA, r->beatB});
+      gWarpLog.push_back({std::chrono::duration<double>(now.time_since_epoch()).count(), r->tempo, r->beatA, r->beatB, f.src.get()});
     }
     const Render* p = r.get();
     f.owned.push_back(std::move(r));
@@ -562,7 +563,7 @@ class WarpService {
     const double need = 2.0 * slice + 2.0 * (secs + focusSecs + kActivePollMs * 0.001) * bps;
     const double more = (secs + focusSecs) * bps;  // (the voices move on while it is made)
     const double winBeats = std::max(kFocusWindowBeats, slice + 0.75);
-    const double a = std::clamp(act, s.beatA, s.beatB);
+    const double a = gl::clampSafe(act, s.beatA, s.beatB);
     const double spill = a + need - s.beatB;  // (an in-order sequence goes on from its start)
     Span gap{};
     if (off(a, std::min(s.beatB, a + need)) > kLiveCents)
@@ -695,7 +696,7 @@ class WarpService {
         const double reach = 2.0 * actSlice + 2.0 * (estSecs + kActivePollMs * 0.001) * w / 60.0;
         const double winBeats =
             std::min(std::max(kFocusWindowBeats, 0.5 * (s->beatB - s->beatA)), std::max({kFocusWindowBeats, actSlice + 0.75, kFocusLeadInBeats + reach}));
-        const double checkA = useFocus ? std::clamp(actBeat, s->beatA, s->beatB) : s->beatA;
+        const double checkA = useFocus ? gl::clampSafe(actBeat, s->beatA, s->beatB) : s->beatA;
         const double checkB = useFocus ? std::min(s->beatB, checkA + std::max({0.5, actSlice + 0.25, std::min(reach, winBeats - kFocusLeadInBeats)})) : s->beatB;
         const bool nearWrap = useFocus && (actBeat + winBeats > s->beatB - 0.1);
         const double wrapCheckB = std::min(s->beatB, s->beatA + std::max(0.5, actSlice + 0.25));
@@ -938,8 +939,8 @@ std::shared_ptr<SeltmannAux> buildAux(const Model& m, SamplePtr src, const std::
   for (const auto& s : m.slices) {
     RtSlice r;
     const int64_t len = std::max<int64_t>(1, s.end - s.start);
-    r.a = std::clamp<int64_t>(s.start + static_cast<int64_t>(len * std::clamp(s.offset, 0.0f, 0.9f)), 0, std::max<int64_t>(0, nFrames - 1));
-    r.b = std::clamp<int64_t>(r.a + static_cast<int64_t>(len * std::clamp(s.length, 0.05f, 1.0f)), r.a + 1, std::max<int64_t>(r.a + 1, std::min(s.end, nFrames)));
+    r.a = gl::clampSafe<int64_t>(s.start + static_cast<int64_t>(len * std::clamp(s.offset, 0.0f, 0.9f)), 0, std::max<int64_t>(0, nFrames - 1));
+    r.b = gl::clampSafe<int64_t>(r.a + static_cast<int64_t>(len * std::clamp(s.length, 0.05f, 1.0f)), r.a + 1, std::max<int64_t>(r.a + 1, std::min(s.end, nFrames)));
     r.beatA = beatAt(m.grid, static_cast<double>(r.a));
     r.beatB = beatAt(m.grid, static_cast<double>(r.b));
     r.gain = static_cast<float>(dbToGain(s.gain));
@@ -981,8 +982,8 @@ std::shared_ptr<SeltmannAux> buildAux(const Model& m, SamplePtr src, const std::
       auto w = std::make_shared<WarpSlot>();
       w->src = src;
       w->grid = x->grid;
-      w->a = std::clamp<int64_t>(m.regionStart, 0, nFrames);
-      w->b = std::clamp<int64_t>(m.regionEnd, w->a, nFrames);
+      w->a = gl::clampSafe<int64_t>(m.regionStart, 0, nFrames);
+      w->b = gl::clampSafe<int64_t>(m.regionEnd, w->a, nFrames);
       w->beatA = beatAt(m.grid, static_cast<double>(w->a));
       w->beatB = beatAt(m.grid, static_cast<double>(w->b));
       w->span = registerWarp ? spanFor(x->grid, nFrames, w->region()) : w->region();
@@ -1372,8 +1373,8 @@ class SeltmannGen final : public Generator {
     }
     if (rr) v.wTempo = rr->tempo, v.wRate = rr->rate, v.wBeatA = rr->beatA;  // J-219
     if (aux_ && aux_->src) tap::play(aux_->src.get());
-    v.lo = std::clamp(mapFrame(rr, sl.beatA, static_cast<double>(sl.a)), 0.0, static_cast<double>(s.n - 1));
-    v.hi = std::clamp(mapFrame(rr, sl.beatB, static_cast<double>(sl.b)), v.lo + 1, static_cast<double>(s.n));
+    v.lo = gl::clampSafe(mapFrame(rr, sl.beatA, static_cast<double>(sl.a)), 0.0, static_cast<double>(s.n - 1));
+    v.hi = gl::clampSafe(mapFrame(rr, sl.beatB, static_cast<double>(sl.b)), v.lo + 1, static_cast<double>(s.n));
     if (stepOffset > 0) v.lo = std::min(v.hi - 1, v.lo + (v.hi - v.lo) * stepOffset);
     v.rate = s.rate * std::pow(2.0, (sl.pitch + semis + pitch_) / 12.0);
     v.baseRate = v.rate;
@@ -1916,8 +1917,8 @@ bool renderSpan(const Model& m, SamplePtr src, double b0, double b1, const Rende
     WarpSlot w;
     w.src = src;
     w.grid = m.grid;
-    w.a = std::clamp<int64_t>(static_cast<int64_t>(std::floor(frameAt(m.grid, a0))) - 1, 0, n - 1);
-    w.b = std::clamp<int64_t>(static_cast<int64_t>(std::ceil(frameAt(m.grid, b1))) + 1, w.a + 1, n);
+    w.a = gl::clampSafe<int64_t>(static_cast<int64_t>(std::floor(frameAt(m.grid, a0))) - 1, 0, n - 1);
+    w.b = gl::clampSafe<int64_t>(static_cast<int64_t>(std::ceil(frameAt(m.grid, b1))) + 1, w.a + 1, n);
     float* out[2] = {l.data(), r.data()};
     const float* inw[2] = {in[0] + w.a, in[1] + w.a};
     stretch::Settings st;
@@ -1925,7 +1926,7 @@ bool renderSpan(const Model& m, SamplePtr src, double b0, double b1, const Rende
     st.pitch = s.sampleRate / o.sampleRate;  // output frames play at the project rate: keep the musical pitch
     const double outBeat = 60.0 / bpm * o.sampleRate;
     stretch::processMapped(inw, 2, w.b - w.a, out, total, s.sampleRate, st, [&](int64_t j) {
-      return std::clamp(frameAt(m.grid, a0 + static_cast<double>(j) / outBeat) - static_cast<double>(w.a), 0.0, static_cast<double>(w.b - w.a - 1));
+      return gl::clampSafe(frameAt(m.grid, a0 + static_cast<double>(j) / outBeat) - static_cast<double>(w.a), 0.0, static_cast<double>(w.b - w.a - 1));
     });
   } else {
     // resample: read the source along the grid (speed follows the project tempo)
@@ -1985,7 +1986,7 @@ bool writeLoopWav(const std::string& path, const std::vector<float>& L, const st
     b.at(0, i) = L[i];
     b.at(1, i) = i < R.size() ? R[i] : L[i];
   }
-  return writeWav(path, b, static_cast<int>(std::lround(rate)), 24);
+  return writeWav(path, b, static_cast<int>(std::lround(rate)), 24);  // origin: caller (seltmann_ui renderTo writes it)
 }
 
 bool writePatternMidi(const std::string& path, const std::vector<PatNote>& notes, double tempo) {

@@ -60,7 +60,9 @@ void expandNoteGroups(App& a);
 // A song position jump requested by the user (quantized when the option is on).
 void songJump(App& a, Tick tick);
 // A played note's pitch with "snap incoming MIDI" applied.
-int incomingPitch(App& a, int pitch);
+// on: 1 note-on, 0 note-off, -1 other. K-477 H2: an off gets its on's pitch (per MIDI channel and key); `keep`: another key
+// still holds that pitch (the note goes on).
+int incomingPitch(App& a, int pitch, int on = -1, int channel = 0, bool* keep = nullptr);
 // "Cancel recording" was chosen: the session's takes are discarded (AudioRecordUi).
 bool takeCancelRequested();
 // Stops and discards the takes being recorded (Cancel recording; K-123: the card's Discard this take).

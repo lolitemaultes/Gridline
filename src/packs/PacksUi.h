@@ -6,6 +6,16 @@ namespace gl::packs {
 
 // Draws the custom editor for a pack type; false when no pack owns it.
 bool drawEditor(App& a, const PluginTarget& t, float width);
+// K-484: the custom editor of any built-in or pack type (the built-in editors of src/app first,
+// then the packs'); false when none owns it.
+bool drawPluginEditor(App& a, const PluginTarget& t, float width);
+// K-484: the dialogs a pack's editor opens that the workstation draws among its own (Loupe's Split
+// stems, Patch Player's missing-samples dialog): a single-plugin file draws only these.
+void drawPluginDialogs(App& a);
+// K-484: preset files dropped on a pack plugin's window (Plasma: Serum / Vital / Plasma presets and
+// folders), imported into the pack's preset folder and the first one loaded. False when nothing was
+// imported (or the target's pack is not in this link unit).
+bool importDroppedPresets(App& a, const PluginTarget& t, const std::vector<std::string>& paths);
 // 0.7.8: Seltmann's tab in Smooth's lower pane (the channel being edited, else the last or first one).
 void seltmannPane(App& a);
 // K-347: the Tracker's Chop page (Seltmann on one page beside the Tracker's other pages).
@@ -33,9 +43,6 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
 bool openAudioEditor(App& a, const std::string& path, ObjectId channel, ObjectId clip = kNoId);
 // The audio editor's windows of their own close (the panel pinned into the layout stays).
 void closeAudioEditorWindows(App& a);
-// K-112B (R04-04): closes the audio editor's own windows on channel samples (the Tracks layout:
-// the lower pane shows one editor, so another editor taking it closes the audio editor).
-void closeAudioEditorSampleWindows();
 // Opens an audio file on its own in the audio editor (the browser's "Edit in Loupe"): the
 // file itself is never changed; edits stay in the editor to drag out, send or save.
 bool openFileInLoupe(App& a, const std::string& path);

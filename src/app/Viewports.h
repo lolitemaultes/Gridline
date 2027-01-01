@@ -39,6 +39,9 @@ void install(SDL_Window* mainWindow, SDL_GLContext gl, const Options& o);
 // K-47: the window backend started again with a new context (a driver reset): the windows' hooks go
 // back on it. The detached windows themselves come back on the next frame.
 void backendRestarted(SDL_GLContext gl);
+// K-475 A7d: told when a detached window's OS window is made (before it is first shown) and before it goes, for its
+// screen-reader adapter (host/a11y/ScreenReader). Popups, tooltips and menus in their own OS windows are not told.
+void setScreenReaderHooks(void (*made)(ImGuiViewport*, SDL_Window*), void (*gone)(ImGuiViewport*));
 // Off-screen runs (--screenshot / --profile-frames with --size): two virtual monitors,
 // the main window and one of the same size to its right, so runs are the same everywhere.
 void setVirtualMonitors(bool on);
@@ -78,6 +81,10 @@ void setAllowed(bool allowed);
 // Per frame, right after ImGui_ImplSDL2_NewFrame(), before any other mouse input is queued:
 // interface scale and the main window's logical size for this frame.
 void beginFrame(float uiScale, ImVec2 mainLogicalSize);
+// Moves the pointer to a place in the main window (logical pixels) from inside a frame (Thumbs.cpp's crawl): beginFrame()
+// leaves the position alone, as it is no screen position. ImGui drops a position equal to the last one, so it must not be
+// queued as one either: the last click's place could be this one's on the screen.
+void queuePointer(ImVec2 logical);
 // Right after ImGui::NewFrame(), before any window is begun.
 void afterNewFrame();
 // Around ImGui::DockSpace() of the main window (its id): its tab bars get the pop-out button.
@@ -110,11 +117,6 @@ std::vector<Uint32> windowIds();
 // frame) opens inside the main window, whatever layout.ini saved (a restart, another
 // project) or where it was when it was closed. Open, it is left where it is.
 void openAttached(const char* name);
-// K-112c (round 24): pops the window called `name` out of the main window or docks it back, as
-// the pop-out button of its tab bar does (for a docked panel whose tab bar is hidden). Nothing
-// while windows cannot be detached; poppable(): whether they can.
-void togglePopOut(const char* name);
-bool poppable();
 
 // GitHub issue #50: the main window's size and state as they were saved (layout.ini [Main], read
 // before the window became the main one), so a save before the first frame keeps them. `virtualMax`:

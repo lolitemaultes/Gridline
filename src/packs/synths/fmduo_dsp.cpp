@@ -104,6 +104,7 @@ class FmDuoGen final : public Generator {
     const double thru = p(FdModThru, 0);
     thru_ = 0.25 * thru * thru;
     octave_ = std::clamp(prmi(s, FdOctave, 0), -3, 3);
+    level_ = std::clamp(static_cast<double>(prm(s, FdLevel, 1.f)), 0.0, 2.0);  // K-481: an older state has none (100 %)
   }
 
   void onNoteOn(uint32_t id, double pitch, float vel) override {
@@ -214,12 +215,13 @@ class FmDuoGen final : public Generator {
           out += o, outR += o;
         }
       }
-      L[i] += static_cast<float>(out);
-      R[i] += static_cast<float>(outR);
+      L[i] += static_cast<float>(out * level_);
+      R[i] += static_cast<float>(outR * level_);
     }
   }
 
  private:
+  double level_ = 1.0;
   std::array<Voice, kVoices> voices_{};
   double sr_ = 44100;
   double attC_ = 1, decMul_ = 1, relMul_ = 0.99;

@@ -4,11 +4,13 @@
 //   engine's own string loop (plucker_dsp.cpp tune(): the ring time law, the colour's two-point loop filter
 //   and the loop gain) at the engine's sample rate, with a read-out under the pointer;
 //   Pluck (Decay, Colour) and Voice (Even decay, Gate, Widen) cards on one five-cell grid.
+#include "app/GsfLive.h"
 #include <cmath>
 #include "b21_ui.h"
 #include "strings.h"
 #include "strings_laws.h"
 #include "../spacefx/hb2_row.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::models {
 
@@ -90,6 +92,8 @@ void drawPlucker(App& a, const PluginTarget& t, float width) {
     const ImVec2 m = ImGui::GetIO().MousePos;
     ImGui::SetCursorScreenPos(g0);
     ImGui::InvisibleButton("##ring", ImVec2(std::max(1.0f, g1.x - g0.x), std::max(1.0f, g1.y - g0.y)));
+    gsf::live::item("harmonics");
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Harmonics"));  // K-475 A8c: the harmonics' bars (pointer edits)
     if (ImGui::IsItemHovered()) hot = std::clamp(static_cast<int>((m.x - g0.x) / bw), 0, kHarm - 1);
     for (int h = 0; h < kHarm; ++h) {
       const float x0 = g0.x + bw * h + cv.d(2.0f), x1 = g0.x + bw * (h + 1) - cv.d(2.0f);
@@ -109,33 +113,40 @@ void drawPlucker(App& a, const PluginTarget& t, float width) {
       ImGui::PopFont();
     }
     if (hot >= 0)
-      a.setHint(fmt("Harmonic %d", hot + 1) + ": rings " + secText(rA3[hot]) + " on A3 (" + hzText(220.0 * (hot + 1)) + "), " +
-                (rA5[hot] > 0 ? secText(rA5[hot]) + " on A5" : std::string("above the A5 note's top")) +
-                (even ? "" : "   (Even decay is off: notes above A4 ring shorter)"));
+      a.setHint(keycaps::fill(rA5[hot] > 0 ? (even ? i18n::N_("Harmonic %s: rings %s on A3 (%s), %s on A5")
+                                                    : i18n::N_("Harmonic %s: rings %s on A3 (%s), %s on A5   (Even decay is off: notes above A4 ring shorter)"))
+                                           : (even ? i18n::N_("Harmonic %s: rings %s on A3 (%s), above the A5 note's top")
+                                                   : i18n::N_("Harmonic %s: rings %s on A3 (%s), above the A5 note's top   (Even decay is off: notes above A4 ring shorter)")),
+                              {std::to_string(hot + 1), secText(rA3[hot]), hzText(220.0 * (hot + 1)), rA5[hot] > 0 ? secText(rA5[hot]) : std::string()}));
   }
 
-  // ---- Pluck and Voice cards (y 232..340): five equal cells
+  // ---- Pluck and Voice cards (y 232..340): five equal cells; the Pluck card's two hold its three knobs
+  // (K-481: Level is the third)
   {
     constexpr float cy = 232, ch = 108, pad = 10;
-    const float cell = (kW - 2 * kPad - kGap - 4 * pad) / 5.0f;
+    const float cell = (kW - 2 * kPad - kGap - 4 * pad) / 5.0f, kc = cell * 2.0f / 3.0f;
     const float xP = kPad, wP = 2 * cell + 2 * pad, xV = xP + wP + kGap, wV = 3 * cell + 2 * pad;
     const float ky = cy + kCapH + 4;
     card(cv, xP, cy, wP, ch, "PLUCK", col);
     card(cv, xV, cy, wV, ch, "VOICE", col2);
     knob(
-        a, t, cv, PkDecay, xP + pad + cell * 0.5f, ky, "Decay", cell, col, [](double v) { return secText(law::pkT60(v)); },
+        a, t, cv, PkDecay, xP + pad + kc * 0.5f, ky, "Decay", kc, col, [](double v) { return secText(law::pkT60(v)); },
         "ring time of the fundamental at A4");
     knob(
-        a, t, cv, PkColor, xP + pad + cell * 1.5f, ky, "Colour", cell, col, [](double v) { return pctText(v / 128.0); },
+        a, t, cv, PkColor, xP + pad + kc * 1.5f, ky, "Colour", kc, col, [](double v) { return pctText(v / 128.0); },
         "brightness: the burst's low pass and the loop filter");
+    knob(
+        a, t, cv, PkLevel, xP + pad + kc * 2.5f, ky, "Level", kc, col, [](double v) { return pctText(v); },
+        "output level (100 %: as the reference plays)");
     const char* lbl[3] = {"Even decay", "Gate", "Widen"};
     const int prm[3] = {PkNormalize, PkGate, PkWiden};
     const char* hint[3] = {"on: every note rings as long; off: notes above A4 ring shorter, as on a real string",
                            "on: the note stops shortly after the key is released",
-                           "on: a second, slightly detuned string on the right channel"};
+                           "on: two strings, one per side, detuned 7 cents either way"};
     for (int i = 0; i < 3; ++i) {
       const float cx = xV + pad + cell * (i + 0.5f), bw = cell - 8.0f, by = ky + kKnob * 0.5f - kCtl * 0.5f;
-      lg::toggle(a, t, cv, prm[i], cx - bw * 0.5f, by, bw, kCtl, lbl[i], col2);
+      // K-542: short independent switches as worded switch faces (their names were cut beside pairs in a knob cell)
+      dusk::togglePill(a, t, cv, prm[i], cx - bw * 0.5f, by, bw, kCtl, lbl[i], false, col2);
       hintOver(a, cv, cx - bw * 0.5f, by, bw, kCtl, std::string(i18n::tr(lbl[i])) + ": " + i18n::tr(hint[i]) + "   (click to switch · right-click for menu)");
     }
   }

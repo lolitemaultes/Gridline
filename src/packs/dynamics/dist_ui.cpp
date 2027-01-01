@@ -24,7 +24,7 @@ namespace lg = dusk::lg;
 // Captions of an effect slot's A / B controls by effect kind.
 void fxLabels(int kind, const char*& a, const char*& b) {
   static const char* A[TsFxCount] = {"Drive", "Spacing", "Depth", "Depth", "Feedback", "A"};
-  static const char* B[TsFxCount] = {"Tone", "Decay", "Size", "Length", "Time", "B"};
+  static const char* B[TsFxCount] = {"Tone", "Decay", "Size", "Length", C_("duration", "Time"), "B"};
   kind = std::clamp(kind, 0, TsFxCount - 1);
   a = A[kind], b = B[kind];
 }
@@ -150,18 +150,21 @@ void display(App& a, const PluginTarget& t, const dusk::Canvas& cv, float x, flo
   }
   const auto wr = dusk::well(cv, x, y, w, h);
   lg::geo("display", "history", x, y, w, h);
-  const ImVec2 p0 = wr.first, p1 = wr.second;
-  cv.dl->PushClipRect(p0, p1, true);
+  // K-660: the levels stand in their own strip on the right (the curves used to run through them)
+  const ImVec2 p0 = wr.first, p1(wr.second.x - cv.d(30.0f), wr.second.y);
+  cv.dl->PushClipRect(p0, wr.second, true);
   auto Y = [&](float db) { return p1.y - (std::clamp(db, -60.0f, 0.0f) + 60.0f) / 60.0f * (p1.y - p0.y - cv.d(8.0f)); };
   ImGui::PushFont(app().fontMono, cv.font(lg::kFCap));
   for (int db = 0; db > -60; db -= 12) {
     const float yy = Y(static_cast<float>(db));
-    cv.dl->AddLine(ImVec2(p0.x + 1, yy), ImVec2(p1.x - 1, yy), db == 0 ? cv.c.gridLine : cv.c.gridSub, 1.0f);
+    cv.dl->AddLine(ImVec2(p0.x + 1, yy), ImVec2(p1.x, yy), db == 0 ? cv.c.gridLine : cv.c.gridSub, 1.0f);
     char lab[8];
     std::snprintf(lab, sizeof lab, "%d", db);
-    cv.dl->AddText(ImVec2(p1.x - cv.d(6.0f) - gl::ui::TextSizeExact(lab).x, yy + cv.d(2.0f)), cv.c.textDim, lab);
+    const ImVec2 ts = gl::ui::TextSizeExact(lab);
+    cv.dl->AddText(ImVec2(wr.second.x - cv.d(6.0f) - ts.x, yy - ts.y * 0.5f), cv.c.textDim, lab);
   }
   ImGui::PopFont();
+  cv.dl->PushClipRect(p0, p1, true);
   const float pw = p1.x - p0.x;
   const int cols = std::min(History::N, static_cast<int>(pw / cv.d(1.5f)));
   const float dx = pw / static_cast<float>(std::max(1, cols));
@@ -177,6 +180,7 @@ void display(App& a, const PluginTarget& t, const dusk::Canvas& cv, float x, flo
       prev = q;
     }
   }
+  cv.dl->PopClipRect();
   cv.dl->PopClipRect();
 }
 
@@ -271,16 +275,34 @@ void editorTransplit(App& a, const PluginTarget& t, float width) {
   {
     const float by = ry + rh + G, bh = kH - M - by, cy = by + (bh - C) * 0.5f;
     lg::card(cv, "strip", M, by, kW - 2 * M, bh);
-    struct Small { int param; const char* cap; float w; };
-    const Small smalls[5] = {{TsSplitFreq, "Split", 96}, {TsBalance, "Bal", 88}, {TsDrive, "Drive", 84}, {TsMix, "Mix", 84}, {TsGain, "Gain", 116}};
+    struct Small { int param; const char* cap; const char* widest; float w; };
+    // K-544 (batch 4): 8 px apart, so the two switches keep their names whole ("Ster…" and "Loo…" were cut). K-536: each
+    // bar takes what its own name in this language and its longest value need, and the rest of the row is shared, so
+    // no name touches its value ("Mezcla", "Mixage", "Scinder" and "Ganancia" did)
+    Small smalls[5] = {{TsSplitFreq, C_("crossover frequency, short", "Split"), "999.9 Hz", 0}, {TsBalance, "Bal", "-100%", 0}, {TsDrive, "Drive", "100%", 0},
+                       {TsMix, "Mix", "100%", 0}, {TsGain, "Gain", "+18.0 dB", 0}};
+    constexpr float kBars = 402;  // the five together, without the gaps
+    float need = 0;
+    for (auto& s : smalls) {
+      s.w = std::ceil(lg::textW(cv, nullptr, lg::kFBody, i18n::tr(s.cap)) + lg::textW(cv, app().fontMono, lg::kFValue, s.widest)) + 2 * dusk::kBarPad + 6;
+      need += s.w;
+    }
+    const float share = std::floor((kBars - need) / 5);
+    for (auto& s : smalls) s.w += share;
+    smalls[4].w += kBars - need - 5 * share;
+    const auto hz = [](double v) {  // one decimal from 10 kHz up, as wide as the values below
+      char b[24];
+      std::snprintf(b, sizeof b, v >= 9995.0 ? "%.1f kHz" : v >= 1000.0 ? "%.2f kHz" : "%.1f Hz", v >= 1000.0 ? v / 1000.0 : v);
+      return std::string(b);
+    };
     float x = M + P;
     for (const auto& s : smalls) {  // Gridline's own controls (the reference engine has none of them)
-      lg::valueBar(a, t, cv, s.param, x, cy, s.w, C, s.cap, cT, {}, ref);
-      x += s.w + 6;
+      lg::valueBar(a, t, cv, s.param, x, cy, s.w, C, s.cap, cT, s.param == TsSplitFreq ? std::function<std::string(double)>(hz) : std::function<std::string(double)>{}, ref);
+      x += s.w + 8;
     }
-    const float tw = (kW - M - P - x - 6) / 2;
+    const float tw = (kW - M - P - x - 8) / 2;
     lg::toggle(a, t, cv, ref ? tsRaw(34) : TsStereoLink, x, cy, tw, C, "Stereo link", cv.c.led, false, "stereo link");
-    lg::toggle(a, t, cv, ref ? tsRaw(33) : TsLookahead, x + tw + 6, cy, tw, C, "Look-ahead", cv.c.led, false, "look-ahead");
+    lg::toggle(a, t, cv, ref ? tsRaw(33) : TsLookahead, x + tw + 8, cy, tw, C, "Look-ahead", cv.c.led, false, "look-ahead");
   }
   hb2::trace(t, "gl.transplit", cv.p(0, hdr ? 40.0f : 0.0f).y, cv.p(0, kH).y);
   dusk::end(cv);

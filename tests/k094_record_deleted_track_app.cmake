@@ -1,0 +1,82 @@
+# Gridline - K-094 / K-666: recording into the Playlist (not a slot of the clip grid) while the track the take is to land on
+# goes: deleted from its menu, by someone else in a shared song, or the mixer track that is recorded itself. The take is never
+# lost, and never lies on another track's clips: at Stop it is a clip in the Playlist, on a new track at the end when its own is
+# gone (one undo takes back both), its file in the project's Recorded folder. Only the mixer track gone: it stays on its track. An
+# audio track takes its mixer track with it, so the take ends where the track was deleted; a plain track does not, so the
+# take goes on to Stop. The input is generated (GRIDLINE_SYNTH_INPUT), never a microphone.
+#   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -P k094_record_deleted_track_app.cmake
+cmake_minimum_required(VERSION 3.19)
+file(REMOVE_RECURSE "${OUT}")
+file(MAKE_DIRECTORY "${OUT}/home")
+set(ENV{SDL_AUDIODRIVER} "dummy")
+set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
+set(ENV{GRIDLINE_SYNTH_INPUT} "1")
+set(ENV{HOME} "${OUT}/home")
+# the song: playlist track 1 is an audio track that takes the recordings of mixer track 4
+file(READ "${DEMO}" song)
+string(JSON song SET "${song}" tracks 1 mode 1)
+string(JSON mix GET "${song}" mixer 4 id)
+string(JSON song SET "${song}" tracks 1 mixer ${mix})
+string(JSON n LENGTH "${song}" playlist)
+math(EXPR n "${n} - 1")
+foreach(k RANGE ${n} 0 -1)  # (an audio track takes no pattern clips)
+  string(JSON at GET "${song}" playlist ${k} track)
+  if(at EQUAL 1)
+    string(JSON song REMOVE "${song}" playlist ${k})
+  endif()
+endforeach()
+# ...and clips on the tracks a take without a track went to before (the number of its mixer track): the first track has some
+string(JSON clip GET "${song}" playlist 0)
+foreach(t 3 5 6 7)
+  string(JSON clip SET "${clip}" id ${t}000)
+  string(JSON clip SET "${clip}" track ${t})
+  string(JSON clip SET "${clip}" start 0)
+  string(JSON n LENGTH "${song}" playlist)
+  string(JSON song SET "${song}" playlist ${n} "${clip}")
+endforeach()
+set(bad "")
+
+# case(<name> <mixer track recorded> <what goes while it records> <at least so many frames> <lines about its track>...)
+function(case name arm what least)
+  set(dir "${OUT}/${name}")
+  file(MAKE_DIRECTORY "${dir}/gridline" "${dir}/song")
+  file(WRITE "${dir}/gridline/settings.json" "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true}}\n")
+  file(WRITE "${dir}/song/song.gridline.json" "${song}")
+  set(ENV{GRIDLINE_CONFIG_HOME} "${dir}")
+  file(WRITE "${dir}/run.txt" "5 toasts clear\n8 liverec arm ${arm}\n10 liverec start\n11 waitfor bar 120\n12 ${what}\n13 forget bar\n13 waitfor bar 120\n14 liverec stop\n15 waitfor never 3\n16 liverec clips\n17 liverec tracks\n18 undo\n19 waitfor never 0.3\n20 liverec clips\n21 liverec tracks\n22 quit discard\n")
+  execute_process(COMMAND "${APP}" "${dir}/song/song.gridline.json" --hidden --no-ui-sounds --no-update-check --size 1440x900 --frames 400 --dev-input "${dir}/run.txt"
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 240)
+  file(WRITE "${dir}/run.log" "${out}\n---- stderr ----\n${err}")
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "FAIL: ${name}: gridline-app failed (${rc}): ${err}")
+  endif()
+  string(REPLACE ";" "," out "${out}")
+  string(REGEX MATCHALL "clip [0-9]+ track [0-9]+ start [0-9]+ length [0-9]+ muted [01] take [0-9]+ frames [0-9]+" clips "${out}")
+  string(REGEX MATCHALL "cliptrack [^\n]*|  tracks [0-9]+" lines "${out}")
+  file(GLOB files "${dir}/song/Recorded/*.wav" "${dir}/song/*/Recorded/*.wav")
+  list(LENGTH files nfiles)
+  set(frames 0)
+  if(clips MATCHES "start 0 length [1-9][0-9]* muted 0 take [0-9]+ frames ([0-9]+)$")  # (one clip: gone after the undo)
+    set(frames ${CMAKE_MATCH_1})
+  endif()
+  string(REPLACE ";" " |" said "${nfiles} files, ${frames} frames: ${lines}")
+  if(nfiles EQUAL 1 AND frames GREATER least AND "${lines}" STREQUAL "${ARGN}")
+    message(STATUS "ok - ${name}: ${said}")
+  else()
+    string(REPLACE ";" " |" wanted "${ARGN}")
+    set(bad "${bad}  ${name}: ${said}\n    instead of 1 files, over ${least} frames: ${wanted}\n" PARENT_SCOPE)
+  endif()
+endfunction()
+
+# One bar of the song (85,355 frames at tempo 124 and 44100) until something goes, and one more until Stop: bars, not seconds,
+# as the generated input runs with the audio callback, which falls behind the clock on a busy computer. Then the take's track,
+# how many clips of others are on it, and how many tracks are in use: with the take, and after one undo.
+case(nothing 4 "waitfor never 0" 128000 "cliptrack 1 of 8 others 0 name \"Bass\"" "  tracks 8" "  tracks 8")
+case(menu 4 "grid2state delete 1" 84000 "cliptrack 7 of 8 others 0 name \"Track 8\"" "  tracks 8" "  tracks 7")
+case(partner 4 "grid2state partner 1" 84000 "cliptrack 7 of 8 others 0 name \"Track 8\"" "  tracks 8" "  tracks 7")
+case(mixer_track 4 "liverec remove 4" 84000 "cliptrack 1 of 8 others 0 name \"Bass\"" "  tracks 8" "  tracks 8")
+case(plain_track 7 "grid2state partner 6" 128000 "cliptrack 7 of 8 others 0 name \"Track 8\"" "  tracks 8" "  tracks 7")
+if(bad)
+  message(FATAL_ERROR "FAIL:\n${bad}")
+endif()
+message(STATUS "k094_record_deleted_track_app: ok")

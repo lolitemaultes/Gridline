@@ -2,6 +2,8 @@
 // audio (worker thread), undo, transport, recording, the actions behind the
 // toolbar and menus, the slot editor entry point and the standalone window
 // opened from any sample or audio clip.
+#include "../../core/EffectSlots.h"
+#include "../../core/ClipLock.h"
 #include "../../core/PluginBrand.h"
 #include "../../core/ThreadName.h"
 #include "../../core/I18n.h"
@@ -29,6 +31,7 @@
 #include "../../app/Widgets.h"
 #include "../../core/Params.h"
 #include "../../core/PluginParams.h"
+#include "../../core/ReceiptOrigin.h"
 #include "../../core/TrackReceipt.h"
 #include "../../core/I18n.h"
 #include "../../../third_party/imgui/imgui_internal.h"
@@ -37,6 +40,7 @@
 #include "edison_ui.h"
 #include "../../core/SafeFs.h"
 #include "../dynamics/hb2_parts.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -91,6 +95,7 @@ std::pair<std::string, std::string> saveVersion(const Content& c, const std::str
   h = (h ^ static_cast<uint64_t>(c.loopStart * 7 + c.loopEnd)) * 1099511628211ull;
   const std::string path = renderPath(dir, name, h);
   std::error_code ec;
+  // origin: map (the version's trail, Content::prov; when none is known, noteOrigin's note below)
   if (!fs::is_regular_file(path, ec)) writeWavFile(path, c, 32, nullptr);
   publishSample(path, toSample(c.a(), path));
   return {path, hashHex(h)};
@@ -290,7 +295,7 @@ bool devSim(App& a, Session& s) {
     return true;
   }
   const double rate = s.rec.config().rate > 0 ? s.rec.config().rate : a.engine.sampleRate();
-  const auto n = static_cast<size_t>(std::clamp(rate * static_cast<double>(ImGui::GetIO().DeltaTime) * speed, 1.0, rate * 120.0));
+  const auto n = static_cast<size_t>(gl::clampSafe(rate * static_cast<double>(ImGui::GetIO().DeltaTime) * speed, 1.0, rate * 120.0));
   static std::vector<float> L, R;
   L.resize(n), R.resize(n);
   for (size_t i = 0; i < n; ++i, ++s.simPos) {
@@ -485,6 +490,28 @@ Audio& clipboard() {
   return clip;
 }
 
+namespace {
+struct ClipTrail {
+  std::shared_ptr<const receipt::OriginV2> prov;
+  uint64_t hash = 0;  // of the clipboard audio it was copied with
+};
+ClipTrail& clipTrail() {
+  static ClipTrail t;
+  return t;
+}
+}  // namespace
+
+void copyToClipboard(const Content& c, Range r) {
+  clipboard() = extract(c.a(), r);
+  clipTrail().prov = sliceProv(c, r);
+  clipTrail().hash = audioHash(clipboard());
+}
+
+std::shared_ptr<const receipt::OriginV2> clipboardTrail() {
+  const ClipTrail& t = clipTrail();
+  return t.prov && clipboard().frames() > 0 && audioHash(clipboard()) == t.hash ? t.prov : nullptr;
+}
+
 void runEdit(App& a, Session& s, const std::string& label, std::function<Content(const Content&)> op, EditMap map) {
   if (s.job.active()) {
     say(s, "Busy: " + s.job.label);
@@ -509,6 +536,8 @@ void runEditP(App& a, Session& s, const std::string& label, std::function<Conten
   launch(a, s, label, [c, op, dir, name, sp, ap, label, map, was, wasCursor, prog]() -> std::function<void()> {
     Content next = op(c, *prog);
     if (prog->cancelled()) return [sp, label]() { say(*sp, label + ": stopped, nothing changed"); };
+    // K-321d: new audio gets the trail mapped through the edit (unless the op set its own).
+    if (next.audio != c.audio && !trailOf(next)) setProv(next, mapProv(c, next, map, label));
     if (next.audio == c.audio && next.markers.size() == c.markers.size() && next.regions.size() == c.regions.size() &&
         next.loopStart == c.loopStart && next.loopEnd == c.loopEnd) {
       bool sameMarkers = true;
@@ -679,7 +708,7 @@ void play(App& a, Session& s) {
 
 void stopPlay(App& a, Session& s) {
   if (EdisonFx* fx = slotFx(a, s)) fx->stop();
-  if (s.pvPlaying) a.engine.preview(nullptr);
+  if (s.pvPlaying) a.engine.stopPreviewOf(s.pvSample.get());
   s.pvPlaying = false;
 }
 
@@ -730,10 +759,10 @@ void scrubBegin(App& a, Session& s, double frame) {
     fx->scrub(true, frame);
     return;
   }
-  if (s.pvPlaying) a.engine.preview(nullptr);
+  if (s.pvPlaying) a.engine.stopPreviewOf(s.pvSample.get());
   s.pvPlaying = false;
   s.scrub = {};
-  s.scrub.pos = std::clamp(frame, 0.0, static_cast<double>(s.frames() - 1));
+  s.scrub.pos = gl::clampSafe(frame, 0.0, static_cast<double>(s.frames() - 1));
   s.scrubT = ImGui::GetTime();
 }
 
@@ -751,7 +780,7 @@ void scrubMove(App& a, Session& s, double frame) {
   const bool wasAudible = s.pvPlaying;
   s.scrub.step(frame, dt, s.frames(), rate);
   if (!s.scrub.audible(rate)) {
-    if (s.pvPlaying) a.engine.preview(nullptr);
+    if (s.pvPlaying) a.engine.stopPreviewOf(s.pvSample.get());
     s.pvPlaying = false;
     return;
   }
@@ -773,11 +802,11 @@ void scrubEnd(App& a, Session& s) {
     at = fx->position();
     fx->scrub(false, at);
   } else if (s.pvPlaying) {
-    a.engine.preview(nullptr);
+    a.engine.stopPreviewOf(s.pvSample.get());
     s.pvPlaying = false;
   }
   s.scrubbing = false;
-  s.cursor = std::clamp<int64_t>(static_cast<int64_t>(std::llround(at)), 0, s.frames());  // the cursor stays where the scrub ended
+  s.cursor = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(at)), 0, s.frames());  // the cursor stays where the scrub ended
 }
 
 bool autoScroll(App& a) { return a.settings.getBool("loupe.autoScroll"); }
@@ -838,8 +867,8 @@ void preferredWindowSize(App& a, float extraChromeW, float extraChromeH, ImVec2 
   }
   const float maxW = std::max(480.0f, std::floor(workSize.x - 24.0f));
   const float maxH = std::max(320.0f, std::floor(workSize.y - 24.0f));
-  outW = std::clamp(std::round(outW), 480.0f, maxW);
-  outH = std::clamp(std::round(outH), 320.0f, maxH);
+  outW = gl::clampSafe(std::round(outW), 480.0f, maxW);
+  outH = gl::clampSafe(std::round(outH), 320.0f, maxH);
   gLastSavedW = outW;
   gLastSavedH = outH;
 }
@@ -975,10 +1004,10 @@ void sendToPlaylist(App& a, Session& s) {
   normalizeWarp(exportedWarp, secs);
   a.doc.beginGroup("Send to playlist");
   ObjectId ch = a.addInstrument("gl.sampler", path);
-  a.doc.editSong("Send to playlist", [&](Song& song) {
+  const EditResult done = a.doc.editSong("Send to playlist", [&](Song& song) {
     // Also keep the linked originating clip's warp markers in sync when sending back.
     if (s.sourceClip != kNoId) {
-      if (Clip* orig = song.clip(s.sourceClip); orig && orig->kind == ClipKind::Audio) {
+      if (Clip* orig = song.clip(s.sourceClip); orig && orig->kind == ClipKind::Audio && !cliplock::locked(song, *orig)) {
         orig->warp = exportedWarp;
         s.clipWarpSynced = exportedWarp;
         s.clipWarpOrig = exportedWarp;
@@ -994,10 +1023,13 @@ void sendToPlaylist(App& a, Session& s) {
     c.track = std::max(0, track);
     c.start = 0;
     c.length = std::max<Tick>(1, static_cast<Tick>(std::llround(secs * song.tempo / 60.0 * song.ppq)));
+    if (cliplock::locked(song, c.track)) c.track = std::max(0, cliplock::freeTrack(song, -1, 0, c.length));  // K-581
+    if (static_cast<int>(song.tracks.size()) <= c.track) song.tracks.resize(static_cast<size_t>(c.track) + 1);
     c.warp = exportedWarp;
     song.playlist.push_back(c);
   });
   a.doc.endGroup();
+  if (!done) return;
   a.showPlaylist = true;
   say(s, exportedWarp.empty() ? "Sent to the playlist as an audio clip" : "Sent to the playlist with synced warp markers");
 }
@@ -1007,7 +1039,8 @@ std::string dragOutFile(App& a, Session& s) {
   const Range sel = clampRange(s.cur(), s.sel);
   if (sel.empty() || (sel.a <= 0 && sel.b >= s.frames())) return currentFile(a, s);
   const std::string whole = currentFile(a, s);  // the version the selection comes from (its origin)
-  const Content part = makeContent(extract(s.cur().a(), sel));
+  Content part = makeContent(extract(s.cur().a(), sel));
+  setProv(part, sliceProv(s.cur(), sel));  // K-321d
   const auto saved = saveVersion(part, audioDir(a), displayName(a, s) + " selection");
   noteOrigin(whole, saved.first);
   return saved.first;
@@ -1064,7 +1097,10 @@ void applyWarp(App& a, Session& s) {
   runEdit(a, s, "Apply warp", [m](const Content& c) {
     SamplePtr smp = toSample(c.a(), "");
     SamplePtr w = smp ? renderWarpedSample(*smp, m) : nullptr;
-    return w ? makeContent(fromSample(*w)) : c;
+    if (!w) return c;
+    Content out = makeContent(fromSample(*w));
+    setProv(out, pieceTrail(trailOf(c), warpPieces(m, c.a().seconds()), out.a().seconds(), "Apply warp"));  // K-321d
+    return out;
   }, EditMap::scale());
   s.warp.clear();
   s.warpOn = false;
@@ -1108,9 +1144,9 @@ void zoomTo(Session& s, Range r) {
 
 void zoomBy(Session& s, double f, double centre) {
   const double n = std::max(64.0, static_cast<double>(s.frames()));
-  double len = std::clamp(s.viewLen * f, 16.0, n * 1.02);
+  double len = gl::clampSafe(s.viewLen * f, 16.0, n * 1.02);
   double t = s.viewLen > 0 ? (centre - s.viewStart) / s.viewLen : 0.5;
-  s.viewStart = std::clamp(centre - t * len, 0.0, std::max(0.0, n - len));
+  s.viewStart = gl::clampSafe(centre - t * len, 0.0, std::max(0.0, n - len));
   s.viewLen = len;
 }
 
@@ -1264,10 +1300,9 @@ int armTransportRecording(App& a, ObjectId track) {
   const MixerTrack* t = a.doc.song().mixerTrack(track);
   if (!t) return -1;
   int slot = -1;
-  for (int k = 0; k < kEffectSlots && slot < 0; ++k)
+  for (int k = 0; k < static_cast<int>(t->slots.size()) && slot < 0; ++k)
     if (t->slots[static_cast<size_t>(k)].plugin.type == kType) slot = k;
-  for (int k = 0; k < kEffectSlots && slot < 0; ++k)
-    if (t->slots[static_cast<size_t>(k)].plugin.empty() && a.doc.setSlotPlugin(track, k, kType)) slot = k;
+  if (const int k = slot < 0 ? fxslots::firstFree(*t, true) : -1; k >= 0 && a.doc.setSlotPlugin(track, k, kType)) slot = k;  // K-525: a full track grows
   if (slot < 0) return -1;
   Session& s = sessionFor(a, PluginTarget{track, slot});
   if (s.rec.armed() || s.rec.recording()) return slot;
@@ -1285,11 +1320,6 @@ int armTransportRecording(App& a, ObjectId track) {
 namespace {
 uint64_t& panelKey();  // K-15 (below)
 }  // namespace
-
-void closeStandaloneWindows() {
-  for (auto& [k, sp] : sessions())
-    if (!sp->slot && sp->file.empty()) sp->open = false;
-}
 
 bool openAudioEditor(App& a, const std::string& path, ObjectId channel, ObjectId clip = kNoId) {
   if (path.empty() || channel == kNoId) return false;
@@ -1415,7 +1445,7 @@ Session* panelSession(App& a) {
   if (Session* s = findSession(panelKey()); s && alive(a, *s)) return s;
   const Song& song = a.doc.song();
   for (const MixerTrack& t : song.mixer)
-    for (int k = 0; k < kEffectSlots; ++k)
+    for (int k = 0; k < static_cast<int>(t.slots.size()); ++k)
       if (t.slots[static_cast<size_t>(k)].plugin.type == kType) {
         Session& s = sessionFor(a, PluginTarget{t.id, k});
         panelKey() = s.key;
@@ -1668,10 +1698,34 @@ bool dockDevCommand(App& a, const std::string& cmd, const std::vector<std::strin
         s.spectral = args.size() > 1 && args[1] == "1";
       } else if (args.size() > 2 && s.rate() > 0) {
         s.viewLen = std::max(16.0, std::atof(args[2].c_str()) * s.rate());
-        s.viewStart = std::clamp(std::atof(args[1].c_str()) * s.rate(), 0.0, std::max(0.0, static_cast<double>(s.frames()) - s.viewLen));
+        s.viewStart = gl::clampSafe(std::atof(args[1].c_str()) * s.rate(), 0.0, std::max(0.0, static_cast<double>(s.frames()) - s.viewLen));
       }
       std::printf("loupe %s: spectral %d view %.0f %.0f\n", what.c_str(), s.spectral ? 1 : 0, s.viewStart, s.viewLen);
       break;
+    }
+    std::fflush(stdout);
+    return true;
+  }
+  if (what == "sel" && args.size() > 2) {  // loupe sel <a> <b>: the first open Loupe's selection (frames)
+    for (auto& [k, sp] : sessions()) {
+      if (!alive(a, *sp)) continue;
+      sp->sel = clampRange(sp->cur(), {std::atoll(args[1].c_str()), std::atoll(args[2].c_str())});
+      sp->cursor = sp->sel.a;
+      break;
+    }
+    return true;
+  }
+  if (what == "trail") {  // loupe trail: K-321d, each open Loupe's version and its trail (seconds)
+    for (auto& [k, sp] : sessions()) {
+      if (!alive(a, *sp)) continue;
+      const auto p = trailOf(sp->cur());
+      std::printf("loupe trail: frames %lld committed %s maps %d complete %d", static_cast<long long>(sp->frames()),
+                  sp->committed.empty() || sp->committed[0] == '\x01' ? "-" : sp->committed.c_str(), p ? static_cast<int>(p->maps.size()) : -1, p && p->complete ? 1 : 0);
+      if (p)
+        for (const receipt::SourceMap& m : p->maps)
+          for (const receipt::Seg& g : receipt::expand(m))
+            std::printf(" [%s %.3f %.3f <- %.3f %.3f]", fs::u8path(m.source).filename().u8string().c_str(), g[0], g[1], g[2], g[3]);
+      std::printf("\n");
     }
     std::fflush(stdout);
     return true;
@@ -1831,6 +1885,7 @@ void drawWindows(App& a) {
     const char* cache = std::getenv("GRIDLINE_CACHE_DIR");
     const std::string dir = cache && *cache ? std::string(cache) : (fs::path(a.configDir()) / "Edited audio").string();
     const std::string path = renderPath(dir, "demo phrase", audioHash(c.a()));
+    // exempt: dev standalone demo phrase (synthetic)
     if (writeWavFile(path, c, 24)) {
       ObjectId ch = a.addInstrument("gl.sampler", path);
       openAudioEditor(a, path, ch);
@@ -1866,7 +1921,7 @@ void drawWindows(App& a) {
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.45f), ImGuiCond_Appearing,
                             ImVec2(0.5f, 0.5f));
     bool open = true;
-    if (ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoDocking)) {
+    if (ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) {  // K-537
       ui::KeepWindowInViewport();
       const ImVec2 avail = ImGui::GetContentRegionAvail();
       const dock::Layout lo = dock::scaledLayout(avail.x, avail.y, uiScale(a));

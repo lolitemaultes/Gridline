@@ -15,6 +15,7 @@
 #include <mutex>
 #include "../../engine/Dsp.h"
 #include "turntable.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spectral {
 
@@ -116,7 +117,7 @@ struct Params {
     return info && static_cast<size_t>(k) < info->params.size() ? info->params[static_cast<size_t>(k)].def : 0.0;
   }
 };
-float clampf(double v, double lo, double hi) { return static_cast<float>(std::clamp(v, lo, hi)); }
+float clampf(double v, double lo, double hi) { return static_cast<float>(gl::clampSafe(v, lo, hi)); }
 
 // The deck (K-23: shared by the effect and the 0.7.1 instrument). render()
 // adds the deck to L / R: the effect hands it the insert's audio, so the input

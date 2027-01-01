@@ -34,6 +34,7 @@
 #include "../PluginBrand.h"
 #include "../../packs/models/harmor.h"
 #include "FlpGen.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::gen {
 
@@ -41,7 +42,7 @@ namespace {
 
 namespace hm = gl::packs::models::hm;
 
-double clampd(double v, double lo, double hi) { return std::clamp(v, lo, hi); }
+double clampd(double v, double lo, double hi) { return gl::clampSafe(v, lo, hi); }
 
 struct Rd {
   const uint8_t* p;

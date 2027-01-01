@@ -12,6 +12,7 @@
 #include <vector>
 #include "dyn_dsp.h"
 #include "../../engine/FullReverbRef.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::dynamics::efref {
 
@@ -244,7 +245,7 @@ class Effector {
   struct Bp {  // RBJ band-pass, constant skirt gain (peak gain = Q)
     double b0 = 0, b2 = 0, a1 = 0, a2 = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
     void setBandSkirt(double f, double q, double sr) {
-      double w = 2 * kPi * std::clamp(f, 10.0, sr * 0.49) / sr, al = std::sin(w) / (2 * q), a0 = 1 + al;
+      double w = 2 * kPi * gl::clampSafe(f, 10.0, sr * 0.49) / sr, al = std::sin(w) / (2 * q), a0 = 1 + al;
       b0 = q * al / a0, b2 = -b0, a1 = -2 * std::cos(w) / a0, a2 = (1 - al) / a0;
     }
     double tick(double x) {

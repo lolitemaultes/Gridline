@@ -151,12 +151,10 @@ if(NOT favs STREQUAL "${OUT}/Song B.gridline.json\n")
   message(FATAL_ERROR "FAIL (favourite): favourite-projects.txt is \"${favs}\"")
 endif()
 message(STATUS "ok - tile heart and menu buttons")
-# 5. GitHub #86: the welcome screen stays up in every layout. Clips made its start-up project
-#    again (with Clips' tracks) after the launcher was shown, and the new project made the
-#    launcher give way: a plain launch in Clips went straight into an empty project. Each layout
-#    starts from a config of its own; the launcher must still be up, nothing open, a few frames in
-#    and a second later.
-foreach(lay studio live logic tracker)
+# 5. GitHub #86: the welcome screen stays up in Studio and Tracker (a start-up project made after
+#    the launcher was shown must not make it give way). Each layout starts from a config of its own;
+#    the launcher must still be up, nothing open, a few frames in and a second later.
+foreach(lay studio tracker)
   set(cfg "${OUT}/cfg5_${lay}")
   file(REMOVE_RECURSE "${cfg}")
   file(MAKE_DIRECTORY "${cfg}/gridline")

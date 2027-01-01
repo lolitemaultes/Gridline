@@ -101,7 +101,13 @@ void testCatalogue() {
     expect(info != nullptr, (std::string("catalogue has ") + t).c_str());
     if (!info) continue;
     expect(info->kind == PluginKind::Effect, (std::string(t) + " is an effect").c_str());
-    expect(info->presets.size() >= 2 && info->presets.size() <= 6, (std::string(t) + " has 2-6 presets").c_str());
+    const std::string ts(t);
+    if (ts == "gl.convolver" || ts == "gl.multidelay" || ts == "gl.banddelay" || ts == "gl.hall")
+      expect(info->presets.size() == 24, (ts + " has 24 presets (K-481 batch 12)").c_str());
+    else if (ts == "gl.ensemble" || ts == "gl.bbdchorus" || ts == "gl.swirl" || ts == "gl.vphaser")
+      expect(info->presets.size() == 20, (ts + " has 20 presets (K-481 batch 22)").c_str());
+    else
+      expect(info->presets.size() >= 2 && info->presets.size() <= 6, (ts + " has 2-6 presets").c_str());
     expect(info->editorWidth > 0, (std::string(t) + " sets an editor width").c_str());
     expect(packs::createEffect(t) != nullptr, (std::string(t) + " creates a runtime").c_str());
     bool ok = true;

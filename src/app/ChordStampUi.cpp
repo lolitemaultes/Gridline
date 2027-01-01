@@ -65,7 +65,7 @@ void saveRecent(App& a, const std::vector<int>& r) {
 bool chip(int chord, bool lit, float w, const char* idPrefix) {
   const auto& ch = tools::chords();
   const std::string label = symbolOf(chord) + "##" + idPrefix + std::to_string(chord);
-  const bool r = ui::TextButton(label.c_str(), lit, w, ch[static_cast<size_t>(chord)].name);
+  const bool r = ui::TextButton(label.c_str(), lit, w, i18n::tr(ch[static_cast<size_t>(chord)].name));
   if (chord == devChip() && idPrefix[0] == 'g') devNoteRect("prstampchip");
   return r;
 }
@@ -94,6 +94,20 @@ void picker(App& a) {
   ImGui::SameLine(0, theme::kS2);
   ImGui::TextDisabled("%s", i18n::tr("Draw and Paint place it, its root on the clicked key"));
   int picked = -1;
+  {  // K-477 H2: first, the chord lane's own chord
+    const bool haveLane = !a.doc.song().harmony.chords.empty();
+    ImGui::Spacing();
+    ui::Label("From the chord lane");
+    ImGui::BeginDisabled(!haveLane);
+    const float fullW = std::floor(chipW * kPerRow + gap * (kPerRow - 1));
+    if (ui::TextButton("Chord of the lane##slane", st.stampAuto == 3, fullW, "The song's chord sounding at the clicked time, its bass on the clicked key")) {
+      st.stampAuto = 3, st.stampChord = -1;
+      if (st.tool != Tool::Draw && st.tool != Tool::Paint) st.tool = Tool::Draw;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    if (!haveLane) ImGui::TextDisabled("%s", i18n::tr("Type chords into the chord lane to stamp them"));
+  }
   const std::vector<int> rec = recent(a);
   if (!rec.empty()) {
     ImGui::Spacing();
@@ -156,6 +170,7 @@ void picker(App& a) {
 bool on(const PianoRollState& st) { return st.stampChord >= 0 || st.stampAuto > 0; }
 
 std::string shortLabel(const PianoRollState& st) {
+  if (st.stampAuto == 3) return i18n::tr(C_("chord lane", "Lane"));  // K-477 H2
   if (st.stampAuto > 0) return i18n::tr("Scale");
   if (st.stampChord < 0) return {};
   std::string s = symbolOf(st.stampChord);
@@ -207,7 +222,7 @@ void button(App& a, bool roomForLabel) {
     std::snprintf(hint, sizeof hint, i18n::tr("Chord stamp on (%s): click to turn it off (Esc), right-click to pick another chord"),
                   shortLabel(st).c_str());
   else
-    std::snprintf(hint, sizeof hint, "%s", i18n::tr("Chord stamp: pick a chord for Draw and Paint to place (the clicked key is its root)"));
+    std::snprintf(hint, sizeof hint, "%s", i18n::tr("Picks a chord for Draw and Paint to place (the clicked key is its root)"));
   if (ui::IconButton("stamp", ui::Icon::ChordStamp, stamping || ImGui::IsPopupOpen("##stamppick"), fh, hint, theme::rgb(theme::role::kStamp),
                      theme::rgb(theme::role::kStamp, 0.85f))) {
     if (stamping) turnOff(st);

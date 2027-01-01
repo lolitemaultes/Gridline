@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,19 +19,31 @@
 #include <cmath>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <thread>
 #include <vector>
 #include "../core/Png.h"
 #include "../host/PluginScan.h"
 #include "App.h"
 #include "BrowserUi.h"
+#include "DisplayConfirm.h"
+#include "CrowdCheck.h"
+#include "ColourLog.h"
 #include "LayoutAudit.h"
+#include "LineInk.h"
+#include "LookLint.h"
+#include "LookMargins.h"
 #include "PluginUI.h"
 #include "Theme.h"
+#include "ThemeSettings.h"
+#include "ToggleLog.h"
+#include "Viewports.h"
+#include "Widgets.h"
 #include "../core/Platform.h"
 #include "../packs/modulation/modulation_ui.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "imgui_hooks/ImGuiItemHook.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::browserui {
 
@@ -67,6 +80,7 @@ uint64_t seenGeneration = 0;
 std::atomic<bool> runActive{false};
 
 // ---- --make-thumbs mode ----
+constexpr size_t kVariedMost = 8;  // K-539: pages of one editor that get a value pass
 struct ThumbRun {
   bool on = false;
   std::vector<std::string> types;
@@ -88,6 +102,16 @@ struct ThumbRun {
   // J-128 alignment findings (AlignCheck.h): alignment.tsv, per width.
   std::string alignTsv;
   int alignCount[3] = {0, 0, 0}, alignEditors = 0;
+  // K-499 batch 4 (rest of #91): dials under the app's minimum knob (ui::KnobMinSize(), 22 px) at width x1, per
+  // editor (small_dials.tsv). The shared knobs keep to the minimum, so these are the editors' own dials. A census
+  // for the component library: nothing fails on it.
+  std::string smallDialTsv = "type\tkind\tx\ty\tw\th\twhat\n";
+  int smallDials = 0;
+  std::vector<std::string> smallDialEditors;
+  std::string ellipsisTsv;  // K-518 dev aid (GRIDLINE_AUDIT_ELLIPSIS): shortened text
+  std::string headerEllipsisTsv;  // K-544 (coordinator 12-18): text a fit helper cut with "\u2026" in an editor's top band, width x1
+  int headerEllipsis = 0;
+  std::vector<std::string> headerEllipsisEditors;
   std::vector<align::Count> alignCounts;
   // J-92: parameter bindings (reads / bound controls per parameter) at width x1,
   // over the editor as drawn and with every choice / switch value in turn
@@ -111,14 +135,130 @@ struct ThumbRun {
   int lightEditors = 0, lightStates = 0, lightFailStates = 0;
   std::vector<std::string> lightFailTypes;
   bool lightTypeFailed = false;
+  // K-457: a click that switched the app out of Light (a theme button inside an editor): named, counted as that
+  // editor's failure, and Light is put back so the editors after it are still checked in Light.
+  std::string themeFlips;
+  int themeFlipCount = 0, lightReapplied = 0;
   int lightTypeStates = 0, lightTypePics = 0;
   std::string contrastTsv;  // K-457: text runs under 4.5:1 (under 3:1 fails)
   int contrastFailStates = 0, contrastLowRuns = 0;
   std::vector<std::string> contrastFailTypes;
   bool contrastTypeFailed = false;
   int contrastPics = 0;
+  int lightDrawn = 0;  // K-490: frames the light audit had drawn (rasterized): a software OpenGL spends its time there
+  // K-539 (user 12-15: "make sure that doesn't happen anywhere"): GRIDLINE_OVERLAP_CRAWL with --binding-crawl: text
+  // over text, text cut by its clip rectangle and text a later fill paints over, on the first page AND in every
+  // state the crawl opens (pages, tabs, modes, types). Each distinct finding once (overlap_crawl.tsv); anything not
+  // in tests/overlap_allowlist.tsv (GRIDLINE_OVERLAP_ALLOW) fails the run.
+  bool overlapCrawl = false;
+  // K-536 (GRIDLINE_LOOK_LINT): the guideline check (LookLint.h) on each editor's first page and its header:
+  // look_lint.tsv, and one "lookcount <type> <rule> <n>" line each.
+  bool look = false;
+  look::Input lookIn;
+  std::string lookTsv = "type\trule\tat\tdetail\n", lookCounts;
+  // words off the line of the control beside them (look::offLines), each once per editor, on the first page and, with the
+  // overlap crawl, in every state it opens: look_lines.tsv
+  std::string lookLineTsv = "type\toff_px\tat\ttext\tbeside\tstate\n";
+  std::set<std::string> lookSeen;
+  std::string marginTsv = "type\trule\thave_px\tneed_px\tat\titem\tbeside\tpart\tstate\n";  // K-619 (LookMargins.h): look_margins.tsv
+  std::string overlapTsv = "type\tstate\trule\tat\ttext\tdetail\n";
+  std::set<std::string> overlapSeen;
+  std::set<std::string> overlapFailTypes;
+  int overlapFindings = 0, overlapFails = 0, overlapStates = 0;
+  // The crawl's guard (crawlSettle, crawlGuard): what a click set off outside the editor (crawl_windows.tsv).
+  dispconf::Snapshot shown;             // the display settings before the editor's first click
+  std::set<std::string> windowsBefore;  // the windows open before the editor's first click
+  std::set<std::string> windowsSaid;    // the foreign ones already listed for this editor
+  bool pressSeen = false;               // this click's press has reached the interface
+  std::string guardTsv = "type\tclick\twhat\twindow\n";
+  std::map<std::string, int> pagesLeft;  // type -> clicks that opened a page past kVariedMost (its controls were not varied)
+  int guardForeign = 0, guardOwn = 0, guardPopup = 0, guardOutside = 0, guardPutBack = 0;
+  int rebuilt = 0, rebuildWait = 0;     // editors set up again in mid-crawl (crawlRestore), and the frames it still takes to settle
+  int settling = 0;                     // frames waited for the editor's size to settle
+  float settledH = 0;
+  size_t rebuiltFor = 0;                // the click (1..) it was last done for
+  std::vector<align::Box> overlapNew;     // this state's new findings not allowed (editor px), for its picture
+  std::map<std::string, int> overlapPics;  // pictures written per type (overlap_fail/)
+  // K-544: buttons crowded on one row (gap above 0, under the group gap) or off their neighbour's centre line
+  // (CrowdCheck.h), each distinct one once per editor, in every state the crawl opens (crowd_crawl.tsv). The test
+  // compares the per-editor counts with tests/k544_crowd_baseline.tsv (shrink-only).
+  std::string crowdTsv = "type\tstate\trule\toff_px\tat\tneighbour\twords\tneighbour_words\n";
+  std::set<std::string> crowdSeen;
+  std::map<std::string, std::array<int, 3>> crowdCounts;  // type -> crowd, centre, grid
+  // K-539: lines through words (LineInk.h), with a chord sounding (an effect hears a synth's) and, page by page, every
+  // continuous value at its ends too
+  std::string lineTsv = "type\tstate\tkind\tword_at\thow\tline_at\tword\n";
+  std::set<std::string> lineSeen;
+  std::map<std::string, std::array<int, 3>> lineCounts;  // type -> curve, grid, frame
+  std::vector<align::Box> lineNew;                       // this state's new ones (marked in its picture)
+  std::map<std::string, int> linePics;
+  double lineMs = 0;
+  std::string unconfirmedTsv = "type\tstate\tword_at\tword\tnote\n";  // a fill's box touches the word, no other check agrees
+  int unconfirmed = 0;
+  ObjectId player = kNoId;  // the synth an effect hears
+  struct Held {
+    int k = 0;
+    double v = 0;            // as it was
+    int nth = 0, among = 1;  // its place among values of one name but for the number (band 1..7: spread, not all in one spot)
+  };
+  std::vector<Held> held;
+  // K-539 value pass (after the crawl): every choice / switch parameter set to each of its values in turn (long lists
+  // sampled), the editor checked two frames later, the value put back after the parameter's last one.
+  struct Variant {
+    int k = 0;
+    double v = 0;
+    bool restore = false;
+    int ends = 0;  // 1: every continuous value at its most, 2: at its least, 3 and 4: by turns (-1: as they were)
+  };
+  std::vector<Variant> variants;
+  bool varying = false;
+  size_t varIdx = 0;
+  int varStep = 0;
+  std::vector<std::set<std::string>> seenPages;  // every page of the current editor the crawl reached (no cap)
+  std::string pagesTsv = "type\tpages\tclicks\tstates\n";  // crawl_pages.tsv: type, pages reached, clicks made, states drawn
+  int clicksMade = 0, clicksAstray = 0;  // every crawl's clicks, and those that did not land where they were aimed
+  int statesBefore = 0;  // overlapStates when the current editor began
+  std::vector<std::set<std::string>> variedPages;  // the text of each page a value pass ran on (first page + up to 7 the clicks open)
 };
 constexpr float kAuditFactors[3] = {1.0f, 1.5f, 2.0f};
+
+// K-539: the overlap allowlist: type <TAB> rule <TAB> text (a substring of the run, "*" any) <TAB> why. A line without
+// a reason is refused (it allows nothing and is reported).
+struct OverlapAllow {
+  std::string type, rule, text;
+};
+const std::vector<OverlapAllow>& overlapAllow() {
+  static std::vector<OverlapAllow> v = [] {
+    std::vector<OverlapAllow> out;
+    const char* path = std::getenv("GRIDLINE_OVERLAP_ALLOW");
+    if (!path) return out;
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return out;
+    char line[1024];
+    while (std::fgets(line, sizeof line, f)) {
+      std::string l = line;
+      while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+      if (l.empty() || l[0] == '#') continue;
+      std::vector<std::string> cells;
+      size_t a = 0;
+      for (size_t b; (b = l.find('\t', a)) != std::string::npos; a = b + 1) cells.push_back(l.substr(a, b - a));
+      cells.push_back(l.substr(a));
+      if (cells.size() < 4 || cells[3].empty()) {
+        std::fprintf(stderr, "overlap allowlist: line without a reason refused: %s\n", l.c_str());
+        continue;
+      }
+      out.push_back({cells[0], cells[1], cells[2]});
+    }
+    std::fclose(f);
+    return out;
+  }();
+  return v;
+}
+bool overlapAllowed(const std::string& type, const std::string& rule, const std::string& text) {
+  for (const OverlapAllow& a : overlapAllow())
+    if ((a.type == "*" || a.type == type) && (a.rule == "*" || a.rule == rule) && (a.text == "*" || text.find(a.text) != std::string::npos)) return true;
+  return false;
+}
 ThumbRun run;
 
 // K-457: dark regions of a Light frame. A pixel is dark when its luma (Rec. 601) is under
@@ -257,8 +397,64 @@ void beginThumbMode(App& a, const std::string& onlyType) {
   a.showBrowser = a.showRack = a.showPiano = a.showPlaylist = a.showMixer = false;
 }
 
+namespace {
+bool gStillAtlas = false;  // set by main with the audit's still clock
+int gAtlasStep = 0;        // before the next frame: 1 clear the atlas, 2 rebuild it in a fixed order
+// What the next frame's audit phase needs from the atlas (the editor's first frames: a clean atlas; its captured
+// frames: one packed in a fixed order).
+void atlasForPhase() {
+  if (gStillAtlas && !run.auditDir.empty() && !run.crawling) gAtlasStep = run.phase == 1 ? 1 : run.phase == 3 ? 2 : 0;
+}
+}  // namespace
+
+void setAuditStillAtlas(bool on) { gStillAtlas = on; }
+
+void auditAtlasBeforeFrame() {
+  const int step = gAtlasStep;
+  gAtlasStep = 0;
+  if (!step || !run.on) return;
+  ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+  if (!atlas || !atlas->Builder) return;
+  if (step == 1) {
+    ImFontAtlasBuildClear(atlas);
+    return;
+  }
+  struct Bake {
+    int font;
+    float size, density;
+    std::vector<ImWchar> cps;
+  };
+  std::vector<Bake> bakes;
+  for (int n = 0; n < atlas->Builder->BakedPool.Size; ++n) {
+    const ImFontBaked& bk = atlas->Builder->BakedPool[n];
+    if (bk.WantDestroy || !bk.OwnerFont) continue;
+    int fi = -1;
+    for (int k = 0; k < atlas->Fonts.Size; ++k)
+      if (atlas->Fonts[k] == bk.OwnerFont) fi = k;
+    if (fi < 0) continue;
+    Bake b{fi, bk.Size, bk.RasterizerDensity, {}};
+    for (ImWchar c = 0x20; c < 0x7F; ++c) b.cps.push_back(c);
+    for (const ImFontGlyph& g : bk.Glyphs) b.cps.push_back(static_cast<ImWchar>(g.Codepoint));
+    std::sort(b.cps.begin(), b.cps.end());
+    b.cps.erase(std::unique(b.cps.begin(), b.cps.end()), b.cps.end());
+    bakes.push_back(std::move(b));
+  }
+  std::sort(bakes.begin(), bakes.end(), [](const Bake& x, const Bake& y) {
+    return x.font != y.font ? x.font < y.font : x.size != y.size ? x.size < y.size : x.density < y.density;
+  });
+  ImFontAtlasBuildClear(atlas);
+  for (const Bake& b : bakes)
+    if (ImFontBaked* nb = atlas->Fonts[b.font]->GetFontBaked(b.size, b.density))
+      for (ImWchar c : b.cps) nb->FindGlyph(c);
+  for (ImFont* f : atlas->Fonts) f->LastBaked = nullptr;
+}
+
 void beginAuditMode(App& a, const std::string& dir) {
   beginThumbMode(a);
+  run.overlapCrawl = std::getenv("GRIDLINE_OVERLAP_CRAWL") != nullptr;  // K-539
+  run.look = std::getenv("GRIDLINE_LOOK_LINT") != nullptr;              // K-536
+  audit::setFaces(a.fontBold, a.fontMono, a.fontMonoBold);
+  togglelog::collectSwitches(run.overlapCrawl);  // K-576
   for (const auto& p : pluginCatalog())  // J-92: note processors too (binding audit)
     if (p.kind == PluginKind::NoteFx) run.types.push_back(p.type);
   if (const char* only = std::getenv("GRIDLINE_AUDIT_ONLY")) {  // J-128 dev aid: audit only these types (comma separated)
@@ -266,13 +462,23 @@ void beginAuditMode(App& a, const std::string& dir) {
     run.types.erase(std::remove_if(run.types.begin(), run.types.end(), [&](const std::string& t) { return list.find("," + t + ",") == std::string::npos; }),
                     run.types.end());
   }
+  // K-539: one shard of the list ("i/n": every n-th type from the i-th), so a long crawl runs as n shorter ones
+  if (const char* shard = std::getenv("GRIDLINE_AUDIT_SHARD")) {
+    int i = 0, n = 1;
+    if (std::sscanf(shard, "%d/%d", &i, &n) == 2 && n > 1 && i >= 0 && i < n) {
+      std::vector<std::string> mine;
+      for (size_t k = 0; k < run.types.size(); ++k)
+        if (static_cast<int>(k % static_cast<size_t>(n)) == i) mine.push_back(run.types[k]);
+      run.types = std::move(mine);
+    }
+  }
   // K-155: every editor opened and closed n times (memory.tsv shows whether each round costs more).
   if (const char* rep = std::getenv("GRIDLINE_AUDIT_REPEAT"); rep && std::atoi(rep) > 1) {
     const std::vector<std::string> once = run.types;
     auditRepeat = std::min(std::atoi(rep), 50);
     for (int k = 1; k < auditRepeat; ++k) run.types.insert(run.types.end(), once.begin(), once.end());
   }
-  run.bindTsv = "type\tindex\tparam\treads\tcontrols\tstate_reads\n";
+  run.bindTsv = "type\tindex\tparam\treads\tcontrols\tstate_reads\toverlays\n";  // (K-476 M0: overlays)
   run.auditDir = dir;
   std::error_code ec;
   fs::create_directories(dir, ec);
@@ -313,6 +519,7 @@ void onItem(ImGuiID id, ImVec2 a, ImVec2 b) {
   if (b.x - a.x < 3 || b.y - a.y < 3) return;
   if (std::find(run.clickIds.begin(), run.clickIds.end(), id) != run.clickIds.end()) return;
   if (run.light && run.clickIds.size() >= 600) return;  // K-457: a bound on very large editors
+  if ((run.light || colourlog::path()) && audit::themeSwitchItem()) return;  // K-457: a theme switch's job is to leave Light: not pressed
   run.clickIds.push_back(id);
   run.clicks.push_back(ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f));
   run.clickRight.push_back(0);
@@ -322,8 +529,291 @@ void onItem(ImGuiID id, ImVec2 a, ImVec2 b) {
   }
 }
 
+// K-536: words off the line of the control beside them, as drawn this frame (run.report).
+void recordLines(const std::string& type, const std::string& state) {
+  for (const look::OffLine& f : look::offLines(run.report.scene)) {
+    char at[96], off[24];
+    std::snprintf(at, sizeof at, "%.0f,%.0f %.0fx%.0f", static_cast<double>(f.at.x0 - run.pos.x), static_cast<double>(f.at.y0 - run.pos.y),
+                  static_cast<double>(f.at.w()), static_cast<double>(f.at.h()));
+    std::snprintf(off, sizeof off, "%+.1f", static_cast<double>(f.off));
+    std::string line = type + "\t" + off + "\t" + at + "\t" + f.text + "\t" + f.beside;
+    for (char& ch : line)
+      if (ch == '\n') ch = ' ';
+    if (run.lookSeen.insert(type + at).second) run.lookLineTsv += line + "\t" + state + "\n";
+  }
+  // K-619: margins, gaps and sizes against the proposed rules (look_margins.tsv)
+  const align::Box ed{run.pos.x, run.pos.y, run.pos.x + run.size.x, run.pos.y + run.size.y};
+  for (const look::Margin& m : look::margins(run.report.scene, ed, run.report.gridCells)) {
+    char at[96], n[48];
+    std::snprintf(at, sizeof at, "%.0f,%.0f %.0fx%.0f", static_cast<double>(m.at.x0 - run.pos.x), static_cast<double>(m.at.y0 - run.pos.y),
+                  static_cast<double>(m.at.w()), static_cast<double>(m.at.h()));
+    std::snprintf(n, sizeof n, "%.1f\t%.0f", static_cast<double>(m.have), static_cast<double>(m.need));
+    std::string w = m.what + "\t" + m.beside + "\t" + m.part;
+    for (char& ch : w)
+      if (ch == '\n') ch = ' ';
+    if (run.lookSeen.insert(type + m.rule + at).second) run.marginTsv += type + "\t" + m.rule + "\t" + n + "\t" + at + "\t" + w + "\t" + state + "\n";
+  }
+}
+
 // One step of the crawl per frame: press + release queued (ImGui trickles them
 // over two frames), then two frames for the editor to show what the click opened.
+// K-539: the overlap / clip / covered findings of the editor as drawn this frame (run.report), each distinct one once.
+void recordOverlaps(const std::string& type, const std::string& state, bool ends = false) {
+  if (!run.overlapCrawl) return;
+  ++run.overlapStates;
+  run.overlapNew.clear();
+  auto add = [&](const char* rule, const align::Box& b, const std::string& text, const std::string& detail) {
+    char at[96];
+    std::snprintf(at, sizeof at, "%.0f,%.0f %.0fx%.0f", static_cast<double>(b.x0 - run.pos.x), static_cast<double>(b.y0 - run.pos.y),
+                  static_cast<double>(b.w()), static_cast<double>(b.h()));
+    std::string t = text, d = detail;
+    for (std::string* x : {&t, &d})
+      for (char& ch : *x)
+        if (ch == '\t' || ch == '\n') ch = ' ';
+    if (!run.overlapSeen.insert(type + "|" + rule + "|" + at + "|" + t).second) return;
+    ++run.overlapFindings;
+    const bool allowed = overlapAllowed(type, rule, t + " " + d);
+    if (!allowed) ++run.overlapFails, run.overlapFailTypes.insert(type), run.overlapNew.push_back(align::Box{b.x0 - run.pos.x, b.y0 - run.pos.y, b.x1 - run.pos.x, b.y1 - run.pos.y});
+    const std::string line = type + "\t" + state + "\t" + rule + (allowed ? " (allowed)" : "") + "\t" + at + "\t" + t + "\t" + d + "\n";
+    run.overlapTsv += line;
+    // (each finding also at once in overlap_crawl.partial.tsv: a run cut short still says what it found)
+    if (FILE* f = std::fopen((fs::path(run.auditDir) / "overlap_crawl.partial.tsv").string().c_str(), "ab")) {
+      std::fwrite(line.data(), 1, line.size(), f);
+      std::fclose(f);
+    }
+  };
+  // text in a zoomed canvas (a patch graph): the clip and text-over-text rules do not read its mapped runs reliably
+  // (a title flagged cut that is whole); its titles are kept short by the canvas itself (ellipsis)
+  auto zoomed = [&](const align::Box& b) {
+    for (const align::Text& t : run.report.scene.texts)
+      if (std::fabs(t.zs - 1.0f) > 1e-3f && ((std::fabs(t.r.x0 - b.x0) < 0.6f && std::fabs(t.r.y0 - b.y0) < 0.6f) || (std::fabs(t.ink.x0 - b.x0) < 0.6f && std::fabs(t.ink.y0 - b.y0) < 0.6f)))
+        return true;
+    return false;
+  };
+  // K-544: crowded buttons and centre lines (counted per editor; the test holds them to a shrink-only baseline)
+  if (run.look) recordLines(type, state);
+  run.crowdCounts.try_emplace(type, std::array<int, 3>{0, 0, 0});
+  std::vector<crowd::Finding> crowdFs = crowd::check(run.report.scene.ctls, run.report.gridCells, run.report.joinedLeft, run.report.fields);
+  for (const crowd::Finding& f : crowd::groupGaps(run.report.scene.ctls, run.report.scene.texts, run.report.marks)) crowdFs.push_back(f);
+  for (const crowd::Finding& f : crowd::edges(run.report.scene.ctls)) crowdFs.push_back(f);  // (exact entries, not counted)
+  // touching items outside one painted track (exact entries, not counted)
+  for (const crowd::Finding& f : crowd::joined(run.report.scene.ctls, run.report.tracks, run.report.gridCells, run.report.joinedLeft)) crowdFs.push_back(f);
+  // K-576: a setting's switch drawn in two places of one view (exact entries: the setting and the state it is first seen in)
+  // (a piano's keys are cells of a grid: the same note in each octave is one instrument, not two switches)
+  const auto isCell = [](const ImVec4& r) {
+    for (const align::Box& c : run.report.gridCells)
+      if (std::fabs(c.x0 - r.x) < 1 && std::fabs(c.y0 - r.y) < 1 && std::fabs(c.x1 - r.z) < 1 && std::fabs(c.y1 - r.w) < 1) return true;
+    return false;
+  };
+  for (togglelog::Twice t : togglelog::twice()) {
+    t.at.erase(std::remove_if(t.at.begin(), t.at.end(), isCell), t.at.end());
+    if (t.at.size() < 2) continue;
+    if (!run.crowdSeen.insert(type + "|twice|" + t.name).second) continue;
+    std::string at;
+    for (const ImVec4& r : t.at) at += (at.empty() ? "" : " and ") + crowd::at(align::Box{r.x, r.y, r.z, r.w}, run.pos.x, run.pos.y);
+    run.crowdTsv += type + "\t" + state + ": " + at + "\ttwice\t0\t" + t.name + "\tswitch\n";
+  }
+  // Every value at its ends is a state for cut and covered words. Its longer or shorter values move the same controls by
+  // some px, which would count each crowded pair a second time: K-544 counts in the states its lists were made from.
+  if (ends) crowdFs.clear();
+  for (const crowd::Finding& f : crowdFs) {
+    const std::string a = crowd::at(f.a, run.pos.x, run.pos.y), b = crowd::at(f.b, run.pos.x, run.pos.y);
+    if (!run.crowdSeen.insert(type + "|" + f.rule + "|" + a + "|" + b).second) continue;
+    const std::string rule = f.rule;
+    if (rule != "edge" && rule != "joined") ++run.crowdCounts[type][rule == "crowd" ? 0 : rule == "centre" ? 1 : 2];
+    char off[24];
+    std::snprintf(off, sizeof off, "%.1f", static_cast<double>(f.off));
+    const auto words = [](const align::Box& box) {  // what the box says (the middle of a text inside it), for the reader
+      std::string w;
+      for (const align::Text& t : run.report.scene.texts) {
+        const float mx = (t.ink.x0 + t.ink.x1) * 0.5f, my = (t.ink.y0 + t.ink.y1) * 0.5f;
+        if (t.str != "?" && mx > box.x0 && mx < box.x1 && my > box.y0 && my < box.y1) w += (w.empty() ? "" : " ") + t.str;
+      }
+      for (char& ch : w)
+        if (std::strchr("\t\n;[]", ch)) ch = ' ';  // (the test splits the row at tabs, as a list)
+      return w;
+    };
+    run.crowdTsv += type + "\t" + state + "\t" + f.rule + "\t" + off + "\t" + a + "\t" + b + "\t" + words(f.a) + "\t" + words(f.b) + "\n";
+  }
+  for (const align::Finding& f : run.report.findings) {
+    if (f.rule != "overlap" && f.rule != "clip") continue;
+    // every value at its end: a graph's handles meet, as they may (their hit areas; the words are still read)
+    if (run.varying && run.varIdx < run.variants.size() && run.variants[run.varIdx].ends > 0 && f.detail.rfind("item overlaps item", 0) == 0) continue;
+    if (zoomed(f.a) || (f.b.w() > 0 && zoomed(f.b))) continue;
+    bool panned = false;  // inside a panning canvas (see audit::scrollArea)
+    for (const align::Box& s : run.report.panAreas)
+      if (f.a.cx() >= s.x0 && f.a.cx() <= s.x1 && f.a.cy() >= s.y0 && f.a.cy() <= s.y1) panned = true;
+    if (panned) continue;
+    if (f.rule == "clip") {  // a visible cut: letters missing at a side, or a quarter of the line's height or more (a quad's padding is not a cut)
+      bool visible = true;
+      for (const align::Text& t : run.report.scene.texts)
+        if (t.clipped && std::fabs(t.ink.x0 - f.a.x0) < 0.6f && std::fabs(t.ink.y0 - f.a.y0) < 0.6f && std::fabs(t.ink.x1 - f.a.x1) < 0.6f && t.str != "?") {
+          visible = t.sideCut || t.vCut >= 0.25f * std::max(1.0f, t.size);
+          break;
+        }
+      if (!visible) continue;
+    }
+    if (f.rule == "clip") {  // text cut at a scroll area's top or bottom edge is scrolled out of view (cut sideways it is cut off)
+      bool scrolled = false;
+      for (const align::Box& s : run.report.scrollAreas) {
+        if (s.w() * s.h() >= 0.9f * run.size.x * run.size.y) continue;  // the editor's whole window: no scroll body
+        if (f.a.x0 >= s.x0 - 0.5f && f.a.x1 <= s.x1 + 0.5f && (f.a.y0 < s.y0 + 0.5f || f.a.y1 > s.y1 - 0.5f)) scrolled = true;
+      }
+      if (scrolled) continue;
+    }
+    add(f.rule.c_str(), f.a, "", f.detail);
+  }
+  // text drawn over a dial (a note or badge on a knob; a readout inside the dial's own box is the knob's)
+  for (const align::Text& t : run.report.scene.texts) {
+    if (t.str == "?" || t.alpha < 0.05f) continue;
+    for (const align::Ctl& c : run.report.scene.ctls) {
+      if (!align::detail::isDial(c)) continue;
+      const bool inside = t.ink.x0 >= c.r.x0 - 0.5f && t.ink.y0 >= c.r.y0 - 0.5f && t.ink.x1 <= c.r.x1 + 0.5f && t.ink.y1 <= c.r.y1 + 0.5f;
+      const float ow = std::min(t.ink.x1, c.r.x1) - std::max(t.ink.x0, c.r.x0), oh = std::min(t.ink.y1, c.r.y1) - std::max(t.ink.y0, c.r.y0);
+      if (inside || ow < 3.0f || oh < 3.0f) continue;
+      char d[96];
+      std::snprintf(d, sizeof d, "drawn over a knob (%.0f,%.0f %.0fx%.0f)", static_cast<double>(c.r.x0 - run.pos.x), static_cast<double>(c.r.y0 - run.pos.y),
+                    static_cast<double>(c.r.w()), static_cast<double>(c.r.h()));
+      add("over-knob", t.ink, t.str, d);
+      break;
+    }
+  }
+  // K-539: lines through the letters (LineInk.h), each word once per kind of line
+  run.lineNew.clear();
+  std::vector<align::Box> displays;
+  for (const align::Frame& f : run.report.scene.frames)
+    if (f.what == "display" || f.what == "graph" || f.what == "well") displays.push_back(f.r);
+  const auto t0 = std::chrono::steady_clock::now();
+  for (const align::Text& t : run.report.scene.texts) {
+    if (t.str == "?" || t.alpha < 0.05f) continue;
+    const std::vector<lineink::Hit> lines = zoomed(t.ink) ? std::vector<lineink::Hit>() : lineink::through(t, displays);
+    // covered: letters hidden by a fill drawn after them are a finding of their own. A box that only touches the word's box
+    // counts when a line through the letters, a cut or an overlap of the same word says so too; else it goes to
+    // covered_unconfirmed.tsv (coordinator 12-23: such rows stay visible, but fail nothing).
+    align::Box by;
+    bool crowded = false;
+    const int hidden = lineink::hidden(t);
+    const bool touched = audit::coveredBy(t, &by, &crowded) && !crowded;
+    if (hidden > 0 || touched) {
+      char d[128];
+      if (hidden > 0)
+        std::snprintf(d, sizeof d, "%d %% of its letters hidden by a fill drawn after it", hidden);
+      else
+        std::snprintf(d, sizeof d, "covered by a fill drawn after it (box %.0f,%.0f %.0fx%.0f)", static_cast<double>(by.x0 - run.pos.x),
+                      static_cast<double>(by.y0 - run.pos.y), static_cast<double>(by.w()), static_cast<double>(by.h()));
+      const bool agrees = !lines.empty() || std::any_of(run.report.findings.begin(), run.report.findings.end(), [&](const align::Finding& f) {
+        const auto same = [&](const align::Box& b) { return std::fabs(b.x0 - t.ink.x0) < 0.6f && std::fabs(b.y0 - t.ink.y0) < 0.6f && std::fabs(b.x1 - t.ink.x1) < 0.6f; };
+        return (f.rule == "overlap" || f.rule == "clip") && (same(f.a) || (f.b.w() > 0 && same(f.b)));
+      });
+      if (lineink::covered(hidden, touched, agrees) == lineink::Covered::Finding) {
+        add("covered", t.ink, t.str, d);
+      } else if (run.overlapSeen.insert(type + "|unconfirmed|" + std::to_string(static_cast<int>(t.ink.x0 - run.pos.x)) + "," + std::to_string(static_cast<int>(t.ink.y0 - run.pos.y)) + "|" + t.str).second) {
+        char at[96];
+        std::snprintf(at, sizeof at, "\t%.0f,%.0f %.0fx%.0f\t", static_cast<double>(t.ink.x0 - run.pos.x), static_cast<double>(t.ink.y0 - run.pos.y),
+                      static_cast<double>(t.ink.w()), static_cast<double>(t.ink.h()));
+        run.unconfirmedTsv += type + "\t" + state + at + t.str + "\tcovered, not confirmed: " + d + "\n";
+        ++run.unconfirmed;
+      }
+    }
+    for (const lineink::Hit& h : lines) {
+      static const char* kGroup[3] = {"curve", "grid", "frame"};
+      if (!run.lineSeen.insert(type + "|" + kGroup[h.group] + "|" + t.str + "|" + std::to_string(static_cast<int>(t.ink.y0 - run.pos.y) / 8)).second) continue;
+      char row[256];
+      std::snprintf(row, sizeof row, "\t%s\t%.0f,%.0f %.0fx%.0f\t%d px, %.0f %%, %s\t%.0f,%.0f %.0fx%.0f\t", kGroup[h.group], static_cast<double>(t.ink.x0 - run.pos.x),
+                    static_cast<double>(t.ink.y0 - run.pos.y), static_cast<double>(t.ink.w()), static_cast<double>(t.ink.h()), h.pixels, static_cast<double>(h.alpha * 100),
+                    h.after ? "over the word" : "under the word", static_cast<double>(h.line.x0 - run.pos.x), static_cast<double>(h.line.y0 - run.pos.y),
+                    static_cast<double>(h.line.w()), static_cast<double>(h.line.h()));
+      run.lineTsv += type + "\t" + state + row + t.str + "\n";
+      ++run.lineCounts[type][h.group];
+      run.lineNew.push_back(t.ink);
+    }
+  }
+  run.lineMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+ParamId runParam(int k);
+// K-539: the editor's words this frame (a page's signature) and whether they differ from every page varied so far.
+std::set<std::string> pageWords() {
+  std::set<std::string> w;
+  for (const align::Text& t : run.report.scene.texts)
+    if (t.str != "?" && t.str.size() > 1 && std::none_of(t.str.begin(), t.str.end(), [](char ch) { return ch >= '0' && ch <= '9'; })) w.insert(t.str);
+  return w;
+}
+bool newPage(const std::set<std::string>& w, const std::vector<std::set<std::string>>& pages) {
+  if (w.size() < 4) return false;
+  for (const auto& p : pages) {
+    size_t both = 0;
+    for (const std::string& x : w) both += p.count(x);
+    const size_t either = w.size() + p.size() - both;  // shared words against all of both pages (the frame's header and footer are shared by every page)
+    if (static_cast<double>(both) >= 0.6 * static_cast<double>(either)) return false;
+  }
+  return true;
+}
+
+// K-539: the value pass's list for the current editor (see ThumbRun::variants).
+void buildVariants(App& a) {
+  run.variants.clear(), run.varIdx = 0, run.varStep = 0;
+  const PluginInfo* info = findPlugin(run.types[run.idx]);
+  if (info) {
+    // The candidates: each choice / switch with the values to try (long lists sampled). Repeated controls (names
+    // that differ only by a number: unit 1..8, slot 1..64) are one family: its first two members are tried.
+    struct Group {
+      int k;
+      double cur;
+      std::vector<double> values;
+    };
+    std::vector<Group> groups;
+    std::map<std::string, int> family;
+    for (int k = 0; k < static_cast<int>(info->params.size()); ++k) {
+      const ParamDesc& d = info->params[static_cast<size_t>(k)];
+      if (d.hidden || (d.kind != ParamKind::Toggle && d.kind != ParamKind::Choice)) continue;
+      std::string fam;
+      for (char ch : d.name)
+        if (ch < '0' || ch > '9') fam += ch;
+      if (++family[fam] > 2) continue;
+      const double cur = getParam(a.doc.song(), runParam(k)).value_or(d.def);
+      const int n = d.kind == ParamKind::Toggle ? 2 : d.choices.empty() ? static_cast<int>(d.max) + 1 : static_cast<int>(d.choices.size());
+      if (n < 2 || n > 4096) continue;
+      const int step = n <= 16 ? 1 : (n + 7) / 8;  // long lists: about 8 values, the last one too
+      Group g{k, cur, {}};
+      for (int i = n - 1; i >= 0; --i)  // the far end of the list first (the first pass takes one value)
+        if (static_cast<double>(i) != cur && (i % step == 0 || i == n - 1)) g.values.push_back(static_cast<double>(i));
+      if (!g.values.empty()) groups.push_back(std::move(g));
+    }
+    // Every group once, then their other values, up to the budget; each run of values ends by putting it back.
+    const size_t kMaxVariants = run.variedPages.size() <= 1 ? 600 : 250;  // the first page in full, the pages the clicks open in part
+    size_t used = 0;
+    for (int pass = 0; pass < 2; ++pass)
+      for (const Group& g : groups) {
+        const size_t from = pass == 0 ? 0 : 1, to = pass == 0 ? std::min<size_t>(1, g.values.size()) : g.values.size();
+        if (from >= to || used >= kMaxVariants) continue;
+        for (size_t i = from; i < to && used < kMaxVariants; ++i, ++used) run.variants.push_back({g.k, g.values[i], false});
+        run.variants.push_back({g.k, g.cur, true});
+      }
+  }
+  if (info && run.overlapCrawl) {  // the curves at their ends (K-539)
+    run.held.clear();
+    std::map<std::string, int> families;
+    std::vector<std::string> fam;
+    for (int k = 0; k < static_cast<int>(info->params.size()); ++k) {
+      const ParamDesc& d = info->params[static_cast<size_t>(k)];
+      if (d.kind != ParamKind::Continuous) continue;
+      const auto cur = getParam(a.doc.song(), runParam(k));
+      if (!cur) continue;
+      std::string f;
+      for (char ch : d.name)
+        if (ch < '0' || ch > '9') f += ch;
+      run.held.push_back({k, *cur, families[f]++, 1});
+      fam.push_back(std::move(f));
+    }
+    for (size_t i = 0; i < run.held.size(); ++i) run.held[i].among = families[fam[i]];
+    if (!run.held.empty())
+      for (int e = 1; e <= 5; ++e) run.variants.push_back({0, 0, e == 5, e == 5 ? -1 : e});
+  }
+  run.varying = !run.variants.empty();
+  if (run.varying) ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);  // no hover over the states it checks
+}
+
 void crawlStep(App& a) {
   ImGuiIO& io = ImGui::GetIO();
   if (run.crawlIdx >= run.clicks.size()) {
@@ -332,21 +822,121 @@ void crawlStep(App& a) {
     return;
   }
   if (run.crawlStep == 0) {
-    io.AddMousePosEvent(run.clicks[run.crawlIdx].x, run.clicks[run.crawlIdx].y);
+    static const bool trace = std::getenv("GL_CRAWL_TRACE") != nullptr;  // dev: each click as it is made, with the frame
+    if (trace)
+      std::fprintf(stderr, "crawl click %zu @%d,%d frame %d\n", run.crawlIdx + 1, static_cast<int>(run.clicks[run.crawlIdx].x - run.pos.x),
+                   static_cast<int>(run.clicks[run.crawlIdx].y - run.pos.y), ImGui::GetFrameCount());
+    viewports::queuePointer(run.clicks[run.crawlIdx]);  // (K-539: a plain mouse event lands off by the window's place on the screen)
     const ImGuiMouseButton btn = run.crawlIdx < run.clickRight.size() && run.clickRight[run.crawlIdx] ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
     io.AddMouseButtonEvent(btn, true);
     io.AddMouseButtonEvent(btn, false);
   }
-  if (++run.crawlStep >= 4) {
+  // K-457: the light audit gives each click one more frame (its check at step 4): an editor that applies a switch at the
+  // start of its next draw (Plasma's theme button, requestThemeSwitch) is seen at the click that pressed it, not blamed
+  // on the next one
+  if (run.crawlStep == 1) {  // the press is this frame's: the pointer is where the crawl aimed, or the click tells nothing
+    const ImVec2 to = run.clicks[run.crawlIdx];
+    ++run.clicksMade;
+    if (std::fabs(io.MousePos.x - to.x) > 1.0f || std::fabs(io.MousePos.y - to.y) > 1.0f) {
+      if (++run.clicksAstray <= 3)
+        std::fprintf(stderr, "crawl click astray: %s click %zu aimed at %.0f,%.0f, landed at %.0f,%.0f\n", run.types[run.idx].c_str(), run.crawlIdx + 1, static_cast<double>(to.x), static_cast<double>(to.y),
+                     static_cast<double>(io.MousePos.x), static_cast<double>(io.MousePos.y));
+    }
+  }
+  if (++run.crawlStep >= (run.light ? 5 : 4)) {
     a.fileDialog.open = false;  // "Load…" buttons: no dialogs in an audit run
     run.crawlStep = 0;
     ++run.crawlIdx;
   }
 }
 
+// The display settings a click in an editor can change. They are the same before every click: a change is put back in
+// the frame that made it, before "Keep this theme?" (a modal window of the main window) can open and take the clicks
+// after it. Not in the light audit: a theme switch is that audit's finding (lightKept).
+const std::vector<dispconf::Key>& shownKeys() {
+  static const std::vector<dispconf::Key> k = [] {
+    std::vector<dispconf::Key> v = dispconf::themeKeys();
+    v.push_back({"ui.scale", 'n'}), v.push_back({"ui.scaleAuto", 'b'}), v.push_back({"general.language", 's'});
+    return v;
+  }();
+  return k;
+}
+void guardRow(const char* what, const std::string& window) {
+  run.guardTsv += run.types[run.idx] + "\t" + std::to_string(run.crawlIdx + 1) + "\t" + what + "\t" + window + "\n";
+}
+void crawlSettle(App& a) {
+  if (run.light) return;
+  dispconf::Confirm& cf = dispconf::confirm();
+  const std::string id = cf.pending() && cf.current() ? cf.current()->id : std::string();
+  if (cf.pending()) cf.revert();
+  const bool moved = dispconf::take(a.settings, shownKeys()) != run.shown;
+  if (moved) dispconf::restore(a.settings, run.shown), theme::applyFromSettings(a.settings);
+  if (!moved && id.empty()) return;
+  ++run.guardPutBack;
+  guardRow("put back", id.empty() ? "a display setting" : id);
+}
+
+// Whether a window is the editor or one the editor opened: its drop-downs, menus and pop-ups, and the plain windows it
+// draws from inside its own (Notes' insert menu). A window the app draws beside the editor is not.
+bool editorOwns(const ImGuiWindow* w) {
+  const ImGuiWindow* ed = ImGui::FindWindowByName("##thumbgen");
+  if (!w || !ed) return false;
+  if (w->RootWindow == ed || w->RootWindowPopupTree == ed->RootWindowPopupTree) return true;
+  for (int depth = 0; w && depth < 32; ++depth, w = w->ParentWindowInBeginStack)
+    if (w->RootWindow == ed) return true;
+  return false;
+}
+std::set<std::string> openWindows() {
+  std::set<std::string> v;
+  for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+    if (w->WasActive && w == w->RootWindow && !(w->Flags & ImGuiWindowFlags_Tooltip)) v.insert(w->Name);
+  return v;
+}
+// The pop-up or modal window open that is not the editor's. Asked before the editor is drawn: the app opens a dialog
+// it waits on again at the start of every frame, and the editor, brought to the front, closes it in the same frame.
+const ImGuiWindow* foreignPopup() {
+  for (const ImGuiPopupData& pd : ImGui::GetCurrentContext()->OpenPopupStack)
+    if (pd.Window && !editorOwns(pd.Window)) return pd.Window;
+  return nullptr;
+}
+void sayOpened(const ImGuiWindow* w) {
+  if (run.windowsSaid.insert(w->Name).second)
+    guardRow((w->Flags & ImGuiWindowFlags_Modal) ? "opened modal" : (w->Flags & ImGuiWindowFlags_Popup) ? "opened pop-up" : "opened window", w->Name);
+}
+// Before a click's frame is drawn: whether the press reached the editor. A click taken by a window that is not the
+// editor's, or that met no window, tested nothing (counted once a click; the test fails on any).
+void crawlPress() {
+  const ImGuiContext& g = *ImGui::GetCurrentContext();
+  if (run.crawlStep == 0) run.pressSeen = false;
+  const ImGuiWindow* over = foreignPopup();
+  if (over) sayOpened(over);
+  if (run.pressSeen || (!g.IO.MouseClicked[0] && !g.IO.MouseClicked[1])) return;
+  run.pressSeen = true;
+  if (over) {  // (open already as the press arrives: a dialog this click itself opens comes a frame later and is no loss)
+    ++run.guardForeign, guardRow("taken by", over->Name);
+    return;
+  }
+  const ImGuiWindow* hov = g.HoveredWindow;
+  if (editorOwns(hov)) {
+    if (g.OpenPopupStack.Size > 0 && hov->RootWindow == ImGui::FindWindowByName("##thumbgen")) ++run.guardPopup;  // (closes the editor's own pop-up)
+    return;
+  }
+  const ImGuiWindow* modal = ImGui::GetTopMostPopupModal();
+  if (modal) ++run.guardOwn, guardRow("taken by the editor's own modal window", modal->Name);
+  else if (hov) ++run.guardForeign, guardRow("taken by", hov->RootWindow->Name);
+  else ++run.guardOutside, guardRow("outside every window", "-");
+}
+// After a click has settled: a window it opened that is not the editor's.
+void crawlGuard() {
+  if (!run.pressSeen) ++run.guardOutside, guardRow("the press never arrived", "-");
+  for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+    if (w->WasActive && w == w->RootWindow && !(w->Flags & (ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_Popup)) && !editorOwns(w) && !run.windowsBefore.count(w->Name))
+      sayOpened(w);
+}
+
 // The editor of the run's current plugin.
 void drawBody(App& a, float width) {
-  if (run.noteFx) packs::modulation::drawChannelNoteFx(a, run.channel, width);
+  if (run.noteFx) packs::modulation::drawChannelNoteFx(a, run.channel, width);  // (the card, its editor at 600 px)
   else drawPluginBody(a, run.target, width);
 }
 
@@ -356,6 +946,7 @@ void mergeBindings(const audit::Bindings& b) {
   for (const auto& [k, n] : b.reads) run.bind.reads[k] += n;
   for (const auto& [k, n] : b.controls) run.bind.controls[k] = std::max(run.bind.controls[k], n);
   for (const auto& [k, n] : b.stateReads) run.bind.stateReads[k] += n;
+  for (const auto& [k, n] : b.overlays) run.bind.overlays[k] = std::max(run.bind.overlays[k], n);  // K-476 M0
 }
 
 // K-155: a point in a draw list to roll back to. The variants below only count parameter reads;
@@ -410,7 +1001,7 @@ void drawVariants(App& a, const PluginInfo& info, float width) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     for (size_t k = 0; k < info.params.size() && drawn < 1500; ++k) {
       const ParamDesc& d = info.params[k];
-      if (d.kind == ParamKind::Continuous) continue;
+      if (d.hidden || d.kind == ParamKind::Continuous) continue;
       const ParamId pid = runParam(static_cast<int>(k));
       const auto cur = getParam(a.doc.song(), pid);
       if (!cur) continue;
@@ -442,54 +1033,195 @@ void writeBindings(const std::string& type) {
     const uint64_t key = runParam(static_cast<int>(k)).packed();
     const auto r = run.bind.reads.find(key);
     const auto c = run.bind.controls.find(key);
+    const auto o = run.bind.overlays.find(key);
     std::string name = info->params[k].name;
     for (char& ch : name)
       if (ch == '\t') ch = ' ';
     run.bindTsv += type + "\t" + std::to_string(k) + "\t" + name + "\t" + std::to_string(r == run.bind.reads.end() ? 0 : r->second) + "\t" +
                    std::to_string(c == run.bind.controls.end() ? 0 : c->second) + "\t" +
-                   std::to_string(run.bind.stateReads.count(static_cast<int>(k)) ? run.bind.stateReads[static_cast<int>(k)] : 0) + "\n";
+                   std::to_string(run.bind.stateReads.count(static_cast<int>(k)) ? run.bind.stateReads[static_cast<int>(k)] : 0) + "\t" +
+                   std::to_string(o == run.bind.overlays.end() ? 0 : o->second) + "\n";
   }
   run.bind = audit::Bindings{};
+}
+// The run's current plugin as it is added from the menu, in the project and as the editor's target.
+bool setupEditor(App& a, const PluginInfo& info) {
+  const std::string& type = info.type;
+  run.setup = false;
+  a.settingsChannel = kNoId;
+  a.fxEditor = {kNoId, -1};
+  run.noteFx = info.kind == PluginKind::NoteFx;
+  if (run.noteFx) {
+    run.channel = a.addInstrument("gl.synth");
+    run.target = PluginTarget{run.channel, -1};
+    a.settingsChannel = kNoId;
+    run.setup = run.channel != kNoId && a.doc.addNoteFx(run.channel, type);
+  } else if (info.kind == PluginKind::Generator) {
+    run.channel = a.addInstrument(type);
+    run.target = PluginTarget{run.channel, -1};
+    a.settingsChannel = kNoId;
+    run.setup = run.channel != kNoId;
+  } else {
+    const Song& s = a.doc.song();
+    if (s.mixer.size() < 2) return false;
+    a.doc.setSlotPlugin(s.mixer[1].id, 0, type);
+    run.target = PluginTarget{s.mixer[1].id, 0};
+    run.channel = kNoId;
+    run.setup = true;
+  }
+  if (colourlog::allOn() && run.setup)  // K-598: everything on, so every section shows its colour
+    for (size_t k = 0; k < info.params.size(); ++k) {
+      const ParamDesc& d = info.params[k];
+      const bool offFirst = d.kind != ParamKind::Continuous && d.kind != ParamKind::Toggle && d.choices.size() > 1 && std::strcmp(d.choices[0].c_str(), "Off") == 0;
+      const std::string n = d.name;
+      if (d.hidden || (d.kind != ParamKind::Toggle && !offFirst) || n.find("ypass") != std::string::npos || n.find("ute") != std::string::npos || n.find("olo") != std::string::npos) continue;
+      if (const auto cur = getParam(a.doc.song(), runParam(static_cast<int>(k))); cur && *cur < 0.5) a.doc.setParam(runParam(static_cast<int>(k)), 1, false);
+    }
+  if (run.overlapCrawl && run.setup) {  // K-539: something to show in the scopes, spectra and meters
+    run.player = run.channel;
+    if (run.channel == kNoId && (run.player = a.addInstrument("gl.synth")) != kNoId) {
+      a.settingsChannel = kNoId;
+      a.doc.routeChannel(run.player, run.target.owner);
+    }
+  }
+  a.syncEngine();
+  return true;
+}
+void dropEditor(App& a) {
+  if (run.player != kNoId) {
+    for (int n : {45, 52, 60}) a.engine.noteOff(run.player, n);
+    if (run.player != run.channel) a.doc.removeChannel(run.player);
+    run.player = kNoId;
+  }
+  if (run.setup && run.channel != kNoId) a.doc.removeChannel(run.channel);
+  else if (run.setup) a.doc.setSlotPlugin(run.target.owner, run.target.slot, "");
+  run.setup = false;
+  packs::modulation::closeCalibration();  // (it would stay open over the editors after this one)
+  a.syncEngine();
+}
+// Before a click: an editor that an earlier one deleted (a card's bin), or folded so far that this click would fall outside
+// it, is set up again, and the crawl goes on where it was.
+bool crawlEditorLost(App& a) {
+  const Song& s = a.doc.song();
+  const std::string& type = run.types[run.idx];
+  if (run.channel != kNoId) {
+    const Channel* c = s.channel(run.channel);
+    if (!c || (run.noteFx && std::none_of(c->noteFx.begin(), c->noteFx.end(), [&](const auto& f) { return f.type == type; }))) return true;
+  } else {
+    const MixerTrack* m = s.mixerTrack(run.target.owner);
+    if (!m || m->slots.empty() || m->slots[0].plugin.type != type) return true;
+  }
+  if (run.crawlIdx >= run.clicks.size()) return false;
+  const ImVec2 c = run.clicks[run.crawlIdx];
+  return c.x < run.pos.x || c.y < run.pos.y || c.x >= run.pos.x + run.size.x || c.y >= run.pos.y + run.size.y;
+}
+void crawlRestore(App& a, const PluginInfo& info) {
+  if (run.rebuildWait > 0 && --run.rebuildWait > 0) return;
+  if (run.light || run.crawlStep != 0) return;
+  // still growing or shrinking after the click before (its size follows its contents a few frames later): a frame more
+  ImGuiWindow* ed = ImGui::FindWindowByName("##thumbgen");
+  if (ed && run.settling < 12 && (std::fabs(ImGui::CalcWindowNextAutoFitSize(ed).y - ed->Size.y) > 0.5f || std::fabs(run.size.y - run.settledH) > 0.5f)) {
+    ++run.settling, run.settledH = run.size.y, run.rebuildWait = 1;
+    return;
+  }
+  run.settling = 0;
+  if (run.rebuiltFor == run.crawlIdx + 1 || !crawlEditorLost(a)) return;
+  run.rebuiltFor = run.crawlIdx + 1;
+  ImGui::ClosePopupsOverWindow(ImGui::FindWindowByName("##thumbgen"), false);
+  dropEditor(a);
+  if (!setupEditor(a, info)) return;
+  if (std::getenv("GL_CRAWL_TRACE")) std::fprintf(stderr, "crawl rebuild before click %zu, the editor was %.0f high\n", run.crawlIdx + 1, static_cast<double>(run.size.y));
+  ++run.rebuilt, run.rebuildWait = 6;
+}
+}  // namespace
+
+namespace {
+// K-536: what the guideline check reads of the editor just drawn (call inside its window, after audit::end).
+void lookBody(const audit::Report& rep) {
+  look::Input& in = run.lookIn;
+  in = look::Input{};
+  const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize();
+  in.editor = align::Box{p.x + 8, p.y + 8, p.x + s.x - 8, p.y + s.y - 8};
+  const align::Scene& sc = rep.scene;
+  in.tracks = rep.tracks, in.legends = rep.legends;
+  in.cells = rep.gridCells;
+  in.cells.insert(in.cells.end(), rep.joinedLeft.begin(), rep.joinedLeft.end());
+  std::vector<align::Box> graphs;
+  for (const align::Frame& f : sc.frames) {
+    if (f.what == "section" || f.what == "panel") in.sections.push_back(f.r);
+    else if ((f.what == "display" || f.what == "graph" || f.what == "well") && f.r.w() >= 60 && f.r.h() >= 40) graphs.push_back(f.r);
+  }
+  const std::vector<align::Box> ink = audit::colourInk(ImGui::GetCurrentWindow(), graphs, sc.texts);
+  for (size_t i = 0; i < graphs.size(); ++i) in.graphs.push_back(look::Graph{graphs[i], ink[i]});
+  for (const align::Ctl& c : sc.ctls) (c.kind == align::kKnob ? in.knobs : in.controls).push_back(c.r);
+  in.ticked = audit::takeKnobTicks();
+  for (const align::Text& t : sc.texts)
+    if (t.alpha >= 0.05f) in.texts.push_back(look::Run{t.r, t.str, t.size, static_cast<look::Face>(t.face), t.rgb});
+}
+// The plugin's header, as its window shows it, in a window of its own under the editor.
+void lookHeader(App& a, float width) {
+  ImGuiViewport* vp = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(ImVec2(vp->Pos.x, vp->Pos.y + vp->Size.y - 90));
+  ImGui::SetNextWindowSize(ImVec2(width + 16, 90));
+  if (ImGui::Begin("##lookheader", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing)) {
+    drawPluginHeader(a, run.target);
+    if (const pui::HeaderLayout* L = pui::headerLayout(run.target)) {
+      look::Header& h = run.lookIn.header;
+      h.drawn = true, h.nameAsText = L->nameAsText, h.mixNamed = L->mixNamed;
+      for (const auto& it : L->items) h.items.push_back(look::Item{it.first, align::Box{it.second.x, it.second.y, it.second.z, it.second.w}});
+    }
+  }
+  ImGui::End();
+}
+void recordLook(const std::string& type) {
+  if (!run.look) return;
+  std::map<std::string, int> n;
+  for (const look::Finding& f : look::check(run.lookIn)) {
+    ++n[f.rule];
+    char at[96];
+    std::snprintf(at, sizeof at, "%.0f,%.0f %.0fx%.0f", static_cast<double>(f.at.x0 - run.pos.x), static_cast<double>(f.at.y0 - run.pos.y),
+                  static_cast<double>(f.at.w()), static_cast<double>(f.at.h()));
+    std::string d = f.detail;
+    for (char& ch : d)
+      if (ch == '\t' || ch == '\n') ch = ' ';
+    run.lookTsv += type + "\t" + f.rule + "\t" + at + "\t" + d + "\n";
+  }
+  if (n.empty()) run.lookCounts += "lookcount " + type + " clean 0\n";
+  for (const auto& [rule, k] : n) run.lookCounts += "lookcount " + type + " " + rule + " " + std::to_string(k) + "\n";
 }
 }  // namespace
 
 void thumbDraw(App& a) {
   run.drawn = false;
   if (!run.on || run.idx >= run.types.size()) return;
-  if (run.light && ImGui::GetFrameCount() < 120) return;  // K-457: the first frames of a run are not the theme's yet
+  if ((run.light || colourlog::path()) && ImGui::GetFrameCount() < 120) return;  // K-457: the first frames of a run are not the theme's yet
   const std::string& type = run.types[run.idx];
   const PluginInfo* info = findPlugin(type);
   if (!info) return;
-  if (run.crawling && !run.crawled) crawlStep(a);
+  if (run.crawling && !run.crawled && !run.varying) crawlRestore(a, *info);
+  // (K-539: paused while a page's value pass runs or an editor set up again settles)
+  const bool clicking = run.crawling && !run.crawled && !run.varying && run.rebuildWait == 0;
+  if (clicking && run.crawlIdx == 0 && run.crawlStep == 0) run.shown = dispconf::take(a.settings, shownKeys()), run.windowsBefore = openWindows(), run.windowsSaid.clear();
+  if (clicking) crawlPress();
+  if (clicking) crawlStep(a);
   if (run.phase == 0) {
+    if (run.light && theme::isDark()) theme::apply(false), ++run.lightReapplied;  // K-457: every editor starts in Light
     run.clicks.clear(), run.clickIds.clear(), run.clickRight.clear();
-    run.setup = false;
-    a.settingsChannel = kNoId;
-    a.fxEditor = {kNoId, -1};
-    run.noteFx = info->kind == PluginKind::NoteFx;
-    if (run.noteFx) {
-      run.channel = a.addInstrument("gl.synth");
-      run.target = PluginTarget{run.channel, -1};
-      a.settingsChannel = kNoId;
-      run.setup = run.channel != kNoId && a.doc.addNoteFx(run.channel, type);
-    } else if (info->kind == PluginKind::Generator) {
-      run.channel = a.addInstrument(type);
-      run.target = PluginTarget{run.channel, -1};
-      a.settingsChannel = kNoId;
-      run.setup = run.channel != kNoId;
-    } else {
-      const Song& s = a.doc.song();
-      if (s.mixer.size() < 2) return;
-      a.doc.setSlotPlugin(s.mixer[1].id, 0, type);
-      run.target = PluginTarget{s.mixer[1].id, 0};
-      run.channel = kNoId;
-      run.setup = true;
-    }
-    a.syncEngine();
+    if (!setupEditor(a, *info)) return;
+  }
+  if (run.overlapCrawl && run.setup && run.player != kNoId && run.phase >= 1 && ImGui::GetFrameCount() % 24 == 0) {  // a chord, struck again (many sounds die away)
+    for (int n : {45, 52, 60}) a.engine.noteOff(run.player, n);
+    for (int n : {45, 52, 60}) a.engine.noteOn(run.player, n, 1.0f);
   }
   const bool auditing = !run.auditDir.empty();
-  const float factor = auditing ? kAuditFactors[run.factor] : 1.0f;
-  const float width = (info->editorWidth > 0 ? info->editorWidth : (type == "gl.eq" ? 780.0f : 600.0f)) * factor;
+  // Q-16 dev aid: GRIDLINE_AUDIT_TINY=<fraction> draws each editor that much narrower (with GRIDLINE_AUDIT_ONE_WIDTH),
+  // so computed clamp bounds cross; a build with a hardened standard library then traps on any std::clamp left with them.
+  static const float tiny = [] {
+    const char* e = std::getenv("GRIDLINE_AUDIT_TINY");
+    return e ? std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f) : 0.0f;
+  }();
+  const float factor = auditing ? (tiny > 0 ? tiny : kAuditFactors[run.factor]) : 1.0f;
+  const float width = (info->editorWidth > 0 ? info->editorWidth : (type == "gl.eq" ? 780.0f : info->kind == PluginKind::NoteFx ? 648.0f : 600.0f)) * factor;
   ImGuiViewport* vp = ImGui::GetMainViewport();
   if (!run.setup) return;
   ImGui::SetNextWindowPos(vp->Pos);
@@ -500,15 +1232,18 @@ void thumbDraw(App& a) {
   if (ImGui::Begin("##thumbgen", nullptr,
                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking)) {
     if (auditing) {
-      if (!run.noteFx) audit::begin();  // layout check: plugin editors only
+      audit::begin();  // layout check
       if (run.factor == 0) audit::bindBegin();
       run.collect = run.crawl && ((!run.crawling && run.factor == 0 && run.phase == 1) || (run.light && run.crawling));  // K-457: and the pages the crawl opens
       imhook::setItemHook(&onItem);  // crawl clicks (run.collect) + J-128 alignment items
+      colourlog::begin();
       drawBody(a, width);
+      if (clicking) crawlSettle(a);
       imhook::setItemHook(nullptr), run.collect = false;
-      if (!run.noteFx) audit::collectText(ImGui::GetCurrentWindow());  // J-128: text runs for the alignment check
+      audit::collectText(ImGui::GetCurrentWindow());  // J-128: text runs for the alignment check
       if (run.factor == 0) mergeBindings(audit::bindEnd());
-      run.report = run.noteFx ? audit::Report{} : audit::end();
+      run.report = audit::end();
+      if (run.look && run.factor == 0) lookBody(run.report);  // K-536
       if (!run.report.issues.empty() && !std::getenv("GRIDLINE_AUDIT_NOMARK")) {  // outline what is too close to its panel's edge (contact sheet)
         ImDrawList* fg = ImGui::GetForegroundDrawList();
         for (const auto& is : run.report.issues) {
@@ -534,6 +1269,8 @@ void thumbDraw(App& a) {
   }
   ImGui::End();
   ImGui::PopStyleVar(2);
+  if (clicking && run.crawlStep == 3) crawlGuard();
+  if (auditing && run.look && run.factor == 0 && !run.noteFx) lookHeader(a, width);  // K-536
   if (auditing && run.factor == 0 && run.phase == 2) drawVariants(a, *info, width);
 }
 
@@ -628,6 +1365,67 @@ bool grab(int fbW, int fbH, png::Image& img) {
   return true;
 }
 
+// K-598: the page as drawn now, in the colour log, and its picture (colour/<type>[-on]_<n>.png).
+void recordColours(int fbW, int fbH, const std::string& type, const std::string& state) {
+  if (!colourlog::path()) return;
+  colourlog::page(type, state, run.pos, run.size, theme::isDark(), run.report);
+  png::Image img;
+  if (!grab(fbW, fbH, img)) return;
+  std::error_code ec;
+  fs::create_directories(fs::path(run.auditDir) / "colour", ec);
+  png::writeFile((fs::path(run.auditDir) / "colour" / (safeName(type) + (colourlog::allOn() ? "-on_" : "_") + std::to_string(run.variedPages.size()) + ".png")).string(), img);
+}
+
+// K-539: the state's picture with its new findings outlined in magenta (overlap_fail/<type>_<n>.png, at most 6 a type).
+// GRIDLINE_OVERLAP_SHOTS="<type>@<state>|...": those states' pictures as well, findings or not (overlap_shots/), for a
+// before / after of the states a fix was for.
+void overlapShot(int fbW, int fbH, const std::string& type, const std::string& state) {
+  static const std::string want = [] {
+    const char* e = std::getenv("GRIDLINE_OVERLAP_SHOTS");
+    return e ? "|" + std::string(e) + "|" : std::string();
+  }();
+  if (want.empty() || (want.find("|" + type + "@" + state + "|") == std::string::npos && want.find("|" + type + "@*|") == std::string::npos)) return;  // ("type@*": every state)
+  png::Image img;
+  if (!grab(fbW, fbH, img)) return;
+  std::error_code ec;
+  fs::create_directories(fs::path(run.auditDir) / "overlap_shots", ec);
+  static std::map<std::string, int> n;
+  png::writeFile((fs::path(run.auditDir) / "overlap_shots" / (safeName(type) + "_" + std::to_string(++n[type]) + ".png")).string(), img);
+  std::fprintf(stderr, "overlap shot: %s %s -> overlap_shots/%s_%d.png\n", type.c_str(), state.c_str(), safeName(type).c_str(), n[type]);
+}
+
+bool markedPicture(int fbW, int fbH, const std::vector<align::Box>& marks, const char* folder, const std::string& name) {
+  png::Image img;
+  if (!grab(fbW, fbH, img)) return false;
+  const ImVec2 sc = ImGui::GetIO().DisplayFramebufferScale;
+  auto px = [&](int x, int y) {
+    if (x < 0 || y < 0 || x >= img.width || y >= img.height) return;
+    uint8_t* p = img.pixels.data() + (static_cast<size_t>(y) * static_cast<size_t>(img.width) + static_cast<size_t>(x)) * 3;
+    p[0] = 255, p[1] = 0, p[2] = 220;
+  };
+  for (const align::Box& b : marks) {
+    const int x0 = static_cast<int>(b.x0 * sc.x) - 2, y0 = static_cast<int>(b.y0 * sc.y) - 2, x1 = static_cast<int>(b.x1 * sc.x) + 1, y1 = static_cast<int>(b.y1 * sc.y) + 1;
+    for (int t = 0; t < 2; ++t) {
+      for (int x = x0; x <= x1; ++x) px(x, y0 - t), px(x, y1 + t);
+      for (int y = y0; y <= y1; ++y) px(x0 - t, y), px(x1 + t, y);
+    }
+  }
+  std::error_code ec;
+  fs::create_directories(fs::path(run.auditDir) / folder, ec);
+  return png::writeFile((fs::path(run.auditDir) / folder / name).string(), img);
+}
+
+void overlapPicture(int fbW, int fbH, const std::string& type, const std::string& state) {
+  overlapShot(fbW, fbH, type, state);
+  if (!run.lineNew.empty() && run.linePics[type] < 8) {
+    const std::string name = safeName(type) + "_" + std::to_string(run.linePics[type] + 1) + ".png";
+    if (markedPicture(fbW, fbH, run.lineNew, "line_fail", name)) ++run.linePics[type], run.lineTsv += "#picture\t" + type + "\t" + state + "\tline_fail/" + name + "\n";
+  }
+  if (run.overlapNew.empty() || run.overlapPics[type] >= 6) return;
+  const std::string name = safeName(type) + "_" + std::to_string(run.overlapPics[type] + 1) + ".png";
+  if (markedPicture(fbW, fbH, run.overlapNew, "overlap_fail", name)) ++run.overlapPics[type], run.overlapTsv += "#picture\t" + type + "\t" + state + "\toverlap_fail/" + name + "\n";
+}
+
 // K-457: one state of the current editor in Light (its window and any popup it opened).
 void grabRect(int fbW, int fbH, ImVec2 pos, ImVec2 size, png::Image& img) {
   const ImVec2 sc = ImGui::GetIO().DisplayFramebufferScale;
@@ -673,7 +1471,7 @@ std::vector<TextRun> lowContrastRuns(const png::Image& img, ImVec2 origin, float
     lines = ImVec4(std::min(lines.x, l.x), std::min(lines.y, l.y), std::max(lines.z, l.z), std::max(lines.w, l.w));
   const ImTextureID fontTex = atlas->TexRef.GetTexID();
   auto px = [&](int x, int y, float* o) {
-    x = std::clamp(x, 0, img.width - 1), y = std::clamp(y, 0, img.height - 1);
+    x = gl::clampSafe(x, 0, img.width - 1), y = gl::clampSafe(y, 0, img.height - 1);
     const uint8_t* p = img.pixels.data() + (static_cast<size_t>(y) * static_cast<size_t>(img.width) + static_cast<size_t>(x)) * 3;
     o[0] = p[0] / 255.0f, o[1] = p[1] / 255.0f, o[2] = p[2] / 255.0f;
   };
@@ -824,6 +1622,21 @@ void lightCheck(int fbW, int fbH, const std::string& state) {
   }
 }
 
+// K-457: the audit is of Light; after every state it checks, the app must still be in Light. A click that switched
+// it (Plasma's theme button, say) is that editor's failure, named by its click, and Light is put back at once. The
+// switch opened "Keep this theme?" (confirmTheme): it is settled here, reverted now, so its countdown cannot revert
+// the settings later in the crawl and switch the app out of Light a second time, counted against a later click.
+void lightKept(const std::string& state) {
+  if (!theme::isDark() || run.idx >= run.types.size()) return;
+  const std::string& type = run.types[run.idx];
+  ++run.themeFlipCount;
+  run.themeFlips += " " + type + " (" + state + ")";
+  run.lightTsv += type + "\t" + state + "\ttheme switched to Dark\n";
+  if (!run.lightTypeFailed) run.lightTypeFailed = true, run.lightFailTypes.push_back(type);
+  dispconf::confirm().revert();
+  theme::apply(false);
+}
+
 // Contact sheets (kSheetCols x kSheetRows editors a page) and the TSV.
 void finishAudit() {
   const fs::path dir(run.auditDir);
@@ -847,6 +1660,65 @@ void finishAudit() {
     std::snprintf(name, sizeof name, "sheet_%02zu.png", page);
     png::writeFile((dir / name).string(), sheet);
   }
+  if (run.look) {  // K-536
+    if (FILE* f = std::fopen((dir / "look_lines.tsv").string().c_str(), "wb")) std::fputs(run.lookLineTsv.c_str(), f), std::fclose(f);
+    if (FILE* f = std::fopen((dir / "look_margins.tsv").string().c_str(), "wb")) std::fputs(run.marginTsv.c_str(), f), std::fclose(f);
+    if (FILE* f = std::fopen((dir / "look_lint.tsv").string().c_str(), "wb")) {
+      std::fwrite(run.lookTsv.data(), 1, run.lookTsv.size(), f);
+      std::fclose(f);
+    }
+    std::fprintf(stderr, "%slook lint: %zu editors\n", run.lookCounts.c_str(), run.types.size());
+  }
+  if (run.overlapCrawl) {  // K-539
+    if (FILE* f = std::fopen((dir / "overlap_crawl.tsv").string().c_str(), "wb")) {
+      std::fwrite(run.overlapTsv.data(), 1, run.overlapTsv.size(), f);
+      std::fclose(f);
+    }
+    std::string list;
+    for (const std::string& t : run.overlapFailTypes) list += " " + t;
+    std::fprintf(stderr, "crawl clicks: %d made, %d astray\n", run.clicksMade, run.clicksAstray);
+    std::fprintf(stderr, "overlap crawl: %zu editors, %d states; %d findings, %d not allowed in %zu editors:%s\n", run.types.size(), run.overlapStates,
+                 run.overlapFindings, run.overlapFails, run.overlapFailTypes.size(), list.c_str());
+    if (FILE* f = std::fopen((dir / "crawl_pages.tsv").string().c_str(), "wb")) {
+      std::fwrite(run.pagesTsv.data(), 1, run.pagesTsv.size(), f);
+      std::fclose(f);
+    }
+    if (FILE* f = std::fopen((dir / "crowd_crawl.tsv").string().c_str(), "wb")) {  // K-544
+      std::fwrite(run.crowdTsv.data(), 1, run.crowdTsv.size(), f);
+      std::fclose(f);
+    }
+    if (FILE* f = std::fopen((dir / "line_crawl.tsv").string().c_str(), "wb")) {
+      std::fwrite(run.lineTsv.data(), 1, run.lineTsv.size(), f);
+      std::fclose(f);
+    }
+    if (FILE* f = std::fopen((fs::path(run.auditDir) / "covered_unconfirmed.tsv").string().c_str(), "wb")) {
+      std::fwrite(run.unconfirmedTsv.data(), 1, run.unconfirmedTsv.size(), f);
+      std::fclose(f);
+    }
+    std::fprintf(stderr, "covered, not confirmed: %d words (covered_unconfirmed.tsv)\n", run.unconfirmed);
+    int lines[3] = {};
+    for (const auto& [t, c] : run.lineCounts) {
+      std::fprintf(stderr, "linecount %s %d %d %d\n", t.c_str(), c[0], c[1], c[2]);
+      for (int g = 0; g < 3; ++g) lines[g] += c[static_cast<size_t>(g)];
+    }
+    std::fprintf(stderr, "line check: %zu editors; %d words with a curve or handle through them, %d with a grid line, %d with a frame or divider (%.1f s)\n",
+                 run.lineCounts.size(), lines[0], lines[1], lines[2], run.lineMs / 1000.0);
+    if (FILE* f = std::fopen((dir / "crawl_windows.tsv").string().c_str(), "wb")) {
+      std::fwrite(run.guardTsv.data(), 1, run.guardTsv.size(), f);
+      std::fclose(f);
+    }
+    std::fprintf(stderr, "crawl guard: %d clicks taken by a window that is not the editor's, %d by an editor's own modal window, %d that met no window, %d closed an editor's pop-up; %d display changes put back\n",
+                 run.guardForeign, run.guardOwn, run.guardOutside, run.guardPopup, run.guardPutBack);
+    for (const auto& [t, n] : run.pagesLeft)
+      std::fprintf(stderr, "crawl pages: %s stopped at %zu pages; %d later clicks opened one whose controls were not varied\n", t.c_str(), kVariedMost, n);
+    if (run.rebuilt > 0) std::fprintf(stderr, "crawl rebuilt: %d editors set up again after a click removed or folded them\n", run.rebuilt);
+    int crowdN = 0, centreN = 0, gridN = 0;
+    for (const auto& [t, c] : run.crowdCounts) {
+      std::fprintf(stderr, "crowdcount %s %d %d %d\n", t.c_str(), c[0], c[1], c[2]);
+      crowdN += c[0], centreN += c[1], gridN += c[2];
+    }
+    std::fprintf(stderr, "crowd check: %zu editors; %d crowded, %d off centre, %d uneven field gaps\n", run.crowdCounts.size(), crowdN, centreN, gridN);
+  }
   if (run.light) {  // K-457
     if (FILE* f = std::fopen((dir / "light_audit.tsv").string().c_str(), "wb")) {
       std::fwrite(run.lightTsv.data(), 1, run.lightTsv.size(), f);
@@ -864,15 +1736,49 @@ void finishAudit() {
                  run.contrastFailStates, run.contrastLowRuns, clist.c_str());
     std::fprintf(stderr, "light audit: %zu editors, %d states checked; %zu editors with dark regions in %d states:%s\n", run.types.size(), run.lightStates,
                  run.lightFailTypes.size(), run.lightFailStates, list.c_str());
+    std::fprintf(stderr, "light audit theme: %d clicks switched the app out of Light; Light put back before %d editors:%s\n", run.themeFlipCount,
+                 run.lightReapplied, run.themeFlips.c_str());
+    // K-490: the drawing it took (a slow software OpenGL ran out of time drawing frames whose pixels nobody read)
+    std::fprintf(stderr, "light audit frames: %d drawn for %d states (%.2f a state)\n", run.lightDrawn, run.lightStates,
+                 run.lightStates > 0 ? static_cast<double>(run.lightDrawn) / run.lightStates : 0.0);
   }
   if (FILE* f = std::fopen((dir / "layout_audit.tsv").string().c_str(), "wb")) {
     std::fwrite(run.tsv.data(), 1, run.tsv.size(), f);
     std::fclose(f);
   }
+  {  // K-547: every dropdown whose value did not fit the width it was drawn at, over every editor and state
+    const std::string cf = ui::combofit::report();  // (only those that do not fit; combofit_all.tsv lists every one)
+    const std::string cfAll = ui::combofit::report(true);
+    if (FILE* f = std::fopen((dir / "combofit_all.tsv").string().c_str(), "wb")) {
+      std::fwrite(cfAll.data(), 1, cfAll.size(), f);
+      std::fclose(f);
+    }
+    if (FILE* f = std::fopen((dir / "combofit.tsv").string().c_str(), "wb")) {
+      std::fwrite(cf.data(), 1, cf.size(), f);
+      std::fclose(f);
+    }
+    std::fprintf(stderr, "combo fit: %d dropdowns whose value does not fit (combofit.tsv)\n", static_cast<int>(std::count(cf.begin(), cf.end(), '\n')));
+  }
   if (FILE* f = std::fopen((dir / "alignment.tsv").string().c_str(), "wb")) {  // J-128
     std::fwrite(run.alignTsv.data(), 1, run.alignTsv.size(), f);
     std::fclose(f);
   }
+  if (FILE* f = std::fopen((dir / "small_dials.tsv").string().c_str(), "wb")) {  // K-499 batch 4 (census only)
+    std::fwrite(run.smallDialTsv.data(), 1, run.smallDialTsv.size(), f);
+    std::fclose(f);
+  }
+  std::fprintf(stderr, "small dials (under %.0f px, width x1): %d in %zu editors (small_dials.tsv)\n", static_cast<double>(ui::KnobMinSize()),
+               run.smallDials, run.smallDialEditors.size());
+  if (FILE* f = std::fopen((dir / "header_ellipsis.tsv").string().c_str(), "wb")) {  // K-544
+    std::fwrite(run.headerEllipsisTsv.data(), 1, run.headerEllipsisTsv.size(), f);
+    std::fclose(f);
+  }
+  std::fprintf(stderr, "header ellipsis (width x1): %d in %zu editors (header_ellipsis.tsv)\n", run.headerEllipsis, run.headerEllipsisEditors.size());
+  if (std::getenv("GRIDLINE_AUDIT_ELLIPSIS"))
+    if (FILE* f = std::fopen((dir / "ellipsis.tsv").string().c_str(), "wb")) {  // K-518 dev aid
+      std::fwrite(run.ellipsisTsv.data(), 1, run.ellipsisTsv.size(), f);
+      std::fclose(f);
+    }
   if (FILE* f = std::fopen((dir / "param_bindings.tsv").string().c_str(), "wb")) {  // J-92
     std::fwrite(run.bindTsv.data(), 1, run.bindTsv.size(), f);
     std::fclose(f);
@@ -892,7 +1798,7 @@ void finishAudit() {
     std::fwrite(s.data(), 1, s.size(), f);
     std::fclose(f);
   }
-  auditIssues() = run.light ? static_cast<int>(run.lightFailTypes.size()) : run.issueCount;  // K-457: the light audit fails on dark regions only
+  auditIssues() = run.light ? static_cast<int>(run.lightFailTypes.size()) : run.overlapCrawl ? run.overlapFails : run.issueCount;  // K-539: the overlap crawl fails on its findings only  // K-457: the light audit fails on dark regions only
   std::fprintf(stderr, "layout audit: %zu editors, %d with issues at width x1, %d issues in all\n", run.types.size(), run.editorsWithIssues,
                run.issueCount);
   std::fprintf(stderr, "alignment audit: %d editors with findings at width x1; findings x1 %d, x1.5 %d, x2 %d\n", run.alignEditors, run.alignCount[0],
@@ -959,10 +1865,7 @@ void finishAudit() {
 
 namespace {
 void teardown(App& a) {
-  if (run.setup && run.channel != kNoId) a.doc.removeChannel(run.channel);
-  else if (run.setup) a.doc.setSlotPlugin(run.target.owner, run.target.slot, "");
-  run.setup = false;
-  a.syncEngine();
+  dropEditor(a);
   // K-155: windows the closed editor left (child regions inside its variants) give their draw
   // buffers back now, as ImGui does by itself only after a minute without use.
   if (ImGuiContext* g = ImGui::GetCurrentContext())
@@ -970,20 +1873,106 @@ void teardown(App& a) {
       if (w->LastFrameActive < g->FrameCount - 1 && !w->MemoryCompacted) ImGui::GcCompactTransientWindowBuffers(w);
   noteMemory(a, run.types[run.idx]);
   run.phase = 0;
-  ++run.idx;
+  ++run.idx, run.rebuiltFor = 0;
 }
 }  // namespace
 
+void thumbNoteDrawn() {
+  if (run.on && run.light) ++run.lightDrawn;  // K-490
+}
+
+// K-490: in the light audit's crawl a click takes four frames (the press, the release, two to show what it opened)
+// and only the last is read (thumbCapture at crawlStep 3); the others are laid out and take their input, unrasterized
+// (as --no-draw). What the audit finds is unchanged; on a software OpenGL it was most of the run's time.
+bool thumbSkipDraw() { return run.on && (run.light || colourlog::path()) && run.crawling && !run.crawled && run.crawlStep != 3; }
+
 bool thumbCapture(App& a, int fbW, int fbH) {
   if (!run.on) return true;
-  if (run.light && ImGui::GetFrameCount() < 120) return true;  // K-457 (see thumbDraw)
+  if ((run.light || colourlog::path()) && ImGui::GetFrameCount() < 120) return true;  // K-457 (see thumbDraw)
+  if (run.varying) {  // K-539 (see ThumbRun::variants)
+    const ThumbRun::Variant& v = run.variants[run.varIdx];
+    if (run.varStep == 0) {
+      if (v.ends == 0) a.doc.setParam(runParam(v.k), v.v, false);
+      else if (const PluginInfo* pi = findPlugin(run.types[run.idx]))
+        for (size_t i = 0; i < run.held.size(); ++i) {
+          const ThumbRun::Held& h = run.held[i];
+          const ParamDesc& d = pi->params[static_cast<size_t>(h.k)];
+          const float step = h.among > 1 ? 0.5f * static_cast<float>(h.nth) / static_cast<float>(h.among) : 0.0f;
+          const int turn = h.among > 1 ? h.nth : static_cast<int>(i);
+          const bool most = v.ends == 1 || (v.ends == 3 && turn % 2 == 0) || (v.ends == 4 && turn % 2 == 1);
+          a.doc.setParam(runParam(h.k), v.ends < 0 ? h.v : d.fromNormalized(static_cast<double>(most ? 1.0f - step : step)), false);
+        }
+      a.syncEngine();
+    }
+    if (++run.varStep >= (v.restore ? 2 : 3)) {
+      if (!v.restore) {
+        const PluginInfo* info = findPlugin(run.types[run.idx]);
+        const ParamDesc* d = info && v.k < static_cast<int>(info->params.size()) ? &info->params[static_cast<size_t>(v.k)] : nullptr;
+        const std::string st = (run.variedPages.size() > 1 ? "page " + std::to_string(run.variedPages.size()) + ", value " : std::string("value ")) +
+                               (v.ends == 1   ? "all at their most"
+                                : v.ends == 2 ? "all at their least"
+                                : v.ends > 2  ? "all at their ends by turns " + std::to_string(v.ends - 2)
+                                              : (d ? d->name : std::to_string(v.k)) + " = " + (d ? d->format(v.v) : std::to_string(v.v)));
+        recordOverlaps(run.types[run.idx], st, v.ends > 0);
+        overlapPicture(fbW, fbH, run.types[run.idx], st);
+      }
+      run.varStep = 0;
+      if (++run.varIdx >= run.variants.size()) {
+        run.varying = false;
+        if (run.crawling) {
+          // a page's pass: the crawl goes on
+        } else if (run.crawl && run.setup) {
+          run.crawling = true, run.crawled = false, run.crawlIdx = 0, run.crawlStep = 0;  // then the clicks
+        } else {
+          writeBindings(run.types[run.idx]);
+          teardown(a);
+        }
+      }
+    }
+    return true;
+  }
+  if (run.crawling && run.rebuildWait > 0) return true;
   if (run.crawling) {  // --binding-crawl (see crawlStep)
     if (!run.crawled) {
-      if (run.light && run.crawlStep == 3) lightCheck(fbW, fbH, "click " + std::to_string(run.crawlIdx + 1) + (run.crawlIdx < run.clickRight.size() && run.clickRight[run.crawlIdx] ? " (right)" : "") + " @" +
-                     std::to_string(static_cast<int>(run.clicks[run.crawlIdx].x - run.pos.x)) + "," + std::to_string(static_cast<int>(run.clicks[run.crawlIdx].y - run.pos.y)));  // K-457
+      if (run.overlapCrawl && run.crawlStep == 3) {  // K-539: every state the crawl opens
+        const std::string st = "click " + std::to_string(run.crawlIdx + 1) + " @" + std::to_string(static_cast<int>(run.clicks[run.crawlIdx].x - run.pos.x)) + "," +
+                               std::to_string(static_cast<int>(run.clicks[run.crawlIdx].y - run.pos.y));
+        recordOverlaps(run.types[run.idx], st);
+        overlapPicture(fbW, fbH, run.types[run.idx], st);
+        if (std::set<std::string> seen = pageWords(); newPage(seen, run.seenPages)) run.seenPages.push_back(std::move(seen));
+        {  // a page the clicks opened: its own value pass (the crawl waits)
+          std::set<std::string> w = pageWords();
+          if (!newPage(w, run.variedPages)) {
+            // (seen before)
+          } else if (run.variedPages.size() >= kVariedMost) {
+            ++run.pagesLeft[run.types[run.idx]];  // said at the end: the limit is never silent
+          } else {
+            run.variedPages.push_back(std::move(w));
+            buildVariants(a);
+            if (run.varying) return true;
+          }
+        }
+      }
+      if (colourlog::path() && run.crawlStep == 3 && run.variedPages.size() < 24)  // K-598: every page the clicks open
+        if (std::set<std::string> w = pageWords(); newPage(w, run.variedPages)) {
+          run.variedPages.push_back(std::move(w));
+          recordColours(fbW, fbH, run.types[run.idx], "click " + std::to_string(run.crawlIdx + 1));
+        }
+      if (run.light && run.crawlStep == 4) {  // K-457 (one frame after the press settles, see crawlStep)
+        const std::string st = "click " + std::to_string(run.crawlIdx + 1) + (run.crawlIdx < run.clickRight.size() && run.clickRight[run.crawlIdx] ? " (right)" : "") + " @" +
+                               std::to_string(static_cast<int>(run.clicks[run.crawlIdx].x - run.pos.x)) + "," + std::to_string(static_cast<int>(run.clicks[run.crawlIdx].y - run.pos.y));
+        lightCheck(fbW, fbH, st);
+        lightKept(st);
+      }
       return true;
     }
     run.crawling = false;
+    if (run.overlapCrawl) {
+      const std::string row = run.types[run.idx] + "\t" + std::to_string(run.seenPages.size()) + "\t" + std::to_string(run.clicks.size()) + "\t" + std::to_string(run.overlapStates - run.statesBefore);
+      run.pagesTsv += row + "\n";
+      std::fprintf(stderr, "crawlpages %s %zu %zu%s\n", run.types[run.idx].c_str(), run.seenPages.size(), run.clicks.size(),
+                   run.seenPages.size() > kVariedMost ? " (more pages than get a value pass)" : "");
+    }
     writeBindings(run.types[run.idx]);
     teardown(a);
     return true;
@@ -1020,11 +2009,58 @@ bool thumbCapture(App& a, int fbW, int fbH) {
     align::tally(run.alignCounts, type, r.findings);  // the regression gate's counts (all widths)
     run.alignCount[run.factor] += static_cast<int>(r.findings.size());
     if (run.factor == 0 && !r.findings.empty()) ++run.alignEditors;
+    if (run.factor == 0) {  // K-499 batch 4: the editor's own small dials
+      int here = 0;
+      for (const align::Ctl& c : r.scene.ctls) {
+        // Tagged dials (kKnob), untagged square controls, and square ImGui items no helper registered (own-drawn
+        // dials among small buttons: "item" rows need a look).
+        const float cw = c.r.w(), ch = c.r.h();
+        const bool square = cw >= 10 && std::fabs(cw - ch) <= 0.1f * std::max(cw, ch);
+        const bool item = c.kind == align::kButton && square;
+        if ((!align::detail::isDial(c) && !item) || std::min(cw, ch) >= ui::KnobMinSize() - 0.05f) continue;
+        char dl[256];
+        std::snprintf(dl, sizeof dl, "%s\t%s\t%.1f\t%.1f\t%.1f\t%.1f\t%s\n", type.c_str(), c.kind == align::kKnob ? "knob" : item ? "item" : "square",
+                      static_cast<double>(c.r.x0 - run.pos.x), static_cast<double>(c.r.y0 - run.pos.y), static_cast<double>(c.r.w()),
+                      static_cast<double>(c.r.h()), c.what.c_str());
+        run.smallDialTsv += dl;
+        ++here;
+      }
+      run.smallDials += here;
+      if (here) run.smallDialEditors.push_back(type);
+    }
     if (run.factor == 0 && !run.crawl) writeBindings(type);
+    if (run.factor == 0) recordLook(type);  // K-536
+    if (run.factor == 0 && run.look && !run.overlapCrawl) recordLines(type, "first page");
+    if (run.factor == 0) recordOverlaps(type, "first page"), overlapPicture(fbW, fbH, type, "first page");  // K-539
     if (run.light && run.factor == 0) {  // K-457: the editor as it opens
       run.lightTypeFailed = false, run.contrastTypeFailed = false, run.contrastPics = 0, run.lightTypeStates = 0, run.lightTypePics = 0;
       ++run.lightEditors;
       lightCheck(fbW, fbH, "first page");
+      lightKept("first page");
+    }
+    if (run.factor == 0) {  // K-544: a header word cut to fit ("\u2026" from the fit helpers) in the editor's top band (its
+      // header-row items or its own title band, the first 40 px), as the editor opens at width x1: a finding
+      int here = 0;
+      for (const align::Text& tx : r.scene.texts) {
+        if (tx.str.find("\xE2\x80\xA6") == std::string::npos || tx.r.y0 - run.pos.y >= 40.0f) continue;
+        char el[512];
+        std::snprintf(el, sizeof el, "%s\t%.1f,%.1f %.1fx%.1f\t%s\n", type.c_str(), static_cast<double>(tx.r.x0 - run.pos.x),
+                      static_cast<double>(tx.r.y0 - run.pos.y), static_cast<double>(tx.r.w()), static_cast<double>(tx.r.h()), tx.str.c_str());
+        run.headerEllipsisTsv += el;
+        ++here;
+      }
+      run.headerEllipsis += here;
+      if (here) run.headerEllipsisEditors.push_back(type);
+    }
+    if (std::getenv("GRIDLINE_AUDIT_ELLIPSIS")) {  // K-518 dev aid: text shortened with an ellipsis (a label cut to fit)
+      for (const align::Text& tx : r.scene.texts)
+        if (tx.str.find("\xE2\x80\xA6") != std::string::npos || tx.str.find("...") != std::string::npos) {
+          char el[512];
+          std::snprintf(el, sizeof el, "%s\t%.1f\t%.1f,%.1f %.1fx%.1f\t%s\n", type.c_str(), static_cast<double>(kAuditFactors[run.factor]),
+                        static_cast<double>(tx.r.x0 - run.pos.x), static_cast<double>(tx.r.y0 - run.pos.y), static_cast<double>(tx.r.w()),
+                        static_cast<double>(tx.r.h()), tx.str.c_str());
+          run.ellipsisTsv += el;
+        }
     }
     if (run.factor == 0) {
       if (!r.issues.empty()) ++run.editorsWithIssues;
@@ -1032,18 +2068,35 @@ bool thumbCapture(App& a, int fbW, int fbH) {
       devAtlasLine(type);
       if (grab(fbW, fbH, img)) {
         run.cells.push_back(png::resize(img, kCellW, std::max(1, img.height * kCellW / img.width)));
-        if (std::getenv("GRIDLINE_AUDIT_FULL")) {  // J-128 dev aid: each editor at full size (review sheets)
+        if (std::getenv("GRIDLINE_AUDIT_FULL") || std::getenv("GRIDLINE_AUDIT_FULL_ALL")) {  // J-128 dev aid: each editor at full size (review sheets)
           std::error_code ec;
           fs::create_directories(fs::path(run.auditDir) / "full", ec);
           png::writeFile((fs::path(run.auditDir) / "full" / (safeName(type) + ".png")).string(), img);
         }
       }
     }
-    if (!run.light && ++run.factor < 3) {  // K-457: the light audit stays at width x1
+    if (run.factor > 0 && std::getenv("GRIDLINE_AUDIT_FULL_ALL")) {  // K-518 dev aid: the wider widths too (review sheets)
+      png::Image img;
+      if (grab(fbW, fbH, img)) {
+        std::error_code ec;
+        fs::create_directories(fs::path(run.auditDir) / "full", ec);
+        png::writeFile((fs::path(run.auditDir) / "full" / (safeName(type) + (run.factor == 1 ? "@1.5x" : "@2x") + ".png")).string(), img);
+      }
+    }
+    // K-518 dev aid: GRIDLINE_AUDIT_ONE_WIDTH draws each editor at width x1 only (large UI scales).
+    if (!run.light && !std::getenv("GRIDLINE_AUDIT_ONE_WIDTH") && ++run.factor < 3) {  // K-457: the light audit stays at width x1
       run.phase = 1;  // same plugin, next width
+      atlasForPhase();
       return true;
     }
     run.factor = 0;
+    if (run.overlapCrawl && run.setup) {  // K-539: the value pass on the editor as it opens, then the clicks
+      run.variedPages.assign(1, pageWords());
+      run.seenPages = run.variedPages, run.statesBefore = run.overlapStates;
+      buildVariants(a);
+      if (run.varying) return true;
+    }
+    if (colourlog::path() && run.setup) run.variedPages.assign(1, pageWords()), recordColours(fbW, fbH, type, "first page");  // K-598
     if (run.crawl && run.setup) {  // the widths are done: click through the editor (x1)
       run.crawling = true, run.crawled = false, run.crawlIdx = 0, run.crawlStep = 0;
       return true;
@@ -1088,6 +2141,7 @@ bool thumbCapture(App& a, int fbW, int fbH) {
     return true;
   }
   ++run.phase;
+  atlasForPhase();
   return true;
 }
 

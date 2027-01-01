@@ -1,10 +1,9 @@
 # Gridline: GitHub issue 42, the typing keyboard's octave while presets and instruments change, in
-# the real app (hidden, isolated config and HOME, SDL's dummy audio driver), in all four layouts.
+# the real app (hidden, isolated config and HOME, SDL's dummy audio driver), in Studio and Tracker.
 # One octave for the whole app. Picking presets on built-in instruments (Plasma, Sampler, Tercet),
 # replacing the instrument (built-in and, on macOS, Apple's DLS synth as a third-party Audio Unit),
 # selecting other channels and opening and closing their plugin windows never change it, and the
-# first note key always plays the same note: 48 in Studio (Z), 60 on the A row of Clips and Smooth
-# (A), and 60 in the Tracker (Z, C-4) whatever has the keyboard: its pattern editor, which types C-4,
+# first note key always plays the same note: 48 in Studio (Z), and 60 in the Tracker (Z, C-4) whatever has the keyboard: its pattern editor, which types C-4,
 # or a plugin window in front. Before the fix the Tracker's keys played an octave lower as soon as a
 # plugin window or the instrument list had the keyboard.
 #   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -P typing_octave_presets_app.cmake
@@ -36,7 +35,7 @@ if(APPLE AND DEFINED CLI)
 endif()
 
 # layout id, the first note key, the note it must play, the shortcut set
-foreach(run "studio;z;48;studio" "live;a;60;live" "logic;a;60;logic" "tracker;z;60;tracker")
+foreach(run "studio;z;48;studio" "tracker;z;60;tracker")
   list(GET run 0 lay)
   list(GET run 1 key)
   list(GET run 2 note)

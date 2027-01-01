@@ -4,11 +4,13 @@
 //   from the engine's own laws (drums_dsp.cpp SweepKickGen), with a read-out under the pointer;
 //   Pitch (max, min, freq decay), Level (amp decay, click) and Drive (distortion) cards on one cell grid;
 //   the stored seed parameter has no control: neither engine has a random element, so it never changes the sound.
-// Grid: cards 12 px from the edges and 8 px apart; six equal knob cells across the three cards.
+// Grid: cards 12 px from the edges and 8 px apart; seven equal knob cells across the three cards (K-481: Level).
 #include <cmath>
 #include "../spacefx/hb2_row.h"
 #include "b21_ui.h"
 #include "drums.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::models {
 
@@ -59,7 +61,7 @@ Sweep sweepOf(const PluginState& st) {
   const double fd = raw(st, SkFreqDecay, 64), ad = raw(st, SkAmpDecay, 128);
   if (s.ref) {
     const double lo = mn - 3600.0;
-    const double c0 = std::clamp(mx + 1200.0, lo, 4800.0);  // key 60: the key's half-rate offset is zero
+    const double c0 = gl::clampSafe(mx + 1200.0, lo, 4800.0);  // key 60: the key's half-rate offset is zero
     s.f0 = kStepHz * std::exp2(c0 / 1200.0);
     s.f1 = kStepHz * std::exp2(lo / 1200.0);
     s.sweepK = refSweepK(fd), s.ampK = refAmpK(ad);
@@ -87,7 +89,7 @@ void drawSweep(App& a, const Canvas& cv, const PluginState& st, float x, float y
   // Pitch axis: log Hz over the sweep's range.
   const double lo = std::max(10.0, std::min(s.f0, s.f1) / 1.3), hi = std::min(22000.0, std::max(s.f0, s.f1) * 1.3);
   auto yHz = [&](double f) {
-    const double u = std::log(std::clamp(f, lo, hi) / lo) / std::log(hi / lo);
+    const double u = std::log(gl::clampSafe(f, lo, hi) / lo) / std::log(hi / lo);
     return g1.y - static_cast<float>(u) * (g1.y - g0.y);
   };
   hzAxis(cv, g0.x, g1.x, yHz, lo, hi);
@@ -122,9 +124,10 @@ void drawSweep(App& a, const Canvas& cv, const PluginState& st, float x, float y
     const double lvl = s.level(tm);
     cv.dl->AddLine(ImVec2(mx, g0.y), ImVec2(mx, g1.y), theme::withAlpha(C.text, 0.35f), 1.0f);
     dusk::glowDot(cv.dl, ImVec2(mx, yHz(s.pitch(tm))), cv.d(3.0f), pitchCol, C.dark);
-    a.setHint(fmt("At %.0f ms", tm * 1000.0) + ": pitch " + hzText(s.pitch(tm)) + ", level " +
-              (lvl > 1e-6 ? fmt("%.1f dB", 20.0 * std::log10(lvl)) : std::string("silent")) + "   (a C5 note on the " +
-              (s.ref ? "Reference" : "First") + " engine)");
+    a.setHint(keycaps::fill(s.ref ? i18n::N_("At %s ms: pitch %s, level %s   (a C5 note on the Reference engine)")
+                                    : i18n::N_("At %s ms: pitch %s, level %s   (a C5 note on the First engine)"),
+                              {fmt("%.0f", tm * 1000.0), hzText(s.pitch(tm)),
+                               lvl > 1e-6 ? fmt("%.1f dB", 20.0 * std::log10(lvl)) : std::string(i18n::tr("silent"))}));
   }
 }
 
@@ -166,11 +169,11 @@ void drawSweepKickB21(App& a, const PluginTarget& t, float width) {
 
   drawSweep(a, cv, st, kPad, 44, kW - 2 * kPad, 160);
 
-  // ---- the knob cards: six equal cells over three cards (y 212..324)
+  // ---- the knob cards: seven equal cells over three cards (y 212..324)
   constexpr float cy = 212, ch = 112, pad = 10;
-  const float cell = (kW - 2 * kPad - 2 * kGap - 6 * pad) / 6.0f;
+  const float cell = (kW - 2 * kPad - 2 * kGap - 6 * pad) / 7.0f;
   const float xP = kPad, wP = 3 * cell + 2 * pad;
-  const float xL = xP + wP + kGap, wL = 2 * cell + 2 * pad;
+  const float xL = xP + wP + kGap, wL = 3 * cell + 2 * pad;
   const float xD = xL + wL + kGap, wD = cell + 2 * pad;
   const float ky = cy + kCapH + 4;
   card(cv, xP, cy, wP, ch, "PITCH", pitchCol, ref ? "key moves the start at half rate" : "follows the key");
@@ -194,6 +197,8 @@ void drawSweepKickB21(App& a, const PluginTarget& t, float width) {
       a, t, cv, SkClick, xL + pad + cell * 1.5f, ky, "Click", cell, levelCol,
       [ref](double v) { return ref ? fmt("%.0f\xC2\xB0", std::round(v) * 360.0 / 256.0) : pctText(v / 64.0); },
       ref ? "start phase of the sine: a start off zero clicks" : "a square edge on the first 2 ms");
+  knob(a, t, cv, SkLevel, xL + pad + cell * 2.5f, ky, "Level", cell, levelCol, [](double v) { return pctText(v); },
+       "output level (100 %: as the kick always played)");  // K-481
   knob(
       a, t, cv, SkDist, xD + pad + cell * 0.5f, ky, "Distortion", cell, driveCol, [](double v) { return pctText(std::round(v) / 128.0); },
       ref ? "blend of the shaped copy" : "soft clipping drive");

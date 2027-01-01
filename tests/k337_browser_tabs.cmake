@@ -3,8 +3,7 @@
 #      the Project tab; the folder tab is renamed from its menu; the + menu brings Project back in
 #      its usual place; All closes from its menu. The list is saved in browser-tabs.txt.
 #   2. A second start reads the same tabs back.
-#   3. Clips and Smooth list the folder tab as a place (clicked: its folder shows); Tracker shows
-#      the tab strip like Studio.
+#   3. Tracker shows the tab strip like Studio.
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P k337_browser_tabs.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -128,21 +127,7 @@ run(again "6 browser tabs
 ")
 expect_tabs(6 "project: plugins: sounds: starred: folder:Loops | shown 0" "a second start shows the same tabs")
 
-# 3. The other layouts.
-foreach(lay live logic)
-  settings(${lay})
-  run(${lay} "4 layout open Browser
-6 browser tabs
-10 sdlat brplace0
-12 sdldown 0
-13 sdlup 0
-18 browser tabs
-20 shot \"${OUT}/${lay}-place.ppm\"
-22 quit discard
-")
-  expect("sdlat frame 10: brplace0 at " "${lay}: the folder tab is listed as a place")
-  expect("browsertabs frame 18: count 5 shown -?[0-9]+ view [0-9]+ cat 14" "${lay}: clicking the place shows its folder")  # (the first place: past the 14 categories)
-endforeach()
+# 3. The Tracker.
 settings(tracker)
 run(tracker "4 layout open Browser
 6 browser tabs

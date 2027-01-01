@@ -177,7 +177,7 @@ int main() {
     const PluginInfo* p = findPlugin(type);
     expect(p != nullptr, std::string(type) + " registered");
     if (!p) continue;
-    expect(p->presets.size() >= 2 && p->presets.size() <= 6, std::string(type) + " has 2-6 factory presets");
+    expect(p->presets.size() == 24, std::string(type) + " has 24 factory presets (K-481 batch 11)");
     for (const auto& pr : p->presets) {
       PluginState s = fresh(type);
       for (const auto& [k, v] : pr.values) s.params[static_cast<size_t>(k)] = v;

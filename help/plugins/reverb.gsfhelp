@@ -1,0 +1,459 @@
+--- topic
+id: plugin[gl.reverb]
+kind: window
+title: Reverb
+summary: A reverb with Hall, Plate and Full models, from small rooms to long tails.
+keywords: [reverb, hall, plate, space]
+tags: [plugins, effects]
+status: draft
+---
+You can set pre-delay, size, decay time, diffusion, damping and the low and high cuts. The tail can be modulated or frozen. The Full model has its own set of controls.
+
+--- topic
+id: plugin[gl.reverb]/params/preDelay
+kind: pluginParam
+param: 0
+title: Pre-delay
+summary: The gap before the reverb starts, up to 384 ms.
+keywords: [pre-delay, gap, reverb]
+tags: [plugins, effects]
+status: draft
+---
+With Tempo on it is set in steps and ticks. The Plate model stops at 250 ms.
+
+--- topic
+id: plugin[gl.reverb]/params/roomSize
+kind: pluginParam
+param: 1
+title: Size
+summary: How large the space sounds.
+keywords: [size, room, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Drag the room picture up or down.
+
+--- topic
+id: plugin[gl.reverb]/params/decayLegacy
+kind: pluginParam
+param: 2
+title: Decay (legacy)
+summary: The decay of reverbs from before 0.5; converted to Decay time when they load.
+keywords: [decay, legacy, reverb]
+tags: [plugins, effects]
+status: draft
+---
+It no longer changes the sound and is not in the editor.
+
+--- topic
+id: plugin[gl.reverb]/params/dampingLegacy
+kind: pluginParam
+param: 3
+title: Damping (legacy)
+summary: An older damping amount; the Hall model still darkens its tail with it.
+keywords: [damping, legacy, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Not in the editor; the Plate preset sets it.
+
+--- topic
+id: plugin[gl.reverb]/params/lowCut
+kind: pluginParam
+param: 4
+title: Low cut
+summary: Thins the reverb below this frequency.
+keywords: [low cut, filter, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.reverb]/params/highCut
+kind: pluginParam
+param: 5
+title: High cut
+summary: Darkens the reverb above this frequency.
+keywords: [high cut, filter, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.reverb]/params/width
+kind: pluginParam
+param: 6
+title: Separation
+summary: How wide the reverb is: 100 % full stereo, 0 mono, −100 % left and right swapped.
+keywords: [width, separation, stereo, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Hall model only.
+
+--- topic
+id: plugin[gl.reverb]/params/earlyReflections
+kind: pluginParam
+param: 7
+title: Early reflections
+summary: The level of the first, separate reflections heard before the tail.
+keywords: [early reflections, room, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Hall model only.
+
+--- topic
+id: plugin[gl.reverb]/params/dry
+kind: pluginParam
+param: 8
+title: Dry
+summary: The level of the dry signal.
+keywords: [dry, level, mix, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.reverb]/params/wet
+kind: pluginParam
+param: 9
+title: Wet
+summary: The level of the reverb.
+keywords: [wet, level, mix, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.reverb]/params/decayTime
+kind: pluginParam
+param: 10
+title: Decay time
+summary: How long the tail lasts, from 0.1 to 20 s.
+keywords: [decay, rt60, tail, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Drag the room picture sideways.
+
+--- topic
+id: plugin[gl.reverb]/params/diffusion
+kind: pluginParam
+param: 11
+title: Diffusion
+summary: How smeared the start of the reverb is: low keeps echoes apart, high blends them.
+keywords: [diffusion, density, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.reverb]/params/bassMultiplier
+kind: pluginParam
+param: 12
+title: Bass
+summary: How long the lows last, as a multiple of Decay time.
+keywords: [bass, low, decay, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.reverb]/params/crossover
+kind: pluginParam
+param: 13
+title: Crossover
+summary: Where the lows end, for Bass.
+keywords: [crossover, bass, reverb]
+tags: [plugins, effects]
+status: draft
+---
+The Plate model uses a fixed 500 Hz.
+
+--- topic
+id: plugin[gl.reverb]/params/modDepth
+kind: pluginParam
+param: 14
+title: Mod depth
+summary: How much the tail's delays move, for a smoother, chorused tail.
+keywords: [modulation, depth, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Hall model only.
+
+--- topic
+id: plugin[gl.reverb]/params/modSpeed
+kind: pluginParam
+param: 15
+title: Mod speed
+summary: How fast the tail's modulation moves.
+keywords: [modulation, speed, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Hall model only.
+
+--- topic
+id: plugin[gl.reverb]/params/input
+kind: pluginParam
+param: 16
+title: Input
+summary: What feeds the reverb: the mid (mono) signal, or mid and side.
+keywords: [input, mid, side, stereo, reverb]
+tags: [plugins, effects]
+status: draft
+---
+The Plate model is mono and ignores it.
+
+--- topic
+id: plugin[gl.reverb]/params/tempoPreDelay
+kind: pluginParam
+param: 17
+title: Tempo
+summary: Sets the pre-delay in steps and ticks of the song tempo.
+keywords: [tempo, sync, pre-delay, reverb]
+tags: [plugins, effects]
+status: draft
+---
+The Plate model ignores it.
+
+--- topic
+id: plugin[gl.reverb]/params/color
+kind: pluginParam
+param: 18
+title: Color
+summary: Tilts the reverb darker (negative) or brighter (positive) around 1 kHz.
+keywords: [color, tilt, tone, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Hall model only.
+
+--- topic
+id: plugin[gl.reverb]/params/freeze
+kind: pluginParam
+param: 19
+title: Freeze
+summary: Holds the tail: Freeze stops new sound coming in; Sustain lets it in.
+keywords: [freeze, sustain, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Hall model only.
+
+--- topic
+id: plugin[gl.reverb]/params/highDamping
+kind: pluginParam
+param: 20
+title: Damping
+summary: How fast the highs fade inside the tail.
+keywords: [damping, high, decay, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Scroll on the room picture.
+
+--- topic
+id: plugin[gl.reverb]/params/model
+kind: pluginParam
+param: 21
+title: Model
+summary: The engine: Hall, Plate, or Full; each uses its own set of controls.
+keywords: [model, hall, plate, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.reverb]/params/lowCutFull
+kind: pluginParam
+param: 22
+title: Low cut (full)
+summary: Thins the reverb below this frequency.
+keywords: [low cut, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/highCutFull
+kind: pluginParam
+param: 23
+title: High cut (full)
+summary: Darkens the reverb above this frequency.
+keywords: [high cut, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/preDelayFull
+kind: pluginParam
+param: 24
+title: Pre-delay (full)
+summary: The gap before the reverb starts.
+keywords: [pre-delay, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/roomSizeFull
+kind: pluginParam
+param: 25
+title: Size (full)
+summary: How large the space sounds.
+keywords: [size, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/diffusionFull
+kind: pluginParam
+param: 26
+title: Diffusion (full)
+summary: How smeared the start of the reverb is.
+keywords: [diffusion, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/decayFull
+kind: pluginParam
+param: 27
+title: Decay (full)
+summary: How long the tail lasts, up to 20 s.
+keywords: [decay, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/highDampingFull
+kind: pluginParam
+param: 28
+title: Damping (full)
+summary: How fast the highs fade inside the tail.
+keywords: [damping, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/bassMultiplierFull
+kind: pluginParam
+param: 29
+title: Bass (full)
+summary: How long the lows last, as a multiple of Decay.
+keywords: [bass, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/crossoverFull
+kind: pluginParam
+param: 30
+title: Crossover (full)
+summary: Where the lows end, for Bass.
+keywords: [crossover, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/separationFull
+kind: pluginParam
+param: 31
+title: Separation (full)
+summary: Narrows the reverb (positive) or widens it (negative).
+keywords: [separation, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/dryFull
+kind: pluginParam
+param: 32
+title: Dry (full)
+summary: The level of the dry signal.
+keywords: [dry, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/earlyReflectionsFull
+kind: pluginParam
+param: 33
+title: Early reflections (full)
+summary: The level of the first reflections.
+keywords: [early reflections, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/wetFull
+kind: pluginParam
+param: 34
+title: Wet (full)
+summary: The level of the reverb.
+keywords: [wet, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/modSpeedFull
+kind: pluginParam
+param: 35
+title: Mod speed (full)
+summary: How fast the tail's modulation moves.
+keywords: [mod speed, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/modDepthFull
+kind: pluginParam
+param: 36
+title: Mod depth (full)
+summary: How much the tail's delays move.
+keywords: [mod depth, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.
+
+--- topic
+id: plugin[gl.reverb]/params/fullModelVersion
+kind: pluginParam
+param: 37
+title: Full model version
+summary: Which version of the Full model plays; older projects keep version 1.
+keywords: [version, full, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Full model only; the editor shows it in place of its twin.

@@ -1,0 +1,298 @@
+--- topic
+id: plugin[gl.effector]
+kind: window
+title: Multi FX
+summary: Twelve effects in one, each played from an X-Y pad.
+keywords: [multifx, pad, stutter, filter]
+tags: [plugins, effects]
+status: draft
+---
+Effect picks distort, lo-fi, flanger, phaser, filter, delay, reverb, ring, stereo, stutter, crush or tremolo. The pad's X and Y set the effect's two controls, and a tempo LFO can move them. There are two engines, each with its own set of controls.
+
+--- topic
+id: plugin[gl.effector]/params/effect
+kind: pluginParam
+param: 0
+title: Effect
+summary: Which of the 12 effects plays.
+keywords: [effect, type]
+tags: [plugins, effects]
+status: draft
+---
+The two engines list the effects in a different order. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/x
+kind: pluginParam
+param: 1
+title: Pad X
+summary: The effect's first control, set by the pad's left-right position.
+keywords: [x, pad]
+tags: [plugins, effects]
+status: draft
+---
+What it does depends on the effect; its name shows under the pad. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/y
+kind: pluginParam
+param: 2
+title: Pad Y
+summary: The effect's second control, set by the pad's up-down position.
+keywords: [y, pad]
+tags: [plugins, effects]
+status: draft
+---
+What it does depends on the effect; its name shows under the pad. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/xModulation
+kind: pluginParam
+param: 3
+title: X modulation
+summary: How far the LFO moves X back and forth.
+keywords: [x, modulation, lfo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/yModulation
+kind: pluginParam
+param: 4
+title: Y modulation
+summary: How far the LFO moves Y back and forth.
+keywords: [y, modulation, lfo]
+tags: [plugins, effects]
+status: draft
+---
+It runs a quarter cycle after X, so the point traces a loop. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/modShape
+kind: pluginParam
+param: 5
+title: Mod shape
+summary: The LFO's wave.
+keywords: [lfo, shape]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/modRate
+kind: pluginParam
+param: 6
+title: Mod rate
+summary: How long one LFO cycle lasts, in beats.
+keywords: [lfo, rate, tempo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/input
+kind: pluginParam
+param: 7
+title: Input
+summary: Boosts or cuts the sound going into the effect.
+keywords: [input, gain]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/output
+kind: pluginParam
+param: 8
+title: Output
+summary: Boosts or cuts the output.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/wet
+kind: pluginParam
+param: 9
+title: Wet
+summary: How much of the effect is heard against the dry sound.
+keywords: [wet, mix]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/bypassEffect
+kind: pluginParam
+param: 10
+title: Bypass effect
+summary: Turns the effect off; input and output levels still apply.
+keywords: [bypass]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/effect[#param:12]
+kind: pluginParam
+param: 12
+title: Effect
+summary: Which of the 12 effects plays.
+keywords: [effect, type]
+tags: [plugins, effects]
+status: draft
+---
+In Reference, an effect you switch away from fades out with its tail. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/x[#param:15]
+kind: pluginParam
+param: 15
+title: Pad X
+summary: The effect's first control, set by the pad's left-right position.
+keywords: [x, pad]
+tags: [plugins, effects]
+status: draft
+---
+What it does depends on the effect; its name shows under the pad. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/y[#param:16]
+kind: pluginParam
+param: 16
+title: Pad Y
+summary: The effect's second control, set by the pad's up-down position.
+keywords: [y, pad]
+tags: [plugins, effects]
+status: draft
+---
+What it does depends on the effect; its name shows under the pad. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/xModulation[#param:19]
+kind: pluginParam
+param: 19
+title: X modulation
+summary: How far the LFO moves X back and forth.
+keywords: [x, modulation, lfo]
+tags: [plugins, effects]
+status: draft
+---
+The middle is none. Distort and Trance currently ignore it. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/yModulation[#param:20]
+kind: pluginParam
+param: 20
+title: Y modulation
+summary: How far the LFO moves Y back and forth.
+keywords: [y, modulation, lfo]
+tags: [plugins, effects]
+status: draft
+---
+The middle is none. Distort and Trance currently ignore it. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/modShape[#param:21]
+kind: pluginParam
+param: 21
+title: Mod shape
+summary: The LFO's wave.
+keywords: [lfo, shape]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/modRate[#param:17]
+kind: pluginParam
+param: 17
+title: Mod rate
+summary: How long one LFO cycle lasts, in beats.
+keywords: [lfo, rate, tempo]
+tags: [plugins, effects]
+status: draft
+---
+It also sets the Echo time and the Stutter slice. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/input[#param:22]
+kind: pluginParam
+param: 22
+title: Input
+summary: Boosts or cuts the sound going into the effect.
+keywords: [input, gain]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/output[#param:23]
+kind: pluginParam
+param: 23
+title: Output
+summary: Boosts or cuts the output.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/wet[#param:14]
+kind: pluginParam
+param: 14
+title: Wet
+summary: How much of the effect is heard against the dry sound.
+keywords: [wet, mix]
+tags: [plugins, effects]
+status: draft
+---
+Trance currently ignores it. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/bypassEffect[#param:13]
+kind: pluginParam
+param: 13
+title: Bypass effect
+summary: Turns the effect off; input and output levels still apply.
+keywords: [bypass]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.effector]/params/engine
+kind: pluginParam
+param: 11
+title: Engine
+summary: Legacy or Reference: each engine uses its own set of controls.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.effector]/params/tempoReduce
+kind: pluginParam
+param: 18
+title: Tempo reduce
+summary: Shortens the LFO cycle, and with it the echo and stutter lengths.
+keywords: [tempo, shorten]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Shorten. Only the Reference engine uses it.

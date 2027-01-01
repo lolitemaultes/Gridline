@@ -13,9 +13,11 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include "HeldFeatures.h"
 #include "HydrogenKit.h"
 #include "I18n.h"
 #include "Platform.h"
+#include "ClampSafe.h"
 
 namespace gl::xdrop {
 
@@ -33,6 +35,7 @@ std::string& gDropFolder = *new std::string;
 std::atomic<uint64_t> gToken{0};
 std::atomic<bool> gAccepted{false};
 std::atomic<bool> gCancelled{false};
+std::atomic<bool> gOwnDrag{false};
 
 std::string lower(std::string s) {
   for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -128,6 +131,8 @@ void setHoverAccepted(bool on) { gAccepted = on; }
 bool hoverAccepted() { return gAccepted; }
 void setCancelled(bool on) { gCancelled = on; }
 bool cancelled() { return gCancelled; }
+void setOwnDrag(bool on) { gOwnDrag = on; }
+bool ownDrag() { return gOwnDrag; }
 
 // ---------------------------------------------------------------- formats
 
@@ -244,10 +249,10 @@ std::vector<Place> layoutClips(const std::vector<Tick>& lengths, int track, Tick
   Tick at = std::max<Tick>(0, tick);
   for (size_t i = 0; i < lengths.size(); ++i) {
     if (sequential) {
-      out.push_back({std::clamp(track, 0, last), at});
+      out.push_back({gl::clampSafe(track, 0, last), at});
       at += std::max<Tick>(1, lengths[i]);
     } else {
-      out.push_back({std::clamp(track + static_cast<int>(i), 0, last), at});
+      out.push_back({gl::clampSafe(track + static_cast<int>(i), 0, last), at});
     }
   }
   return out;
@@ -276,6 +281,8 @@ SampleSlot sampleSlot(const std::string& type) {
   // J-107: Seltmann is a sample player too (a bare path in its data = a new file to analyse)
   if (type == "gl.sampler" || type == "gl.slicer" || type == "gl.granular" || type == "gl.synth" || type == "gl.seltmann") return SampleSlot::Whole;
   if (type == "gl.scratch" || type == "gl.grainscan" || type == "gl.splinescratch" || type == "gl.convolver" || type == "gl.platter") return SampleSlot::FirstLine;
+  // 0.8.0: Scribe's audio is its data (a drop loads it; its notes are found afresh). Held, it takes none.
+  if (type == "gl.scribe") return held::scribe() ? SampleSlot::Whole : SampleSlot::None;
   return SampleSlot::None;
 }
 
@@ -301,7 +308,7 @@ bool isProject(Kind k) { return k == Kind::Project || k == Kind::Flp; }
 // Short description of one or many items ("Kick.wav" / "3 files").
 std::string what(const std::vector<Item>& items, const std::vector<size_t>& idx) {
   if (idx.size() == 1) return displayName(items[idx[0]]);
-  return fmt(i18n::tr("%d files"), static_cast<int>(idx.size()));
+  return i18n::pluralf(static_cast<int>(idx.size()), "%d file", "%d files", static_cast<int>(idx.size()));
 }
 
 }  // namespace
@@ -315,13 +322,16 @@ Plan plan(const std::vector<Item>& items, const std::vector<browse::DropItem>& k
       for (size_t j = 0; j < items.size(); ++j)
         if (j != i) p.skipped.push_back(j);
       p.label = fmt(i18n::tr("Drop to open the project %s"), displayName(items[i]).c_str());
-      if (!p.skipped.empty()) p.label += fmt(i18n::tr(" (%d other files ignored)"), static_cast<int>(p.skipped.size()));
+      if (!p.skipped.empty()) p.label += i18n::pluralf(static_cast<int>(p.skipped.size()), " (%d other file ignored)", " (%d other files ignored)", static_cast<int>(p.skipped.size()));
       return p;
     }
 
   bool sampleTaken = false;   // single-sample targets take the first sample only
   bool rowTaken = false;      // J-97: a channel row is replaced by the first sample / preset only
   bool pictureTaken = false;  // J-184: Pixel Tone takes the first picture only
+  // 0.8.0: a Scribe holds one file. Dropped on its window or its channel row, the first audio file loads into it
+  // and each further one (on the row with Shift: every one) becomes a new Scribe right below it.
+  const bool scribe = ctx.targetType == "gl.scribe" && (ctx.target == DropTarget::PluginWindow || ctx.onChannel);
   for (size_t i = 0; i < items.size() && i < kinds.size(); ++i) {
     const browse::DropItem& d = kinds[i];
     if (d.kind == Kind::Other || d.kind == Kind::Shape || d.kind == Kind::Score) {
@@ -337,7 +347,9 @@ Plan plan(const std::vector<Item>& items, const std::vector<browse::DropItem>& k
     const bool replaces = act == DropAction::ReplaceSample || act == DropAction::ReplaceInstrument || act == DropAction::ReplaceFromPreset ||
                           (act == DropAction::LoadInstrumentMap && ctx.target == DropTarget::Rack) || act == DropAction::ReplaceWithInstrument ||
                           (act == DropAction::LoadPatch && ctx.target == DropTarget::Rack) || act == DropAction::ReplaceWithPatchPlayer;
-    if (replaces && (mods.shift || rowTaken))
+    if (scribe && act == DropAction::ReplaceSample && (mods.shift || rowTaken))
+      act = DropAction::NewScribeChannel;
+    else if (replaces && (mods.shift || rowTaken))
       act = act == DropAction::ReplaceFromPreset                                                ? DropAction::NewChannelFromPreset
             : act == DropAction::LoadPatch || act == DropAction::ReplaceWithPatchPlayer         ? DropAction::NewPatchChannel  // K-333
             : act == DropAction::LoadInstrumentMap || act == DropAction::ReplaceWithInstrument ? DropAction::NewInstrumentChannel
@@ -345,7 +357,7 @@ Plan plan(const std::vector<Item>& items, const std::vector<browse::DropItem>& k
     else if (replaces)
       rowTaken = true;
     if (act == DropAction::LoadSample) {
-      if (sampleTaken) act = DropAction::None;
+      if (sampleTaken) act = scribe ? DropAction::NewScribeChannel : DropAction::None;
       else sampleTaken = true;
     }
     if (act == DropAction::LoadPicture) {  // J-184: one picture
@@ -393,19 +405,19 @@ Plan plan(const std::vector<Item>& items, const std::vector<browse::DropItem>& k
         if (n == 1)
           parts.push_back(fmt(i18n::tr("add an audio clip on track %d at bar %d"), ctx.track + 1, bar));
         else if (mods.shift || lastTrack == ctx.track)
-          parts.push_back(fmt(i18n::tr("add %d audio clips one after another on track %d from bar %d"), n, ctx.track + 1, bar));
+          parts.push_back(i18n::pluralf(n, "add %d audio clip one after another on track %d from bar %d", "add %d audio clips one after another on track %d from bar %d", n, ctx.track + 1, bar));
         else
-          parts.push_back(fmt(i18n::tr("add %d audio clips on tracks %d-%d at bar %d"), n, ctx.track + 1, lastTrack + 1, bar));
+          parts.push_back(i18n::pluralf(n, "add %d audio clip on tracks %d-%d at bar %d", "add %d audio clips on tracks %d-%d at bar %d", n, ctx.track + 1, lastTrack + 1, bar));
         break;
       }
       case DropAction::NewSamplerChannel:
         if (ctx.onChannel && !ctx.targetName.empty() && !ctx.targetUsesSample)  // a row whose instrument plays no sample: kept
           parts.push_back(n == 1 ? fmt(i18n::tr("add a sampler channel below %s (it stays as it is)"), ctx.targetName.c_str())
-                                 : fmt(i18n::tr("add %d sampler channels below %s (it stays as it is)"), n, ctx.targetName.c_str()));
+                                 : i18n::pluralf(n, "add %d sampler channel below %s (it stays as it is)", "add %d sampler channels below %s (it stays as it is)", n, ctx.targetName.c_str()));
         else if (ctx.insertHere)
-          parts.push_back(n == 1 ? std::string(i18n::tr("insert a sampler channel here")) : fmt(i18n::tr("insert %d sampler channels here"), n));
+          parts.push_back(n == 1 ? std::string(i18n::tr("insert a sampler channel here")) : i18n::pluralf(n, "insert %d sampler channel here", "insert %d sampler channels here", n));
         else
-          parts.push_back(n == 1 ? std::string(i18n::tr("add a sampler channel")) : fmt(i18n::tr("add %d sampler channels"), n));
+          parts.push_back(n == 1 ? std::string(i18n::tr("add a sampler channel")) : i18n::pluralf(n, "add %d sampler channel", "add %d sampler channels", n));
         break;
       case DropAction::ReplaceSample:
         parts.push_back(ctx.targetName.empty() ? fmt(i18n::tr("replace the channel's sample with %s"), w.c_str())
@@ -427,25 +439,25 @@ Plan plan(const std::vector<Item>& items, const std::vector<browse::DropItem>& k
       case DropAction::ApplyPreset: parts.push_back(fmt(i18n::tr("load the preset %s"), w.c_str())); break;
       case DropAction::NewChannelFromPreset:
         if (ctx.insertHere)
-          parts.push_back(n == 1 ? fmt(i18n::tr("insert a channel from the preset %s here"), w.c_str()) : fmt(i18n::tr("insert %d channels from presets here"), n));
+          parts.push_back(n == 1 ? fmt(i18n::tr("insert a channel from the preset %s here"), w.c_str()) : i18n::pluralf(n, "insert %d channel from a preset here", "insert %d channels from presets here", n));
         else
-          parts.push_back(n == 1 ? fmt(i18n::tr("add a channel from the preset %s"), w.c_str()) : fmt(i18n::tr("add %d channels from presets"), n));
+          parts.push_back(n == 1 ? fmt(i18n::tr("add a channel from the preset %s"), w.c_str()) : i18n::pluralf(n, "add %d channel from a preset", "add %d channels from presets", n));
         break;
       case DropAction::InsertEffectPreset: parts.push_back(fmt(i18n::tr("insert the effect preset %s"), w.c_str())); break;
       case DropAction::ApplyChain: parts.push_back(fmt(i18n::tr("load the effect chain %s"), w.c_str())); break;
       case DropAction::ImportMidiChannels:
-        parts.push_back(n == 1 ? fmt(i18n::tr("import %s as a pattern"), w.c_str()) : fmt(i18n::tr("import %d MIDI files as patterns"), n));
+        parts.push_back(n == 1 ? fmt(i18n::tr("import %s as a pattern"), w.c_str()) : i18n::pluralf(n, "import %d MIDI file as a pattern", "import %d MIDI files as patterns", n));
         break;
       case DropAction::MidiPatternClip:
         parts.push_back(n == 1 ? fmt(i18n::tr("import %s as a pattern clip on track %d at bar %d"), w.c_str(), ctx.track + 1, bar)
-                               : fmt(i18n::tr("import %d MIDI files as pattern clips from track %d at bar %d"), n, ctx.track + 1, bar));
+                               : i18n::pluralf(n, "import %d MIDI file as a pattern clip from track %d at bar %d", "import %d MIDI files as pattern clips from track %d at bar %d", n, ctx.track + 1, bar));
         break;
       case DropAction::ImportMidiNotes:
         parts.push_back(ctx.onChannel && !ctx.targetName.empty() ? fmt(i18n::tr("insert the notes of %s into %s"), w.c_str(), ctx.targetName.c_str())
                                                                  : fmt(i18n::tr("insert the notes of %s"), w.c_str()));
         break;
       case DropAction::AddBrowserFolder:
-        parts.push_back(n == 1 ? fmt(i18n::tr("add the folder %s to the browser"), w.c_str()) : fmt(i18n::tr("add %d folders to the browser"), n));
+        parts.push_back(n == 1 ? fmt(i18n::tr("add the folder %s to the browser"), w.c_str()) : i18n::pluralf(n, "add %d folder to the browser", "add %d folders to the browser", n));
         break;
       case DropAction::LoadPicture:
         parts.push_back(ctx.targetName.empty() ? fmt(i18n::tr("load %s as the picture"), w.c_str())
@@ -453,9 +465,9 @@ Plan plan(const std::vector<Item>& items, const std::vector<browse::DropItem>& k
         break;
       case DropAction::NewInstrumentChannel:
         if (ctx.insertHere)
-          parts.push_back(n == 1 ? fmt(i18n::tr("insert a Multisampler channel playing %s here"), w.c_str()) : fmt(i18n::tr("insert %d Multisampler channels here"), n));
+          parts.push_back(n == 1 ? fmt(i18n::tr("insert a Multisampler channel playing %s here"), w.c_str()) : i18n::pluralf(n, "insert %d Multisampler channel here", "insert %d Multisampler channels here", n));
         else
-          parts.push_back(n == 1 ? fmt(i18n::tr("add a Multisampler channel playing %s"), w.c_str()) : fmt(i18n::tr("add %d Multisampler channels"), n));
+          parts.push_back(n == 1 ? fmt(i18n::tr("add a Multisampler channel playing %s"), w.c_str()) : i18n::pluralf(n, "add %d Multisampler channel", "add %d Multisampler channels", n));
         break;
       case DropAction::LoadInstrumentMap:
         parts.push_back(ctx.targetName.empty() ? fmt(i18n::tr("load %s into the Multisampler"), w.c_str())
@@ -466,13 +478,13 @@ Plan plan(const std::vector<Item>& items, const std::vector<browse::DropItem>& k
                                                : fmt(i18n::tr("replace %s with a Multisampler playing %s"), ctx.targetName.c_str(), w.c_str()));
         break;
       case DropAction::NewLayer:  // K-169
-        parts.push_back(n == 1 ? fmt(i18n::tr("add the layer %s with its channels"), w.c_str()) : fmt(i18n::tr("add %d layers"), n));
+        parts.push_back(n == 1 ? fmt(i18n::tr("add the layer %s with its channels"), w.c_str()) : i18n::pluralf(n, "add %d layer", "add %d layers", n));
         break;
       case DropAction::NewPatchChannel:  // K-333
         if (ctx.insertHere)
-          parts.push_back(n == 1 ? fmt(i18n::tr("insert a Patch Player channel playing %s here"), w.c_str()) : fmt(i18n::tr("insert %d Patch Player channels here"), n));
+          parts.push_back(n == 1 ? fmt(i18n::tr("insert a Patch Player channel playing %s here"), w.c_str()) : i18n::pluralf(n, "insert %d Patch Player channel here", "insert %d Patch Player channels here", n));
         else
-          parts.push_back(n == 1 ? fmt(i18n::tr("add a Patch Player channel playing %s"), w.c_str()) : fmt(i18n::tr("add %d Patch Player channels"), n));
+          parts.push_back(n == 1 ? fmt(i18n::tr("add a Patch Player channel playing %s"), w.c_str()) : i18n::pluralf(n, "add %d Patch Player channel", "add %d Patch Player channels", n));
         break;
       case DropAction::LoadPatch:
         parts.push_back(ctx.targetName.empty() ? fmt(i18n::tr("play %s on the Patch Player"), w.c_str()) : fmt(i18n::tr("play %s on %s"), w.c_str(), ctx.targetName.c_str()));
@@ -481,8 +493,15 @@ Plan plan(const std::vector<Item>& items, const std::vector<browse::DropItem>& k
         parts.push_back(ctx.targetName.empty() ? fmt(i18n::tr("replace the channel's instrument with a Patch Player playing %s"), w.c_str())
                                                : fmt(i18n::tr("replace %s with a Patch Player playing %s"), ctx.targetName.c_str(), w.c_str()));
         break;
+      case DropAction::NewScribeChannel:  // 0.8.0
+        if (ctx.targetName.empty())
+          parts.push_back(n == 1 ? fmt(i18n::tr("make a new Scribe with %s"), w.c_str()) : i18n::pluralf(n, "make %d new Scribe", "make %d new Scribes, one for each file", n));
+        else
+          parts.push_back(n == 1 ? fmt(i18n::tr("make a new Scribe below %s with %s"), ctx.targetName.c_str(), w.c_str())
+                                 : i18n::pluralf(n, "make %d new Scribe below %s", "make %d new Scribes below %s, one for each file", n, ctx.targetName.c_str()));
+        break;
       case DropAction::LoadDrumKit:  // K-162
-        parts.push_back(n == 1 ? fmt(i18n::tr("load the drum kit %s"), w.c_str()) : fmt(i18n::tr("load %d drum kits"), n));
+        parts.push_back(n == 1 ? fmt(i18n::tr("load the drum kit %s"), w.c_str()) : i18n::pluralf(n, "load %d drum kit", "load %d drum kits", n));
         break;
       case DropAction::OpenProject:
       case DropAction::None: break;
@@ -493,7 +512,7 @@ Plan plan(const std::vector<Item>& items, const std::vector<browse::DropItem>& k
     for (size_t k = 0; k < parts.size(); ++k) p.label += (k ? i18n::tr(" and ") : "") + parts[k];
     const int left = static_cast<int>(p.unsupported.size() + p.skipped.size());
     if (left == 1) p.label += i18n::tr(" (1 file left out)");
-    if (left > 1) p.label += fmt(i18n::tr(" (%d files left out)"), left);
+    if (left > 1) p.label += i18n::pluralf(left, " (%d file left out)", " (%d files left out)", left);
   } else if (!p.skipped.empty()) {
     p.label = fmt(i18n::tr("%s cannot be dropped here"), what(items, p.skipped).c_str());
   } else if (!p.unsupported.empty()) {

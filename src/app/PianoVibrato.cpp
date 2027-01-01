@@ -1,5 +1,6 @@
 // Gridline: the piano roll's Vibrato tool (K-262). See PianoVibrato.h.
 #include "PianoVibrato.h"
+#include "ButtonFace.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include "App.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::pianovib {
 
@@ -216,7 +218,7 @@ bool dragTo(Drag& d, ImVec2 m, const Box& b, bool fine, bool snap, std::vector<N
       break;
     }
     case Hit::FadeIn:
-      src.fadeIn = std::clamp(f - v0.delay, 0.0f, 1.0f - v0.delay);
+      src.fadeIn = gl::clampSafe(f - v0.delay, 0.0f, 1.0f - v0.delay);
       src.fadeInCurve = std::clamp(v0.fadeInCurve + curveDy, -1.0f, 1.0f);
       if (std::fabs(dy) < 4) src.fadeInCurve = v0.fadeInCurve;
       applyField(out, d.targets, start, [](NoteVibrato& v, const NoteVibrato& s) { v.fadeIn = s.fadeIn, v.fadeInCurve = s.fadeInCurve; }, src);
@@ -307,23 +309,25 @@ bool menuBody(App& a, std::vector<Note>& ns, const std::vector<size_t>& targets,
       }
     changed = true;
   };
-  // Shapes: a row of glyph buttons.
+  // Shapes: one of five, one joined row of glyphs (K-633).
   {
-    const float bs = ImGui::GetFrameHeight() + 6;
+    constexpr int n = static_cast<int>(vib::Shape::Count);
+    const float bs = ImGui::GetFrameHeight() + 6, h = ImGui::GetFrameHeight();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    for (int s = 0; s < static_cast<int>(vib::Shape::Count); ++s) {
-      if (s) ImGui::SameLine(0, 4);
+    const ImVec2 a0 = ImGui::GetCursorScreenPos();
+    ui::face::track(dl, a0, ImVec2(a0.x + bs * n, a0.y + h), 4.0f);
+    for (int s = 0; s < n; ++s) {
+      if (s) ImGui::SameLine(0, 0);
       ImGui::PushID(s);
       const ImVec2 p = ImGui::GetCursorScreenPos();
-      if (ImGui::InvisibleButton("##shape", ImVec2(bs, ImGui::GetFrameHeight()))) {
+      if (ImGui::InvisibleButton("##shape", ImVec2(bs, h))) {
         every([s](NoteVibrato& v) { v.shape = static_cast<uint8_t>(s); });
         label = "vibrato shape";
       }
       const bool on = cur.shape == s, hov = ImGui::IsItemHovered();
-      dl->AddRectFilled(p, ImVec2(p.x + bs, p.y + ImGui::GetFrameHeight()), on ? alpha(kViolet, 0.18f) : hov ? P.surface600 : P.surface700, 3.0f);
-      if (on) dl->AddRect(p, ImVec2(p.x + bs, p.y + ImGui::GetFrameHeight()), kViolet, 3.0f);
-      shapeGlyph(dl, static_cast<vib::Shape>(s), ImVec2(p.x + bs * 0.5f, p.y + ImGui::GetFrameHeight() * 0.5f), bs - 12, ImGui::GetFrameHeight() - 10,
-                 on ? kViolet : P.textDim);
+      const theme::FaceLook look = ui::face::segment(dl, ImVec2(p.x + 2, p.y + 2), ImVec2(p.x + bs - 2, p.y + h - 2), 3.0f, on, hov,
+                                                     ImGui::IsItemActive(), false, kViolet, "vibrato::shape");
+      shapeGlyph(dl, static_cast<vib::Shape>(s), ImVec2(p.x + bs * 0.5f, p.y + h * 0.5f), bs - 12, h - 10, look.text);
       if (hov) ui::Tooltip(i18n::tr(vib::shapeName(static_cast<vib::Shape>(s))));
       ImGui::PopID();
     }
@@ -444,7 +448,7 @@ bool toolbarStrip(App& a, std::vector<Note>* ns, const std::vector<size_t>& sele
     if (gDefault.depth == pr.depth && gDefault.rate == pr.rate && !gDefault.sync && gDefault.shape == pr.shape) pi = k;
   }
   ImGui::SetNextItemWidth(fh * 4.4f);
-  if (ImGui::BeginCombo("##vibpreset", pi >= 0 ? i18n::tr(vib::kPresets[pi].name) : i18n::tr("Custom"))) {
+  if (ui::FitBeginCombo("##vibpreset", pi >= 0 ? i18n::tr(vib::kPresets[pi].name) : i18n::tr("Custom"))) {
     for (int k = 0; k < vib::kPresetCount; ++k)
       if (ImGui::Selectable(i18n::tr(vib::kPresets[k].name), k == pi)) gDefault = vib::fromPreset(vib::kPresets[k]), label = "vibrato preset";
     ImGui::EndCombo();
@@ -460,7 +464,7 @@ bool toolbarStrip(App& a, std::vector<Note>* ns, const std::vector<size_t>& sele
   if (gDefault.sync) {
     int k = nearestValue(gDefault.rate);
     const std::string cur = valueName(kNoteValues[k]);
-    if (ImGui::BeginCombo("##vibvalue", cur.c_str(), ImGuiComboFlags_NoArrowButton)) {
+    if (ui::FitBeginCombo("##vibvalue", cur.c_str(), ImGuiComboFlags_NoArrowButton)) {
       for (int i = 0; i < kNoteValueCount; ++i)
         if (ImGui::Selectable(valueName(kNoteValues[i]).c_str(), i == k)) gDefault.rate = kNoteValues[i], label = "vibrato rate";
       ImGui::EndCombo();

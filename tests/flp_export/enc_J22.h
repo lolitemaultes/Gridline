@@ -146,6 +146,22 @@ inline void testEncJ22() {
   expect(defaultsDecode("Kepler", "gl.dcosynth"), "J22 Kepler: defaults decode");
   expect(moved("Kepler", "gl.dcosynth", {{dc::DcCutoff, 0.4f}, {dc::DcArpQuantize, 1}, {dc::DcChorusGate, 1}}), "J22 Kepler: native round trip");
   expect(defaultsDecode("Kepler Exo", "gl.dcosynth"), "J22 Kepler Exo: defaults decode");
+  {  // K-535: the delay feedback filter is stored as its choice index (3 = Off): only Off is the unconfirmed path, so a
+     // High pass / Band pass delay imports exactly (read as a 0..1 position, every type but Low pass was taken for Off)
+    auto importExact = [](float type) {
+      gl::PluginState g = decodedDefaults("Kepler Exo", "gl.dcosynth");
+      if (g.params.empty()) return -1;
+      g.params[static_cast<size_t>(dc::DcDlyOn)] = 1, g.params[static_cast<size_t>(dc::DcDlyFbType)] = type;
+      const enc::Encoder* e = enc::findEncoder("Kepler Exo", g.type);
+      Bytes t = e->defaults();
+      const enc::Result r = enc::encode(g, "Kepler Exo", &t, ctx());
+      gl::flp::PluginMapping m;
+      if (!r.hasState || !enc::decodeState("Kepler Exo", r.state, m, ctx())) return -1;
+      return m.exact ? 1 : 0;
+    };
+    expect(importExact(1) == 1 && importExact(2) == 1 && importExact(0) == 1, "J22 Kepler Exo: High pass / Band pass / Low pass delay filters import exactly");
+    expect(importExact(3) == 0, "J22 Kepler Exo: the Off delay filter path stays marked inexact");
+  }
   expect(moved("Kepler Exo", "gl.dcosynth", {{dc::DcCutoff, 0.4f}, {dc::DcMxSrc1, 3}, {dc::DcMxDst1, dc::kDcDestDco2Pitch}, {dc::DcMxSrc1 + 2, 5}, {dc::DcMxDst1 + 2, 38}}),
          "J22 Kepler Exo: native round trip (matrix rows)");
   {

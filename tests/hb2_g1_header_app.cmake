@@ -5,8 +5,13 @@
 # pushed past it), and no band row left between the header and the editor (B2GAP: the editor's visible canvas
 # starts right under the header). At interface scale 1 and 2, at the default window size and at the smallest
 # (50 %) in an 800 x 600 window. The header is read with the core's "hdrlayout" dev input.
-#   cmake -DAPP=<gridline-app> -DOUT=<dir> -P hb2_g1_header_app.cmake
+#   cmake -DAPP=<gridline-app> -DOUT=<dir> [-DTHEMES=<dark;light;x2;small;x2small>] -P hb2_g1_header_app.cmake
+# K-526: ctest runs it as five parts, one per THEMES entry (all five took ~17 min in one test, past its 30 min
+# limit under ctest -j4); the checks per run are the same.
 cmake_minimum_required(VERSION 3.16)
+if(NOT DEFINED THEMES)
+  set(THEMES dark light x2 small x2small)
+endif()
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 set(ENV{SDL_AUDIODRIVER} "dummy")
@@ -52,7 +57,7 @@ set(plain gl.slicer gl.kick gl.snare gl.hat gl.clap gl.fm gl.sampler gl.midiout 
 set(fitted 0)  # runs where the switches start right at the header's left edge (the strip drawn smaller to fit)
 foreach(type IN LISTS strip paged plain)
   # dark, light: scale 1, default size; x2: scale 2; small: scale 1 at 50 %; x2small: scale 2 at 50 %
-  foreach(theme dark light x2 small x2small)
+  foreach(theme IN LISTS THEMES)
     set(extra "")
     set(c full)
     set(size 1440x900)
@@ -109,7 +114,12 @@ foreach(type IN LISTS strip paged plain)
           set(swx "${CMAKE_MATCH_1}")
           set(hassw 1)
         endif()
-        check("${tag}: the editor's switches are on the header" hassw EQUAL 1)
+        # K-543: on the header row, or (fold 2: no room on the row) in the editor's own body, never on a second row
+        set(inbody 0)
+        if(l MATCHES " fold 2 ")
+          set(inbody 1)
+        endif()
+        check("${tag}: the editor's switches are on the header or (fold 2) in its body" hassw EQUAL 1 OR inbody EQUAL 1)
         if(hassw AND hasleft)
           # the first switch starts at the header's left edge or right of it: nothing pushed past it and cut off
           check("${tag}: the switches start inside the header (${swx} against its left edge ${left})" swx GREATER_EQUAL left)

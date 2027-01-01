@@ -5,6 +5,7 @@
 // layout tests (tests/test_dialog_layout.cpp) run it headless.
 #pragma once
 #include <cstdint>
+#include <string>
 #include "../../third_party/imgui/imgui.h"
 
 struct ImGuiWindow;
@@ -39,7 +40,20 @@ ImVec2 FitDialogSize(ImVec2 want);
 // Before Begin(): centre the next dialog in the work area with size `want`
 // clamped to the screen (`cond` for both), and cap its size at DialogArea()
 // (pass the dialog's own minimum; it is clamped to the area too).
+// K-849: a window the user can resize (`want` has both sizes, `cond` is Appearing) opens at the size the
+// user last gave it instead of `want`, cut to the screen it opens on. A SetNextWindowSize(Always) after this wins.
 void PlaceNextDialog(ImVec2 want, ImGuiCond cond = ImGuiCond_Appearing, ImVec2 minSize = ImVec2(0, 0));
+// K-849: the sizes the user gave those windows, one "name=WxH" per line (kept in the settings, for every
+// layout). Only a resize by the user is noted, never a size cut to a small screen.
+const std::string& DialogSizes();
+// The part of PlaceNextDialog that keeps the size, for a window that places itself: pass it to
+// SetNextWindowSizeConstraints (with the room on screen as the largest size).
+void KeepUserSize(ImGuiSizeCallbackData* data);
+void SetDialogSizes(const std::string& text);
+// Once a frame, between those sizes and the ones a window stores in its settings. `seen` belongs to that window: what
+// it last read or stored (a host can hold several Gridlines, all with these sizes). A setting changed since then
+// is taken over; true: the user gave a window a new size (and let go of it): store `seen`.
+bool SyncDialogSizes(const std::string& stored, std::string& seen);
 // Body of an auto-sizing dialog (ImGuiWindowFlags_AlwaysAutoResize): as large
 // as its content, but never taller than leaves room for the footer
 // (DialogFooterHeight(footerRows)) inside DialogMaxHeight(); beyond that the
@@ -53,6 +67,9 @@ void BeginDialogBody(const char* id, int footerRows = 1);
 // centred, as PlaceNextDialog placed it, while its first frames find its height.
 void SettleDialogCentred();
 void EndDialogBody();
+// K-677: keeps an auto-sizing window (or dialog body) at least `width` px of content wide. A section as wide as the
+// room it finds ends at the widest row's own end otherwise, its frame on that row.
+void HoldContentWidth(float width);
 // K-442: the height a fixed scrolling list (a bordered child) of an auto-sizing dialog may take where
 // it is about to be placed: `want`, or less so the dialog (the list, `after` px of rows below it,
 // the footer of `footerRows`) still fits DialogArea(); never under `minH`. For a dialog with one
@@ -70,11 +87,6 @@ float DialogListHeight(float want, float after = 0.0f, int footerRows = 1, float
 ImVec2 ClampWindowPos(ImVec2 pos, ImVec2 size, ImVec2 areaMin, ImVec2 areaMax, bool dragging);
 // The work area of the main viewport (between the top bar and the status bar).
 void WorkArea(ImVec2& areaMin, ImVec2& areaMax);
-// clips-audit (P6): the room a floating editor (instrument, effect) opens in. The work area, ending above
-// a band the layout keeps visible under its editors (Clips' clip and device band: an editor over it hid
-// the band's title row and the window button that closes it again). SetEditorFloor(0): no such band.
-void SetEditorFloor(float y);
-bool EditorRoom(ImVec2& areaMin, ImVec2& areaMax);  // true when a floor shortens it
 // Right after Begin(): the current window is clamped from now on, before each
 // frame's layout (and at once on the frame it appears).
 void TrackWindowInViewport();
@@ -101,6 +113,8 @@ float FormColumn(const char* const* labels, int count, float minX, float maxX, f
 // Dim form label fitted to end `gap` before column `x` (ellipsis + full-text
 // tooltip when cut), then SameLine(x) so the control starts on the column.
 void FormLabelFit(const char* label, float x, ImU32 col, float gap = 12.0f);
+// K-475 A8b: called with each form label FormLabelFit draws (the accessibility tree's labelled field), nullptr = none.
+void setFormLabelHook(void (*fn)(const char* label));
 // K-112b: the Logic layout's forms. While set, FormLabelFit ends each label at the column
 // (right-aligned), and every row of a section (BeginSection) starts at `column`, so a row without
 // a label (a checkbox, a note) lines up with the controls. 0 turns it off.
@@ -118,5 +132,8 @@ bool TextFit(const char* text, float maxW, ImU32 col, bool framed = false);
 // TextFit for paths: the ellipsis goes in the middle, so the root and the last
 // folders stay readable; when cut, hovering shows the whole path.
 bool PathFit(const char* text, float maxW, ImU32 col, bool framed = false);
+// K-677: the text PathFit shows. A path loses whole folders in the middle ("/home/you/…/Kick"); a name is cut only when
+// the last one alone does not fit. A web address keeps its site; a text that is no path is cut in the middle.
+std::string FitPath(const std::string& text, float maxW);
 
 }  // namespace gl::ui

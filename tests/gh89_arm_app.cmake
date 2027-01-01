@@ -1,6 +1,6 @@
 # Gridline: GitHub #89, the mixer's Arm button arms a track and the track then records, in the real app
 # (hidden, isolated config and HOME, SDL's dummy audio driver: its input is silence, never a microphone),
-# in all four layouts. Settings start as a new installation has them: no input device chosen. A real
+# in Studio and the Tracker. Settings start as a new installation has them: no input device chosen. A real
 # click on the mixer inspector's Arm button (its Input still "(none)") must light it ("Armed"), give the
 # track an input, choose the computer's default input device (before, the track was armed with no device
 # open, so nothing could ever record), and a recording then makes a take on that track.
@@ -12,7 +12,7 @@ function(fail what)
   message(FATAL_ERROR "FAIL: ${what}\n${out}")
 endfunction()
 
-foreach(lay studio live logic tracker)
+foreach(lay studio tracker)
   set(dir "${OUT}/${lay}")
   file(MAKE_DIRECTORY "${dir}/cfg/gridline" "${dir}/home")
   set(ENV{SDL_AUDIODRIVER} "dummy")
@@ -26,9 +26,8 @@ foreach(lay studio live logic tracker)
   if(DEFINED SHOTS)
     set(shot "31 shot \"${SHOTS}/gh89_${lay}_armed.ppm\"\n")
   endif()
-  # Studio: a real click on the mixer inspector's Arm. The other layouts have no mixer inspector; their
-  # arm controls (the strips' record dots, the track headers, the Record window) arm the same way as the
-  # strip's record dot does here ("recmore arm").
+  # Studio: a real click on the mixer inspector's Arm. The Tracker has no mixer inspector; its arm
+  # controls arm the same way as the strip's record dot does here ("recmore arm").
   if(lay STREQUAL "studio")
     set(arm "22 atitem \"Arm\"\n24 down 0\n25 up 0\n")
     set(lit "34 atitem \"Armed\"\n")

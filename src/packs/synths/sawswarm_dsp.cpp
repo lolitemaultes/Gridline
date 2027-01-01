@@ -28,23 +28,35 @@
 #include "va_fx.h"
 #include "va_voice.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths::va {
 
 namespace {
+
+// K-481: the output DC blocker, settling to exact silence: once its input is exactly zero and what is left of the
+// previous sound is below -120 dB, it resets, so a silent engine writes zeros (and resting it changes nothing).
+inline double dcOut(dsp::DcBlock& d, double x) {
+  if (x == 0.0 && std::fabs(d.x1) < 1e-6 && std::fabs(d.y1) < 1e-6) {
+    d.reset();
+    return 0.0;
+  }
+  return d.process(x);
+}
+
 
 constexpr int kVoices = 24;
 constexpr int kStack = 8;
 // LFO tempo divisions (in 16th notes): 1/16, 2/16, 3/16, 1/4, 2/4, 3/4, 4/4, 8/4, 16/4, 32/4.
 constexpr double kLfoDivs[10] = {1, 2, 3, 4, 8, 12, 16, 32, 64, 128};
 
-inline int idx(float v, int n) { return std::clamp(static_cast<int>(v * static_cast<float>(n - 1)), 0, n - 1); }  // normalized knob → step (truncated)
+inline int idx(float v, int n) { return gl::clampSafe(static_cast<int>(v * static_cast<float>(n - 1)), 0, n - 1); }  // normalized knob → step (truncated)
 // Reference time law: max(50·v⁴, 1 ms) seconds.
 inline double quart50(double v) {
   v = std::clamp(v, 0.0, 1.0);
   return std::max(50.0 * v * v * v * v, 0.00101);
 }
-inline int pick(float v, int n) { return std::clamp(static_cast<int>(std::lround(v)), 0, n - 1); }        // choice index
+inline int pick(float v, int n) { return gl::clampSafe(static_cast<int>(std::lround(v)), 0, n - 1); }        // choice index
 
 struct Voice {
   bool on = false, held = false, octave = false;
@@ -99,6 +111,14 @@ class SawSwarm final : public Generator {
           v.note = v.vx.id = n->id;  // K-193: the response moves on smoothly to the held key
           glideTo(v, n->pitch, true);
         }
+        // K-535: the octave voice moves back with it; it stayed on the released key, so the last
+        // key's release never reached it and it went on sounding.
+        Voice& o = v_[1];
+        if (o.on && o.held && o.octave) {
+          o.id = n->id;
+          o.note = o.vx.id = n->id;
+          glideTo(o, n->pitch, true);
+        }
         return;
       }
     }
@@ -127,10 +147,12 @@ class SawSwarm final : public Generator {
     for (auto& v : v_) v.on = false;
     dly_.clear();
     rev_.clear();
+    dcL_.reset(), dcR_.reset();
   }
 
   void configure(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx) override {
     sr_ = ctx.sampleRate;
+    dcL_.setFreq(sr_, 5.0), dcR_.setFreq(sr_, 5.0);
     tempo_ = ctx.tempo;
     for (size_t k = 0; k < base_.size(); ++k) {
       const float x = k < s.params.size() ? s.params[k] : 0.f;
@@ -154,7 +176,7 @@ class SawSwarm final : public Generator {
       else if (src == 3) val = bend_;
       else if (src - 4 < kSwCcCount) val = kSwCc[src - 4] == 1 ? cc1 : cc_[static_cast<size_t>(kSwCc[src - 4])];
       const size_t d = static_cast<size_t>(dst);
-      eff_[d] = static_cast<float>(std::clamp(eff_[d] + amt * val * (hi_[d] - lo_[d]), static_cast<double>(lo_[d]), static_cast<double>(hi_[d])));
+      eff_[d] = static_cast<float>(gl::clampSafe(eff_[d] + amt * val * (hi_[d] - lo_[d]), static_cast<double>(lo_[d]), static_cast<double>(hi_[d])));
     }
     mono_ = P(SwMono) >= 0.5f;
     const bool arp = P(SwArpOn) >= 0.5f;
@@ -343,8 +365,10 @@ class SawSwarm final : public Generator {
           oR += sR * lvl * (pv2 < 0 ? 1.0 + pv2 : 1.0);
         }
       }
-      L[i] += static_cast<float>(oL * level);
-      R[i] += static_cast<float>(oR * level);
+      // K-481 (user decision, 2026-12-14): AC-coupled output. The saws restart at each note and hard sync
+      // cuts them short, so enveloped notes carry a mean (up to 21 % of full scale with sync at 0.15).
+      L[i] += static_cast<float>(dcOut(dcL_, oL * level));
+      R[i] += static_cast<float>(dcOut(dcR_, oR * level));
     }
     cho_.process(L, R, n);
     ph_.process(L, R, n);
@@ -362,7 +386,7 @@ class SawSwarm final : public Generator {
     for (int m = 0; m < kSwModSlots; ++m)
       if (std::lround(base_[static_cast<size_t>(SwModSrc1 + m)]) == 1 && std::lround(base_[static_cast<size_t>(SwModDest1 + m)]) == i)
         x += static_cast<float>(base_[static_cast<size_t>(SwModAmt1 + m)] * v.vel * (hi_[static_cast<size_t>(i)] - lo_[static_cast<size_t>(i)]));
-    return std::clamp(x, lo_[static_cast<size_t>(i)], hi_[static_cast<size_t>(i)]);
+    return gl::clampSafe(x, lo_[static_cast<size_t>(i)], hi_[static_cast<size_t>(i)]);
   }
 
   // K-193: the key a voice follows for expression; an arpeggiated step follows the held key it plays.
@@ -474,6 +498,7 @@ class SawSwarm final : public Generator {
   Phaser ph_;
   StereoDelay dly_;
   Reverb rev_;
+  dsp::DcBlock dcL_, dcR_;  // K-481
   double sr_ = 44100, tempo_ = 120, gLfo_ = 0;
   uint32_t gCycle_ = 0;
   bool mono_ = false, arpOn_ = false;

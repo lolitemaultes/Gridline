@@ -154,6 +154,8 @@ struct juice_agent {
 
 	thread_t resolver_thread;
 	bool resolver_thread_started;
+	// Gridline change (K-839): set by the resolver thread as the last thing it does
+	atomic(bool) resolver_thread_done;
 };
 
 juice_agent_t *agent_create(const juice_config_t *config);
@@ -161,6 +163,7 @@ void agent_destroy(juice_agent_t *agent);
 
 int agent_gather_candidates(juice_agent_t *agent);
 int agent_resolve_servers(juice_agent_t *agent);
+bool agent_is_resolving(juice_agent_t *agent); // Gridline change (K-839)
 int agent_get_local_description(juice_agent_t *agent, char *buffer, size_t size);
 int agent_set_remote_description(juice_agent_t *agent, const char *sdp);
 int agent_add_remote_candidate(juice_agent_t *agent, const char *sdp);

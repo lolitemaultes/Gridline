@@ -1,0 +1,19 @@
+# K-482 H1 ratchet: each view's path coverage may only improve. view <TAB> app flags <TAB> min named share (per mille)
+# <TAB> max implicit <TAB> max duplicates. Lower a number here only when a view got better (never raise one).
+default		1000	0	0
+mixer	--show mixer	1000	0	0
+piano	--show piano	1000	0	0
+settings	--show settings	1000	0	0
+export	--show export	1000	0	0
+launcher	--show launcher	1000	0	0
+wizard	--show wizard	1000	0	0
+tour	--show tour	1000	0	0
+chan1	--chan 1	1000	0	0
+fx	--fx 1 0	1000	0	0
+plasma	--plugin gl.plasma	1000	0	0
+eq	--plugin gl.eq	1000	0	0
+keys	--plugin gl.keys	1000	0	0
+terrace	--plugin gl.terrace	1000	0	0
+slicer	--plugin gl.slicer	1000	0	0
+
+splitter	--plugin gl.splitter	1000	0	0

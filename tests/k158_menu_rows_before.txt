@@ -1,5 +1,6 @@
 # The rows of Gridline's menus before they were made compact: "<menu>|<row>" (submenus and items).
 # tests/k77_menu_order_app.cmake checks that each is still in its menu. Taken with --menu <name>.
+# K-626 (2026-12): the two rows that named the stereo separation say "Width", as the knob does.
 add|8 playlist tracks
 add|Audio file as sampler...
 add|Automation clip for the last moved control
@@ -350,7 +351,7 @@ file|Quit
 file|Recent collaborative projects
 file|Render again with the last settings...
 file|Render to file (WAV, FLAC, MP3, Ogg)...
-file|Revert to last backup
+file|Revert to last version
 file|Save
 file|Save as template...
 file|Save as...
@@ -496,7 +497,7 @@ mixer|Sidechain this track to selected only
 mixer|Solo
 mixer|Solo alone (without the tracks feeding it)
 mixer|Spectral
-mixer|Stereo separation
+mixer|Width
 mixer|Strip EQ
 mixer|Swap left and right
 mixer|Track latency
@@ -509,7 +510,7 @@ mixer|Unroute tracks routed to this track
 mixer|Utility
 mixer|Visual
 mixer|Volume
-mixer|Volume, pan and stereo separation
+mixer|Volume, pan and width
 mixer|Wide
 mixer|Widest
 options|1 bar
@@ -535,7 +536,7 @@ options|Auto scrolling in pattern editors
 options|Automatic
 options|Automation (controller moves)
 options|Automation clips
-options|Backup settings...
+options|Versions and recovery...
 options|Chord
 options|Chord mode
 options|Colemak
@@ -1371,10 +1372,10 @@ rack|Every 4 steps
 rack|Every 8 steps
 rack|Every step
 rack|Fill selected
-rack|Freeze selected
+rack|Freeze selected channels
 rack|Generic
 rack|Gradient (first to last)
-rack|Hibernate selected
+rack|Hibernate selected channels
 rack|Imported
 rack|Instrument
 rack|Kick › Attack

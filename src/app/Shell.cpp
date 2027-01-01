@@ -10,6 +10,7 @@
 #include <cstring>
 #include <map>
 #include "../../third_party/imgui/imgui_internal.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::shell {
 
@@ -18,7 +19,7 @@ namespace gl::shell {
 std::vector<unsigned char> markCoverage(int size) {
   auto inside = [](double x, double y) {
     const double U = 120, R = 28;
-    double cx = std::clamp(x, R, U - R), cy = std::clamp(y, R, U - R);
+    double cx = gl::clampSafe(x, R, U - R), cy = gl::clampSafe(y, R, U - R);
     if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > R * R) return false;
     for (double c : {40.0, 80.0}) {
       if (std::fabs(x - c) <= 5 && y >= 24 && y <= 96) return false;
@@ -104,57 +105,9 @@ BuiltNodes gBuilt;
 }  // namespace
 const BuiltNodes& builtNodes() { return gBuilt; }
 
-// K-79 Live: the editors across the full width at the bottom, the browser left of
-// the rest, the main view (playlist with the live pads behind it) over the mixer.
-static void buildLiveLayout(ImGuiID dockspace, ImVec2 size, const char* alsoLeft) {
-  const layout::LiveLayout L = layout::liveLayout(size.x, size.y);
-  ImGuiID bottom, top, left, rest, mixerNode, mainNode;
-  ImGui::DockBuilderSplitNode(dockspace, ImGuiDir_Down, L.bottomFrac, &bottom, &top);
-  ImGui::DockBuilderSplitNode(top, ImGuiDir_Left, L.browserFrac, &left, &rest);
-  ImGui::DockBuilderSplitNode(rest, ImGuiDir_Down, L.mixerFrac, &mixerNode, &mainNode);
-  ImGui::DockBuilderDockWindow("Browser", left);
-  ImGui::DockBuilderDockWindow("Undo history", left);
-  ImGui::DockBuilderDockWindow("Chat", left);
-  if (alsoLeft) ImGui::DockBuilderDockWindow(alsoLeft, left);
-  ImGui::DockBuilderDockWindow("Playlist", mainNode);
-  ImGui::DockBuilderDockWindow("Live pads", mainNode);
-  ImGui::DockBuilderDockWindow("Mixer", mixerNode);
-  ImGui::DockBuilderDockWindow("Piano roll", bottom);
-  ImGui::DockBuilderDockWindow("###channelsettings", bottom);
-  ImGui::DockBuilderDockWindow("Channel rack", bottom);
-  gBuilt = {mainNode, bottom, 0, mixerNode, left};
-}
-
-// K-79 Logic: the browser left, a right column for lists, the playlist in the centre over
-// one bottom pane that the mixer and the editors share (one shown at a time).
-static void buildLogicLayout(ImGuiID dockspace, ImVec2 size, const char* alsoLeft) {
-  const layout::LogicLayout L = layout::logicLayout(size.x, size.y);
-  ImGuiID left, rest, right, centre, bottom, mainNode;
-  ImGui::DockBuilderSplitNode(dockspace, ImGuiDir_Left, L.browserFrac, &left, &rest);
-  ImGui::DockBuilderSplitNode(rest, ImGuiDir_Right, L.rightFrac, &right, &centre);
-  ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, L.bottomFrac, &bottom, &mainNode);
-  ImGui::DockBuilderDockWindow("Browser", left);
-  if (alsoLeft) ImGui::DockBuilderDockWindow(alsoLeft, left);
-  ImGui::DockBuilderDockWindow("Undo history", right);
-  ImGui::DockBuilderDockWindow("Playlist", mainNode);
-  ImGui::DockBuilderDockWindow("Mixer", bottom);
-  ImGui::DockBuilderDockWindow("Piano roll", bottom);
-  ImGui::DockBuilderDockWindow("Channel rack", bottom);
-  gBuilt = {mainNode, bottom, right, bottom, left};
-}
-
-workspace::Rect buildLayout(layout::Preset preset, ImGuiID dockspace, ImVec2 size, int channels, const char* alsoLeft) {
-  if (preset == layout::Preset::Studio || preset == layout::Preset::Tracker) {
-    gBuilt = {};
-    return buildDefaultLayout(dockspace, size, channels, alsoLeft);
-  }
-  ImGui::DockBuilderRemoveNode(dockspace);
-  ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
-  ImGui::DockBuilderSetNodeSize(dockspace, size);
-  if (preset == layout::Preset::Live) buildLiveLayout(dockspace, size, alsoLeft);
-  else buildLogicLayout(dockspace, size, alsoLeft);
-  ImGui::DockBuilderFinish(dockspace);
-  return {};
+workspace::Rect buildLayout(layout::Preset, ImGuiID dockspace, ImVec2 size, int channels, const char* alsoLeft) {
+  gBuilt = {};
+  return buildDefaultLayout(dockspace, size, channels, alsoLeft);
 }
 
 // Keeps the docked workspace usable while the window is resized. ImGui keeps
@@ -184,7 +137,7 @@ void fitDockTree(ImGuiDockNode* node, ImVec2 scale, ImVec2 avail) {
     const float minPx = axis == 0 ? 180.0f : 120.0f;  // K-79: a mixer or editor row under the main view
     float maxPx = std::max(parent * 0.5f, 1.0f);
     if (axis == 0 && hostsWindow(side, "Browser")) maxPx = std::min(maxPx, 340.0f);  // sidebar stays a sidebar
-    v = std::clamp(v, std::min(minPx, parent * 0.5f), std::max(maxPx, std::min(minPx, parent * 0.5f)));
+    v = gl::clampSafe(v, std::min(minPx, parent * 0.5f), std::max(maxPx, std::min(minPx, parent * 0.5f)));
     side->SizeRef[axis] = std::floor(v);
   }
   ImVec2 a0 = avail, a1 = avail;

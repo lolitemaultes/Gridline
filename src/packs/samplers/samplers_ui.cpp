@@ -3,6 +3,8 @@
 //                    tabs (sample with loop markers, zone, program, modulation)
 //   Scratch Sampler: stage (sample card · move card: upright region axis, curve, mute lane, move
 //                    tiles) and inspector (Keys · Timing · Sound)
+#include "app/PluginUI.h"
+#include "app/GsfLive.h"
 #include <algorithm>
 #include "../../core/PluginBrand.h"
 #include "../../core/ThreadName.h"
@@ -42,6 +44,8 @@
 #include <complex>
 #include <type_traits>
 #include "sampler_dusk_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::samplers {
 
@@ -337,12 +341,12 @@ void scPair(App& a, const PluginTarget& t, const dusk::Canvas& cv, int param, fl
     const ImVec2 p0 = cv.p(x + static_cast<float>(i) * (bw + gap), y), p1 = cv.p(x + static_cast<float>(i) * (bw + gap) + bw, y + h);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##scpair", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) a.doc.setParam(pid, static_cast<double>(i), false);
+    const bool scpairHit = ImGui::InvisibleButton("##scpair", ImVec2(p1.x - p0.x, p1.y - p0.y)); pui::nameParamItem(pid, i); if (scpairHit && i != cur) a.doc.setParam(pid, static_cast<double>(i), false);
     const bool hov = ImGui::IsItemHovered();
     if (i == 0) pui::devItemHere(pid);
     pui::paramMenuItem(a, pid, *desc);
     dusk::segFace(cv, p0, p1, i == cur, hov, i == 0 ? l0 : l1, 10.0f);
-    if (hov) a.setHint(desc->name + ": " + desc->choices[static_cast<size_t>(i)]);
+    if (hov) a.setHint(std::string(i18n::trParam(desc->name)) + ": " + i18n::tr(desc->choices[static_cast<size_t>(i)].c_str()));
     ImGui::PopID();
   }
   ImGui::PopID();
@@ -354,6 +358,7 @@ bool scButton(const dusk::Canvas& cv, App& a, const char* id, float x, float y, 
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, label);  // K-475 A8c: named by its shown label (a menu's too)
   const bool hov = ImGui::IsItemHovered();
   if (!chevron) {
     dusk::segFace(cv, p0, p1, false, hov, label, 10.0f);
@@ -404,6 +409,7 @@ void scCurve(App& a, const PluginTarget& t, const dusk::Canvas& cv, ScratchData&
   auto yAt = [&](float my) { return std::clamp(1 - (my - p0.y - pad) / (H - 2 * pad), 0.0f, 1.0f); };
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##curve", ImVec2(W, H));
+  gsf::live::item("curve");
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   // Grid: the 16 steps (every 4th stronger), quarters across.
   for (int s = 0; s <= kMuteSteps; ++s) {
@@ -458,7 +464,7 @@ void scCurve(App& a, const PluginTarget& t, const dusk::Canvas& cv, ScratchData&
     if (i > 0 && i + 1 < mv.pts.size()) {
       float tt = tAt(io.MousePos.x);
       if (ed.snap) tt = std::round(tt * kMuteSteps) / kMuteSteps;
-      pt.t = std::clamp(tt, mv.pts[i - 1].t + 0.005f, mv.pts[i + 1].t - 0.005f);
+      pt.t = gl::clampSafe(tt, mv.pts[i - 1].t + 0.005f, mv.pts[i + 1].t - 0.005f);
     }
     if (o.t != pt.t || o.y != pt.y) commitScratch(a, t, d, "move point", mergeKey(t, 3001));
   }
@@ -478,6 +484,12 @@ void scCurve(App& a, const PluginTarget& t, const dusk::Canvas& cv, ScratchData&
     ed.dragPt = -1;
     commitScratch(a, t, d, "delete move point");
   }
+  {  // K-538 (--dev-input "sdlpt / pts scratch.move"): the points where they are drawn
+    pui::DevPoints dp;
+    dp.x0 = px(0), dp.y0 = p0.y + pad, dp.x1 = px(1), dp.y1 = p1.y - pad, dp.drag = ed.dragPt, dp.hot = hit;
+    for (const auto& q : mv.pts) dp.pts.push_back({q.t, q.y, 0.0}), dp.at.emplace_back(px(q.t), py(q.y));
+    pui::devPointsSet("scratch.move", dp);
+  }
   static int menuPt = -1;
   if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && hit >= 0) {
     menuPt = hit;
@@ -488,7 +500,7 @@ void scCurve(App& a, const PluginTarget& t, const dusk::Canvas& cv, ScratchData&
       static const char* names[] = {"Linear", "Smooth", "Ease in", "Ease out", "Hold"};
       ImGui::TextDisabled("%s", i18n::tr("Segment shape"));
       for (int c = 0; c <= CurveHold; ++c)
-        if (ImGui::MenuItem(names[c], nullptr, mv.pts[static_cast<size_t>(menuPt)].curve == c)) {
+        if (ImGui::MenuItem(i18n::tr(names[c]), nullptr, mv.pts[static_cast<size_t>(menuPt)].curve == c)) {
           mv.pts[static_cast<size_t>(menuPt)].curve = c;
           commitScratch(a, t, d, "point shape");
         }
@@ -509,6 +521,7 @@ void scCurve(App& a, const PluginTarget& t, const dusk::Canvas& cv, ScratchData&
   const ImVec2 l0(px(0), cv.p(0, laneY).y), l1(px(1), cv.p(0, laneY + scg::kLaneH).y);
   ImGui::SetCursorScreenPos(l0);
   ImGui::InvisibleButton("##mutes", ImVec2(l1.x - l0.x, l1.y - l0.y));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Mute lane"));  // K-475 A8c: the moves' mutes (pointer edits)
   if (ImGui::IsItemClicked()) {
     const int s = std::clamp(static_cast<int>(tAt(io.MousePos.x) * kMuteSteps), 0, kMuteSteps - 1);
     mv.mutes ^= 1u << s;
@@ -534,6 +547,7 @@ void scAxis(App& a, const dusk::Canvas& cv, const Sample* smp, float s0, float s
   const float pad = cv.d(8.0f);
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##scaxis", ImVec2(p1.x - p0.x, p1.y - p0.y));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Time axis"));  // K-475 A8c
   if (ImGui::IsItemHovered())
     a.setHint(speed ? "Speed axis: forward 2x at the top, stopped in the middle, reverse 2x at the bottom (the head wraps inside Start..End)"
                     : "The region between Start and End, upright: the curve's height is the place in it (End at the top)");
@@ -628,7 +642,7 @@ void editorScratch(App& a, const PluginTarget& t, float width) {
   {
     const float bx1 = kInX + kInW - kBtnW, bx0 = bx1 - kBtnGap - kBtnW, by = kRowA + 6;
     const PluginTarget tt = t;
-    if (scButton(cv, a, "##scload", bx0, by, kBtnW, kCtlH, i18n::tr("Load..."), i18n::tr("Load a sample to scratch (or drop one on the waveform)"))) {
+    const bool scloadHit = scButton(cv, a, "##scload", bx0, by, kBtnW, kCtlH, i18n::tr("Load..."), i18n::tr("Load a sample to scratch (or drop one on the waveform)")); gsf::live::item("loadSample"); if (scloadHit) {
       openDialog(a, "Load sample", kAudioExts, [&a, tt](const std::string& p) {
         const PluginState* cur = tt.state(a.doc.song());
         if (!cur) return;
@@ -774,6 +788,7 @@ void editorScratch(App& a, const PluginTarget& t, float width) {
     const ImVec2 r0 = cv.p(kInX, ty), r1 = cv.p(kInX + kInW, ty + kTileH);
     ImGui::SetCursorScreenPos(r0);
     ImGui::InvisibleButton("##movekeys", ImVec2(r1.x - r0.x, r1.y - r0.y));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Move keys"));  // K-475 A8c: the keys that pick a move (pointer)
     const bool khov = ImGui::IsItemHovered();
     const int octave = scRootOctave(st);
     const int under = gl::toIntClamped(std::floor((io.MousePos.x - r0.x) / cv.d(pitch)), 0, 11);  // no mouse: -FLT_MAX

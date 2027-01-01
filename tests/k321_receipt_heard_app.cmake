@@ -1,0 +1,120 @@
+# Gridline - K-321h (0.8.0): Heard in the real app (gridline_track_receipt_fixture "heard": the
+# Master stem read 1-3 s, loud, then the Drums stem read 0-4 s at -80 dB: 4 s of the original read,
+# 2 s of it heard):
+#   1. before Heard: the song is 4.0 s, up to 15 s, nothing heard yet;
+#   2. "Measure what is heard" listens (the mix, its null check, the mix without the song): 2.0 s
+#      heard, the mix nulls against itself, the floor stays at -60 dB;
+#   3. a licence based on what is heard: 2.0 s, up to 2 s;
+#   4. with that basis kept, Calculate runs in two steps, and its results count what is heard.
+#   cmake -DAPP=<gridline-app> -DFIXTURE=<gridline_track_receipt_fixture> -DOUT=<dir> -P k321_receipt_heard_app.cmake
+cmake_minimum_required(VERSION 3.18)
+file(REMOVE_RECURSE "${OUT}")
+file(MAKE_DIRECTORY "${OUT}")
+set(ENV{SDL_AUDIODRIVER} "dummy")
+set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
+set(ENV{GRIDLINE_NO_NETWORK} "1")
+set(ENV{GRIDLINE_TRACK_RECEIPT_DEMO} "results")
+set(cfg "${OUT}/cfg")
+file(MAKE_DIRECTORY "${cfg}/gridline" "${cfg}/home")
+file(WRITE "${cfg}/gridline/settings.json"
+     "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layout\": \"studio\"}}\n")
+set(ENV{GRIDLINE_CONFIG_HOME} "${cfg}")
+set(ENV{HOME} "${cfg}/home")
+execute_process(COMMAND "${FIXTURE}" "${OUT}/proj" heard RESULT_VARIABLE rc OUTPUT_VARIABLE o ERROR_VARIABLE err)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "fixture failed (${rc}): ${err}${o}")
+endif()
+
+set(failures 0)
+set(passes 0)
+macro(check cond msg)
+  cmake_language(EVAL CODE "if(${cond})\n set(_ok 1)\nelse()\n set(_ok 0)\nendif()")
+  if(_ok)
+    math(EXPR passes "${passes} + 1")
+    message(STATUS "ok - ${msg}")
+  else()
+    math(EXPR failures "${failures} + 1")
+    message(STATUS "FAIL - ${msg}")
+  endif()
+endmacro()
+macro(has var re)
+  if("${out}" MATCHES "${re}")
+    set(${var} 1)
+  else()
+    set(${var} 0)
+  endif()
+endmacro()
+
+# Frames run until the listening job is done (it renders three short mixes).
+file(WRITE "${OUT}/in.txt" "20 receipt heardstate\n22 receipt heard\n24 receipt heardstate\n200 receipt heardstate\n202 receipt basis heard\n206 receipt heardstate\n208 receipt calculate\n212 receipt heardstate\n400 receipt heardstate\n")
+execute_process(COMMAND "${APP}" "${OUT}/proj/heard.json" --hidden --no-ui-sounds --no-update-check --size 1440x1200 --frames 410 --dev-input "${OUT}/in.txt"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 400)
+file(WRITE "${OUT}/app.log" "${out}\n${err}")
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "gridline-app failed (${rc}): ${err}\n${out}")
+endif()
+string(REGEX MATCHALL "receipt (heard|calculate)[^\n]*" lines "${out}")
+message(STATUS "${lines}")
+set(song "receipt heardsong \"Test Artist-Made Up Song\": ")
+has(before "frame 20: page 2 running 0 ran 0[^\n]*\n${song}read 4.0 heard -1.0 basis 0 unsure 0 tier 15")
+has(listening "frame 24: page 1 running 1")
+has(heard "frame 200: page 2 running 0 ran 1 floor -60 null -200 raised 0\n${song}read 4.0 heard 2.0 basis 0 unsure 0 tier 15")
+has(basis "frame 206: [^\n]*\n${song}read 2.0 heard 2.0 basis 1 unsure 0 tier 2")
+has(twoSteps "receipt calculate frame 208: phases 2")
+has(again "frame 400: page 2 running 0 ran 1[^\n]*\n${song}read 2.0 heard 2.0 basis 1 unsure 0 tier 2")
+check("before" "before Heard: 4.0 s read, up to 15 s, nothing heard yet")
+check("listening" "Measure what is heard shows the progress page while it listens")
+check("heard" "2.0 s of the 4.0 s read are heard; the mix nulls; the floor stays at -60 dB")
+check("basis" "a licence based on what is heard: 2.0 s, up to 2 s")
+check("twoSteps" "with that basis, Calculate runs in two steps")
+check("again" "and its results count what is heard")
+
+# K-602: measured, then the song is edited (every clip 20 s later): "Measure what is heard" reads the song again first,
+# or nothing would be heard at the old places. A change of the receipt alone reads nothing again.
+file(WRITE "${OUT}/in2.txt" "18 receipt changed\n20 receipt later 20\n21 receipt changed\n22 receipt heard\n24 receipt heardstate\n300 receipt heardstate\n302 receipt basis heard\n304 receipt heard\n306 receipt heardstate\n307 receipt changed\n308 receipt later 4\n312 receipt changed\n316 undo\n320 receipt changed\n500 receipt heardstate\n")
+execute_process(COMMAND "${APP}" "${OUT}/proj/heard.json" --hidden --no-ui-sounds --no-update-check --size 1440x1200 --frames 510 --dev-input "${OUT}/in2.txt"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 400)
+file(WRITE "${OUT}/app2.log" "${out}\n${err}")
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "gridline-app failed (${rc}): ${err}\n${out}")
+endif()
+string(REGEX MATCHALL "receipt heard[^\n]*" lines "${out}")
+message(STATUS "${lines}")
+has(edited "frame 300: page 2 running 0 ran 1[^\n]*\n${song}read 4.0 heard 2.0 basis 0 unsure 0 tier 15")
+has(readAgain "receipt heard frame 22: started 1 step 1 of 2")
+has(readOnce "receipt heard frame 304: started 1 step 2 of 2")
+has(told "changed frame 18: 0.*changed frame 21: 1.*changed frame 307: 0.*changed frame 312: 1.*changed frame 320: 0")
+check("told" "the results say when the song has changed since, not for the receipt's own edits, nor once undone or measured again")
+check("edited" "after an edit, what is heard is measured on the song as it is: 2.0 s of 4.0 s")
+check("readAgain" "it is read again first (step 1 of 2)")
+check("readOnce" "a change of the receipt alone does not read it again")
+
+# Edited while it listens: the run finishes on the song as it was when it started, the results say that the song has
+# changed since, and what is saved then carries those figures.
+file(WRITE "${OUT}/in3.txt" "20 receipt heard\n21 receipt later 20\n21 receipt heardstate\n22 receipt changed\n300 receipt heardstate\n301 receipt changed\n304 receipt saveas 3\n")
+execute_process(COMMAND "${APP}" "${OUT}/proj/heard.json" --hidden --no-ui-sounds --no-update-check --size 1440x1200 --frames 330 --dev-input "${OUT}/in3.txt"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 400)
+file(WRITE "${OUT}/app3.log" "${out}\n${err}")
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "gridline-app failed (${rc}): ${err}\n${out}")
+endif()
+string(REGEX MATCHALL "receipt (heard|changed)[^\n]*" lines "${out}")
+message(STATUS "${lines}")
+has(meanwhile "frame 21: page 1 running 1.*frame 300: page 2 running 0 ran 1[^\n]*\n${song}read 4.0 heard 2.0 basis 0 unsure 0")
+has(toldAfter "changed frame 301: 1")
+set(saved "")
+if(EXISTS "${OUT}/proj/heard_trackreceipt.json")
+  file(READ "${OUT}/proj/heard_trackreceipt.json" saved)
+endif()
+set(savedSame 0)
+if(saved MATCHES "\"heardMs\": *2000[,\n]" AND saved MATCHES "\"usedMs\": *4000[,\n]")
+  set(savedSame 1)
+endif()
+check("meanwhile" "edited while it listens: 2.0 s of 4.0 s, the song as it was when it started")
+check("toldAfter" "and the results say that it has changed since")
+check("savedSame" "what is saved then has those figures")
+
+message(STATUS "${passes} passed, ${failures} failed")
+if(failures GREATER 0)
+  message(FATAL_ERROR "${failures} of ${passes}+${failures} checks failed")
+endif()

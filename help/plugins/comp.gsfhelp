@@ -1,0 +1,191 @@
+--- topic
+id: plugin[gl.comp]
+kind: window
+title: Compressor
+summary: A compressor that turns down levels above a threshold.
+keywords: [compressor, dynamics, sidechain, ratio]
+tags: [plugins, effects]
+status: draft
+---
+Threshold, ratio, attack, release and knee set the compression, with peak or RMS detection and a clean or vintage character. It also has lookahead, a detector high-pass, a sidechain input, a parallel mix and an output limiter.
+
+--- topic
+id: plugin[gl.comp]/params/threshold
+kind: pluginParam
+param: 0
+title: Threshold
+summary: The level above which the compressor turns the signal down.
+keywords: [threshold, compression, level]
+tags: [plugins, effects]
+status: draft
+---
+The knee is centred on it. Drag sideways on the transfer curve to move it; the history graph shows it as a
+dashed line.
+
+--- topic
+id: plugin[gl.comp]/params/ratio
+kind: pluginParam
+param: 1
+title: Ratio
+summary: How strongly levels over the threshold are turned down: 4 : 1 makes 4 dB over into 1.
+keywords: [ratio, compression, amount]
+tags: [plugins, effects]
+status: draft
+---
+1 : 1 does nothing. Below 1 : 1 (down to 0.4 : 1) levels above the threshold are raised instead (upward
+expansion).
+
+--- topic
+id: plugin[gl.comp]/params/attack
+kind: pluginParam
+param: 2
+title: Attack
+summary: How fast the compressor turns down once the level goes over the threshold.
+keywords: [attack, time, transient]
+tags: [plugins, effects]
+status: draft
+---
+From 0.1 ms (instant) to 0.4 s. Longer attacks let the start of each hit through.
+
+--- topic
+id: plugin[gl.comp]/params/release
+kind: pluginParam
+param: 3
+title: Release
+summary: How fast the level comes back once the signal drops below the threshold.
+keywords: [release, time, recovery]
+tags: [plugins, effects]
+status: draft
+---
+From 1 ms to 4 s. Fast release can shorten it after deep gain reduction.
+
+--- topic
+id: plugin[gl.comp]/params/knee
+kind: pluginParam
+param: 4
+title: Knee
+summary: How gradually compression starts around the threshold: 0 dB is a hard corner.
+keywords: [knee, soft, hard, curve]
+tags: [plugins, effects]
+status: draft
+---
+The compression eases in from Knee below the threshold to Knee above it. The Type switch sets it with the
+character: Hard 0, Medium 6, Vintage 7, Soft 15 dB.
+
+--- topic
+id: plugin[gl.comp]/params/makeup
+kind: pluginParam
+param: 5
+title: Makeup
+summary: Raises the compressed signal again, up to +24 dB, to make up for the reduction.
+keywords: [makeup, gain, level]
+tags: [plugins, effects]
+status: draft
+---
+It acts on the compressed signal only; Gain trims both the compressed and the dry signal.
+
+--- topic
+id: plugin[gl.comp]/params/detector
+kind: pluginParam
+param: 6
+title: Detector
+summary: Whether the compressor reacts to peaks or to the average level (RMS).
+keywords: [detector, peak, rms, average]
+tags: [plugins, effects]
+status: draft
+---
+RMS averages over about 15 ms and reacts to loudness more than to short peaks.
+
+--- topic
+id: plugin[gl.comp]/params/character
+kind: pluginParam
+param: 7
+title: Character
+summary: Clean follows the ratio exactly; Vintage eases in and stops reducing at high levels.
+keywords: [character, vintage, clean, colour]
+tags: [plugins, effects]
+status: draft
+---
+Vintage also changes how Fast release behaves. The Type switch sets it together with the knee.
+
+--- topic
+id: plugin[gl.comp]/params/lookahead
+kind: pluginParam
+param: 8
+title: Lookahead
+summary: Lets the compressor see up to 10 ms ahead, so it can catch fast peaks; adds latency.
+keywords: [lookahead, latency, peaks]
+tags: [plugins, effects]
+status: draft
+---
+The audio is delayed by this time while the detector is not; the delay is reported as latency.
+
+--- topic
+id: plugin[gl.comp]/params/mix
+kind: pluginParam
+param: 9
+title: Mix
+summary: Blends the dry signal with the compressed one (parallel compression).
+keywords: [mix, dry, wet, parallel]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.comp]/params/gain
+kind: pluginParam
+param: 10
+title: Gain
+summary: The output level, from −30 to +30 dB, for the compressed and the dry signal.
+keywords: [gain, output, level, trim]
+tags: [plugins, effects]
+status: draft
+---
+Applied before the output limiter.
+
+--- topic
+id: plugin[gl.comp]/params/detectorHighPass
+kind: pluginParam
+param: 11
+title: Detector high-pass
+summary: Keeps low frequencies out of the detector, so the bass does not pump the mix.
+keywords: [high pass, sidechain, filter, key, bass]
+tags: [plugins, effects]
+status: draft
+---
+Filters only what the compressor listens to, not the audio. At 20 Hz it is off.
+
+--- topic
+id: plugin[gl.comp]/params/fastRelease
+kind: pluginParam
+param: 12
+title: Fast release
+summary: Speeds up the release after deep gain reduction, up to ten times as fast.
+keywords: [release, fast, program dependent]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.comp]/params/outputLimiter
+kind: pluginParam
+param: 13
+title: Output limiter
+summary: A safety limiter at the end that keeps the output just under 0 dBFS.
+keywords: [limiter, ceiling, clip, safety]
+tags: [plugins, effects]
+status: draft
+---
+It looks 64 samples ahead, which adds that much latency.
+
+--- topic
+id: plugin[gl.comp]/params/detectorInput
+kind: pluginParam
+param: 14
+title: Detector input
+summary: Whether the compressor listens to its own signal or to a sidechain.
+keywords: [sidechain, key, detector, ducking]
+tags: [plugins, effects]
+status: draft
+---
+With no sidechain connected it listens to its own signal. The detector high-pass applies to either.

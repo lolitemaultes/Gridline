@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <numeric>
 #include "I18n.h"
+#include "ClampSafe.h"
 
 namespace gl::stage {
 
@@ -83,6 +84,145 @@ Geo layout(float x0, float y0, float x1, float y1, float scale, int tracks) {
   return g;
 }
 
+// ---------------------------------------------------------------- K-480: the round stage
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr float kRoundToken = 44.0f;          // token side (px at scale 1), every distance
+constexpr float kListenerHalfW = 30.0f, kListenerHalfH = 26.0f;  // the head and its cups
+}  // namespace
+
+float RoundGeo::rOf(double d) const { return rNear + (rFar - rNear) * static_cast<float>(std::clamp(d, 0.0, 1.0)); }
+
+double RoundGeo::dOfR(float r) const {
+  if (rFar <= rNear) return 0;
+  return std::clamp(static_cast<double>(r - rNear) / static_cast<double>(rFar - rNear), 0.0, 1.0);
+}
+
+Pt RoundGeo::at(double az, double d) const {
+  const double a = az * kPi / 180.0, r = rOf(d);
+  return {cx + static_cast<float>(r * std::sin(a)), cy - static_cast<float>(r * std::cos(a))};
+}
+
+void RoundGeo::polarOf(float x, float y, double& az, double& d) const {
+  const double dx = x - cx, dy = y - cy;
+  az = wrapAzimuth(std::atan2(dx, -dy) * 180.0 / kPi);
+  d = dOfR(static_cast<float>(std::hypot(dx, dy)));
+}
+
+float RoundGeo::side() const { return kRoundToken * scale * tokenScale; }
+
+Rect RoundGeo::token(double az, double d) const {
+  const Pt c = at(az, d);
+  const float h = side() * 0.5f;
+  return {c.x - h, c.y - h, c.x + h, c.y + h};
+}
+
+Rect RoundGeo::listener() const {
+  return {cx - kListenerHalfW * scale, cy - kListenerHalfH * scale, cx + kListenerHalfW * scale, cy + kListenerHalfH * scale};
+}
+
+bool RoundGeo::onListener(float x, float y) const { return listener().contains(x, y); }
+
+bool RoundGeo::inside(float x, float y) const { return std::hypot(x - cx, y - cy) <= radius; }
+
+std::vector<double> separateRound(const RoundGeo& g, const std::vector<double>& az, const std::vector<double>& depth, float gap) {
+  std::vector<double> out = az;
+  const size_t n = std::min(az.size(), depth.size());
+  const float side = g.side() + gap;
+  // Each token's point and ring radius, kept in step with out[] (a point is recomputed only when its token
+  // turns): the same comparisons as working each pair out afresh, without the trigonometry per pair.
+  std::vector<Pt> pt(n);
+  std::vector<float> ring(n);
+  for (size_t i = 0; i < n; ++i) pt[i] = g.at(out[i], depth[i]), ring[i] = g.rOf(depth[i]);
+  for (int pass = 0; pass < 24; ++pass) {
+    bool moved = false;
+    for (size_t i = 0; i < n; ++i)
+      for (size_t j = i + 1; j < n; ++j) {
+        const Pt a = pt[i], b = pt[j];
+        if (std::fabs(a.x - b.x) >= side || std::fabs(a.y - b.y) >= side) continue;
+        // Overlapping: turn them apart round their rings, half a token's angle each way.
+        const double r = std::max(1.0f, (ring[i] + ring[j]) * 0.5f);
+        double d = wrapAzimuth(out[j] - out[i]);
+        if (d == 0) d = j > i ? 1e-6 : -1e-6;
+        const double step = (static_cast<double>(side) / r) * 180.0 / kPi * 0.25;
+        out[i] = wrapAzimuth(out[i] - (d > 0 ? step : -step));
+        out[j] = wrapAzimuth(out[j] + (d > 0 ? step : -step));
+        pt[i] = g.at(out[i], depth[i]);
+        pt[j] = g.at(out[j], depth[j]);
+        moved = true;
+      }
+    if (!moved) break;
+  }
+  return out;
+}
+
+int roundClashes(const RoundGeo& g, const std::vector<double>& shown, const std::vector<double>& depth, float gap) {
+  const size_t n = std::min(shown.size(), depth.size());
+  const float need = g.side() + gap - 0.01f;  // centre to centre: a face and the gap
+  std::vector<Pt> pt(n);
+  for (size_t i = 0; i < n; ++i) pt[i] = g.at(shown[i], depth[i]);
+  int c = 0;
+  for (size_t i = 0; i < n; ++i)
+    for (size_t j = i + 1; j < n; ++j)
+      if (std::fabs(pt[i].x - pt[j].x) < need && std::fabs(pt[i].y - pt[j].y) < need) ++c;
+  return c;
+}
+
+std::vector<double> fitRound(RoundGeo& g, const std::vector<double>& az, const std::vector<double>& depth, float gap, float minScale) {
+  std::vector<double> out = separateRound(g, az, depth, gap);
+  while (roundClashes(g, out, depth, gap) > 0 && g.tokenScale > minScale + 1e-4f) {
+    g.tokenScale = std::max(minScale, g.tokenScale * 0.94f);
+    out = separateRound(g, az, depth, gap);
+  }
+  return out;
+}
+
+RoundGeo layoutRound(float x0, float y0, float x1, float y1, float scale, int tracks) {
+  RoundGeo g;
+  g.scale = scale;
+  g.tokenScale = tracks >= kCrowded ? 0.86f : 1.0f;
+  g.cx = std::round((x0 + x1) * 0.5f);
+  g.cy = std::round((y0 + y1) * 0.5f);
+  g.radius = std::max(60.0f * scale, std::min(x1 - x0, y1 - y0) * 0.5f - 16.0f * scale);
+  // The nearest ring keeps a full-size token clear of the listener's box at every angle (worst on
+  // the diagonals); the outer one keeps the token's corners inside the circle.
+  const float h = kRoundToken * scale * 0.5f;
+  // At least a third of the way out, so the nearest ring has room for a ring of tokens round the listener.
+  g.rNear = std::max(std::sqrt(2.0f) * (std::max(kListenerHalfW, kListenerHalfH) * scale + h) + 2.0f * scale, g.radius * 0.36f);
+  g.rFar = std::max(g.rNear, g.radius - std::sqrt(2.0f) * h - 2.0f * scale);
+  return g;
+}
+
+double wrapAzimuth(double az) {
+  az = std::fmod(az, 360.0);
+  if (az <= -180.0) az += 360.0;
+  if (az > 180.0) az -= 360.0;
+  return az;
+}
+
+double snapAzimuth(double az, double step) { return step > 0 ? wrapAzimuth(std::round(az / step) * step) : wrapAzimuth(az); }
+
+double turnAzimuth(double az, double by) { return wrapAzimuth(az + by); }
+
+std::string aroundShort(double az) {
+  az = wrapAzimuth(az);
+  const double a = std::fabs(az);
+  if (a < 2.5) return "C";
+  if (a > 177.5) return "B";
+  return (az < 0 ? "L" : "R") + std::to_string(static_cast<int>(std::lround(a)));
+}
+
+std::string aroundWords(double az) {
+  az = wrapAzimuth(az);
+  const double a = std::fabs(az);
+  if (a <= 22.5) return "Front";
+  if (a >= 157.5) return "Behind";
+  const std::string side = az < 0 ? "left" : "right";
+  if (a < 67.5) return "Front " + side;
+  if (a > 112.5) return "Behind " + side;
+  return az < 0 ? "Left" : "Right";
+}
+
 double snapDepth(double d) { return std::clamp(std::round(d * 4.0) / 4.0, 0.0, 1.0); }
 
 double snapPan(double pan, double zone) { return std::fabs(pan) < zone ? 0.0 : std::clamp(pan, -1.0, 1.0); }
@@ -151,7 +291,7 @@ Tray trayLayout(const Geo& g, Pt spot, int count, float minX, float maxX, float 
   const float cw = kCellW * s, ch = kCellH * s, px = 11.0f * s, py = 7.0f * s;
   const float w = cols * cw + 2 * px, h = rows * ch + 2 * py;
   float x = std::round(spot.x - w * 0.5f);
-  x = std::clamp(x, minX, std::max(minX, maxX - w));
+  x = gl::clampSafe(x, minX, std::max(minX, maxX - w));
   float y1 = spot.y - 22.0f * s;
   t.above = y1 - h >= minY;
   float y0 = t.above ? y1 - h : spot.y + 22.0f * s;
@@ -436,7 +576,7 @@ std::vector<LabelOut> layoutLabels(const std::vector<LabelIn>& in, const Measure
     out[i].w = m(out[i].text);
     float x = std::round(in[i].cx - out[i].w * 0.5f);
     const float lo2 = in[i].minX + 8.0f * scale, hi = in[i].maxX - 8.0f * scale - out[i].w;
-    if (hi >= lo2) x = std::clamp(x, lo2, hi);  // labels slide inside the stage; the token never moves
+    if (hi >= lo2) x = gl::clampSafe(x, lo2, hi);  // labels slide inside the stage; the token never moves
     out[i].x = x;
   }
   // Labels on one line that still meet: the later one hides (its name shows on hover).
@@ -520,13 +660,13 @@ std::string panWords(double pan) {
 }
 
 const char* distanceWord(double d) {
-  return d < 0.125 ? i18n::N_("Front") : d < 0.375 ? i18n::N_("Near") : d < 0.625 ? i18n::N_("Middle") : d < 0.875 ? i18n::N_("Far") : i18n::N_("Back");
+  return d < 0.125 ? i18n::N_("Front") : d < 0.375 ? i18n::N_("Near") : d < 0.625 ? i18n::N_("Middle") : d < 0.875 ? i18n::N_("Far") : C_("depth", "Back");
 }
 
 const char* distanceHint(double d) {
   return d < 0.125 ? i18n::N_("close and clear")
          : d < 0.375 ? i18n::N_("close, a little room")
-         : d < 0.625 ? i18n::N_("in the middle, more room")
+         : d < 0.625 ? i18n::N_("more room")
          : d < 0.875 ? i18n::N_("softer, more room")
                      : i18n::N_("distant and soft");
 }
@@ -570,6 +710,33 @@ const char* moveSideLine(double fromPan, double toPan) {
   if (toPan > fromPan + 0.02) return i18n::N_("More to the right");
   if (toPan < fromPan - 0.02) return i18n::N_("More to the left");
   return "";
+}
+
+std::vector<double> spreadRound(const std::vector<double>& az, int frontMax) {
+  const size_t n = az.size();
+  std::vector<size_t> order(n);
+  for (size_t k = 0; k < n; ++k) order[k] = k;
+  // Their order round the circle: from behind on the left, clockwise (ties keep the input order).
+  std::stable_sort(order.begin(), order.end(), [&](size_t x, size_t y) { return wrapAzimuth(az[x]) < wrapAzimuth(az[y]); });
+  const bool front = static_cast<int>(n) <= frontMax;
+  const double from = front ? -90.0 : -180.0, span = front ? 180.0 : 360.0;
+  std::vector<double> out(n, 0.0);
+  for (size_t k = 0; k < n; ++k) out[order[k]] = wrapAzimuth(from + span * (static_cast<double>(k) + 0.5) / static_cast<double>(n));
+  return out;
+}
+
+bool sameSpotRound(double az1, double depth1, double az2, double depth2) {
+  double d = std::fmod(std::fabs(az1 - az2), 360.0);
+  if (d > 180.0) d = 360.0 - d;
+  return d <= kJoinDeg && std::fabs(depth1 - depth2) <= kJoin;
+}
+
+std::vector<size_t> spotMatesRound(const std::vector<double>& az, const std::vector<double>& depth, size_t i) {
+  std::vector<size_t> out;
+  if (i >= az.size() || i >= depth.size()) return out;
+  for (size_t j = 0; j < az.size() && j < depth.size(); ++j)
+    if (j == i || sameSpotRound(az[i], depth[i], az[j], depth[j])) out.push_back(j);
+  return out;
 }
 
 }  // namespace gl::stage

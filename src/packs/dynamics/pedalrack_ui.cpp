@@ -4,19 +4,23 @@
 //     over the live output spectrum, the output stage curve with input / output, and the six pedals.
 //   Module rack: four module panels (kind, processor, oversampling, its controls, input / mix / output), soft clip.
 //   Pedal board: five boxes (type, power, knobs), input / output, cabinet and the eight-band EQ.
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
 #include "../../core/I18n.h"
+#include "../../core/KeyCaps.h"  // K-475 A8g
 #include "../../engine/Dsp.h"
 #include "dyn_dsp.h"
 #include "dyn_dusk_ui.h"
 #include "hb2_parts.h"
 #include "modrack_ref.h"
 #include "pedal_ref.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::dynamics {
 
@@ -119,7 +123,7 @@ void moduleField(App& a, const PluginTarget& t, const dk::Canvas& cv, const Plug
   audit::bindControl(pid);
   pui::devItemHere(pid);
   pui::paramMenuItem(a, pid, *desc);
-  if (hov) a.setHint(std::string("Module of slot ") + std::to_string(s + 1) + ": " + rackModuleName(type) + "   (click to change)");
+  if (hov) a.setHint(keycaps::fill(i18n::N_("Module of slot %s: %s   (click to change)"), {std::to_string(s + 1), rackModuleName(type)}));
   const float r = cv.d(3.0f);
   cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f) : cv.c.fieldBg, r);
   cv.dl->AddRect(p0, p1, hov ? cv.c.onBorder : cv.c.fieldBorder, r, 0, 1.0f);
@@ -153,11 +157,17 @@ void chainCard(App& a, const PluginTarget& t, const dk::Canvas& cv, const Plugin
     ImGui::SetCursorScreenPos(p0);
     const int pon = rkParam(s, RsOn);
     const bool click = ImGui::InvisibleButton("##chip", cv.sz(cw, ch));
+    gsf::live::item(("slots/slot[#slot:" + std::to_string(s + 1) + "]").c_str());
+    if (a11ytree::collecting()) {  // K-475 A8g: the click bypasses the module
+      a11ytree::node(a11y::Role::Toggle, keycaps::fill(i18n::N_("Slot %s"), {std::to_string(s + 1)}) + ": " + rackModuleName(type));
+      a11ytree::states(static_cast<uint16_t>((on ? a11y::state::Pressed : 0) | (type == RmEmpty ? a11y::state::Disabled : 0)));
+    }
     const bool hov = ImGui::IsItemHovered();
     audit::bindControl(t.pid(pon));
     pui::paramMenuItem(a, t.pid(pon));
     if (click && type != RmEmpty) a.doc.setParam(t.pid(pon), on ? 0.0 : 1.0, false);
-    if (hov) a.setHint(std::string("Slot ") + std::to_string(s + 1) + ": " + rackModuleName(type) + (on ? "  (on, click to bypass)" : "  (off, click to switch on)"));
+    if (hov) a.setHint(keycaps::fill(on ? i18n::N_("Slot %s: %s  (on, click to bypass)") : i18n::N_("Slot %s: %s  (off, click to switch on)"),
+                              {std::to_string(s + 1), rackModuleName(type)}));
     if (on) dk::litFace(cv, p0, p1, tone);
     else dk::plainFace(cv, p0, p1, hov);
     char nm[48];
@@ -283,10 +293,10 @@ void pedalCard(App& a, const PluginTarget& t, const dk::Canvas& cv, const Plugin
   ImGui::PushID(s);
   dusk::card(cv, x, y, w, h, on);
   dusk::cardStripe(cv, x, y, w, on ? tone : cv.c.textFaint);
-  char num[4];
+  char num[12];  // (any int)
   std::snprintf(num, sizeof num, "%d", s + 1);
   dk::badge(cv, x + 8, y + 10, 20, 22, num, tone, on);
-  moduleField(a, t, cv, st, s, x + 32, y + 10, w - 70, 22, tone);
+  moduleField(a, t, cv, st, s, x + 32, y + 10, w - 74, 22, tone);  // K-544 (batch 4): 8 px before the power switch
   if (type != RmEmpty) dk::toggleTone(a, t, cv, rkParam(s, RsOn), x + w - 34, y + 10, 26, 22, "", true, tone);
   if (type == RmEmpty) {
     dk::note(cv, x + 10, y + 44, w - 20, h - 130, tr("Empty slot"), tr("pick a module above"));
@@ -297,7 +307,7 @@ void pedalCard(App& a, const PluginTarget& t, const dk::Canvas& cv, const Plugin
       if (!lbl) continue;
       const float cx = x + 8 + cw * (static_cast<float>(k % 2) + 0.5f), ky = y + 44 + static_cast<float>(k / 2) * 74;
       const int param = rkParam(s, RsK0 + k);
-      dusk::tintKnob(a, t, cv, param, cx, ky, 34, tr(lbl), cw - 4, on ? tone : cv.c.textDim, false, [type, k](double v) {
+      dusk::tintKnob(a, t, cv, param, cx, ky, 34, tr(std::strcmp(lbl, "Time") == 0 ? C_("duration", "Time") : lbl), cw - 4, on ? tone : cv.c.textDim, false, [type, k](double v) {
         char b[32];
         rackKnobText(type, k, v, b, sizeof b);
         return std::string(b);
@@ -306,10 +316,10 @@ void pedalCard(App& a, const PluginTarget& t, const dk::Canvas& cv, const Plugin
   }
   const float fy = y + h - 76;
   dk::rule(cv, x + 8, fy, w - 16);
-  if (type != RmEmpty) dusk::valueBar(a, t, cv, rkParam(s, RsMix), x + 8, fy + 8, w - 16, 26, tr("Slot mix"), on ? tone : cv.c.textDim, pct);
-  if (dk::button(a, cv, "##left", x + 8, fy + 42, 64, 24, tr("< Move"), s > 0, false, 0, "Move this module one slot to the left"))
+  if (type != RmEmpty) dusk::valueBar(a, t, cv, rkParam(s, RsMix), x + 8, fy + 8, w - 16, 26, tr("Slot mix"), on ? tone : cv.c.textDim, pct, !on);
+  const bool leftHit = dk::button(a, cv, "##left", x + 8, fy + 42, 64, 24, tr("< Move"), s > 0, false, 0, "Move this module one slot to the left"); gsf::live::item(("slots/slot[#slot:" + std::to_string(s + 1) + "]/moveLeft").c_str()); if (leftHit)
     setPluginState(a, t, swapped(st, s, s - 1), "Move rack module");
-  if (dk::button(a, cv, "##right", x + w - 72, fy + 42, 64, 24, tr("Move >"), s + 1 < kRackSlots, false, 0, "Move this module one slot to the right"))
+  const bool rightHit = dk::button(a, cv, "##right", x + w - 72, fy + 42, 64, 24, tr("Move >"), s + 1 < kRackSlots, false, 0, "Move this module one slot to the right"); gsf::live::item(("slots/slot[#slot:" + std::to_string(s + 1) + "]/moveRight").c_str()); if (rightHit)
     setPluginState(a, t, swapped(st, s, s + 1), "Move rack module");
   ImGui::PopID();
 }
@@ -338,8 +348,8 @@ int algoKnobs(int algo, KnobSpec* out) {
   static const KnobSpec fd[5] = {{16, "Pre"}, {17, "Thres"}, {18, "Post"}, {19, "Mix"}, {20, "Type"}};
   static const KnobSpec sc[2] = {{21, "Thres"}, {22, "Post"}};
   static const KnobSpec sh[5] = {{23, "Drive"}, {24, "Asym"}, {25, "Wet"}, {26, "Dry"}, {27, "Filter"}};
-  static const KnobSpec wf[4] = {{6, "Drive"}, {7, "Split"}, {8, "Asym"}, {9, "Thres"}};
-  static const KnobSpec ap[6] = {{10, "Drive"}, {11, "Split"}, {12, "Asym"}, {13, "Thres"}, {14, "Warp"}, {15, "Mode"}};
+  static const KnobSpec wf[4] = {{6, "Drive"}, {7, C_("crossover frequency", "Split")}, {8, "Asym"}, {9, "Thres"}};
+  static const KnobSpec ap[6] = {{10, "Drive"}, {11, C_("crossover frequency", "Split")}, {12, "Asym"}, {13, "Thres"}, {14, "Warp"}, {15, "Mode"}};
   static const KnobSpec ab[6] = {{28, "Drive"}, {29, "Gate"}, {30, "Mix"}, {31, "Level"}, {32, "Noise"}, {33, "Filter"}};
   static const KnobSpec cr[2] = {{34, "Rate"}, {35, "Bits"}};
   const KnobSpec* src = sh;
@@ -412,7 +422,7 @@ void modulePanel(App& a, const PluginTarget& t, const dk::Canvas& cv, const Plug
     dk::listField(a, t, cv, drParam(m, DmFilterType), x + 10, y + 66, w - 20, 24, kFilters, 22, 0, tr("Type"));
     static const char* os[3] = {"1x", "2x", "4x"};
     dk::listField(a, t, cv, drParam(m, DmOs), x + 10, y + 96, (w - 28) * 0.5f, 24, os, 3, 0, tr("Rate"));
-    dk::toggleTone(a, t, cv, drParam(m, DmFilterOpt), x + 18 + (w - 28) * 0.5f, y + 96, (w - 28) * 0.5f, 24, tr("Smooth"), true, tone);
+    dk::toggleTone(a, t, cv, drParam(m, DmFilterOpt), x + 18 + (w - 28) * 0.5f, y + 96, (w - 28) * 0.5f, 24, tr(C_("smoothing", "Smooth")), true, tone);
     static const KnobSpec ks[2] = {{39, "Cutoff"}, {40, "Resonance"}};
     knobGrid(a, t, cv, ks, 2, base, x + 6, ky, w - 12, tone);
   } else if (kind == drack::KChorus) {
@@ -447,7 +457,7 @@ void moduleRack(App& a, const PluginTarget& t, const dk::Canvas& cv, const Plugi
   dk::toggleTone(a, t, cv, DrSoftClip, 24, 427, 150, 26, tr("Soft clip output"), true, K.drive);
   if (dk::button(a, cv, "##remove", 184, 427, 150, 26, tr("Remove last module"), count > 0)) a.doc.setParam(t.pid(DrCount), count - 1, false);
   char b[32];
-  std::snprintf(b, sizeof b, "%d / %d %s", count, kDrModules, tr("modules in use"));
+  std::snprintf(b, sizeof b, "%d / %d %s", count, kDrModules, tr("modules in use"));  // count-ok (of the fixed number of modules)
   dk::tag(cv, 346, 435, b, cv.c.textDim);
   dk::levelField(cv, kW - 412, 427, 190, 26, tr("In"), in, K.io);
   dk::levelField(cv, kW - 214, 427, 190, 26, tr("Out"), out, K.dyn);
@@ -458,7 +468,7 @@ const char* const kPedals[pedal::TCount] = {"Empty", "Drive", "Chorus", "Flanger
 int pedalKnobs(int type, const char** out) {
   static const char* L[pedal::TCount][4] = {{nullptr, nullptr, nullptr, nullptr},  {"Drive", "Comb", "Bass", "Bite"}, {"Width", "Speed", "Depth", nullptr},
                                             {"Width", "Speed", "Depth", nullptr},  {"Speed", "Tune", "Width", "Depth"}, {"Decay", "Damp", "Mix", nullptr},
-                                            {"Time", "Repeats", "Mix", nullptr},   {"Attack", "Release", "Thres", nullptr}, {"Low", "Mid", "Treble", "High"},
+                                            {C_("duration", "Time"), "Repeats", "Mix", nullptr},   {"Attack", "Release", "Thres", nullptr}, {"Low", "Mid", "Treble", "High"},
                                             {"Thres", "Ratio", "Attack", "Release"}, {"Pitch", "Amp", "Pan", "Rate"},      {"Low", "High", "Gain", nullptr}};
   int n = 0;
   const int ty = std::clamp(type, 0, pedal::TCount - 1);

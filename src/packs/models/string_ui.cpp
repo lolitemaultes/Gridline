@@ -13,6 +13,7 @@
 #include "models.h"
 #include "models_dusk.h"
 #include "../spacefx/hb2_row.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models {
 
@@ -34,7 +35,7 @@ std::string choiceName(const PluginTarget& t, const App& a, int k) {
   const auto d = describeParam(a.doc.song(), t.pid(k));
   const PluginState* s = t.state(a.doc.song());
   if (!d || d->choices.empty() || !s) return {};
-  return d->choices[static_cast<size_t>(std::clamp(si(*s, k, 0), 0, static_cast<int>(d->choices.size()) - 1))];
+  return d->choices[static_cast<size_t>(gl::clampSafe(si(*s, k, 0), 0, static_cast<int>(d->choices.size()) - 1))];
 }
 
 // Loop decay (T60, s) of a partial at `hz` on a string tuned to `f0`: the engine's loop is a delay with
@@ -130,7 +131,7 @@ void decayGraph(const dusk::Canvas& cv, const PluginState& st, ImVec2 p0, ImVec2
     const float x = fx(kHz[i]);
     cv.dl->AddLine(ImVec2(x, y0), ImVec2(x, y1), C.gridSub, 1.0f);
     const ImVec2 ts = ui::TextSizeExact(kHzL[i]);
-    cv.dl->AddText(ImVec2(std::clamp(x - ts.x * 0.5f, x0, x1 - ts.x), y1 + cv.d(3.0f)), C.textDim, kHzL[i]);
+    cv.dl->AddText(ImVec2(gl::clampSafe(x - ts.x * 0.5f, x0, x1 - ts.x), y1 + cv.d(3.0f)), C.textDim, kHzL[i]);
   }
   ImGui::PopFont();
   const double decay = sv(st, StDecay, 4), damp = sv(st, StDamp, 0.35f), sr = 44100.0;
@@ -181,7 +182,7 @@ void bodyGraph(const dusk::Canvas& cv, const PluginState& st, ImVec2 p0, ImVec2 
   static const char* kHzL[] = {"50", "100", "250", "500", "1k", "2.5k", "5k", "10k"};
   for (int i = 0; i < 8; ++i) {
     const ImVec2 ts = ui::TextSizeExact(kHzL[i]);
-    cv.dl->AddText(ImVec2(std::clamp(fx(kHz[i]) - ts.x * 0.5f, x0, x1 - ts.x), y1 + cv.d(3.0f)), C.textDim, kHzL[i]);
+    cv.dl->AddText(ImVec2(gl::clampSafe(fx(kHz[i]) - ts.x * 0.5f, x0, x1 - ts.x), y1 + cv.d(3.0f)), C.textDim, kHzL[i]);
   }
   ImGui::PopFont();
   constexpr int N = 160;

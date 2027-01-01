@@ -11,6 +11,7 @@
 #include "../Packs.h"
 #include "samplekeys.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -54,7 +55,7 @@ class SampleKeysGen final : public Generator {
     set_ = a ? a->set.get() : nullptr;
     for (int i = 0; i < SkCount; ++i) {
       const double raw = i < static_cast<int>(st.params.size()) ? st.params[static_cast<size_t>(i)] : kSkDefault[i];
-      p_[i] = (std::clamp(raw, static_cast<double>(kSkMin[i]), static_cast<double>(kSkMax[i])) - kSkMin[i]) / (kSkMax[i] - kSkMin[i]);
+      p_[i] = (gl::clampSafe(raw, static_cast<double>(kSkMin[i]), static_cast<double>(kSkMax[i])) - kSkMin[i]) / (kSkMax[i] - kSkMin[i]);
     }
     hardOfs_ = std::round(12.0 * p_[SkHardness] - 6.0);
     velHard_ = 0.12 * p_[SkVelHardness];
@@ -117,7 +118,7 @@ class SampleKeysGen final : public Generator {
     v->idx = 0, v->frac = 0;
     v->env = k.velocityFactor;
     double fc = (vel - 64) * velMuf_ + 160.0 * p_[SkMuffle] * p_[SkMuffle] + 50.0;
-    fc = std::clamp(fc, 0.4 * n + 55.0, 210.0);
+    fc = gl::clampSafe(fc, 0.4 * n + 55.0, 210.0);
     v->kf = fc * fc / sr_;
     const double nk = std::clamp(n, 12.0, 108.0);
     const double gg = 0.2 * keyGain_;

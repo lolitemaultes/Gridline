@@ -20,6 +20,7 @@ void bindTouch(const ParamId& pid);  // LayoutAudit.cpp
 void stateRead(int k);               // an editor read parameter k from the state (graphs, grids)
 }
 
+class Document;
 // Where a plugin lives: a channel's instrument (slot < 0) or a mixer slot.
 struct PluginTarget {
   ObjectId owner = kNoId;
@@ -33,7 +34,10 @@ struct PluginTarget {
     return p;
   }
   const PluginState* state(const Song& s) const;
+  // The same in the open song. For what asks in every frame: a Junction's data is looked at once per change of the song.
+  const PluginState* state(const Document& d) const;
   const PluginInfo* info(const Song& s) const;
+  const PluginInfo* info(const Document& d) const;
   uint64_t key() const {
     return (static_cast<uint64_t>(owner) << 8) ^ static_cast<uint64_t>(slot + 1) ^ (static_cast<uint64_t>(node) << 44) ^
            (noteFx >= 0 ? 0x4E4F544546580000ull ^ static_cast<uint64_t>(noteFx + 1) : 0);
@@ -41,6 +45,10 @@ struct PluginTarget {
   const ScopeTap* tap(App& a) const;       // live output for displays
   const ScopeTap* inputTap(App& a) const;  // live input (effects only; nullptr otherwise)
 };
+
+// How often a Junction's whole data was compared and read for the devices in it (dev "plugwin reads", tests).
+struct JunctionReads { uint64_t compared = 0, parsed = 0; };
+JunctionReads& junctionReads();
 
 // Replaces the whole plugin state as one undo step (mergeKey folds drags).
 // A stand-in (core/PluginStandIn.h) keeps the plugin it replaces while its
@@ -113,6 +121,9 @@ struct HeaderParts {
   std::function<void(App&, const PluginTarget&)> presetGroup;
   // Extra menu items (after the window's own), e.g. a page or view the switches also reach.
   std::function<void(App&, const PluginTarget&)> menuItems;
+  // K-543: when the row has no room for the switches, the editor draws them in its own body (its first row, a
+  // section title row) rather than the header putting them in its menu. The header never wraps to a second row.
+  bool bodyFallback = false;
 };
 using HeaderPartsFn = HeaderParts (*)(App&, const PluginTarget&);
 struct HeaderPartsReg {
@@ -138,11 +149,15 @@ struct HeaderLayout {
   std::string type;  // the plugin's type
   int fold = 0;
   bool strip = false;
+  bool switchesShown = true;  // K-543: the editor's switches were on the row
+  bool nameAsText = false;    // K-536 H1: the name as text in the title type, not the wordmark picture
+  bool mixNamed = false;      // K-536 H3: the mix knob has its name
   int frame = -1;
   float rowY0 = 0, rowY1 = 0, stripY1 = 0;  // screen
   std::vector<std::pair<std::string, ImVec4>> items;  // name, (x0, y0, x1, y1) of each header control, in order
 };
 const HeaderLayout* headerLayout(const PluginTarget& t);
+const HeaderLayout* latestHeader();  // the one drawn last, or null (HeaderAudit.h)
 // Tests (GL_HEADER_CHECK): the B2 rules on a drawn header. Empty when they hold: the wordmark once, every row
 // item on one centre line in the order menu, wordmark, preset group, compare, switches, window items, none
 // overlapping, nothing past [left, right]. Otherwise what broke.
@@ -154,6 +169,9 @@ void devPrintHeaderLayouts(int frame);
 // and page tabs are on it. False in hosts that draw an editor alone (a device chain card, a thumbnail): the
 // editor then shows its own switches and tabs.
 bool headerDrawn(const PluginTarget& t);
+// K-543: the header drew the editor's switches on its row this frame (false: no room; an editor with bodyFallback
+// then draws them in its body). True when the header was not drawn or the editor has no switches.
+bool headerShowsSwitches(const PluginTarget& t);
 // The band helpers (titleBand) ask this: the shared header showed the plugin's name for the editor being
 // drawn now, so the editor's band draws no name (and is cropped when it carries nothing else).
 bool hostShowsName();
@@ -194,6 +212,19 @@ void beginSection(const char* title, float width, float height = 0);
 void endSection();
 // Knob with value + label underneath, fixed cell width.
 void knobCell(App& a, const PluginTarget& t, int param, const char* label = nullptr, float cell = 64, float radius = 16);
+// K-631: while one lives, knobs and envelope pictures take the look of a device card (Device chain, Braid): the name,
+// then the value under it, as in the plugin windows; the envelope on the cards' picture ground.
+struct CardLook {
+  CardLook();
+  ~CardLook();
+  CardLook(const CardLook&) = delete;
+  CardLook& operator=(const CardLook&) = delete;
+
+ private:
+  bool was;
+};
+// The same knob for a parameter known by its id only (an effect's slot mix, a Front panel knob).
+bool knobPid(App& a, ParamId pid, const char* label, float radius, float cell);
 // Choice parameter as segmented buttons.
 void choiceButtons(App& a, const PluginTarget& t, int param, float width = 0);
 // Toggle parameter as a pill button.
@@ -227,8 +258,6 @@ bool knob(App& a, const PluginTarget& t, int param, const char* label = nullptr,
 // Same, with the cell's top-left at an absolute screen position (canvas layouts).
 bool knobAt(App& a, const PluginTarget& t, int param, ImVec2 pos, const char* label = nullptr, int style = KnobMedium,
             float cell = 0);
-// Knob without label/value text (just the dial), e.g. inside dense strips.
-bool dial(App& a, const PluginTarget& t, int param, float radius);
 float knobCellWidth(int style);
 float knobCellHeight(int style);
 // Rack panel: rounded panel with a hairline border and a title strip (title
@@ -277,6 +306,15 @@ bool dragParamItem(App& a, ParamId pid, const ParamDesc& d, double& val, float p
 // The same right-click menu (reset, type a value, automation, links, MIDI control) for the last
 // ImGui item, for click-only controls (switches, toggles, choice fields) that do not drag.
 void paramMenuItem(App& a, ParamId pid, const ParamDesc& d);
+// K-678: the id level of a parameter's menu ("##pmenu") and type-in field ("##type") in the calls above. Several
+// parameters are often drawn on one level; without it their menus came up as one. Code that opens one of the two
+// itself, or asks whether it is open, does so inside this: { const pui::ParamIds ids(pid); ImGui::OpenPopup("##pmenu"); }
+struct ParamIds {
+  explicit ParamIds(ParamId pid);
+  ~ParamIds();
+  ParamIds(const ParamIds&) = delete;
+  ParamIds& operator=(const ParamIds&) = delete;
+};
 void paramMenuItem(App& a, ParamId pid);  // the description looked up
 // K-147 magnetic detents (core/KnobMagnet.h): the next knob drawn (skin::wheel,
 // pui::knob, flk / iskin wheels) gets soft magnets at these values (parameter units):
@@ -284,6 +322,10 @@ void paramMenuItem(App& a, ParamId pid);  // the description looked up
 // between them, the wheel steps from one to the next, the ring shows a tick at each.
 // Fine drags, typed values and automation are never snapped. Cleared by that knob.
 void nextMagnets(const std::vector<double>& values);
+// K-563: `pid`'s own default for its next dragParamItem (in parameter units), where it is not the parameter's: a
+// script knob's is the one its script names. Ctrl+click, double-click and the menu's reset go there. Another
+// parameter's dragParamItem drops it (app/NextDefault.h).
+void nextDefault(ParamId pid, double value);
 // The magnets set for the next knob, normalised for `d` (empty when none); knob
 // drawers call this before dragParamItem to draw the ticks.
 const std::vector<double>& pendingMagnets(const ParamDesc& d);
@@ -335,6 +377,22 @@ bool devReveal(const DevItem& it, ImVec2 screen);
 // K-164: records the last item as parameter pid's control (for "atparam"), when an editor handles
 // the item itself instead of the drag helpers (Plasma's Link mode).
 void devItemHere(ParamId pid);
+// #52: the type of the plugin a parameter belongs to (a channel's instrument, a mixer slot's effect); "" for any
+// other parameter. F1 and the status line use it to find the plugin's topic for a window's parameter control.
+std::string pluginTypeOfParam(ParamId pid);
+// K-482 H1: names the last item drawn by the plugin parameter it edits ("params/filter1Freq" under the open
+// scopes, e.g. channelSettings[#channel:12]/params/filter1Freq). For pack controls that draw their own item.
+// K-475: only what the accessibility tree says of the item just drawn (nameParamItem also gives it its help path).
+void describeParamItem(ParamId pid, int option = -1);
+void nameParamItem(ParamId pid);
+void nameParamItem(ParamId pid, int option);  // one segment of a segmented control: …/params/x[#option:k]
+// K-544: one segment of a control that shows a choice made of more than one parameter (the voice mode bar: Poly |
+// Mono | Legato over the Mono and Legato switches): named …/params/x[#option:k] (option 0: …/params/x), announced
+// by its own word `label` in `group`, selected exactly when `selected` (not by the parameter's own value). With
+// `devItem`, also the parameter's control for the dev reports and its modulation overlay (devItemHere without the
+// parameter's own accessible state).
+void nameParamOption(ParamId pid, int option, const char* label, const char* group, bool selected, bool devItem);
+void nameParamChild(ParamId pid, const char* child);  void nameNextSegmented(ParamId pid);  // GSF: a second control of a parameter: …/params/x/<child>; the next ui::Segmented names its segments …/params/x[#option:k]
 // The same with the control's rectangle given (a knob drawn by another helper).
 void devItemHere(ParamId pid, ImVec2 r0, ImVec2 r1);
 // J-105 dev / test hook (--dev-input "sdlpt" / "pts"): the last drawn point editor of a
@@ -345,9 +403,23 @@ struct DevPoints {
   double span = 1;
   std::vector<std::array<double, 3>> pts;
   int drag = -1, hot = -1, frame = -1;
+  // K-538: where each point's handle is drawn (design px of the editor; devPointsSet stores them where
+  // they show on screen). Empty: the handles sit at the linear mapping of pts in the rectangle.
+  std::vector<ImVec2> at;
 };
 void devPointsSet(const std::string& name, const DevPoints& p);
 bool devPoints(const std::string& name, DevPoints& out);
+// K-538 (--dev-input "dot <name>"): a graph's live dot: where it is drawn and the drawn line's y at the
+// dot's x, both where they show on screen (logical px). devDotSet takes design px and the polyline the
+// line was drawn with (lineYAt interpolates it); `run` false: the dot rests (no note / transport).
+struct DevDot {
+  float x = 0, y = 0, lineY = 0;
+  float dist = 0;  // the dot's distance to the drawn line (screen px): the check, as lineY misleads where it is steep
+  bool run = false;
+  int frame = -1;
+};
+void devDotSet(const std::string& name, ImVec2 dot, const ImVec2* line, int n, bool run = true);
+bool devDot(const std::string& name, DevDot& out);
 // A/B compare shared with the header: store the current state in the spare
 // slot, swap current and spare, and which slot is showing.
 void compareStore(App& a, const PluginTarget& t);
@@ -370,6 +442,7 @@ void pluginReplaced(const PluginTarget& t);
 // loads entry `index` of its list on its next draw, as the menu does.
 std::string devHeaderPreset(const PluginTarget& t, std::string* type, bool* onB, int* index = nullptr);  // K-286: index in its list (-1: none)
 void devPickPreset(const PluginTarget& t, int index);
+bool devSavePreset(App& a, const PluginTarget& t, const std::string& name);  // K-562: the header's "save as a user preset"
 // K-286 (--dev-input "hdrmix"): where the last effect header drew its mix knob (screen px) and the
 // right edge of its window's content, on that frame.
 struct DevHeaderMix {

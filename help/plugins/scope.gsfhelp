@@ -1,0 +1,405 @@
+--- topic
+id: plugin[gl.scope]
+kind: window
+title: Graticule
+summary: A display of the sound as a wave, spectrum, sonogram, vector or level meter.
+keywords: [scope, spectrum, meter, analyser]
+tags: [plugins, effects]
+status: draft
+---
+It can show one view or all four at once. Auto view picks the view from the window's shape. Freeze holds the display, and stereo split draws left and right in separate lanes.
+
+--- topic
+id: plugin[gl.scope]/params/view
+kind: pluginParam
+param: 0
+title: View
+summary: Which view to show: wave, spectrum, sonogram, vector, meter or all four.
+keywords: [view, tab, grid]
+tags: [plugins, effects]
+status: draft
+---
+Grid shows wave, spectrum, vector and meter together. It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.scope]/params/displayGain
+kind: pluginParam
+param: 1
+title: Display gain
+summary: Makes the display bigger or smaller, up to 24 dB.
+keywords: [gain, zoom]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged. In Reference the meter readings follow it too.
+
+--- topic
+id: plugin[gl.scope]/params/waveWindow
+kind: pluginParam
+param: 2
+title: Wave window
+summary: How much time the wave view shows.
+keywords: [wave, window, span]
+tags: [plugins, effects]
+status: draft
+---
+The view holds at most 16,384 samples, about a third of a second at 48 kHz. A longer window shows that much, and the
+read-out gives the span shown.
+
+--- topic
+id: plugin[gl.scope]/params/spectrumRange
+kind: pluginParam
+param: 3
+title: Spectrum range
+summary: How many dB the spectrum and sonogram show, down from the top.
+keywords: [spectrum, range, db]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scope]/params/spectrumSlope
+kind: pluginParam
+param: 4
+title: Spectrum slope
+summary: Tilts the display up towards the highs, about 1 kHz.
+keywords: [slope, tilt]
+tags: [plugins, effects]
+status: draft
+---
+In Reference only the sonogram uses it; the spectrum uses pink weighting instead.
+
+--- topic
+id: plugin[gl.scope]/params/resolution
+kind: pluginParam
+param: 5
+title: Resolution
+summary: How finely the frequencies are split; higher is sharper but slower.
+keywords: [resolution, fft]
+tags: [plugins, effects]
+status: draft
+---
+In Reference only the sonogram uses it. The sonogram stops at 4096.
+
+--- topic
+id: plugin[gl.scope]/params/meter
+kind: pluginParam
+param: 6
+title: Meter
+summary: How the meter bar reads the level: peak, RMS, VU or loudness.
+keywords: [meter, mode]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/peakHold
+kind: pluginParam
+param: 7
+title: Peak hold
+summary: How long the peak marker stays at the top before it falls.
+keywords: [peak, hold]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.scope]/params/meterFall
+kind: pluginParam
+param: 8
+title: Meter fall
+summary: How fast the meter bar falls, in dB per second.
+keywords: [meter, fall, decay]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/vectorStyle
+kind: pluginParam
+param: 9
+title: Vector style
+summary: Draws the vector view as lines or dots.
+keywords: [vector, style, dots]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/freeze
+kind: pluginParam
+param: 10
+title: Freeze
+summary: Stops the display so you can look at it.
+keywords: [freeze, hold, pause]
+tags: [plugins, effects]
+status: draft
+---
+The sound keeps passing through.
+
+--- topic
+id: plugin[gl.scope]/params/autoView
+kind: pluginParam
+param: 11
+title: Auto view
+summary: Picks the view from the window's shape: tall shows the meter, square the vector.
+keywords: [auto, view]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/waveRefresh
+kind: pluginParam
+param: 12
+title: Wave refresh
+summary: How often the wave view takes new sound.
+keywords: [wave, refresh, rate]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/stereoSplit
+kind: pluginParam
+param: 13
+title: Stereo split
+summary: Shows left and right in separate lanes instead of over each other.
+keywords: [stereo, split, lanes]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/splitGap
+kind: pluginParam
+param: 14
+title: Split gap
+summary: The gap between the left and right lanes; at 100 it is half the height.
+keywords: [split, gap]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/edgeTaper
+kind: pluginParam
+param: 15
+title: Edge taper
+summary: Fades the wave out at the left and right edges.
+keywords: [taper, edges, fade]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/smoothZoom
+kind: pluginParam
+param: 16
+title: Smooth zoom
+summary: Draws a smooth line instead of steps when zoomed far in.
+keywords: [smooth, zoom, interpolate]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/spectrumRefresh
+kind: pluginParam
+param: 17
+title: Spectrum refresh
+summary: How often the spectrum updates.
+keywords: [spectrum, refresh, rate]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/spectrumBands
+kind: pluginParam
+param: 18
+title: Spectrum bands
+summary: How many bands the spectrum has.
+keywords: [spectrum, bands, fft]
+tags: [plugins, effects]
+status: draft
+---
+Settings up to 512 currently all look the same as 512. Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/frequencyCurve
+kind: pluginParam
+param: 19
+title: Frequency curve
+summary: Bends the spectrum's frequency axis from linear to logarithmic.
+keywords: [frequency, axis, log]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/pinkWeighting
+kind: pluginParam
+param: 20
+title: Pink weighting
+summary: Tilts the spectrum so pink noise reads flat.
+keywords: [pink, weighting, tilt]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/sharpenPeaks
+kind: pluginParam
+param: 21
+title: Sharpen peaks
+summary: Draws the spectrum's peaks sharper.
+keywords: [sharpen, peaks]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/meterType
+kind: pluginParam
+param: 22
+title: Meter type
+summary: How the meter reads the level: peak, PPM, RMS, VU, A-weighted or loudness.
+keywords: [meter, type, lufs]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/meterCurve
+kind: pluginParam
+param: 23
+title: Meter curve
+summary: Bends the meter scale; at 0 it is linear.
+keywords: [meter, curve, scale]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/infiniteHold
+kind: pluginParam
+param: 24
+title: Infinite hold
+summary: Keeps the peak marker at the highest level until you reset it.
+keywords: [peak, hold]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/fallTime
+kind: pluginParam
+param: 25
+title: Fall time
+summary: How long the meter bar takes to fall all the way.
+keywords: [meter, fall]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/vectorStyle[#param:26]
+kind: pluginParam
+param: 26
+title: Vector style
+summary: How the vector trace is drawn: thin, ribbon, tube or glow.
+keywords: [vector, style, glow]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/vectorWidth
+kind: pluginParam
+param: 27
+title: Vector width
+summary: How thick the vector trace is.
+keywords: [vector, width]
+tags: [plugins, effects]
+status: draft
+---
+The thin style ignores it. Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/additive
+kind: pluginParam
+param: 28
+title: Additive
+summary: Makes overlapping vector traces add up brighter.
+keywords: [vector, additive]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/vectorRefresh
+kind: pluginParam
+param: 29
+title: Vector refresh
+summary: How often a new vector trace is drawn.
+keywords: [vector, refresh]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/fadeOnSilence
+kind: pluginParam
+param: 30
+title: Fade on silence
+summary: Fades the display out when the sound stops.
+keywords: [fade, silence]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference display engine uses it.
+
+--- topic
+id: plugin[gl.scope]/params/fadeDelay
+kind: pluginParam
+param: 31
+title: Fade delay
+summary: How long the sound must be silent before the display fades.
+keywords: [fade, delay]
+tags: [plugins, effects]
+status: draft
+---
+It needs fade on silence on.
+
+--- topic
+id: plugin[gl.scope]/params/displayEngine
+kind: pluginParam
+param: 32
+title: Display engine
+summary: Which display to use: Legacy or Reference.
+keywords: [display, engine, legacy]
+tags: [plugins, effects]
+status: draft
+---
+New scopes use Reference; older projects open with Legacy.

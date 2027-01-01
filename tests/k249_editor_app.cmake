@@ -1,9 +1,7 @@
-# Gridline - K-249: the audio clip editor opens on an audio clip's double-click in every layout.
+# Gridline - K-249: the audio clip editor opens on an audio clip's double-click in Studio and the Tracker.
 # Runs the app hidden (isolated config, fixed frame time) on a copy of the test song with an audio clip
 # added, and checks:
 #   A. Studio: a double-click opens the editor's window on the clip;
-#   B. Clips: the clip band draws the editor (the clip selected);
-#   C. Smooth: the lower pane draws it;
 #   D. Tracker: the Audio page draws it;
 #   E. the setting "Double-click an audio clip" = Playback tab: the same window, on its Playback tab;
 #   F. Edit audio: Reverse writes a new file the clip's channel plays, one undo step brings the old one back.
@@ -68,18 +66,6 @@ run(studio studio "" 50 "${script}")
 set(last_out "${studio_out}")
 state("${studio_out}" 30 H S C)
 check("Studio: the editor's window shows the clip (${H} ${S} ${C})" H STREQUAL "window" AND S EQUAL 1 AND C EQUAL 70)
-
-# ---- B. Clips: the clip band
-run(clips live "" 50 "${script}")
-set(last_out "${clips_out}")
-state("${clips_out}" 30 H S C)
-check("Clips: the clip band draws the editor (${H} ${S} ${C})" H STREQUAL "clips" AND S EQUAL 1 AND C EQUAL 70)
-
-# ---- C. Smooth: the lower pane
-run(smooth logic "" 50 "${script}")
-set(last_out "${smooth_out}")
-state("${smooth_out}" 30 H S C)
-check("Smooth: the lower pane draws the editor (${H} ${S} ${C})" H STREQUAL "pane" AND S EQUAL 1 AND C EQUAL 70)
 
 # ---- D. Tracker: the Audio page
 run(tracker tracker "" 50 "${script}")

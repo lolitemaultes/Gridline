@@ -14,6 +14,7 @@ import model as refmodel  # noqa: E402
 
 SRC = 44100.0  # the test track's rate
 SEC_PER_REV = 1.8
+UNEVEN_MS = 5.0  # rms distance of the callbacks from an even clock
 
 
 def load(d, name):
@@ -45,6 +46,12 @@ def clock_map(recs):
     # offset: the median (robust to a callback that runs early after a stall)
     offs = sorted(p[1] - k * p[0] for p in pts)
     off = offs[len(offs) // 2]
+    # K-654: a sound driver whose clock does not run evenly (SDL's dummy driver on a busy machine: slower before the
+    # grab than after it) is off the line by many ms, and the hand then lands too early or late on the sample clock.
+    # Then every place comes from the callbacks round it; an even clock (a real device) keeps the line.
+    if rms([(p[1] - off - k * p[0]) / k * 1e-6 for p in pts]) > UNEVEN_MS:
+        xs, ys = [p[0] for p in pts], [float(p[1]) for p in pts]
+        return (lambda ns: interp(xs, ys, ns) + k * (min(0.0, ns - xs[0]) + max(0.0, ns - xs[-1]))), k * 1e9
     return (lambda ns: off + k * ns), k * 1e9
 
 

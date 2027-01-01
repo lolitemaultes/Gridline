@@ -7,6 +7,7 @@
 #include <cmath>
 #include "../PluginParams.h"
 #include "FlpDec3.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::dec3 {
 
@@ -14,7 +15,7 @@ namespace {
 
 using namespace gl::pp;
 
-double clampd(double v, double lo, double hi) { return std::clamp(v, lo, hi); }
+double clampd(double v, double lo, double hi) { return gl::clampSafe(v, lo, hi); }
 double logMap(double u, double a, double b) { return a * std::pow(b / a, clampd(u, 0, 1)); }
 
 // ---------------------------------------------------------------- Plucked!

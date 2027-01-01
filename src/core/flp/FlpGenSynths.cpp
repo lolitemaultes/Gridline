@@ -14,6 +14,7 @@
 #include "../PluginParams.h"
 #include "../../packs/synths/synths.h"
 #include "FlpGen.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::gen {
 
@@ -21,7 +22,7 @@ namespace {
 
 namespace sy = gl::packs::synths;
 
-double clampd(double v, double lo, double hi) { return std::clamp(v, lo, hi); }
+double clampd(double v, double lo, double hi) { return gl::clampSafe(v, lo, hi); }
 
 // A Gridline factory preset of `type` by name (defaults when absent).
 PluginState presetOf2(const std::string& type, const std::string& preset) {

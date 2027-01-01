@@ -1,5 +1,6 @@
 // Gridline: platform-independent parts of the ASIO backend (K-6). See AsioCore.h.
 #include "AsioCore.h"
+#include "../../core/ClampSafe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -150,7 +151,7 @@ void fromFloat(const float* src, abi::SampleType t, void* dst, int n) {
     for (int i = 0; i < n; ++i) {
       double x = static_cast<double>(src[i]) * full;
       if (!(x == x)) x = 0;  // NaN
-      x = std::clamp(x, -full, hi);
+      x = gl::clampSafe(x, -full, hi);
       writeInt(p + static_cast<size_t>(i) * static_cast<size_t>(f.bytes), f.bytes, f.bigEndian, static_cast<int32_t>(std::lrint(x)));
     }
     return;
@@ -238,7 +239,7 @@ int chooseBufferSize(const BufferCaps& c, int wanted) {
       if (s >= lo) cand.push_back(s);
   } else if (c.granularity > 0) {
     const long long g = c.granularity;
-    const long long k = (std::clamp<long long>(wanted, lo, hi) - lo) / g;
+    const long long k = (gl::clampSafe<long long>(wanted, lo, hi) - lo) / g;
     for (long long s : {lo + k * g, lo + (k + 1) * g})
       if (s <= hi) cand.push_back(s);
   }
@@ -293,7 +294,7 @@ ChannelPlan planChannels(int numIn, int numOut, const ChannelRequest& r) {
   ChannelPlan p;
   numIn = std::max(0, numIn), numOut = std::max(0, numOut);
   if (numIn > 0 && r.inCount > 0) {
-    const int first = std::clamp(r.inFirst, 0, numIn - 1);
+    const int first = gl::clampSafe(r.inFirst, 0, numIn - 1);
     const int count = std::min({r.inCount, numIn - first, kMaxInputs});
     for (int k = 0; k < count; ++k) p.inputs.push_back(first + k);
   }
@@ -301,7 +302,7 @@ ChannelPlan planChannels(int numIn, int numOut, const ChannelRequest& r) {
     p.mainL = p.mainR = 0;
     p.outputs.push_back(0);
   } else if (numOut >= 2) {
-    const int first = std::clamp(r.outMain, 0, numOut - 2);
+    const int first = gl::clampSafe(r.outMain, 0, numOut - 2);
     p.mainL = first, p.mainR = first + 1;
     p.outputs.push_back(p.mainL);
     p.outputs.push_back(p.mainR);

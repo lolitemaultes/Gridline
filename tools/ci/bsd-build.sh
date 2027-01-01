@@ -41,6 +41,33 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_GUI_TESTS=OFF
 cmake --build build -j"$JOBS" -- -k 0
 test -x build/gridline-app || { echo "gridline-app was not built (SDL2 / OpenGL missing)" >&2; exit 1; }
 if [ -z "${GRIDLINE_PACKAGE:-}" ]; then
+  # K-830: what one reading of the clock costs here (10 to 20 us are likely on NetBSD with ACPI-Fast, under 1 elsewhere):
+  # the tests that time short work read it often.
+  cat > build/clockcost.c <<'EOF'
+#include <stdio.h>
+#include <time.h>
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e6 + t.tv_nsec / 1e3; }
+int main(void) {
+  struct timespec t;
+  double a = now(), b;
+  int k;
+  for (k = 0; k < 20000; ++k) clock_gettime(CLOCK_MONOTONIC, &t);
+  b = now();
+  printf("one reading of the clock: %.2f us", (b - a) / 20000);
+#ifdef CLOCK_THREAD_CPUTIME_ID
+  for (k = 0; k < 20000; ++k) clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+  printf(", of the thread's time: %.2f us", (now() - b) / 20000);
+#endif
+  printf("\n");
+  return 0;
+}
+EOF
+  echo "processors: $(sysctl -n hw.ncpu 2>/dev/null || true) (hw.ncpu)"  # (a late plugin is watched for awake only with two or more)
+  { cc -O1 -o build/clockcost build/clockcost.c && build/clockcost; } || true
+  # Room for the tests' files: the objects are in the libraries and programs by now (k321_fingerprint_offline reads one).
+  df -k . "${TMPDIR:-/tmp}" || true
+  find build -name '*.o' ! -name 'Fingerprint.cpp.o' -type f -exec rm -f {} +
+  df -k . "${TMPDIR:-/tmp}" || true
   date -u
   ctest --test-dir build -j"$JOBS" --output-on-failure --timeout 2400
   date -u
@@ -58,9 +85,10 @@ if [ -n "${GRIDLINE_PACKAGE:-}" ]; then
   cmake --install build --prefix "$PWD/dist/$name"
   cmake --install build --prefix "$PWD/dist/$name" --component plugins
   rm -rf "dist/$name/share/gridline/assets/sounds/src"
-  # Gridline Suite (installed with the programs: lib/vst3, lib/clap)
-  test -f "dist/$name/lib/clap/Gridline Suite.clap"
-  test -d "dist/$name/lib/vst3/Gridline Suite.vst3"
+  # K-484: the archive carries no Gridline Suite or Suite Mini (Gridline downloads the ticked plugins).
+  if find "dist/$name/lib" -name 'Gridline Suite*' 2>/dev/null | grep -q .; then
+    echo "the archive must not carry the Gridline Suite:" >&2; find "dist/$name/lib" -name 'Gridline Suite*' >&2; exit 1
+  fi
   deps="sndio for MIDI"
   sed -e "s/@VERSION@/$GRIDLINE_PACKAGE/g" -e "s/@SYSTEM@/$(uname -s) $(uname -r)/g" -e "s/@ARCH@/$arch/g" -e "s/@DEPS@/$deps/g" \
     tools/release/README-unix.txt > "dist/$name/README.txt"
@@ -69,6 +97,12 @@ if [ -n "${GRIDLINE_PACKAGE:-}" ]; then
   "dist/$name/bin/gridline" --version
   (cd dist && tar czf "$name.tar.gz" "$name")
   ls -l "dist/$name.tar.gz"
+  # Every Gridline Suite and Suite Mini plugin as its own file, for the plugin downloads (made into
+  # installers and zips by release.yml outside the VM; not part of the archive above). xz with a large
+  # dictionary: the files share most of their bytes, and the VM copies everything back to the runner.
+  cmake --build build -j"$JOBS" --target gridline_singles
+  (cd build/plugins/singles && tar cf - . | xz -T0 --lzma2=preset=3,dict=192MiB > "../../../dist/$name-singles.tar.xz")
+  ls -l "dist/$name-singles.tar.xz"
   # The VM action copies the whole tree back to the runner; a 4 GB build there can drop the
   # connection (seen on FreeBSD after all tests had passed), and only the archive is needed.
   rm -rf build "dist/$name"

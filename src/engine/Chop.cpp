@@ -1,5 +1,6 @@
 // Gridline — chop, stutter and time-region editing (PL-13). See Chop.h.
 #include "ClipSource.h"
+#include "../core/ClipLock.h"
 #include "Chop.h"
 #include "../core/ClipLoop.h"
 #include <algorithm>
@@ -12,8 +13,10 @@
 #include "../core/PluginInfo.h"
 #include "../core/PluginParams.h"
 #include "ClipOps.h"
+#include "ProvenanceRender.h"
 #include "Sample.h"
 #include "Slicing.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::chop {
 
@@ -67,7 +70,7 @@ bool tracksMatch(const std::set<int>& tracks, int t) { return tracks.empty() || 
 // First track at or below `from` with no clip over [a, b) (and not `except`).
 int freeTrack(const Song& s, int from, Tick a, Tick b, const std::set<int>& except) {
   for (int t = std::max(0, from); t < kMaxPlaylistTracks; ++t) {
-    if (except.count(t)) continue;
+    if (except.count(t) || cliplock::locked(s, t)) continue;  // K-581
     bool used = false;
     for (const auto& c : s.playlist) used = used || (c.track == t && c.start < b && endOf(s, c) > a);
     if (!used) return t;
@@ -238,7 +241,7 @@ std::vector<Step> plan(const StutterParams& p, Tick length, int ppq) {
     Step& st = out[i];
     const double fi = n > 1 ? static_cast<double>(i) / static_cast<double>(n - 1) : 0.0;
     const double mid = (static_cast<double>(st.at) + 0.5 * static_cast<double>(st.slot)) / static_cast<double>(length);
-    st.play = std::clamp<Tick>(static_cast<Tick>(std::llround(static_cast<double>(st.slot) * gate)), 1, st.slot);
+    st.play = gl::clampSafe<Tick>(static_cast<Tick>(std::llround(static_cast<double>(st.slot) * gate)), 1, st.slot);
     st.speed = std::clamp(p.speedStart + (p.speedEnd - p.speedStart) * mid, 0.05, 4.0);
     st.src = p.follow ? src : 0.0;
     src += static_cast<double>(st.slot) * st.speed;
@@ -330,7 +333,7 @@ std::vector<ObjectId> stutterPattern(Song& s, const Clip& base, Tick length, con
         Note m = n;
         m.start = st.at + std::max<Tick>(0, static_cast<Tick>(std::llround(rel)));
         if (m.start >= end) continue;
-        m.length = std::clamp<Tick>(static_cast<Tick>(std::llround(heard / st.speed)), 1, end - m.start);
+        m.length = gl::clampSafe<Tick>(static_cast<Tick>(std::llround(heard / st.speed)), 1, end - m.start);
         const long whole = std::lround(st.semis);
         m.pitch = std::clamp(n.pitch + static_cast<int>(whole), 0, 127);
         m.fine = std::clamp(n.fine + static_cast<int>(std::lround((st.semis - static_cast<double>(whole)) * 100.0)), -kNoteFineMax,
@@ -536,6 +539,7 @@ ObjectId consolidateRange(Song& s, Tick a, Tick b, const std::set<int>& tracks, 
   std::string name;
   const std::string path = renderRange(s, a, b, tracks, dir, sr, &used, &name);
   if (path.empty()) return kNoId;
+  prov::rememberFile(s, path);  // K-321 c: the project keeps the render's trail
   const ObjectId ch = addChannelFor(s, "gl.sampler", name + " (rendered)", path);
   Clip c;
   c.id = s.allocateId();
@@ -557,6 +561,7 @@ ChopResult chopRangeToSlicer(Song& s, Tick a, Tick b, const std::set<int>& track
   std::string name;
   const std::string path = renderRange(s, a, b, tracks, dir, sr, &used, &name);
   if (path.empty()) return r;
+  prov::rememberFile(s, path);  // K-321 c: the project keeps the render's trail
   SamplePtr smp = sampleCache().get(path);
   if (!smp || smp->frames() < 2) return r;
   // Slice starts (ticks from a): the grid, or the transients of the rendered audio.

@@ -5,7 +5,7 @@
 // Layout (little-endian):
 //   "GLPITCH\0"            8 bytes magic
 //   u32 format version     (kAnalysisFormatVersion; a newer file is refused)
-//   u32 analyser version   (kMelodicAnalyserVersion of the writer; an older one is stale, not broken)
+//   u32 analyser version   (the analyser that made it: MelodicAnalysis::analyserVersion; K-470 K1)
 //   chunks                 { u32 tag, u64 length, bytes }; unknown tags are skipped
 //   "HASH" chunk           u64 FNV-1a of every byte before it; must be last and must match
 // Chunks: SRC (source id: the audio file's content hash), SETS, META, F0, CENT, VOIC, LEVL, MARK,
@@ -22,8 +22,8 @@ inline constexpr uint32_t kAnalysisFormatVersion = 1;
 
 uint64_t fnv1a64(const void* data, size_t n, uint64_t h = 1469598103934665603ull);
 
-// The cache key for (source, settings, analyser version): 16 hex digits.
-std::string analysisKey(const std::string& sourceId, const MelodicSettings& s, uint32_t analyserVersion = kMelodicAnalyserVersion);
+// The cache key for (source, settings, analyser version): 16 hex digits. Version 0: the newest of the settings' mode.
+std::string analysisKey(const std::string& sourceId, const MelodicSettings& s, uint32_t analyserVersion = 0);
 
 std::vector<uint8_t> encodeAnalysis(const MelodicAnalysis& a, const std::string& sourceId);
 

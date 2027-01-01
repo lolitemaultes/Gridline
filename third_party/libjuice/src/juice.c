@@ -40,6 +40,11 @@ JUICE_EXPORT int juice_gather_candidates(juice_agent_t *agent) {
 	return JUICE_ERR_SUCCESS;
 }
 
+// Gridline change (K-839)
+JUICE_EXPORT bool juice_is_resolving(juice_agent_t *agent) {
+	return agent && agent_is_resolving(agent);
+}
+
 JUICE_EXPORT int juice_get_local_description(juice_agent_t *agent, char *buffer, size_t size) {
 	if (!agent || (!buffer && size))
 		return JUICE_ERR_INVALID;

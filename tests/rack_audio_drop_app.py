@@ -4,13 +4,12 @@
 # (SDL mouse events through ImGui's drag and drop) and the window system's file drops:
 #   1. Studio: a browser file dragged with the mouse below the last row (a new channel at the end),
 #      between two rows (inserted there), onto a sampler row (its sample replaced), onto a synth row
-#      and a pitch editor row (kept; a new channel right below); undo restores each exactly;
+#      (kept; a new channel right below), onto a Scribe row (0.8.0: the audio loads into it); undo restores each exactly;
 #   2. three files from the file manager dropped below the rows: three channels, in order;
 #   3. a trimmed audio clip moved out of the playlist onto the rack: the clip stays where it was, a
 #      new Sampler holds the part of the file it plays; a note on it sounds; undo;
 #   4. the rack showing one display group: the new channel joins it;
-#   5. Smooth (the rack opened there) and the Tracker (its Steps page): a file manager drop and a
-#      browser drag; Clips has no channel rack;
+#   5. the Tracker (its Steps page): a file manager drop and a browser drag;
 #   6. the hover state (insertion line, kept row) in Dark and Light at 100 and 200 percent, as
 #      screenshots for review.
 #   python3 rack_audio_drop_app.py <gridline-app> <song> <out dir>
@@ -71,7 +70,8 @@ for nm, fr in (("kick.wav", 110), ("snare.wav", 330), ("hat.wav", 880), ("piano.
 # channel, and a display group "Drums" holding the drum channels.
 song = json.load(open(SONG))
 nid = max(int(song.get("nextId", 100)), 400)
-song["channels"].append({"id": 401, "name": "Loop", "color": 5219296, "gain": 0.78, "pan": 0, "pitch": 0, "muted": False, "mixerTrack": 0,
+BUS = int(song["mixer"][1]["id"])  # the clip's channel plays through a mixer track, not the Master
+song["channels"].append({"id": 401, "name": "Loop", "color": 5219296, "gain": 0.78, "pan": 0, "pitch": 0, "muted": False, "mixerTrack": BUS,
                          "plugin": {"type": "gl.sampler", "data": LOOP, "params": []}})
 song["channels"].append({"id": 402, "name": "Vocal line", "color": 9083816, "gain": 0.78, "pan": 0, "pitch": 0, "muted": False, "mixerTrack": 0,
                          "plugin": {"type": "gl.scribe", "params": []}})
@@ -79,7 +79,8 @@ ppq = int(song.get("ppq", 96))
 tempo = float(song.get("tempo", 120))
 beat = 60.0 / tempo
 clip_len = int(round(1.0 / beat * ppq))  # one second
-song["playlist"].append({"id": 403, "kind": "audio", "source": 401, "track": 3, "start": ppq * 36, "length": clip_len, "audioStart": 0.5})
+song["playlist"].append({"id": 403, "kind": "audio", "source": 401, "track": 3, "start": ppq * 36, "length": clip_len, "audioStart": 0.5,
+                         "gain": 0.5, "pan": -0.25, "fadeIn": 0.1, "fadeOut": 0.2})  # (it plays one second)
 for c in song["channels"]:
     if c["name"] in ("Kick", "Clap", "Hat", "Open hat", "Snare"):
         c["group"] = 0
@@ -129,9 +130,10 @@ def chans(out, frame):
     b = block(out, "rackdrop frame %d:" % frame)
     rows = []
     for m in re.finditer(r"  rdchan (\d+) id (\d+) type (\S+) group (-?\d+) start ([\d.]+) end ([\d.]+) reverse (\d) pitch (-?[\d.]+) "
-                         r"stretch ([\d.]+) mode ([\d.]+) fit ([\d.]+) file (.*?) name (.*)\n", b):
+                         r"stretch ([\d.]+) mode ([\d.]+) fit ([\d.]+) levels ([\d.]+ -?[\d.]+ [\d.]+ [\d.]+) mixer (\d+) file (.*?) name (.*)\n", b):
         rows.append(dict(i=int(m.group(1)), id=int(m.group(2)), type=m.group(3), group=int(m.group(4)), start=float(m.group(5)),
-                         end=float(m.group(6)), reverse=int(m.group(7)), pitch=float(m.group(8)), file=m.group(12), name=m.group(13)))
+                         end=float(m.group(6)), reverse=int(m.group(7)), pitch=float(m.group(8)), mixer=int(m.group(13)), file=m.group(14), name=m.group(15),
+                         levels=[float(v) for v in m.group(12).split()]))
     h = re.match(r"rackdrop frame \d+: channels (\d+) undo (\d+) filter (-?\d+) carried (\d+) drag (\S+) hover \"(.*?)\" lastrow ([\d.-]+) ([\d.-]+) ([\d.-]+)",
                  b)
     fr = re.search(r"\n  free ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+)\n", b)
@@ -259,8 +261,8 @@ ok(h["n"] == N0 and lp and lp[0]["file"] == "piano.wav", "a sampler row: its sam
 lp = [x for x in after(o, e + 14)[1] if x["id"] == 401]
 ok(lp and lp[0]["file"] == "loop.wav", "undo: its own sample back")
 
-# onto the synth row and the pitch editor row: kept, a new Sampler right below
-for nm, idx in (("Bass", iBass), ("Vocal line", iVocal)):
+# onto the synth row: kept, a new Sampler right below
+for nm, idx in (("Bass", iBass),):
     tag = "below_" + nm.split()[0].lower()
     o, e = browser_drop(tag, "hat.wav", 400, mid(rows[idx])[1], shot=os.path.join(shots, "studio_%s_dark.ppm" % tag))
     hov, _ = after(o, e - 4)
@@ -270,6 +272,19 @@ for nm, idx in (("Bass", iBass), ("Vocal line", iVocal)):
     ok(h["n"] == N0 + 1 and kept and r[idx + 1]["name"] == "hat",
        "%s row: it stays, a Sampler with hat.wav right below it (%s)" % (nm, [x["name"] for x in r[idx:idx + 2]]))
     ok(kept and kept[0]["type"] != "gl.sampler", "%s keeps its instrument (%s)" % (nm, kept[0]["type"] if kept else "-"))
+
+# onto the Scribe row (Scribe public in 0.8.0): the audio loads into that Scribe (one undo step), no new channel
+o, e = browser_drop("into_scribe", "hat.wav", 400, mid(rows[iVocal])[1], shot=os.path.join(shots, "studio_into_scribe_dark.ppm"))
+hov, _ = after(o, e - 4)
+ok("into Vocal line" in hov["hover"] and "hat.wav" in hov["hover"], "Scribe row hover says the audio loads into it: \"%s\"" % hov["hover"])
+h, r = after(o, e + 6)
+vl = [x for x in r if x["id"] == 402]
+ok(h["n"] == N0 and vl and vl[0]["type"] == "gl.scribe" and vl[0]["file"] == "hat.wav",
+   "Scribe row: hat.wav loads into it, no new channel (%s)" % ([(x["name"], x["type"], x["file"]) for x in vl]))
+h2, r2 = after(o, e + 14)
+vl2 = [x for x in r2 if x["id"] == 402]
+ok(h2["n"] == N0 and vl2 and vl2[0]["file"] in ("", "-", None) and h2["undo"] == h["undo"] - 1,
+   "undo: the Scribe without audio again, one step (%s)" % ([x["file"] for x in vl2]))
 
 # ---- 2. Three files from the file manager, below the rows ----
 L = ["10 dragenter %d %d %s %s %s" % (lastx, lasty, os.path.join(MEDIA, "kick.wav"), os.path.join(MEDIA, "snare.wav"), os.path.join(MEDIA, "hat.wav")),
@@ -297,6 +312,9 @@ if cr:
        "a Sampler with the clip's file at the end (%s)" % new)
     ok(abs(new.get("start", 0) - 0.25) < 0.01 and abs(new.get("end", 0) - 0.75) < 0.02,
        "it starts and ends where the clip does: 0.25..0.75 of the file (%.4f..%.4f)" % (new.get("start", -1), new.get("end", -1)))
+    want = [0.39, -0.25, 0.1, 0.2]  # K-563: the clip's gain (on a new channel's 0.78) and pan on the channel, its fades in the sampler
+    ok(all(abs(x - y) < 0.002 for x, y in zip(new.get("levels", [9] * 4), want)), "it keeps the clip's gain, pan and fades (%s)" % new.get("levels"))
+    ok(new.get("mixer") == BUS, "it plays through the clip's mixer track (%s, want %s)" % (new.get("mixer"), BUS))
     after_clip = clip_rect(o, e + 8, 403)
     ok(after_clip is not None and abs(after_clip[0] - cr[0]) < 2.5 and abs(after_clip[2] - cr[2]) < 1, "the clip stays where it was (%s / %s)" % (cr, after_clip))
     m = re.search(r"sound frame %d: peak ([\d.]+)" % (e + 30), o)
@@ -312,8 +330,8 @@ o = run("group", setup("studio") + L, frames=e + 10, extra=("--rack", "group0"))
 h, r = after(o, e + 6)
 ok(h["filter"] == 0 and r and r[-1]["name"] == "kick" and r[-1]["group"] == 0, "shown group Drums: the new channel joins it (%s)" % (r[-1] if r else "-"))
 
-# ---- 5. Smooth and the Tracker; Clips has no rack ----
-for lay in ("logic", "tracker"):
+# ---- 5. The Tracker ----
+for lay in ("tracker",):
     g = geometry("geo_" + lay, lay)
     if not ok(g["head"] is not None and g["head"]["lasty"] > 0, "%s: the rack (or its Steps page) is drawn" % lay):
         continue
@@ -333,8 +351,6 @@ for lay in ("logic", "tracker"):
         o = run(lay + "_browser", setup(lay) + L, frames=e + 10, layout=lay)
         h, r = after(o, e + 6)
         ok(h["n"] == N0 + 1 and r[-1]["name"] == "kick", "%s: a browser file dragged onto the rack makes a Sampler (%s)" % (lay, r[-1] if r else "-"))
-o = run("live_norack", setup("live") + ["20 rackdrop"], frames=24, layout="live")
-ok(after(o, 20)[0]["lasty"] <= 0 or "shown 0" in block(o, "rackdrop frame 20:"), "Clips: no channel rack is drawn")
 
 # ---- 6. The hover state in Light, and at 200 percent ----
 for theme, scale in (("light", 1), ("dark", 2), ("light", 2)):

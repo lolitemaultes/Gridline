@@ -16,13 +16,13 @@ set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/cfg")
 file(READ "${DEMO}" demo)  # a copy: the demo song is never opened (or saved over) in place
 file(WRITE "${OUT}/fixture.gridline.json" "${demo}")
 
-# Kick fader: (133, 330) in the thin layout at 400x900, (155, 400) in the wide one at 1280x800.
-file(WRITE "${OUT}/thin.txt" "8 move 133 330\n10 wheel -1\n12 wheel -1\n14 wheel -1\n30 mixer\n")
+# Kick fader: (108, 330) in the thin layout at 400x900, (155, 400) in the wide one at 1280x800.
+file(WRITE "${OUT}/thin.txt" "8 move 108 330\n10 wheel -1\n12 wheel -1\n14 wheel -1\n30 mixer\n")
 file(WRITE "${OUT}/wide.txt" "8 move 155 400\n10 wheel -1\n20 mixer\n")
-file(WRITE "${OUT}/ctrl.txt" "8 move 133 330\n9 mod ctrl 1\n10 wheel 1\n12 wheel 1\n20 mixer\n21 mod ctrl 0\n")
-file(WRITE "${OUT}/click.txt" "8 move 133 330\n10 down 0\n11 up 0\n13 wheel 1\n20 mixer\n")
-file(WRITE "${OUT}/momentum.txt" "8 move 133 330\n10 momentum 0 -1.5 40\n13 mod ctrl 1\n60 mixer\n")
-file(WRITE "${OUT}/resize.txt" "8 move 155 400\n10 wheel -1\n20 mixer\n36 move 133 330\n40 wheel -1\n55 mixer\n")
+file(WRITE "${OUT}/ctrl.txt" "8 move 108 330\n9 mod ctrl 1\n10 wheel 1\n12 wheel 1\n20 mixer\n21 mod ctrl 0\n")
+file(WRITE "${OUT}/click.txt" "8 move 108 330\n10 down 0\n11 up 0\n13 wheel 1\n20 mixer\n")
+file(WRITE "${OUT}/momentum.txt" "8 move 108 330\n10 momentum 0 -1.5 40\n13 mod ctrl 1\n60 mixer\n")
+file(WRITE "${OUT}/resize.txt" "8 move 155 400\n10 wheel -1\n20 mixer\n36 move 108 330\n40 wheel -1\n55 mixer\n")
 
 function(run tag size frames)
   execute_process(COMMAND "${APP}" "${OUT}/fixture.gridline.json" --hidden --no-ui-sounds --show mixer --size ${size} --frames ${frames}

@@ -50,10 +50,22 @@
 #include "hex_fx.h"
 #include "synths_common.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
 namespace {
+
+// K-481: the output DC blocker, settling to exact silence: once its input is exactly zero and what is left of the
+// previous sound is below -120 dB, it resets, so a silent engine writes zeros (and resting it changes nothing).
+inline double dcOut(dsp::DcBlock& d, double x) {
+  if (x == 0.0 && std::fabs(d.x1) < 1e-6 && std::fabs(d.y1) < 1e-6) {
+    d.reset();
+    return 0.0;
+  }
+  return d.process(x);
+}
+
 
 using namespace dco;
 
@@ -80,9 +92,9 @@ double tab(const double (&t)[11], double x) {
   return t[i] + (t[i + 1] - t[i]) * (p - i);
 }
 // Velocity / volume curve of the reference.
-double velCurve(double v) { return 0.247223 * v - 0.231573 * v * v + 0.98435 * v * v * v; }
+double velCurve(double v) { return dcVelCurve(v); }
 double bip(double x) { return std::clamp(x * 2.0 - 1.0, -1.0, 1.0); }
-int idx(double x, int n) { return std::clamp(static_cast<int>(std::lround(x * (n - 1))), 0, n - 1); }
+int idx(double x, int n) { return gl::clampSafe(static_cast<int>(std::lround(x * (n - 1))), 0, n - 1); }
 
 // Exponential-segment ADSR with times in seconds (attack linear in level).
 struct Env {
@@ -178,12 +190,14 @@ class DcoSynth final : public Generator {
 
   double P(int i) const { return static_cast<double>(p_[static_cast<size_t>(i)]); }
   // A switch / selector's stored choice index.
-  int ci(int i, int n) const { return std::clamp(static_cast<int>(std::lround(P(i))), 0, n - 1); }
+  int ci(int i, int n) const { return gl::clampSafe(static_cast<int>(std::lround(P(i))), 0, n - 1); }
 
   void configure(const PluginState& s, const ChannelAux&, const ProcessContext& ctx) override {
     sr_ = ctx.sampleRate > 0 ? ctx.sampleRate : 44100.0;
+    dcL_.setFreq(sr_, 5.0), dcR_.setFreq(sr_, 5.0);
     tempo_ = ctx.tempo > 0 ? ctx.tempo : 120.0;
-    for (int i = 0; i < DcCount; ++i) p_[static_cast<size_t>(i)] = prm(s, i, 0.f);
+    songTick_ = ctx.tick, songPpq_ = ctx.ppq > 0 ? ctx.ppq : 96, songPlaying_ = ctx.playing, blockPos_ = 0;
+    for (int i = 0; i < DcCount; ++i) p_[static_cast<size_t>(i)] = prm(s, i, i == DcOutLevel ? static_cast<float>(kDcLevel079) : 0.f);
     {  // J-92: the manual LFO trigger button (was never read) restarts both LFOs on its press
       const bool trg = P(DcLfoTrigger) >= 0.5;
       if (trg && !lfoTrigHeld_)
@@ -292,7 +306,8 @@ class DcoSynth final : public Generator {
       f.ensOn = P(DcEnsOn) >= 0.5, f.dlyOn = P(DcDlyOn) >= 0.5, f.revOn = P(DcRevOn) >= 0.5;
       f.ens.set(gv(DcEnsDelay), gv(DcEnsFb), gv(DcEnsRate), gv(DcEnsDepth), gv(DcEnsMove), gv(DcEnsMoveRate),
                 P(DcEnsLines) >= 0.5, gv(DcEnsLowPass), gv(DcEnsHighPass), gv(DcEnsMix), gv(DcEnsPhase));
-      int type = static_cast<int>(std::trunc(3.0 * P(DcDlyFbType) + 0.5));
+      // (K-535: the stored choice index 0 LP, 1 HP, 2 BP, 3 Off; read as a 0..1 position, HP and BP played as Off)
+      const int type = ci(DcDlyFbType, 4);
       f.dly.set(gv(DcDlyInput), t, gv(DcDlyRightTap), gv(DcDlyFb), gv(DcDlyFbCut), type, gv(DcDlyStereo), gv(DcDlyBlur),
                 gv(DcDlyTone));
       // Reverb: this instrument's laws onto the plate engine's controls.
@@ -355,6 +370,7 @@ class DcoSynth final : public Generator {
   }
   void onKill() override {
     for (auto& v : voices_) v = Voice{};
+    dcL_.reset(), dcR_.reset();
     heldCount_ = 0;
     arpCount_ = 0;
     arpNoteOn_ = false;
@@ -640,6 +656,7 @@ class DcoSynth final : public Generator {
         if (arpNoteOn_) m = std::min(m, std::max(1, static_cast<int>(std::ceil(arpGateLeft_))));
       }
       renderChunk(L + pos, R + pos, m);
+      blockPos_ += m;
       ctlPhase_ = (ctlPhase_ + m) % kCtl;
       if (arpOn_) {
         if (arpCount_ > 0) arpCounter_ -= m;
@@ -727,7 +744,10 @@ class DcoSynth final : public Generator {
     }
     double gain, pl, pr;
     if (ref_) {
-      gain = velCurve(gv(DcVolume));
+      // K-481: the reference's volume curve, scaled to 1 at the default volume (0.6311), where the classic engine is 1
+      // too. Unscaled it gave 0.31 there: the reference engine played 10 dB under the classic one. Songs from before
+      // that, and imported ones, keep the unscaled curve through Output level.
+      gain = velCurve(gv(DcVolume)) / kDcCurveAtDefault * P(DcOutLevel);
       const double p = gv(DcPan);
       pl = std::sqrt(1.0 - p) * std::sqrt(2.0), pr = std::sqrt(p) * std::sqrt(2.0);
     } else {
@@ -738,7 +758,9 @@ class DcoSynth final : public Generator {
     }
     double peak = 0;
     for (int i = 0; i < n; ++i) {
-      const double l = bl[i] * gain * pl, r = br[i] * gain * pr;
+      // K-481 (user decision, 2026-12-14): AC-coupled output, after the effects. The oscillators restart at each
+      // note and the high pass sits before the amp, so enveloped notes carry a mean (0.5-1.6 % of full scale).
+      const double l = dcOut(dcL_, bl[i] * gain * pl), r = dcOut(dcR_, br[i] * gain * pr);
       L[i] += static_cast<float>(l);
       R[i] += static_cast<float>(r);
       peak = std::max({peak, std::fabs(l), std::fabs(r)});
@@ -892,7 +914,7 @@ class DcoSynth final : public Generator {
         double sq = v.ph1 < pw1 ? 1.0 : -1.0;
         sq += dsp::polyBlep(v.ph1, i1);
         sq -= dsp::polyBlep(std::fmod(v.ph1 - pw1 + 1.0, 1.0), i1);
-        o1 += sq;
+        o1 += sq - (2.0 * pw1 - 1.0);  // K-481: less its own mean (a pulse of duty d averages 2d - 1)
       }
       if (sub1) o1 += (v.sub1 < 0.5 ? 1.0 : -1.0) * subLv1;
       v.xm1 = o1;
@@ -917,7 +939,7 @@ class DcoSynth final : public Generator {
             sq += dsp::polyBlep(v.ph2, i2);
             sq -= dsp::polyBlep(std::fmod(v.ph2 - pw2 + 1.0, 1.0), i2);
           }
-          o2 += sq;
+          o2 += sq - (2.0 * pw2 - 1.0);  // K-481: no DC
         }
         if (sub2) o2 += (v.sub2 < 0.5 ? 1.0 : -1.0) * subLv2;
         v.xm2 = o2;
@@ -934,7 +956,7 @@ class DcoSynth final : public Generator {
       // Ladder low pass with slope taps.
       double co = cutOct;
       if (fm > 0) co += fm * xShape(fmShape, v.ph1, o1 * 0.5);
-      const double hz = std::clamp(std::exp2(co), 15.0, sr_ * 0.45);
+      const double hz = gl::clampSafe(std::exp2(co), 15.0, sr_ * 0.45);
       const double g = 1.0 - std::exp(-dsp::kTwoPi * hz / sr_);
       const double k = reso * 4.1;
       const double in = std::tanh(x - k * v.st[3]);
@@ -988,9 +1010,11 @@ class DcoSynth final : public Generator {
                           dcoDepth(DcLfo2ToDco2, DcLfo2ToDco2Wide) * lfoB + env2P2 + v.p2Mod;
     auto hz = [](double note) { return 440.0 * std::exp2(1.0005 * (note - 69.0) / 12.0); };
     const double inc1 = std::min(0.45, hz(pitch1) / sr_), inc2 = std::min(0.45, hz(pitch2) / sr_);
-    auto pwOf = [&](int amt, int src) {
-      const double a = vp(v, amt), s = P(src);
-      const double m = s < 1.0 / 3.0 ? a * (0.5 + 0.5 * lfoA) : s < 2.0 / 3.0 ? a : a * e1;
+    auto pwOf = [&](int amt, int srcParam) {
+      // (K-535: the source is the stored choice index 0 LFO, 1 Manual, 2 Env; read as a 0..1 position, Manual played as Env)
+      const double a = vp(v, amt);
+      const int src = ci(srcParam, 3);
+      const double m = src == 0 ? a * (0.5 + 0.5 * lfoA) : src == 1 ? a : a * e1;
       return std::clamp(0.458 - 0.432 * m, 0.01, 0.99);
     };
     const double pw1 = pwOf(DcDco1Pw, DcDco1PwSrc), pw2 = pwOf(DcDco2Pw, DcDco2PwSrc);
@@ -1042,7 +1066,7 @@ class DcoSynth final : public Generator {
         double sq = v.ph1 < pw1 ? 1.0 : -1.0;
         sq += dsp::polyBlep(v.ph1, i1);
         sq -= dsp::polyBlep(std::fmod(v.ph1 - pw1 + 1.0, 1.0), i1);
-        o1 += sq;
+        o1 += sq - (2.0 * pw1 - 1.0);  // K-481: less its own mean (a pulse of duty d averages 2d - 1)
       }
       if (sub1) o1 += (v.sub1 < 0.5 ? 1.0 : -1.0) * subLv1;
       v.xm1 = o1;
@@ -1066,7 +1090,7 @@ class DcoSynth final : public Generator {
             sq += dsp::polyBlep(v.ph2, i2);
             sq -= dsp::polyBlep(std::fmod(v.ph2 - pw2 + 1.0, 1.0), i2);
           }
-          o2 += sq;
+          o2 += sq - (2.0 * pw2 - 1.0);  // K-481: no DC
         }
         if (sub2) o2 += (v.sub2 < 0.5 ? 1.0 : -1.0) * subLv2;
         v.xm2 = o2;
@@ -1083,7 +1107,7 @@ class DcoSynth final : public Generator {
       // Zero-delay-feedback ladder (TPT stages, feedback solved; saturation at the input and per stage).
       double co = cutOct;
       if (fm > 0) co += fm * refShape(fmShape, v.ph1, o1 * 0.5, v.noise);
-      const double fc = std::clamp(std::exp2(co), 5.0, std::min(30000.0, sr_ * 0.49));
+      const double fc = gl::clampSafe(std::exp2(co), 5.0, std::min(30000.0, sr_ * 0.49));
       const double g = std::tan(M_PI * fc / sr_), G = g / (1.0 + g);
       const double G2 = G * G, G3 = G2 * G, G4 = G3 * G;
       const double S = (G3 * v.st[0] + G2 * v.st[1] + G * v.st[2] + v.st[3]) / (1.0 + g);
@@ -1126,12 +1150,24 @@ class DcoSynth final : public Generator {
     if (ref_) return sr_ * tab(kTArp, P(DcArpRate));
     return sr_ / expMap(P(DcArpRate), 0.5, 60);
   }
+  // K-535 (triage item 4): Quantize first step. With the arpeggiator synced and the song playing, a new
+  // arpeggio's first step waits for the next step of the song's grid; otherwise it starts at once.
+  double arpQuantizeWait() const {
+    if (P(DcArpQuantize) < 0.5 || P(DcArpSync) < 0.5 || !songPlaying_) return 0;
+    static const double beats[5] = {1.0, 0.5, 0.25, 0.125, 0.0625};
+    const double stepBeats = beats[idx(P(DcArpRate), 5)];
+    const double at = static_cast<double>(blockPos_ + eventOffset()) * tempo_ / (60.0 * sr_);
+    const double beat = songTick_ / songPpq_ + at;
+    double wait = std::ceil(beat / stepBeats - 1e-9) * stepBeats - beat;
+    if (wait < 1e-9) wait = 0;
+    return wait * 60.0 / tempo_ * sr_;
+  }
   void arpAdd(uint32_t id, double pitch, float vel) {
     if (arpCount_ >= kArpMax) return;
     if (arpCount_ == 0) {
       arpIndex_ = -1;
       arpDir_ = 1;
-      arpCounter_ = 0;
+      arpCounter_ = arpQuantizeWait();
     }
     arpNotes_[static_cast<size_t>(arpCount_++)] = {id, pitch, vel, ++arpSeq_};
   }
@@ -1187,7 +1223,7 @@ class DcoSynth final : public Generator {
           arpDir_ = 1;
           k = P(DcArpVariant) >= 0.5 ? 0 : 1;
         }
-        k = std::clamp(k, 0, total - 1);
+        k = gl::clampSafe(k, 0, total - 1);
       }
     } else {  // random 1..3: different seeds
       arpRnd_ = arpRnd_ * 1664525u + 1013904223u + static_cast<uint32_t>(dirMode);
@@ -1216,7 +1252,11 @@ class DcoSynth final : public Generator {
   double mxAmt_[kDcMatrix] = {};
   bool panelOne_ = false, ref_ = true;
   double lfoRaw_[2] = {0, 0}, lfo1SinRaw_ = 0;
+  dsp::DcBlock dcL_, dcR_;  // K-481
   double sr_ = 44100, tempo_ = 120;
+  double songTick_ = 0, songPpq_ = 96;  // the song position at the block start (arp Quantize)
+  bool songPlaying_ = false;
+  int blockPos_ = 0;  // samples rendered since the block start
   double lfoPh_[2] = {0, 0}, lfoFade_[2] = {1, 1};
   double lfoVal_[2] = {0, 0}, lfo1Sin_ = 0;  // LFO values of the current control period
   int ctlPhase_ = 0;                         // position in the control period (own clock, J-30)
@@ -1259,13 +1299,13 @@ std::unique_ptr<Generator> makeDcoSynth() { return std::make_unique<DcoSynth>();
 namespace gl::packs::synths::dco {
 
 double filterCutoffHz(double cutoff01, double keyFollow01, double note, bool ref, double sr) {
-  if (ref) return std::clamp(std::exp2(tab(kTCut, cutoff01) + keyFollow01 * (note - 24.0) / 12.0), 5.0, std::min(30000.0, sr * 0.49));
-  return std::clamp(std::exp2(std::log2(expMap(cutoff01, 20, 1000)) + keyFollow01 * (note - 60.0) / 12.0), 15.0, sr * 0.45);
+  if (ref) return gl::clampSafe(std::exp2(tab(kTCut, cutoff01) + keyFollow01 * (note - 24.0) / 12.0), 5.0, std::min(30000.0, sr * 0.49));
+  return gl::clampSafe(std::exp2(std::log2(expMap(cutoff01, 20, 1000)) + keyFollow01 * (note - 60.0) / 12.0), 15.0, sr * 0.45);
 }
 
 double filterMagDb(double hz, double fc, double reso01, int slope, bool ref, double sr) {
   using C = std::complex<double>;
-  const double w = dsp::kTwoPi * std::clamp(hz, 1.0, sr * 0.499) / sr;
+  const double w = dsp::kTwoPi * gl::clampSafe(hz, 1.0, sr * 0.499) / sr;
   const C zi = std::polar(1.0, -w);  // z^-1
   const double reso = std::clamp(reso01, 0.0, 1.0);
   const int tap = std::clamp(slope, 0, 3) + 1;

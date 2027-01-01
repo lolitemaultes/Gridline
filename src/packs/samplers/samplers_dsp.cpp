@@ -13,6 +13,7 @@
 #include "../../engine/Dsp.h"
 #include "../Packs.h"
 #include "samplers.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::samplers {
 
@@ -106,11 +107,11 @@ namespace {
 
 void clampZone(Zone& z) {
   z.lo = std::clamp(z.lo, 0, 127);
-  z.hi = std::clamp(z.hi, z.lo, 127);
+  z.hi = gl::clampSafe(z.hi, z.lo, 127);
   z.vlo = std::clamp(z.vlo, 0, 127);
-  z.vhi = std::clamp(z.vhi, z.vlo, 127);
+  z.vhi = gl::clampSafe(z.vhi, z.vlo, 127);
   z.root = std::clamp(z.root, 0, 127);
-  z.loop = std::clamp(z.loop, 0, static_cast<int>(LoopBounce));
+  z.loop = gl::clampSafe(z.loop, 0, static_cast<int>(LoopBounce));
   z.tune = std::clamp(z.tune, -4800.f, 4800.f);
   z.keyTrack = std::clamp(z.keyTrack, 0.f, 2.f);
   z.gain = std::clamp(z.gain, -96.f, 24.f);
@@ -673,8 +674,8 @@ std::vector<Zone> sf2PresetZones(const Sf2File& f, const std::string& path, size
     int64_t en = len + val(kEndOfs) + 32768LL * val(kEndCoarse);
     int64_t ls = static_cast<int64_t>(sh.loopStart) - sh.start + val(kLoopStartOfs) + 32768LL * val(kLoopStartCoarse);
     int64_t le = static_cast<int64_t>(sh.loopEnd) - sh.start + val(kLoopEndOfs) + 32768LL * val(kLoopEndCoarse);
-    z.start = std::clamp<int64_t>(st, 0, std::max<int64_t>(0, len - 1));
-    en = std::clamp<int64_t>(en, z.start + 1, len);
+    z.start = gl::clampSafe<int64_t>(st, 0, std::max<int64_t>(0, len - 1));
+    en = gl::clampSafe<int64_t>(en, z.start + 1, len);
     z.end = en >= len ? 0 : en;
     const int modes = val(kSampleModes) & 3;
     if ((modes == 1 || modes == 3) && le > ls + 1 && ls >= 0 && le <= len) {
@@ -812,7 +813,7 @@ ScratchData parseScratch(const std::string& data) {
       if (std::sscanf(toks[i].c_str(), "%f,%f,%d", &p.t, &p.y, &c) >= 2) {
         p.t = std::clamp(p.t, 0.f, 1.f);
         p.y = std::clamp(p.y, 0.f, 1.f);
-        p.curve = std::clamp(c, 0, static_cast<int>(CurveHold));
+        p.curve = gl::clampSafe(c, 0, static_cast<int>(CurveHold));
         m.pts.push_back(p);
       }
     }

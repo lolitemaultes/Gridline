@@ -54,6 +54,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, size_t) noexcept { std::free(p); }
 void operator delete[](void* p, size_t) noexcept { std::free(p); }
+#include "../AllocCounter.h"  // the nothrow forms, through this file's own new / delete (ASan pairs match)
 
 namespace fs = std::filesystem;
 namespace lk = gl::pitch::link;
@@ -588,6 +589,9 @@ std::vector<float> runGen(GenRun& r, double seconds, int block, bool playing, do
   ctx.tempo = tempo;
   ctx.ppq = 96;
   ctx.playing = playing;
+  TempoMap map;  // song mode, as the engine hands it over (0.8.0: a follow-mode Scribe plays in song mode only)
+  map.setConstant(tempo, 96);
+  ctx.songMap = &map;
   std::vector<float> L(static_cast<size_t>(block)), R(static_cast<size_t>(block));
   for (int at = 0; at < n; at += block) {
     const int m = std::min(block, n - at);
@@ -614,8 +618,8 @@ bool finite(const std::vector<float>& v) {
 
 void testPlugin() {
   const PluginInfo* pi = findPlugin(packs::scribe::kType);
-  expect(pi && pi->kind == PluginKind::Generator && pi->params.size() == packs::scribe::PCount && pi->presets.size() >= 2 && pi->presets.size() <= 6,
-         "gl.scribe: a generator with its parameters and 2-6 presets");
+  expect(pi && pi->kind == PluginKind::Generator && pi->params.size() == packs::scribe::PCount && pi->presets.size() == 8,
+         "gl.scribe: a generator with its parameters and 8 presets (K-481 batch 12)");
   GenRun r;
   r.g = packs::createGenerator(packs::scribe::kType);
   expect(r.g != nullptr, "gl.scribe: created");

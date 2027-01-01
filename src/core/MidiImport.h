@@ -25,6 +25,7 @@ struct MidiImportOptions {
   bool markers = true;             // marker events → song markers
   bool programNames = true;        // unnamed tracks get their GM program name
   bool controllers = true;         // CC 7 / CC 10 → channel volume / pan pattern automation
+  bool sendControllers = false;    // CC 1 / CC 11 → the channel's MIDI controllers, sent to its instrument
   bool placeInPlaylist = true;     // a clip of the new pattern at the song start (first free track)
   std::string instrument = "gl.synth";     // plugin for melodic tracks
   std::string drumInstrument = "gl.drumkit";  // plugin for MIDI channel 10

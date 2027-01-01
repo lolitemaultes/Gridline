@@ -43,6 +43,15 @@ bool notesMenu(App& a);
 void quick(App& a, const srcrender::Source& src, srcrender::Dest dest);
 // Opens the render sheet for the source.
 void openSheet(App& a, const srcrender::Source& src);
+// K-547 a2: each mixer track (the master left out) / each playlist track rendered on its own and placed as
+// an audio clip (a background job, one undo step). Replace with the render (the sheet's checkbox, this
+// project's choice) mutes the tracks and freezes their instruments.
+// Each of these rack rows in the current pattern as its own audio clip, with the last options ("Each as its own
+// audio clip"; one undo step). channelsRenderable: false when none can be rendered or a render is running.
+void renderChannels(App& a, const std::vector<ObjectId>& channels);
+bool channelsRenderable(const App& a, const std::vector<ObjectId>& channels);
+void renderMixerTracks(App& a, const std::vector<ObjectId>& tracks);
+void renderPlaylistTracks(App& a, const std::vector<int>& tracks);
 bool sheetOpen();
 // Per frame (from drawDialogs): the sheet and its preview.
 void draw(App& a);

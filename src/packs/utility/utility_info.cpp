@@ -74,11 +74,49 @@ void curveEq(std::vector<PluginInfo>& v) {
     });
   morphTone.push_back({CeMorphX, 0.5f});
   morphTone.push_back({CeMorphY, 0.5f});
+  morphTone.push_back({CeOutput, 2.f});  // K-481: level against the input
   curve(air, 0, [](double f) { return shelfHi(f, 10000, 5) + bell(f, 3500, 0.8, -1.5) + shelfLo(f, 30, -12); });
   air.push_back({CePhase, 1.f});
   // Band-limited "radio" at A, flat at B: sweep X to open up.
   curve(sweep, 0, [](double f) { return shelfLo(f, 500, -18) + shelfHi(f, 2500, -18) + bell(f, 1200, 0.7, 4); });
-  p.presets = {{"Flat", {}}, {"Smile", smile}, {"Tone pad", morphTone}, {"Air (linear)", air}, {"Radio to full", sweep}};
+  Values ce0;
+  curve(ce0, 0, [](double f) { return bell(f, 300, 1.2, -4); });
+  ce0.push_back({CeOutput, 1.f});  // K-481: level against the input
+  Values ce1;
+  curve(ce1, 0, [](double f) { return shelfLo(f, 90, -12) + bell(f, 260, 1.0, -2) + bell(f, 3000, 1.0, 3) + shelfHi(f, 11000, 2); });
+  ce1.push_back({CeOutput, 2.f});  // K-481: level against the input
+  Values ce2;
+  curve(ce2, 0, [](double f) { return bell(f, 60, 0.8, 4) + bell(f, 380, 1.3, -5) + bell(f, 4000, 1.0, 3); });
+  Values ce3;
+  curve(ce3, 0, [](double f) { return shelfLo(f, 30, -8) + bell(f, 100, 1.0, 3) + bell(f, 800, 1.0, 2) + shelfHi(f, 5000, -3); });
+  Values ce4;
+  curve(ce4, 0, [](double f) { return shelfLo(f, 28, -12) + bell(f, 220, 0.8, -1) + shelfHi(f, 12000, 2); });
+  Values ce5;
+  curve(ce5, 0, [](double f) { return shelfLo(f, 200, 2) + shelfHi(f, 4000, -3); });
+  Values ce6;
+  curve(ce6, 0, [](double f) { return shelfLo(f, 200, -2) + shelfHi(f, 4000, 3); });
+  Values ce7;
+  curve(ce7, 0, [](double f) { return bell(f, 1000, 1.4, -10); });
+  Values ce8;
+  curve(ce8, 0, [](double f) { return shelfLo(f, 300, -12) + shelfHi(f, 4000, -12) + bell(f, 1200, 0.8, 2); });
+  ce8.push_back({CeOutput, 7.f});
+  Values ce9;
+  curve(ce9, 0, [](double f) { return bell(f, 3500, 1.2, -4); });
+  ce9.push_back({CePhase, 1.f});
+  Values ce10;
+  curve(ce10, 0, [](double f) { return shelfLo(f, 60, 2) + bell(f, 420, 1.0, -2) + shelfHi(f, 8000, 2); });
+  p.presets = {{"Flat", {}}, {"Smile", smile}, {"Tone pad", morphTone}, {"Air (linear)", air}, {"Radio to full", sweep},
+               {"Mud scoop", ce0},
+               {"Vocal clarity", ce1},
+               {"Kick shape", ce2},
+               {"Bass definition", ce3},
+               {"Master polish", ce4},
+               {"Warm tilt", ce5},
+               {"Bright tilt", ce6},
+               {"Hollow", ce7},
+               {"Lo-fi band", ce8},
+               {"De-harsh", ce9},
+               {"Drum bus", ce10}};
   p.editorWidth = 860;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark)
   v.push_back(p);
@@ -146,13 +184,52 @@ void morphEq(std::vector<PluginInfo>& v) {
     if (bqBandHz(b) > 200) wide.push_back({bqValue(0, BtPan, b), (b & 1) ? 1.55f : 0.45f});
   bankLevel(phone, 0, [](double f) { return dbg(shelfLo(f, 400, -30) + shelfHi(f, 3200, -30) + bell(f, 1500, 0.8, 5)); });
   phone.push_back({BqBandwidth, 1.0f});
+  phone.push_back({BqOutput, 13.f});  // K-481: makeup for the band limit
   // Formant banks a / e / i / o / u spread over banks 1..5 (morph 0..4).
   static const double fm[5][2] = {{800, 1150}, {400, 2000}, {300, 2600}, {450, 800}, {330, 700}};
   for (int k = 0; k < 5; ++k)
     bankLevel(vowels, k, [k](double f) { return dbg(-14 + bell(f, fm[k][0], 0.35, 22) + bell(f, fm[k][1], 0.3, 18)); });
   vowels.push_back({BqMorph, 1.0f});
   vowels.push_back({BqSmooth, 0.4f});
-  p.presets = {{"Flat", {}}, {"Smile", smile}, {"Dark to bright", sweep}, {"Wide bands", wide}, {"Telephone", phone}, {"Vowel morph", vowels}};
+  vowels.push_back({BqOutput, 3.5f});  // K-481: level against the input
+  Values mq0;
+  bankLevel(mq0, 0, [](double f) { return dbg(shelfLo(f, 200, 2) + shelfHi(f, 4000, -3)); });
+  Values mq1;
+  bankLevel(mq1, 0, [](double f) { return dbg(shelfLo(f, 200, -2) + shelfHi(f, 4000, 3)); });
+  Values mq2;
+  bankLevel(mq2, 0, [](double f) { return dbg(shelfLo(f, 90, -12) + bell(f, 260, 1.0, -2) + bell(f, 3000, 1.0, 3) + shelfHi(f, 11000, 2)); });
+  mq2.push_back({BqOutput, 1.5f});  // K-481: level against the input
+  Values mq3;
+  bankLevel(mq3, 0, [](double f) { return dbg(bell(f, 60, 0.8, 4) + bell(f, 380, 1.3, -5) + bell(f, 4000, 1.0, 3)); });
+  Values mq4;
+  bankLevel(mq4, 0, [](double f) { return dbg(bell(f, 300, 1.2, -4)); });
+  mq4.push_back({BqOutput, 1.f});  // K-481: level against the input
+  Values mq5;
+  bankLevel(mq5, 0, [](double f) { return dbg(shelfLo(f, 30, -8) + bell(f, 100, 1.0, 3) + bell(f, 800, 1.0, 2) + shelfHi(f, 5000, -3)); });
+  Values mq6;
+  bankLevel(mq6, 0, [](double f) { return dbg(shelfLo(f, 28, -12) + bell(f, 220, 0.8, -1) + shelfHi(f, 12000, 2)); });
+  Values mq7;
+  bankLevel(mq7, 0, [](double f) { return dbg(bell(f, 1000, 1.4, -10)); });
+  // Gentle alternating pan per third-octave above 3 kHz only.
+  Values airWide;
+  for (int b = 0; b < kBqBands; ++b)
+    if (bqBandHz(b) > 3000) airWide.push_back({bqValue(0, BtPan, b), (b & 1) ? 1.3f : 0.7f});
+  // Warm (bank 1) and bright (bank 2), parked halfway: turn Morph to lean either way.
+  Values tiltMorph;
+  bankLevel(tiltMorph, 0, [](double f) { return dbg(shelfLo(f, 200, 3) + shelfHi(f, 3000, -5)); });
+  bankLevel(tiltMorph, 1, [](double f) { return dbg(shelfLo(f, 200, -3) + shelfHi(f, 3000, 4)); });
+  tiltMorph.push_back({BqMorph, 0.5f});
+  p.presets = {{"Flat", {}}, {"Smile", smile}, {"Dark to bright", sweep}, {"Wide bands", wide}, {"Telephone", phone}, {"Vowel morph", vowels},
+               {"Warm tilt", mq0},
+               {"Bright tilt", mq1},
+               {"Vocal clarity", mq2},
+               {"Kick shape", mq3},
+               {"Mud scoop", mq4},
+               {"Bass definition", mq5},
+               {"Master polish", mq6},
+               {"Hollow", mq7},
+               {"Airy width", airWide},
+               {"Tilt morph", tiltMorph}};
   p.editorWidth = 860;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark)
   v.push_back(p);
@@ -178,8 +255,18 @@ void appendInfos(std::vector<PluginInfo>& v) {
                  {"Phone band", {{FfType, 1.f}, {FfFreq, 1400.f}, {FfQK, 0.05f}}},
                  {"Rumble cut", {{FfType, 2.f}, {FfFreq, 45.f}, {FfQK, 0.035f}}},
                  {"Hum notch", {{FfType, 3.f}, {FfFreq, 50.f}, {FfQK, 0.42f}}},
-                 {"Warm lows", {{FfType, 4.f}, {FfFreq, 140.f}, {FfGain, 5.f}, {FfQK, 0.5f}}},
-                 {"Air lift", {{FfType, 6.f}, {FfFreq, 9000.f}, {FfGain, 4.f}, {FfQK, 0.5f}}}};
+                 {"Warm lows", {{FfType, 4.f}, {FfFreq, 140.f}, {FfGain, 3.5f}, {FfQK, 0.5f}}},
+                 {"Air lift", {{FfType, 6.f}, {FfFreq, 9000.f}, {FfGain, 4.f}, {FfQK, 0.5f}}},
+                 {"Gentle lowpass", {{FfType, 0.f}, {FfFreq, 8000.f}, {FfQK, 0.12f}}},
+                 {"Clean lows", {{FfType, 2.f}, {FfFreq, 110.f}, {FfQK, 0.035f}}},
+                 {"Vocal highpass", {{FfType, 2.f}, {FfFreq, 150.f}, {FfQK, 0.035f}}},
+                 {"Resonant lowpass", {{FfType, 0.f}, {FfFreq, 1600.f}, {FfQK, 0.7f}}},
+                 {"Mud cut", {{FfType, 5.f}, {FfFreq, 320.f}, {FfGain, -4.f}, {FfQK, 0.4f}}},
+                 {"Presence lift", {{FfType, 5.f}, {FfFreq, 3200.f}, {FfGain, 3.f}, {FfQK, 0.3f}}},
+                 {"Body lift", {{FfType, 5.f}, {FfFreq, 180.f}, {FfGain, 3.f}, {FfQK, 0.35f}}},
+                 {"Thin lows", {{FfType, 4.f}, {FfFreq, 220.f}, {FfGain, -4.f}, {FfQK, 0.5f}}},
+                 {"Soft top", {{FfType, 6.f}, {FfFreq, 6000.f}, {FfGain, -4.f}, {FfQK, 0.5f}}},
+                 {"Hum notch 60 Hz", {{FfType, 3.f}, {FfFreq, 60.f}, {FfQK, 0.42f}}}};
     p.editorWidth = 580;
     p.ownTitleBand = true;  // the editor draws the title band (wordmark)
     v.push_back(p);
@@ -194,7 +281,19 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[QlResK] = lin("Resonance", "%", 0, 1, 0);
     p.legacyModelParam = QlModel;
     p.presets = {{"Open", {}}, {"Muffled", {{QlCutK, 0.55f}, {QlResK, 0.1f}}}, {"Squelch", {{QlCutK, 0.45f}, {QlResK, 0.85f}}},
-                 {"Underwater", {{QlCutK, 0.3f}, {QlResK, 0.35f}}}};
+                 {"Underwater", {{QlCutK, 0.3f}, {QlResK, 0.35f}}},
+                 {"Gentle roll-off", {{QlCutK, 0.8f}, {QlResK, 0.f}}},
+                 {"Warm", {{QlCutK, 0.7f}, {QlResK, 0.05f}}},
+                 {"Soft peak", {{QlCutK, 0.7f}, {QlResK, 0.4f}}},
+                 {"Mellow", {{QlCutK, 0.6f}, {QlResK, 0.f}}},
+                 {"Peaky", {{QlCutK, 0.6f}, {QlResK, 0.6f}}},
+                 {"Acid edge", {{QlCutK, 0.5f}, {QlResK, 0.9f}}},
+                 {"Lo-fi top", {{QlCutK, 0.75f}, {QlResK, 0.2f}}},
+                 {"Tame highs", {{QlCutK, 0.85f}, {QlResK, 0.f}}},
+                 {"Through the wall", {{QlCutK, 0.44f}, {QlResK, 0.2f}}},
+                 {"Whistle", {{QlCutK, 0.55f}, {QlResK, 1.f}}},
+                 {"Bass focus", {{QlCutK, 0.42f}, {QlResK, 0.2f}}},
+                 {"Velvet", {{QlCutK, 0.65f}, {QlResK, 0.15f}}}};
     p.editorWidth = 580;
     p.ownTitleBand = true;  // the editor draws the title band (wordmark)
     v.push_back(p);
@@ -207,7 +306,19 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[BbModel] = ch("Engine", {"Legacy", "Reference"}, 1);
     p.legacyModelParam = BbModel;
     p.presets = {{"Gentle", {}}, {"Sub weight", {{BbFreq, 50.f}, {BbAmount, 0.5f}}}, {"Punch", {{BbFreq, 110.f}, {BbAmount, 0.35f}}},
-                 {"Boom", {{BbFreq, 70.f}, {BbAmount, 0.8f}}}};
+                 {"Boom", {{BbFreq, 70.f}, {BbAmount, 0.8f}}},
+                 {"Light weight", {{BbFreq, 60.f}, {BbAmount, 0.3f}}},
+                 {"Kick body", {{BbFreq, 90.f}, {BbAmount, 0.45f}}},
+                 {"Deep sub", {{BbFreq, 40.f}, {BbAmount, 0.6f}}},
+                 {"Warm low end", {{BbFreq, 120.f}, {BbAmount, 0.3f}}},
+                 {"Long sub lift", {{BbFreq, 50.f}, {BbAmount, 0.7f}}},
+                 {"Low mid fill", {{BbFreq, 200.f}, {BbAmount, 0.25f}}},
+                 {"Floor shake", {{BbFreq, 35.f}, {BbAmount, 0.9f}}},
+                 {"Tom thump", {{BbFreq, 150.f}, {BbAmount, 0.4f}}},
+                 {"Bass guitar", {{BbFreq, 100.f}, {BbAmount, 0.4f}}},
+                 {"Mix warmth", {{BbFreq, 80.f}, {BbAmount, 0.2f}}},
+                 {"Full lows", {{BbFreq, 65.f}, {BbAmount, 0.55f}}},
+                 {"Chest", {{BbFreq, 130.f}, {BbAmount, 0.55f}}}};
     p.editorWidth = 580;
     p.ownTitleBand = true;  // the editor draws the title band (wordmark)
     // K-2: new instances start at the reference plugin's defaults.
@@ -298,7 +409,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
     PluginInfo p{"gl.notes", "Notes", "Visual", PluginKind::Effect, {}, false, {}};
     p.params.resize(NtCount);
     p.params[NtPage] = lin("Page", "", 1, kNotePages, 1);
-    p.presets = {{"First page", {}}, {"Page 2", {{NtPage, 2.f}}}};
+    p.presets = {{"First page", {}}, {"Page 2", {{NtPage, 2.f}}}, {"Page 3", {{NtPage, 3.f}}}, {"Page 4", {{NtPage, 4.f}}}};
     p.editorWidth = 580;
     v.push_back(p);
   }
@@ -309,6 +420,14 @@ void appendInfos(std::vector<PluginInfo>& v) {
     p.params[MuSide] = ch("Side", {"Both", "Left", "Right"}, 0);
     p.params[MuFade] = lg("Fade", "s", 0.0005, 0.25, 0.005);
     p.presets = {{"Open", {}}, {"Muted", {{MuMute, 1.f}}}, {"Left only off", {{MuMute, 1.f}, {MuSide, 1.f}}}, {"Slow fade", {{MuFade, 0.2f}}}};
+    p.presets.insert(p.presets.end(), {
+        {"Right only off", {{MuMute, 1.f}, {MuSide, 2.f}}},
+        {"Fast fade", {{MuFade, 0.001f}}},
+        {"Medium fade", {{MuFade, 0.05f}}},
+        {"Right off, soft", {{MuMute, 1.f}, {MuSide, 2.f}, {MuFade, 0.05f}}},
+        {"Left off, soft", {{MuMute, 1.f}, {MuSide, 1.f}, {MuFade, 0.05f}}},
+        {"Click-free", {{MuFade, 0.01f}}},
+    });
     p.editorWidth = 580;
     p.ownTitleBand = true;
     v.push_back(p);
@@ -334,7 +453,11 @@ void appendInfos(std::vector<PluginInfo>& v) {
                  {"Mono", {{SmLL, 0.6309f}, {SmRL, 0.6309f}, {SmLR, 0.6309f}, {SmRR, 0.6309f}}},
                  {"Flip right", {{SmRR, -1.f}}},
                  {"Wider", {{SmLL, 1.2619f}, {SmRL, -0.6309f}, {SmLR, -0.6309f}, {SmRR, 1.2619f}}},
-                 {"Offset right", {{SmDelayK, 0.35f}, {SmDephaseK, 0.4f}}}};
+                 {"Offset right", {{SmDelayK, 0.35f}, {SmDephaseK, 0.4f}}},
+                 {"Left to both", {{SmLL, 1.f}, {SmRL, 0.f}, {SmLR, 1.f}, {SmRR, 0.f}}},
+                 {"Right to both", {{SmLL, 0.f}, {SmRL, 1.f}, {SmLR, 0.f}, {SmRR, 1.f}}},
+                 {"Gentle widen", {{SmLL, 1.1f}, {SmRL, -0.2f}, {SmLR, -0.2f}, {SmRR, 1.1f}}},
+                 {"Flip left", {{SmLL, -1.f}}}};
     p.editorWidth = 600;
     p.ownTitleBand = true;
     v.push_back(p);

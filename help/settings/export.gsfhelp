@@ -1,0 +1,20 @@
+--- topic
+id: settings/export/clipsDir
+kind: setting
+title: Clip export folder
+summary: The folder the last export of each clip to a file went to; the next one opens there.
+keywords: [export, clips, folder]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/export/flGridlinePlugins
+kind: setting
+title: Gridline plugins in FL exports
+summary: How Gridline-only plugins go into FL exports: Suite plugins, or rendered audio.
+keywords: [export, fl, plugins]
+tags: [settings]
+status: draft
+---
+Suite plugins with muted audio copies, Suite plugins only, or rendered to audio. A project can choose its own.

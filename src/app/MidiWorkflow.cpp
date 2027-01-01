@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include "../../third_party/imgui/imgui.h"
+#include "ClipLockUi.h"
+#include "core/I18n.h"
 #include "MenuParityUi.h"
 #include "App.h"
 #include "AutomationEditor.h"
@@ -15,13 +17,14 @@
 #include "ScriptUi.h"
 #include "ChordEditorUi.h"
 #include "J31Ui.h"
-#include "LiveIo.h"
-#include "LiveLook.h"
-#include "LogicPlugins.h"
+#include "ClipGridView.h"
+#include "SessionRecord.h"
+#include "CaptureUi.h"
 #include "MidiArm.h"
 #include "MidiUi.h"
 #include "RecordMoreUi.h"
 #include "../core/Automation.h"
+#include "../core/PlayedCapture.h"
 #include "../core/Meter.h"
 #include "../packs/PacksUi.h"
 #include "FlkeyUi.h"
@@ -215,7 +218,7 @@ void App::runAction(RemoteAction action, bool fromMmc, uint32_t arg) {
     case RemoteAction::Metronome: metronome = !metronome; break;
     case RemoteAction::CountIn:
       countInBars = countInBars > 0 ? 0 : std::max(1, countInLength);
-      notify(countInBars == 1 ? "Count-in: 1 bar" : countInBars > 1 ? "Count-in: " + std::to_string(countInBars) + " bars" : std::string("Count-in off"));
+      notify(countInBars >= 1 ? i18n::plural(countInBars, "Count-in: %d bar", "Count-in: %d bars") : std::string("Count-in off"));
       break;
     case RemoteAction::StepRecord:
       stepRecord = !stepRecord;
@@ -236,6 +239,7 @@ void App::runAction(RemoteAction action, bool fromMmc, uint32_t arg) {
     case RemoteAction::Undo: doc.undo(); break;
     case RemoteAction::Redo: doc.redo(); break;
     case RemoteAction::TapTempo: tapTempo(); break;
+    case RemoteAction::Capture: capture::run(*this); break;  // K-479
     default: break;
   }
 }
@@ -294,52 +298,107 @@ CaptureTime captureTimeOf(const App& a, double stamp) {
   t.pattern = a.curPattern;
   return t;
 }
-}  // namespace
 
-void App::playedNoteOn(ObjectId channel, int pitch, int velocity, double stamp) {
-  j31::chordEditorNote(*this, pitch, true);  // J-31: learn chords from MIDI input
-  recmore::noteWhileWaiting(*this, channel, pitch, velocity);  // K-123 (0.7.7): the first note starts the take
-  if (padsview::noteOn(*this, channel, pitch, velocity, stamp)) return;  // K-100: a loop layer pass takes it
-  // TRK-1118: the Tracker's pattern editor in edit mode (or recording) enters the note as a note key.
-  if (trackerview::midiNote(*this, pitch, velocity, true)) {
-    return;
+// K-479: the song's tempo map's hash (played::tempoHash), worked out again when the song changed.
+uint16_t playedTempoHash(const App& a) {
+  static uint64_t rev = UINT64_MAX;
+  static uint16_t hash = 0;
+  if (a.doc.revision() != rev) {
+    rev = a.doc.revision();
+    hash = played::tempoHash(a.doc.song());
   }
-  if (stepRecord && !engine.playing()) {
-    stepRecorder.press(pitch, velocity);
-    return;
-  }
-  // K-123 (0.7.7): punched out (quick punch), notes play and are not recorded.
-  if (recorder.active() && midiarm::records(*this, channel) && (recordArmed || !recmore::quickPunch(*this))) {  // R11-03 / K-123: with tracks or channels armed, only theirs record
-    recorder.noteOn(doc, channel, pitch, velocity, recordTick(stamp));
-    logicplug::syncRecordSteps(*this);
-  } else if (!recorder.active()) {
-    capture.noteOn(channel, pitch, velocity, now, captureTimeOf(*this, stamp));  // K-112c: kept for Capture (K-123: and where it was heard)
-  }
+  return hash;
 }
 
-void App::playedNoteOff(ObjectId channel, int pitch, double stamp) {
-  j31::chordEditorNote(*this, pitch, false);
-  if (padsview::noteOff(*this, channel, pitch, stamp)) return;  // K-100
-  if (trackerview::midiNote(*this, pitch, 0, false)) {  // TRK-1118
-    return;
-  }
-  if (stepRecord && !engine.playing()) {
-    Tick g = piano.effGrid > 0 ? piano.effGrid : snapTicks(doc.song(), piano.snap);
-    stepRecorder.step = std::max<Tick>(1, g);
-    stepRecorder.release(doc, curPattern, selChannel, pitch);
-    return;
-  }
-  if (recorder.active()) {
-    recorder.noteOff(doc, channel, pitch, recordTick(stamp));
-    logicplug::syncRecordSteps(*this);
+// K-479: the mark of a note (or an input's event) the interface handled: the channel and pitch it played, where
+// the transport heard it (as CaptureTime, under which tempo map), whether a recording took it.
+PlayedMark playedMarkOf(const App& a, ObjectId channel, int pitch, double stamp, bool recording) {
+  const CaptureTime at = captureTimeOf(a, stamp);
+  PlayedMark m;
+  m.channel = channel;
+  m.pitch = static_cast<int16_t>(pitch);
+  m.mode = static_cast<uint8_t>(at.mode);
+  m.tick = at.tick;
+  m.pattern = at.pattern;
+  m.recording = recording ? 1 : 0;
+  m.tempoHash = playedTempoHash(a);
+  return m;
+}
+}  // namespace
+
+std::unique_lock<std::mutex> App::lockPlayed() { return midi ? midi->lockPlayed() : std::unique_lock<std::mutex>(); }
+
+std::vector<PlayedEvent> App::playedEvents(double seconds) {
+  if (!playedLog) return {};
+  const double t = MidiManager::clockNow();
+  auto lk = lockPlayed();
+  return playedLog->events(t - seconds, t);
+}
+
+std::vector<PlayedNote> App::playedNotes(double seconds) {
+  if (!playedLog) return {};
+  const double t = MidiManager::clockNow();
+  auto lk = lockPlayed();
+  return played::notesOf(*playedLog, playedLog->events(t - seconds, t), selChannel, t);
+}
+
+namespace {
+// K-479: logs (or, an input's, marks) a note the interface handled.
+void logPlayed(App& a, uint32_t seq, ObjectId channel, int pitch, int velocity, double stamp, bool recording) {
+  if (!a.playedLog) return;
+  const PlayedMark m = playedMarkOf(a, channel, pitch, stamp, recording);
+  const double t = stamp >= 0 ? stamp : MidiManager::clockNow();  // (the drivers' clock)
+  auto lk = a.lockPlayed();
+  a.playedLog->interfaceNote(t, seq, pitch, velocity, m);
+}
+}  // namespace
+
+void App::playedNoteOn(ObjectId channel, int pitch, int velocity, double stamp, uint32_t playedSeq) {
+  if (heldKeys.size() < 128) ++heldKeys[pitch];  // K-499: the chord readout
+  j31::chordEditorNote(*this, pitch, true);  // J-31: learn chords from MIDI input
+  recmore::noteWhileWaiting(*this, channel, pitch, velocity);  // K-123 (0.7.7): the first note starts the take
+  // K-479: kept in the played log whatever takes it; marked as recorded when a recording (a loop pass, the
+  // Tracker's edit mode, step record, the recorder) took it.
+  bool recorded = true;
+  if (padsview::noteOn(*this, channel, pitch, velocity, stamp)) {  // K-100: a loop layer pass takes it
+  } else if (trackerview::midiNote(*this, pitch, velocity, true)) {
+    // TRK-1118: the Tracker's pattern editor in edit mode (or recording) enters the note as a note key.
+  } else if (stepRecord && !engine.playing()) {
+    stepRecorder.press(pitch, velocity);
+  } else if (recorder.active() && midiarm::records(*this, channel) && (recordArmed || !recmore::quickPunch(*this))) {
+    // R11-03 / K-123: with tracks or channels armed, only theirs record. K-123 (0.7.7): punched out (quick
+    // punch), notes play and are not recorded.
+    recorder.noteOn(doc, channel, pitch, velocity, recordTick(stamp));
   } else {
-    capture.noteOff(channel, pitch, now, captureTimeOf(*this, stamp).tick);
+    recorded = false;  // (K-479: kept for Capture, with where it was heard)
   }
+  logPlayed(*this, playedSeq, channel, pitch, velocity, stamp, recorded);
+}
+
+void App::playedNoteOff(ObjectId channel, int pitch, double stamp, uint32_t playedSeq) {
+  if (const auto it = heldKeys.find(pitch); it != heldKeys.end() && --it->second <= 0) heldKeys.erase(it);  // K-499
+  j31::chordEditorNote(*this, pitch, false);
+  bool recorded = true;
+  if (padsview::noteOff(*this, channel, pitch, stamp)) {  // K-100
+  } else if (trackerview::midiNote(*this, pitch, 0, false)) {  // TRK-1118
+  } else if (stepRecord && !engine.playing()) {
+    stepRecorder.step = stepRecordGrid();
+    stepRecorder.release(doc, curPattern, selChannel, pitch);
+  } else if (recorder.active()) {
+    recorder.noteOff(doc, channel, pitch, recordTick(stamp));
+  } else {
+    recorded = false;
+  }
+  logPlayed(*this, playedSeq, channel, pitch, 0, stamp, recorded);
+}
+
+Tick App::stepRecordGrid() const {
+  if (piano.scoreInFront && piano.scoreValue > 0) return piano.scoreValue;  // K-560: the length chosen in the Score
+  return std::max<Tick>(1, piano.effGrid > 0 ? piano.effGrid : snapTicks(doc.song(), piano.snap));
 }
 
 void App::stepRecordKey(int dir) {
-  const Tick g = piano.effGrid > 0 ? piano.effGrid : snapTicks(doc.song(), piano.snap);
-  stepRecorder.step = std::max<Tick>(1, g);
+  stepRecorder.step = stepRecordGrid();
   if (dir > 0) {
     stepRecorder.right();
   } else if (dir < 0) {
@@ -349,15 +408,32 @@ void App::stepRecordKey(int dir) {
   }
 }
 
+namespace {
+// K-479: the rack channel an input's event plays (as the notes branch of processMidi works it out).
+ObjectId inputChannelOf(App& a, const MidiEvent& e) {
+  ObjectId ch = midiarm::liveChannel(a);
+  if (e.surfacePad || !a.midi) return ch;
+  const MidiRouting& r = a.midi->routing;
+  const Song& s = a.doc.song();
+  const int c = e.status & 0x0F;
+  if (r.byChannel && c != r.omniChannel && r.route[c] >= 0 && r.route[c] < static_cast<int>(s.channels.size()))
+    ch = s.channels[static_cast<size_t>(r.route[c])].id;
+  return ch;
+}
+}  // namespace
+
 void App::processMidi() {
   if (midi && midi->update()) publishMidi();  // the MIDI service answered (or stopped answering)
+  capture::frame(*this);  // K-479: a worker's capture; the capture mark across an opened project
+  if (playedLog && midi) playedLog->mpeSetup(MidiManager::clockNow(), midi->routing.mpeConfig(), midi->routing.mpeBendRange);  // (R8; only on a change)
+  capture::followSettings(*this);
   if (projectLoadBlocking() && midi) {  // J-167: no input reaches the project behind the loading window
     midi->pollActions();
     midi->poll();
     return;
   }
-  // checkpoint 56 (N55-10): Clips' MIDI monitor; R10-03: Smooth's armed / monitored track; K-123: armed channels
-  engine.setMidiTarget(livelook::active(*this) && !logicplug::active(*this) ? liveio::midiTarget(*this, selChannel) : midiarm::liveChannel(*this));
+  // K-123: armed channels
+  engine.setMidiTarget(midiarm::liveChannel(*this));
 
   // ---- recording session follows the transport ----
   // K-226: from the count-in on, so notes played in its last beat (pickups) are kept.
@@ -368,6 +444,8 @@ void App::processMidi() {
   // K-123 (0.7.7): quick punch keeps the take open while the transport plays, punched out or in.
   const bool recNow = ((recordArmed || (recmore::quickPunch(*this) && recorder.active())) && engine.playing() && engine.mode() != PlayMode::Live) || sess;
   if (recNow && !recorder.active()) {
+    recNoteFrom = doc.history().position();  // K-479 P6: where this recording's steps start, and when
+    recNoteT0 = MidiManager::clockNow();
     RecordOptions o = recOptions;
     Tick g = piano.effGrid > 0 ? piano.effGrid : snapTicks(doc.song(), piano.snap);
     o.grid = std::max<Tick>(1, g);
@@ -385,26 +463,17 @@ void App::processMidi() {
       st.start = std::max<Tick>(0, static_cast<Tick>(std::llround(std::max(0.0, at))));
       if (engine.mode() == PlayMode::Song) {
         st.pickup = MeterMap(s).segAt(st.start).beat;
-        Tick ra = 0, rb = 0;  // checkpoint 56: Clips loops at its brace while Loop is on, punches at it
+        Tick ra = 0, rb = 0;  // checkpoint 56: loops at its brace, punches at it
         const bool sel = livelook::recordRange(*this, ra, rb);
         if (sel) {
-          if (!livelook::active(*this) || livelook::loopOn(*this)) {
-            st.loopStart = ra;
-            st.loopEnd = rb;
-          }
+          st.loopStart = ra;
+          st.loopEnd = rb;
           if (recPunch) {
             st.punchIn = ra;
             st.punchOut = rb;
           }
         }
-        if (logicplug::active(*this)) {  // R05-02: onto the selected track (R10-03: the armed one first)
-          const int armed = logicplug::armedTrack(*this);
-          st.track = armed >= 0 ? armed : logicplug::focusTrack(*this);
-          st.takeFolder = settings.getBool("record.midi.takeFolders");  // R14-04: a pass over regions: a take folder
-          st.takeLanes = settings.getBool("record.takeLanes");
-        }
         recorder.beginSong(doc, curPattern, o, st);
-        if (logicplug::active(*this)) logicplug::startLayerTakes(*this, o, st, curPattern);  // R11-03: a take per armed track
       } else if (const Pattern* p = s.pattern(curPattern)) {
         st.pickup = std::max<Tick>(1, s.patternBarTicks(*p) / std::max(1, p->meterNum > 0 ? p->meterNum : s.timeSigNum));
         recorder.beginPattern(doc, curPattern, o, std::max<Tick>(1, s.patternContentLength(*p)), st);
@@ -417,7 +486,8 @@ void App::processMidi() {
   } else if (recorder.active() && (!recNow || recorder.songMode() != (engine.mode() == PlayMode::Song && !sess))) {
     // (grid-1118: Session record runs on the song transport the grid plays over; its take is a clip's)
     recorder.end(doc, lastRecPos_);  // stopped, disarmed, or the play mode changed (a new take starts next frame)
-    logicplug::endLayerTakes(*this, lastRecPos_);
+    cliplockui::placedElsewhere(*this, recorder.takeClips(), std::vector<int>(recorder.takeClips().size(), recorder.lockedFrom()));  // K-581
+    played::noteRecording(doc, recNoteFrom, recNoteT0, MidiManager::clockNow());  // K-479 P6
   }
 
   menuparity::midiOutTakeFrame(*this);  // K-438: an instrument's MIDI output being recorded
@@ -458,6 +528,11 @@ void App::processMidi() {
     TempoMap map;
     map.build(doc.song());
     auto tickOf = [&map](double sec) { return static_cast<Tick>(std::llround(map.tickAtSeconds(std::max(0.0, sec)))); };
+    if (const MtcSong own = mtcSong(doc.song()); own.on()) {  // K-94: the song's start is its own timecode, not 00:00:00:00
+      const double trim = chase.offset;
+      master = mtcSongSeconds(own, rx.rate(), master), locateSec = mtcSongSeconds(own, rx.rate(), locateSec);
+      if (master + trim < own.zeroSec) locked = false;  // the master is not at the song yet: wait there
+    }
     if (located && !locked && !engine.playing()) engine.setPosition(tickOf(locateSec + chase.offset));  // full frame: locate
     const auto act = chase.update(t, locked, master, engine.playing(), map.secondsAt(engine.position()));
     if (act.kind == SyncChase::Action::Start) {
@@ -517,6 +592,18 @@ void App::processMidi() {
   if (listening && !gCapture.listening()) linkctl::start(*this);  // (Listen again)
   if (!listening && gCapture.listening()) gCapture.stop();
   std::vector<ControlEvent> decoded;
+  // K-479 P6: a link moved a parameter: the event's mark says which and to what (a capture replays it as a recording
+  // records it).
+  auto markLink = [&](const MidiEvent& ev, ParamId pid, double normalized) {
+    if (ev.playedSeq == PlayedLog::kNoSeq || !playedLog) return;
+    PlayedMark lm = playedMarkOf(*this, pid.owner, -1, ev.time, recorder.active());
+    lm.link = 1;
+    lm.pattern = static_cast<ObjectId>(pid.index);
+    lm.pitch = static_cast<int16_t>(std::lround(std::clamp(normalized, 0.0, 1.0) * kLinkScale));
+    lm.consumed = 1;
+    auto lk = lockPlayed();
+    playedLog->mark(ev.playedSeq, lm);
+  };
   // Runs the links a message drives; `portOnly`: only links made on this very port (a surface's control).
   auto runLinks = [&](const MidiEvent& e, const MidiMessage& m, bool portOnly) {
     bool handled = false;
@@ -552,6 +639,7 @@ void App::processMidi() {
           doc.setParam(pid, value, true);
         automationFromController() = false;
         lastCcTime_ = now;
+        markLink(e, pid, out);
         if (recorder.active() && !automationCapturing(*this) && recordFilterTakes(recorder.options(), m.status, m.d1)) {  // K-123: the input filter
           recorder.controller(pid, out, recordTick(e.time));  // else captured by the automation recorder
         }
@@ -560,11 +648,37 @@ void App::processMidi() {
     return handled;
   };
   static const bool trace = std::getenv("GRIDLINE_MIDI_TRACE") != nullptr;  // K-142 (follow-up): when a turn takes each
+  // The rack channel a MIDI channel plays (Settings > MIDI's routing; else the selected channel).
+  const MidiRouting& mr = midi->routing;
+  auto routedChannel = [&](int midiCh) {
+    if (mr.byChannel && midiCh != mr.omniChannel && mr.route[midiCh] >= 0 && mr.route[midiCh] < static_cast<int>(song.channels.size()))
+      return song.channels[static_cast<size_t>(mr.route[midiCh])].id;
+    return selChannel;
+  };
   for (const auto& e : midi->poll()) {
     if (trace) std::printf("midi: taken %02X %d %d from \"%s\"\n", e.status, e.data1, e.data2, e.port.c_str()), std::fflush(stdout);
     MidiMessage m{e.status, e.data1, e.data2, e.portNumber};
     const int kind = m.kind();
     menuparity::logMidi(*this, m);  // J-27: score logger
+    // K-479: the played log's mark for the event (the channel it plays, where it was heard). A note is marked again
+    // as it plays below (its channel and pitch); one that goes anywhere else (a link, a template button, a script)
+    // is no played note. A pad a surface played is.
+    if (e.playedSeq != PlayedLog::kNoSeq && playedLog) {
+      PlayedMark pm = playedMarkOf(*this, inputChannelOf(*this, e), -1, e.time, recorder.active());
+      pm.consumed = (kind == 0x90 || kind == 0x80) && !e.surfacePad ? 1 : 0;
+      auto lk = lockPlayed();
+      playedLog->mark(e.playedSeq, pm);
+    }
+    // K-479 P6b: MIDI 2.0 per-note data (per-note pitch bend, the registered per-note controllers) has no MIDI 1.0 form:
+    // the engine plays it; a recording keeps it in its note's lanes, read as Capture reads it (perNoteExpression).
+    if (e.umpKind != 0) {
+      ExprDim dim = ExprDim::Pitch;
+      float val = 0;
+      const double range = mr.mpeConfig().enabled ? mr.mpeBendRange : 48.0;
+      if (recorder.active() && perNoteExpression(e.umpKind, e.umpIndex, e.umpNote, e.umpValue, range, dim, val))
+        recorder.expression(routedChannel(e.umpChannel), j31::incomingPitch(*this, e.umpNote, -1, e.umpChannel), dim, val, recordTick(e.time));
+      continue;
+    }
     decoded.clear();
     if (!e.surfacePad) gDecoder.feed(m, decoded);
     const bool surface = !e.surfacePad && linkctl::surfacePort(e.port);
@@ -606,19 +720,13 @@ void App::processMidi() {
 
     // K-99: an MPE controller (Settings > MIDI): a member channel's pitch bend, pressure and
     // CC 74 belong to its note (the engine plays them); a recording keeps them in the note's lanes.
-    const MidiRouting& mr = midi->routing;
-    auto routedChannel = [&](int midiCh) {
-      if (mr.byChannel && midiCh != mr.omniChannel && mr.route[midiCh] >= 0 && mr.route[midiCh] < static_cast<int>(song.channels.size()))
-        return song.channels[static_cast<size_t>(mr.route[midiCh])].id;
-      return selChannel;
-    };
     auto mpeFeed = [&](double stamp) {
       MpeInput::Change ch[4];
       mpeIn.bendRange = mr.mpeBendRange;
       const int k = mpeIn.feed(m.status, m.d1, m.d2, ch, 4);
       if (recorder.active())
         for (int i = 0; i < k; ++i)
-          recorder.expression(routedChannel(ch[i].midiChannel), j31::incomingPitch(*this, ch[i].key), ch[i].dim, ch[i].value, recordTick(stamp));
+          recorder.expression(routedChannel(ch[i].midiChannel), j31::incomingPitch(*this, ch[i].key, -1, ch[i].midiChannel), ch[i].dim, ch[i].value, recordTick(stamp));
     };
     const MpeZoneConfig mpeCfg = mr.mpeConfig();
     if (mpeCfg.enabled && mpeCfg.isMember(m.channel()) && (kind == 0xE0 || kind == 0xD0 || (kind == 0xB0 && m.d1 == 74))) {
@@ -628,26 +736,6 @@ void App::processMidi() {
 
     // Links.
     bool handled = runLinks(e, m, false);
-
-    // K-112D (D5, R11-06): Smooth's Smart Controls in learn mode: a control not linked yet links to
-    // the screen control in focus, without a dialog (the pane stays in learn mode for the next one).
-    if (!handled && smartLearn.owner != kNoId && ImGui::GetFrameCount() - smartLearnFrame <= 2 && learnable(m) && describeParam(doc.song(), smartLearn)) {
-      ControllerLink l;
-      sourceFrom(l, m);
-      const ParamId t = smartLearn;
-      l.owner = t.owner;
-      l.index = t.index;
-      if (l.source == RemoteSource::Note) l.button = RemoteButton::Toggle;
-      doc.editSong("link controller", [&](Song& s) {
-        s.links.erase(std::remove_if(s.links.begin(), s.links.end(),
-                                     [&](const ControllerLink& x) { return x.action == RemoteAction::None && x.owner == t.owner && x.index == t.index; }),
-                      s.links.end());
-        s.links.push_back(l);
-      });
-      remote.forget(l);
-      notify("Linked " + remoteSourceLabel(l) + " to " + paramDisplayName(doc.song(), t));
-      continue;
-    }
 
     // Multilink: a control not linked yet links to the next touched control.
     if (!handled && multilink && !multilinkQueue.empty() && learnable(m)) {
@@ -716,6 +804,7 @@ void App::processMidi() {
                 doc.setParam(pid, value, true);
               automationFromController() = false;
               lastCcTime_ = now;
+              markLink(e, pid, out);
               if (recorder.active() && !automationCapturing(*this) && recordFilterTakes(recorder.options(), m.status, m.d1)) {  // K-123: the input filter
                 recorder.controller(pid, out, recordTick(e.time));  // else captured by the automation recorder
               }
@@ -739,8 +828,8 @@ void App::processMidi() {
       if (kind == 0xB0) {  // the pedal as played (the notes keep the lengths the keys were held)
         if (recorder.active()) recorder.pedal(ch, m.d2 >= 64, recordTick(e.time));
       } else if (m.noteOn()) {
-        const int pitch = j31::incomingPitch(*this, m.d1);
-        playedNoteOn(ch, pitch, m.d2, e.time);  // J-31: snap incoming MIDI to the scale
+        const int pitch = j31::incomingPitch(*this, m.d1, 1, m.channel());
+        playedNoteOn(ch, pitch, m.d2, e.time, e.playedSeq);  // J-31: snap incoming MIDI to the scale
         if (r.mpeConfig().enabled && r.mpeConfig().isMember(m.channel())) mpeFeed(e.time);  // K-99: the note starts with its channel's values
         // R11-03: Smooth: every other armed or monitored track plays (and records) the note too,
         // as the reference layers them (the engine plays the first one from the input itself).
@@ -758,8 +847,10 @@ void App::processMidi() {
           }
         }
       } else if (!r.ignoreNoteOff) {
-        const int pitch = j31::incomingPitch(*this, m.d1);
-        playedNoteOff(ch, pitch, e.time);
+        bool held = false;  // K-477 H2: another key still holds the pitch this one was given
+        const int pitch = j31::incomingPitch(*this, m.d1, 0, m.channel(), &held);
+        if (held) continue;
+        playedNoteOff(ch, pitch, e.time, e.playedSeq);
         if (r.mpe && m.channel() != 0) mpeFeed(e.time);
         if (pitch >= 0 && pitch < 128) {  // R11-03: the layered notes end with it
           std::vector<ObjectId>& lay = gMidiLayers[static_cast<size_t>(pitch)];
@@ -803,8 +894,6 @@ void App::followRecording() {
   }
   const double pos = recordTick();
   recorder.position(doc, pos);
-  logicplug::syncRecordSteps(*this);
-  if (recorder.songMode()) logicplug::followLayerTakes(*this, pos);
   lastRecPos_ = pos;
   // A new take is shown (pattern mode: it is what plays, so it stays selected; song mode: once, the
   // pattern can be changed while recording goes on).

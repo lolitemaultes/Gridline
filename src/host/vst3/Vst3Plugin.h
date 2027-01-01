@@ -138,6 +138,7 @@ class Plugin {
   // K-91: the component (ARA asks it for its plug-in entry point) and deactivation until the next prepare.
   sb::FUnknown* componentUnknown() const { return component_.get(); }
   void suspend() { deactivate(); }
+  void close();  // host::Backend::close
 
  private:
   Plugin() = default;

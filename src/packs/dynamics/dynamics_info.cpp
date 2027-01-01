@@ -3,6 +3,7 @@
 #include "dynamics.h"
 #include "maximus_ref.h"
 #include <array>
+#include <functional>
 #include "modrack_ref.h"
 
 namespace gl::packs::dynamics {
@@ -155,7 +156,32 @@ void addMaster(std::vector<PluginInfo>& v) {
   setCurve(tight, 0, {{0.f, 0.f, 0.f}, {dbX(-58), 0.f, 0.f}, {dbX(-50), dbX(-50), 0.f}, {dbX(-24), dbX(-24), 0.f}, {1.f, dbX(-24 + 36.0 / 5.0), 0.f}});
   tight.push_back({W(0, maxref::TAtt), timeWord(25)}), tight.push_back({W(0, maxref::TSep), -1000.f});
   tight.push_back({MsRef0 + MrTarget, 0.f});
+  // K-481: master post gain levels the presets against their input.
+  glue.push_back({W(3, maxref::TPost), gainWord(2.5)}), tight.push_back({W(3, maxref::TPost), gainWord(2)});
+  soft.push_back({W(3, maxref::TPost), gainWord(-1.5)});
   p.presets = {{"Gentle glue", glue}, {"Loud master", loud}, {"De-esser", deEss}, {"Upward lift", lift}, {"Tight low end", tight}, {"Soft multiband glue", soft}};
+  // K-481 batch 15 (2026-12-15): ten more on the same three-band knee curves (target 16); the master post gain
+  // levels each against its input.
+  auto crest = [&](double thr, double ratio, double att, double rel, double pre, double post) {
+    Vals v;
+    for (int b = 0; b < 3; ++b) {
+      setCurve(v, b, knee(thr, ratio));
+      v.push_back({W(b, maxref::TAtt), timeWord(att)}), v.push_back({W(b, maxref::TRel), timeWord(rel)});
+      if (pre != 0) v.push_back({W(b, maxref::TPre), gainWord(pre)});
+    }
+    v.push_back({W(3, maxref::TPost), gainWord(post)});
+    return v;
+  };
+  p.presets.push_back({"Light master", crest(-12, 1.5, 20, 150, 0, 0.5f)});
+  p.presets.push_back({"Slow glue", crest(-16, 2, 30, 300, 0, 1.5f)});
+  p.presets.push_back({"Fast glue", crest(-16, 2, 5, 60, 0, 1.5f)});
+  p.presets.push_back({"Drum crest", crest(-20, 4, 10, 80, 0, 5.44f)});
+  p.presets.push_back({"Bass hold", crest(-22, 3, 25, 200, 0, 6.97f)});
+  p.presets.push_back({"Vocal crest", crest(-24, 3, 3, 120, 0, 8.69f)});
+  p.presets.push_back({"Heavy multiband", crest(-30, 8, 2, 60, 3, 16.02f)});
+  p.presets.push_back({"Deep squeeze", crest(-30, 6, 1, 40, 0, 15.74f)});
+  p.presets.push_back({"Breathing bands", crest(-28, 6, 5, 600, 0, 15.86f)});
+  p.presets.push_back({"Even master", crest(-14, 2.5, 10, 200, 2, 0.f)});
   p.editorWidth = 980;  // Dusk Grid editor, 980 x 664
   p.ownTitleBand = true;
   v.push_back(p);
@@ -193,11 +219,23 @@ void addLoudness(std::vector<PluginInfo>& v) {
   p.legacyModelParam = EmModel;
   p.presets = {
       {"Transparent", {}},
-      {"Push it", {{EmInput, 6.f}, {EmMode, 1.f}, {EmHardness, 8.f}}},
+      {"Push it", {{EmInput, 6.f}, {EmMode, 1.f}, {EmHardness, 8.f}, {EmTruePeak, 1.f}}},
       {"Snappy drums", {{EmMode, 2.f}, {EmAmount, 0.6f}, {EmHardness, 6.f}, {EmOs5, 0.f}}},
       {"Round clip", {{EmMode, 3.f}, {EmHardness, 4.f}, {EmInput, 3.f}, {EmOs5, 1.f}}},
       {"Wide bus", {{EmStereoMode, 1.f}, {EmLink, 0.7f}, {EmInput, 2.f}, {EmTruePeak, 1.f}}},
   };
+  // K-481 batch 15 (2026-12-15): more modes and drive (target 16); the ceiling knob levels each against its input.
+  p.presets.push_back({"Gentle lift", {{EmInput, 1.f}, {EmCeilKnob, 0.9912f}}});
+  p.presets.push_back({"Mid side lift", {{EmStereoMode, 1.f}, {EmLink, 0.5f}, {EmInput, 1.5f}, {EmCeilKnob, 0.9912f}}});
+  p.presets.push_back({"Drum loud", {{EmMode, 2.f}, {EmInput, 4.f}, {EmHardness, 7.f}, {EmCeilKnob, 0.836f}}});
+  p.presets.push_back({"Transient keep", {{EmMode, 2.f}, {EmAmount, 0.5f}, {EmInput, 3.f}, {EmCeilKnob, 0.878f}}});
+  p.presets.push_back({"Unlinked loud", {{EmLink, 0.f}, {EmInput, 2.5f}, {EmCeilKnob, 0.878f}}});
+  p.presets.push_back({"Vocal forward", {{EmInput, 5.f}, {EmTruePeak, 1.f}, {EmCeilKnob, 0.797f}}});
+  p.presets.push_back({"Bus loud", {{EmMode, 1.f}, {EmInput, 3.f}, {EmTruePeak, 1.f}, {EmCeilKnob, 0.9912f}}});
+  p.presets.push_back({"Master steady", {{EmMode, 3.f}, {EmInput, 4.f}, {EmTruePeak, 1.f}, {EmCeilKnob, 0.9912f}}});
+  p.presets.push_back({"Hard push", {{EmMode, 1.f}, {EmInput, 9.f}, {EmHardness, 9.f}, {EmCeilKnob, 0.701f}}});
+  p.presets.push_back({"Soft push", {{EmMode, 3.f}, {EmInput, 8.f}, {EmHardness, 2.f}, {EmCeilKnob, 0.75f}}});
+  p.presets.push_back({"Half amount loud", {{EmAmount, 0.5f}, {EmInput, 6.f}, {EmCeilKnob, 0.76f}}});
   p.editorWidth = 900;  // Dusk Grid editor, 900 x 540
   p.ownTitleBand = true;
   v.push_back(p);
@@ -231,6 +269,18 @@ void addEnhance(std::vector<PluginInfo>& v) {
                {"Punch", {{EnMode, 1.f}, {EnAmount, 0.7f}}},
                {"Air", {{EnMode, 2.f}, {EnAmount, 0.6f}}},
                {"Dense", {{EnMode, 3.f}, {EnAmount, 0.8f}}}};
+  // K-481 batch 15 (2026-12-15): more voicing strengths and the peak-emphasis program (target 16).
+  p.presets.push_back({"Medium voicing", {{EnAmount, 0.45f}}});
+  p.presets.push_back({"Light punch", {{EnMode, 1.f}, {EnAmount, 0.2f}}});
+  p.presets.push_back({"Light air", {{EnMode, 2.f}, {EnAmount, 0.3f}}});
+  p.presets.push_back({"Full air", {{EnMode, 2.f}, {EnAmount, 1.f}}});
+  p.presets.push_back({"Light density", {{EnMode, 3.f}, {EnAmount, 0.4f}}});
+  p.presets.push_back({"Full density", {{EnMode, 3.f}, {EnAmount, 1.f}}});
+  p.presets.push_back({"Full voicing A", {{EnAmount, 0.75f}}});
+  p.presets.push_back({"Air hint", {{EnMode, 2.f}, {EnAmount, 0.15f}}});
+  p.presets.push_back({"Peak soft clip", {{EnCustom, 2.f}, {EnPeakIn, 6.f}, {EnPeakSoft, 1.f}, {EnPeakEmph, 0.6f}, {EnPeakMatch, 1.f}}});
+  p.presets.push_back({"Dense touch", {{EnMode, 3.f}, {EnAmount, 0.2f}}});
+  p.presets.push_back({"Peak drive", {{EnCustom, 2.f}, {EnPeakIn, 9.f}, {EnPeakSoft, 1.f}, {EnPeakOut, 0.42f}}});
   p.editorWidth = 560;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   v.push_back(p);
@@ -334,8 +384,34 @@ void addRack(std::vector<PluginInfo>& v) {
       p.params[PbValue0 + k] = lin("Board value " + std::to_string(k), "", k >= 45 ? -1 : 0, hi, pdef[k]);
     }
   }
+  // K-481: the rack output levels each preset against its input.
+  crunch.push_back({RkOutput, -16.f}), clean.push_back({RkOutput, -7.f}), fuzz.push_back({RkOutput, -14.5f});
+  ambient.push_back({RkOutput, -11.5f}), funk.push_back({RkOutput, -7.5f}), surf.push_back({RkOutput, -8.5f});
   p.presets = {{"Crunch stack", crunch}, {"Clean shimmer", clean}, {"Fuzz wall", fuzz},
                {"Ambient lead", ambient}, {"Funk wah", funk},     {"Surf tremolo", surf}};
+  // K-481 batch 13 (2026-12-15): fourteen more chains (target 20); the rack output levels each against its input.
+  auto chain = [](std::initializer_list<std::function<void(Vals&, int)>> mods, float out) {
+    Vals v;
+    int slot = 0;
+    for (const auto& m : mods) m(v, slot++);
+    for (; slot < kRackSlots; ++slot) slotVals(v, slot, RmEmpty, false);
+    v.push_back({RkOutput, out});
+    return v;
+  };
+  p.presets.push_back({"Light amp", chain({[](Vals& v, int s) { slotVals(v, s, RmAmp, true, 1, {{0, 0.2f}}); }, [](Vals& v, int s) { slotVals(v, s, RmEq, true); }, [](Vals& v, int s) { slotVals(v, s, RmReverb, true, 0.2f); }}, -8.f)});
+  p.presets.push_back({"Clean comp", chain({[](Vals& v, int s) { slotVals(v, s, RmCompressor, true); }, [](Vals& v, int s) { slotVals(v, s, RmAmp, true, 1, {{0, 0.1f}}); }, [](Vals& v, int s) { slotVals(v, s, RmReverb, true, 0.15f); }}, -8.f)});
+  p.presets.push_back({"Drum crunch rack", chain({[](Vals& v, int s) { slotVals(v, s, RmCompressor, true, 1, {{0, 0.4f}, {1, 0.6f}}); }, [](Vals& v, int s) { slotVals(v, s, RmOverdrive, true, 1, {{0, 0.4f}}); }, [](Vals& v, int s) { slotVals(v, s, RmEq, true, 1, {{0, 0.6f}, {5, 0.6f}}); }}, -1.18f)});
+  p.presets.push_back({"Bass amp", chain({[](Vals& v, int s) { slotVals(v, s, RmCompressor, true); }, [](Vals& v, int s) { slotVals(v, s, RmAmp, true, 1, {{0, 0.4f}, {1, 0.7f}, {3, 0.3f}, {4, 0.75f}}); }, [](Vals& v, int s) { slotVals(v, s, RmEq, true, 1, {{0, 0.6f}}); }}, -14.24f)});
+  p.presets.push_back({"Bass fuzz octave", chain({[](Vals& v, int s) { slotVals(v, s, RmFuzz, true, 0.6f, {{0, 0.6f}, {3, 0.7f}}); }, [](Vals& v, int s) { slotVals(v, s, RmEq, true, 1, {{0, 0.65f}, {5, 0.4f}}); }}, 6.41f)});
+  p.presets.push_back({"Vocal chorus amp", chain({[](Vals& v, int s) { slotVals(v, s, RmCompressor, true); }, [](Vals& v, int s) { slotVals(v, s, RmChorus, true, 0.4f); }, [](Vals& v, int s) { slotVals(v, s, RmReverb, true, 0.3f); }}, 1.23f)});
+  p.presets.push_back({"Telephone rack", chain({[](Vals& v, int s) { slotVals(v, s, RmEq, true, 1, {{0, 0.f}, {1, 0.2f}, {3, 0.8f}, {5, 0.f}}); }, [](Vals& v, int s) { slotVals(v, s, RmOverdrive, true, 1, {{0, 0.3f}}); }}, -0.83f)});
+  p.presets.push_back({"Bus warmth rack", chain({[](Vals& v, int s) { slotVals(v, s, RmOverdrive, true, 0.5f, {{0, 0.15f}}); }, [](Vals& v, int s) { slotVals(v, s, RmEq, true); }}, 0.54f)});
+  p.presets.push_back({"Octave fuzz", chain({[](Vals& v, int s) { slotVals(v, s, RmFuzz, true, 1, {{0, 0.8f}, {3, 1.f}}); }, [](Vals& v, int s) { slotVals(v, s, RmAmp, true); }, [](Vals& v, int s) { slotVals(v, s, RmReverb, true, 0.2f); }}, -4.75f)});
+  p.presets.push_back({"Phase wash", chain({[](Vals& v, int s) { slotVals(v, s, RmPhaser, true, 0.6f); }, [](Vals& v, int s) { slotVals(v, s, RmDelay, true, 0.4f); }, [](Vals& v, int s) { slotVals(v, s, RmReverb, true, 0.5f); }}, 3.14f)});
+  p.presets.push_back({"Auto wah funk", chain({[](Vals& v, int s) { slotVals(v, s, RmWah, true, 1, {{1, 0.8f}}); }, [](Vals& v, int s) { slotVals(v, s, RmAmp, true, 1, {{0, 0.3f}}); }}, -11.27f)});
+  p.presets.push_back({"Trem delay", chain({[](Vals& v, int s) { slotVals(v, s, RmTremolo, true, 1, {{0, 0.6f}, {1, 0.8f}}); }, [](Vals& v, int s) { slotVals(v, s, RmDelay, true, 0.35f); }, [](Vals& v, int s) { slotVals(v, s, RmReverb, true, 0.3f); }}, 6.25f)});
+  p.presets.push_back({"Gated fuzz", chain({[](Vals& v, int s) { slotVals(v, s, RmGate, true, 1, {{0, 0.6f}}); }, [](Vals& v, int s) { slotVals(v, s, RmFuzz, true, 1, {{0, 0.9f}}); }, [](Vals& v, int s) { slotVals(v, s, RmAmp, true); }}, -13.50f)});
+  p.presets.push_back({"Small box amp", chain({[](Vals& v, int s) { slotVals(v, s, RmAmp, true, 1, {{0, 0.5f}, {4, 1.f}}); }, [](Vals& v, int s) { slotVals(v, s, RmReverb, true, 0.15f); }}, -12.26f)});
   p.editorWidth = 1048;  // Dusk Grid editor, 1048 x 620
   p.ownTitleBand = true;
   v.push_back(p);
@@ -357,10 +433,26 @@ void addDistortions(std::vector<PluginInfo>& v) {
     p.params[OdPostGainK] = lin("Post gain", "%", 0, 1, 0.7);
     p.legacyModelParam = OdModel;
     p.presets = {{"Warm push", {}},
-                 {"Bite", {{OdPreBand, 0.5f}, {OdPreAmp, 0.6f}, {OdPostGainK, 0.55f}}},
-                 {"Fat and dark", {{OdPostFilter, 0.6f}, {OdColor, 0.75f}, {OdPreAmp, 0.5f}, {OdPostGainK, 0.6f}}},
-                 {"Screamer", {{OdBoost, 1.f}, {OdPreAmp, 0.4f}, {OdPostFilter, 0.4f}, {OdPreBand, 0.35f}, {OdPostGainK, 0.5f}}},
-                 {"Legacy tube", {{OdModel, 0.f}, {OdPreAmp, 0.45f}, {OdPostGain, -9.f}}}};
+                 {"Bite", {{OdPreBand, 0.5f}, {OdPreAmp, 0.6f}, {OdPostGainK, 0.5f}}},
+                 {"Fat and dark", {{OdPostFilter, 0.6f}, {OdColor, 0.75f}, {OdPreAmp, 0.5f}, {OdPostGainK, 0.48f}}},
+                 {"Screamer", {{OdBoost, 1.f}, {OdPreAmp, 0.15f}, {OdPostFilter, 0.4f}, {OdPreBand, 0.35f}, {OdPostGainK, 0.39f}}},
+                 {"Legacy tube", {{OdModel, 0.f}, {OdPreAmp, 0.45f}, {OdPostGain, -13.5f}}}};
+    // K-481 batch 13 (2026-12-15): more across the effect categories (target 20).
+    p.presets.push_back({"Light push", {{OdPreAmp, 0.1f}, {OdPostGainK, 0.805f}}});
+    p.presets.push_back({"Clean boost tone", {{OdPreAmp, 0.05f}, {OdColor, 0.7f}, {OdPostGainK, 0.803f}}});
+    p.presets.push_back({"Drum crunch", {{OdPreAmp, 0.6f}, {OdPreBand, 0.2f}, {OdPostGainK, 0.428f}}});
+    p.presets.push_back({"Snare grit", {{OdPreAmp, 0.5f}, {OdPreBand, 0.7f}, {OdPostGainK, 0.6f}}});
+    p.presets.push_back({"Bass warmth", {{OdPreAmp, 0.4f}, {OdColor, 0.2f}, {OdPostFilter, 0.5f}, {OdPostGainK, 0.6f}}});
+    p.presets.push_back({"Bass growl", {{OdPreAmp, 0.7f}, {OdPreBand, 0.3f}, {OdColor, 0.3f}, {OdPostGainK, 0.393f}}});
+    p.presets.push_back({"Vocal warmth", {{OdPreAmp, 0.25f}, {OdColor, 0.6f}, {OdPostFilter, 0.3f}, {OdPostGainK, 0.711f}}});
+    p.presets.push_back({"Vocal bite", {{OdPreAmp, 0.4f}, {OdPreBand, 0.6f}, {OdPostGainK, 0.738f}}});
+    p.presets.push_back({"Bus drive", {{OdPreAmp, 0.15f}, {OdColor, 0.5f}, {OdPostFilter, 0.2f}, {OdPostGainK, 0.794f}}});
+    p.presets.push_back({"Full drive", {{OdPreAmp, 1.f}, {OdPostGainK, 0.335f}}});
+    p.presets.push_back({"Dark full drive", {{OdPreAmp, 0.9f}, {OdPostFilter, 0.9f}, {OdColor, 0.8f}, {OdPostGainK, 0.382f}}});
+    p.presets.push_back({"Bright full drive", {{OdPreAmp, 0.9f}, {OdPreBand, 0.9f}, {OdColor, 0.1f}, {OdPostGainK, 0.6f}}});
+    p.presets.push_back({"Legacy crunch", {{OdModel, 0.f}, {OdPreAmp, 0.7f}, {OdPostGain, -18.f}}});
+    p.presets.push_back({"Mid push", {{OdPreAmp, 0.5f}, {OdPreBand, 1.f}, {OdPostGainK, 0.773f}}});
+    p.presets.push_back({"Dark drive", {{OdPreAmp, 0.6f}, {OdPostFilter, 1.f}, {OdPostGainK, 0.443f}}});
     p.editorWidth = 600;
     p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
     // K-2: new instances start at the reference plugin's defaults.
@@ -380,12 +472,27 @@ void addDistortions(std::vector<PluginInfo>& v) {
     p.params[FdMixK] = lin("Mix", "%", 0, 1, 1);
     p.params[FdPostK] = lin("Post gain", "%", 0, 1, 1);
     p.params[FdClassic] = tog("Reference engine", 1);
-    p.presets = {{"Neutral", {}},
+    p.presets = {{"Neutral", {{FdPostK, 0.665f}}},
                  {"Warm drive", {{FdPreK, 0.64f}, {FdDrive, 7.f}}},
-                 {"Fuzz", {{FdPreK, 1.5f}, {FdType, 1.f}, {FdPostK, 0.62f}}},
-                 {"Gentle squash", {{FdPreK, 1.4f}, {FdDrive, 3.f}, {FdMixK, 0.85f}, {FdPostK, 0.8f}}},
-                 {"Light clip", {{FdClassic, 0.f}, {FdThreshold, 0.6f}, {FdPreAmp, 4.f}}},
-                 {"Parallel grit", {{FdClassic, 0.f}, {FdMix, 0.4f}, {FdPreAmp, 15.f}, {FdThreshold, 0.2f}, {FdPost, 4.f}}}};
+                 {"Fuzz", {{FdPreK, 1.5f}, {FdType, 1.f}, {FdPostK, 0.52f}}},
+                 {"Gentle squash", {{FdPreK, 1.4f}, {FdDrive, 3.f}, {FdMixK, 0.85f}, {FdPostK, 0.725f}}},
+                 {"Light clip", {{FdClassic, 0.f}, {FdThreshold, 0.6f}, {FdPreAmp, 4.f}, {FdPost, -3.f}}},
+                 {"Parallel grit", {{FdClassic, 0.f}, {FdMix, 0.4f}, {FdPreAmp, 15.f}, {FdThreshold, 0.2f}, {FdPost, -1.f}}}};
+    // K-481 batch 13 (2026-12-15): more across the effect categories (target 20).
+    p.presets.push_back({"Touch of clip", {{FdPreK, 0.8f}, {FdDrive, 9.f}, {FdMixK, 0.5f}, {FdPostK, 1.f}}});
+    p.presets.push_back({"Soft pinch clip", {{FdPreK, 1.f}, {FdDrive, 8.f}, {FdMixK, 0.4f}, {FdPostK, 1.f}}});
+    p.presets.push_back({"Kit clip", {{FdPreK, 1.3f}, {FdDrive, 5.f}, {FdPostK, 0.7f}}});
+    p.presets.push_back({"Snappy fold", {{FdType, 1.f}, {FdPreK, 1.f}, {FdDrive, 6.f}, {FdMixK, 0.5f}, {FdPostK, 1.f}}});
+    p.presets.push_back({"Bass clip", {{FdPreK, 1.2f}, {FdDrive, 6.f}, {FdMixK, 0.7f}, {FdPostK, 0.881f}}});
+    p.presets.push_back({"Vocal edge", {{FdPreK, 0.9f}, {FdDrive, 7.f}, {FdMixK, 0.3f}, {FdPostK, 1.f}}});
+    p.presets.push_back({"Bus clip", {{FdPreK, 1.1f}, {FdDrive, 9.f}, {FdPostK, 0.7f}}});
+    p.presets.push_back({"Bus glue clip", {{FdPreK, 1.2f}, {FdDrive, 8.f}, {FdMixK, 0.6f}, {FdPostK, 0.897f}}});
+    p.presets.push_back({"Hard fold", {{FdType, 1.f}, {FdPreK, 1.5f}, {FdDrive, 2.f}, {FdPostK, 0.7f}}});
+    p.presets.push_back({"Fold grit", {{FdType, 1.f}, {FdPreK, 1.3f}, {FdDrive, 4.f}, {FdPostK, 0.7f}}});
+    p.presets.push_back({"Brick clip", {{FdPreK, 1.5f}, {FdDrive, 1.f}, {FdPostK, 0.7f}}});
+    p.presets.push_back({"Legacy fold", {{FdClassic, 0.f}, {FdType, 1.f}, {FdPreAmp, 10.f}, {FdThreshold, 0.4f}, {FdPost, -6.f}}});
+    p.presets.push_back({"Legacy soft clip", {{FdClassic, 0.f}, {FdPreAmp, 6.f}, {FdThreshold, 0.8f}, {FdMix, 0.7f}, {FdPost, -3.f}}});
+    p.presets.push_back({"Half fuzz", {{FdType, 1.f}, {FdPreK, 1.5f}, {FdMixK, 0.5f}, {FdPostK, 0.7f}}});
     p.editorWidth = 560;
     p.ownTitleBand = true;
     v.push_back(p);
@@ -421,8 +528,23 @@ void addDistortions(std::vector<PluginInfo>& v) {
                  {"Step crunch", {{SqStepsRef, 24.f}, {SqMix, 0.85f}}},
                  {"Gate punch", {{SqImpactMs, 4.f}, {SqPreserveMs, 9.f}, {SqAmountRef, 0.1f}}},
                  {"Squeak", {{SqStepsRef, 6.f}, {SqFilterOn, 1.f}, {SqResonance, 0.7f}, {SqCutoffPos, 0.36f}, {SqMix, 0.5f}}},
-                 {"Ring radio", {{SqModel, 0.f}, {SqRingAmount, 0.7f}, {SqRingFreq, 900.f}, {SqFilterOn, 1.f}, {SqFilterType, 2.f}, {SqCutoff, 1500.f}}},
+                 {"Ring radio", {{SqModel, 0.f}, {SqRingAmount, 0.7f}, {SqRingFreq, 900.f}, {SqFilterOn, 1.f}, {SqFilterType, 2.f}, {SqCutoff, 1500.f}, {SqGain, 3.5f}}},
                  {"Low rate", {{SqModel, 0.f}, {SqRateDiv, 8.f}, {SqFilterOn, 1.f}, {SqCutoff, 3000.f}}}};
+    // K-481 batch 13 (2026-12-15): more across the effect categories (target 20).
+    p.presets.push_back({"Light steps", {{SqStepsRef, 96.f}, {SqMix, 0.35f}, {SqGainRef, 1.f}}});
+    p.presets.push_back({"Faint grain", {{SqStepsRef, 160.f}, {SqMix, 0.5f}, {SqGainRef, 1.f}}});
+    p.presets.push_back({"Punch gate", {{SqImpactMs, 10.f}, {SqPreserveMs, 20.f}, {SqAmountRef, 0.3f}, {SqGainRef, 1.f}}});
+    p.presets.push_back({"Snap steps", {{SqStepsRef, 48.f}, {SqMix, 0.8f}, {SqGainRef, 1.f}}});
+    p.presets.push_back({"Bass steps", {{SqStepsRef, 64.f}, {SqFilterOn, 1.f}, {SqCutoffPos, 0.3f}, {SqMix, 0.6f}, {SqGainRef, 1.f}}});
+    p.presets.push_back({"Vocal fizz", {{SqStepsRef, 128.f}, {SqFilterOn, 1.f}, {SqFilterType, 2.f}, {SqCutoffPos, 0.6f}, {SqMix, 0.25f}, {SqGainRef, 1.26f}}});
+    p.presets.push_back({"Bus grain", {{SqStepsRef, 64.f}, {SqMix, 0.2f}, {SqGainRef, 1.f}}});
+    p.presets.push_back({"Eight steps", {{SqStepsRef, 8.f}, {SqGainRef, 1.f}}});
+    p.presets.push_back({"Resonant squeak", {{SqStepsRef, 12.f}, {SqFilterOn, 1.f}, {SqResonance, 0.9f}, {SqCutoffPos, 0.5f}, {SqGainRef, 1.f}}});
+    p.presets.push_back({"High pass steps", {{SqStepsRef, 16.f}, {SqFilterOn, 1.f}, {SqFilterType, 1.f}, {SqCutoffPos, 0.5f}, {SqMix, 0.35f}, {SqGainRef, 1.26f}}});
+    p.presets.push_back({"Notch steps", {{SqStepsRef, 20.f}, {SqFilterOn, 1.f}, {SqFilterType, 3.f}, {SqCutoffPos, 0.45f}, {SqGainRef, 1.f}}});
+    p.presets.push_back({"Legacy rate crush", {{SqModel, 0.f}, {SqRateDiv, 4.f}, {SqSteps, 64.f}, {SqGain, 0.f}}});
+    p.presets.push_back({"Legacy ring", {{SqModel, 0.f}, {SqRingAmount, 0.5f}, {SqRingFreq, 220.f}, {SqGain, 4.2f}}});
+    p.presets.push_back({"Peak steps", {{SqStepsRef, 32.f}, {SqFilterOn, 1.f}, {SqFilterType, 4.f}, {SqCutoffPos, 0.55f}, {SqMix, 0.6f}, {SqGainRef, 1.f}}});
     p.editorWidth = 652;
     p.ownTitleBand = true;
     // K-2: new instances start at the reference plugin's defaults.
@@ -463,12 +585,16 @@ void addEffector(std::vector<PluginInfo>& v) {
   p.params[EfRawOut] = lin("Output", "%", 0, 1, 0.5);     // 10^(2.4 v - 1.2)
   p.legacyModelParam = EfModel;
   auto kd = [](int k) { return static_cast<float>(k / 11.0); };
-  p.presets = {{"Grit", {{EfRawX, 0.62f}, {EfRawY, 0.35f}}},
-               {"Filter sweep", {{EfRawKind, kd(4)}, {EfRawX, 0.45f}, {EfRawY, 0.4f}, {EfRawModX, 0.9f}, {EfRawRate, 0.625f}}},
-               {"Phase drift", {{EfRawKind, kd(3)}, {EfRawY, 0.6f}, {EfRawModX, 0.85f}, {EfRawShape, 0.5f}, {EfRawRate, 0.75f}}},
-               {"Stutter quarter", {{EfRawKind, kd(9)}, {EfRawRate, 0.125f}}},
-               {"Vowel talk", {{EfRawKind, kd(10)}, {EfRawX, 0.3f}, {EfRawModX, 0.85f}, {EfRawRate, 0.5f}}},
-               {"Dub echo", {{EfRawKind, kd(5)}, {EfRawX, 0.75f}, {EfRawY, 0.35f}, {EfRawMix, 0.5f}, {EfRawRate, 0.375f}}}};
+  p.presets = {{"Grit", {{EfRawX, 0.62f}, {EfRawY, 0.35f}, {EfRawOut, 0.25f}}},
+               {"Filter sweep", {{EfRawKind, kd(4)}, {EfRawX, 0.45f}, {EfRawY, 0.4f}, {EfRawModX, 0.9f}, {EfRawRate, 0.625f}, {EfRawOut, 0.57f}}},
+               {"Phase drift", {{EfRawKind, kd(3)}, {EfRawY, 0.6f}, {EfRawModX, 0.85f}, {EfRawShape, 0.5f}, {EfRawRate, 0.75f}, {EfRawOut, 0.385f}}},
+               {"Stutter quarter", {{EfRawKind, kd(9)}, {EfRawRate, 0.125f}, {EfRawOut, 0.406f}}},
+               {"Vowel talk", {{EfRawKind, kd(10)}, {EfRawX, 0.3f}, {EfRawModX, 0.85f}, {EfRawRate, 0.5f}, {EfRawOut, 0.298f}}},
+               {"Dub echo", {{EfRawKind, kd(5)}, {EfRawX, 0.75f}, {EfRawY, 0.35f}, {EfRawMix, 0.5f}, {EfRawRate, 0.375f}}},
+               {"Lo-fi wobble", {{EfRawKind, kd(1)}, {EfRawX, 0.5f}, {EfRawY, 0.5f}, {EfRawOut, 0.5f}}},
+               {"Flanger jet", {{EfRawKind, kd(2)}, {EfRawX, 0.4f}, {EfRawY, 0.6f}, {EfRawModX, 0.9f}, {EfRawRate, 0.625f}, {EfRawOut, 0.5f}}},
+               {"Big room", {{EfRawKind, kd(6)}, {EfRawX, 0.7f}, {EfRawY, 0.5f}, {EfRawMix, 0.4f}, {EfRawOut, 0.5f}}},
+               {"Tremolo eighths", {{EfRawKind, kd(11)}, {EfRawX, 0.5f}, {EfRawRate, 0.25f}, {EfRawOut, 0.54f}}}};
   p.editorWidth = 860;  // Dusk Grid editor, 860 x 512
   p.ownTitleBand = true;
   v.push_back(p);
@@ -535,14 +661,25 @@ void addTransplit(std::vector<PluginInfo>& v) {
   p.routeModeParam = kRouteIndexAlways;
   p.sideInParam = TsScIn;
   p.legacyModelParam = TsModel;
-  p.presets = {{"Snap", {}},
+  p.presets = {{"Snap", {{TsGain, -3.5f}}},
                {"Tighten tails", {{TsAttack, 0.1f}, {TsRelease, -0.6f}}},
-               {"Soften hits", {{TsAttack, -0.5f}, {TsAttackShape, 2.f}}},
-               {"Crisp highs", {{TsSplitFreq, 2000.f}, {TsBalance, 1.f}, {TsAttack, 0.6f}, {TsTransTilt, 0.4f}}},
-               {"Fat drums", {{TsAttack, 0.4f}, {TsRelease, 0.3f}, {TsSusFx, static_cast<float>(TsFxSaturate)}, {TsSusFxMix, 0.6f},
+               {"Soften hits", {{TsAttack, -0.5f}, {TsAttackShape, 2.f}, {TsGain, 2.f}}},
+               {"Crisp highs", {{TsSplitFreq, 2000.f}, {TsBalance, 1.f}, {TsAttack, 0.6f}, {TsTransTilt, 0.4f}, {TsGain, -3.5f}}},
+               {"Fat drums", {{TsGain, -8.f}, {TsAttack, 0.4f}, {TsRelease, 0.3f}, {TsSusFx, static_cast<float>(TsFxSaturate)}, {TsSusFxMix, 0.6f},
                               {TsSusFxA, 0.4f}, {TsReleaseShape, 2.f}}},
                {"Echo tails", {{TsAttack, 0.f}, {TsSusFx, static_cast<float>(TsFxEcho)}, {TsSusFxMix, 0.35f}, {TsSusFxA, 0.45f},
                                {TsSusFxB, 0.62f}, {TsSusSync, 1.f}}}};
+  // K-481 batch 15 (2026-12-15): more across the effect categories (target 16).
+  p.presets.push_back({"Gentle snap", {{TsAttack, 0.5f}, {TsGain, -5.15f}}});
+  p.presets.push_back({"Soft tails", {{TsRelease, -0.3f}, {TsGain, -2.75f}}});
+  p.presets.push_back({"Hard attack", {{TsAttack, 1.f}, {TsAttackShape, 0.f}, {TsGain, -9.63f}}});
+  p.presets.push_back({"Room trim", {{TsRelease, -0.9f}, {TsReleaseShape, 0.f}, {TsGain, -3.00f}}});
+  p.presets.push_back({"Low punch", {{TsSplitFreq, 200.f}, {TsBalance, -1.f}, {TsAttack, 0.7f}, {TsGain, 0.f}}});
+  p.presets.push_back({"Bass pluck", {{TsSplitFreq, 300.f}, {TsBalance, -1.f}, {TsAttack, 0.5f}, {TsRelease, -0.3f}, {TsGain, 0.f}}});
+  p.presets.push_back({"Vocal tame", {{TsAttack, -0.4f}, {TsSensitivity, 0.3f}, {TsGain, 0.f}}});
+  p.presets.push_back({"Bus punch", {{TsAttack, 0.3f}, {TsMix, 0.5f}, {TsGain, -3.00f}}});
+  p.presets.push_back({"All sustain", {{TsAttack, -1.f}, {TsRelease, 0.8f}, {TsGain, -6.06f}}});
+  p.presets.push_back({"Driven hits", {{TsAttack, 0.6f}, {TsDrive, 0.6f}, {TsGain, -11.97f}}});
   p.editorWidth = 740;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark)
   v.push_back(p);
@@ -584,13 +721,36 @@ void addHitLoop(std::vector<PluginInfo>& v) {
   p.sendParams = {HlSendTo};
   p.routeModeParam = kRouteIndexAlways;
   p.sideInParam = HlInput;
-  p.presets = {{"Hit repeats", {}},
-               {"Backwards hits", {{HlDry, 0.f}, {HlLevelB, 0.f}, {HlReverse, 10000.f}, {HlSpread, 768.f}, {HlSensitivity, 1024.f},
+  // K-481 batch 2 (2026-12-12): Hit repeats a little under full level (it was 3 LU over its input), Backwards hits
+  // keeps some dry signal and loop B (it was 6 LU under).
+  p.presets = {{"Hit repeats", {{HlDry, 11000.f}, {HlLevelA, 11000.f}, {HlLevelB, 11000.f}}},
+               {"Backwards hits", {{HlDry, 10500.f}, {HlReverse, 10000.f}, {HlSpread, 768.f}, {HlSensitivity, 1024.f},
                                    {HlMode, 3.f}, {HlFixed, 1.f}}},
                {"Octave scatter", {{HlDry, 0.f}, {HlOctave, 2000.f}, {HlOctaveUp, 5000.f}, {HlSpread, 1024.f}, {HlMode, 3.f},
                                    {HlTempoLength, 1.f}, {HlRatio, 0.f}}},
                {"Drifting echoes", {{HlLevelA, 8000.f}, {HlLevelB, 8000.f}, {HlReverse, 5000.f}, {HlOctave, 10000.f}, {HlMinLength, 2000.f},
                                     {HlRatio, 2.f}, {HlMode, 2.f}, {HlFixed, 1.f}}}};
+  // K-481 batch 12 (2026-12-15): more across the effect categories (target 24).
+  p.presets.push_back({"Faint repeats", {{HlDry, 12000.f}, {HlLevelA, 5000.f}, {HlLevelB, 5000.f}}});
+  p.presets.push_back({"Light stutter", {{HlDry, 11500.f}, {HlLevelA, 7000.f}, {HlLevelB, 7000.f}, {HlMode, 3.f}, {HlTempoLength, 4.f}}});
+  p.presets.push_back({"Eighth repeats", {{HlDry, 10500.f}, {HlLevelA, 10000.f}, {HlLevelB, 10000.f}, {HlMode, 3.f}, {HlTempoLength, 3.f}}});
+  p.presets.push_back({"Quarter repeats", {{HlDry, 10500.f}, {HlLevelA, 10000.f}, {HlLevelB, 10000.f}, {HlMode, 3.f}, {HlTempoLength, 2.f}}});
+  p.presets.push_back({"Triplet repeats", {{HlDry, 10500.f}, {HlLevelA, 10000.f}, {HlLevelB, 10000.f}, {HlMode, 3.f}, {HlTempoLength, 13.f}}});
+  p.presets.push_back({"Dotted repeats", {{HlDry, 10500.f}, {HlLevelA, 10000.f}, {HlLevelB, 10000.f}, {HlMode, 3.f}, {HlTempoLength, 8.f}}});
+  p.presets.push_back({"Half repeats", {{HlDry, 12800.f}, {HlLevelA, 10000.f}, {HlLevelB, 10000.f}, {HlMode, 3.f}, {HlTempoLength, 1.f}}});
+  p.presets.push_back({"Snare stutter", {{HlDry, 12800.f}, {HlLevelA, 11500.f}, {HlLevelB, 11500.f}, {HlSensitivity, 800.f}, {HlMinLength, 100.f}}});
+  p.presets.push_back({"Kick bounce", {{HlDry, 10500.f}, {HlLevelA, 10000.f}, {HlLevelB, 10000.f}, {HlMode, 1.f}, {HlBounce, 800.f}}});
+  p.presets.push_back({"Sixteenth rolls", {{HlDry, 10500.f}, {HlLevelA, 10000.f}, {HlLevelB, 10000.f}, {HlMode, 3.f}, {HlTempoLength, 4.f}, {HlFixed, 1.f}, {HlRatio, 16.f}}});
+  p.presets.push_back({"Vocal chops", {{HlDry, 12800.f}, {HlLevelA, 11500.f}, {HlLevelB, 11500.f}, {HlMode, 2.f}, {HlMinLength, 800.f}}});
+  p.presets.push_back({"Reverse tails", {{HlDry, 11000.f}, {HlLevelA, 9000.f}, {HlLevelB, 9000.f}, {HlReverse, 6000.f}, {HlSpread, 800.f}}});
+  p.presets.push_back({"Bass chops", {{HlDry, 11000.f}, {HlLevelA, 9000.f}, {HlLevelB, 9000.f}, {HlMode, 3.f}, {HlTempoLength, 2.f}, {HlSensitivity, 400.f}}});
+  p.presets.push_back({"Octave rain", {{HlDry, 11500.f}, {HlLevelA, 10000.f}, {HlLevelB, 10000.f}, {HlOctaveUp, 7000.f}, {HlOctave, 3000.f}, {HlSpread, 1000.f}}});
+  p.presets.push_back({"Skip glitch", {{HlDry, 12800.f}, {HlLevelA, 11500.f}, {HlLevelB, 11500.f}, {HlIgnore, 5000.f}, {HlMode, 3.f}, {HlTempoLength, 4.f}}});
+  p.presets.push_back({"Down octave hits", {{HlDry, 12800.f}, {HlLevelA, 11500.f}, {HlLevelB, 11500.f}, {HlOctave, 8000.f}}});
+  p.presets.push_back({"Full reverse", {{HlDry, 12800.f}, {HlLevelA, 11500.f}, {HlLevelB, 11500.f}, {HlReverse, 10000.f}, {HlFixed, 1.f}}});
+  p.presets.push_back({"Mono capture", {{HlDry, 11000.f}, {HlLevelA, 10000.f}, {HlLevelB, 10000.f}, {HlStereo, 0.f}}});
+  p.presets.push_back({"Wide auto-pan", {{HlDry, 11000.f}, {HlLevelA, 10000.f}, {HlLevelB, 10000.f}, {HlSpread, 1024.f}}});
+  p.presets.push_back({"Long loops", {{HlDry, 12800.f}, {HlLevelA, 11500.f}, {HlLevelB, 11500.f}, {HlMinLength, 2000.f}, {HlMode, 2.f}}});
   p.editorWidth = 830;
   p.ownTitleBand = true;
   v.push_back(std::move(p));

@@ -215,9 +215,9 @@ void drawPocketSynthEditor(App& a, const PluginTarget& t, float width) {
     b16::block(cv, x, r2, w, r2h, colAmp, "AMP");
     auto [e0, e1] = dusk::well(cv, x + 10, s3, w - 20, 24);
     envStrip(cv, st, PkAmpA, e0, e1, colAmp, true);
-    static const int ps[4] = {PkAmpA, PkAmpD, PkAmpS, PkAmpR};
-    static const char* ls[4] = {"Attack", "Decay", "Sustain", "Release"};
-    knobs(x, w, k2, ps, ls, 4, colAmp);
+    static const int ps[5] = {PkAmpA, PkAmpD, PkAmpS, PkAmpR, PkLevel};  // K-481: Level, the output level
+    static const char* ls[5] = {"Attack", "Decay", "Sustain", "Release", "Level"};
+    knobs(x, w, k2, ps, ls, 5, colAmp);
   }
   struct Fx {
     const char* title;

@@ -57,7 +57,9 @@ int nextColour(const Song& s);
 
 // --- the LFO's own parameters (ParamId {lfo id, LfoParam}) ------------------
 // (0.7.8: Character, Chaos's calm..wild; a parameter of every source, used by Chaos.)
-enum class LfoParam : uint32_t { Depth = 0, Offset, Phase, Smooth, RateHz, RateNote, Character, Count };
+// (K-476 M2: Attack .. Release, an Envelope's; appended so the earlier indices stay put.)
+enum class LfoParam : uint32_t { Depth = 0, Offset, Phase, Smooth, RateHz, RateNote, Character, Attack, Decay, Sustain, Release, Count };
+inline constexpr int kLfoLiveParams = static_cast<int>(LfoParam::Count);  // ProgLfo::live
 inline ParamId lfoParam(ObjectId lfo, LfoParam p) { return {lfo, static_cast<uint32_t>(p)}; }
 // True when `pid` is a parameter of a board LFO of `s`.
 bool isLfoParam(const Song& s, ParamId pid);
@@ -148,6 +150,27 @@ inline float randomSample(uint32_t seed, uint64_t step, bool centred, int quanti
   return v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v);
 }
 
+// --- Envelope (K-476 M2, pure, allocation-free: the engine and the card's picture share it) ----------------
+// Straight segments with exact times: Attack rises to the peak in attackMs (from where it is, at the same
+// rate), Decay falls to sustain x peak in decayMs, Sustain holds while the gate is open, Release falls to 0
+// in releaseMs from where it is. A trigger restarts the attack; with legato only a trigger that opens a
+// closed gate does. A gate that closes releases.
+enum class EnvStage : uint8_t { Idle = 0, Attack, Decay, Sustain, Release };
+struct EnvState {
+  EnvStage stage = EnvStage::Idle;
+  double level = 0, from = 0;  // from: the level the release started at
+  float peak = 1;
+  bool gate = false;
+};
+struct EnvSettings {
+  double attackMs = 5, decayMs = 300, sustain = 0.6, releaseMs = 400;
+  bool legato = false;
+  double velAmount = 0;
+};
+// One step of `dt` seconds: `gate` (a note held), `trigger` (a note started this step), `velocity` (0..1,
+// of that note). Returns the level (0..1).
+double envAdvance(EnvState& e, const EnvSettings& s, bool gate, bool trigger, float velocity, double dt);
+
 // The shape's raw value (-1..1) at `phase` (0..1) of cycle `cycle`. `table`: the drawn shape (Drawn only).
 inline float shapeValue(LfoShape shape, double phase, uint64_t cycle, float pulseWidth, int randomSteps, uint32_t seed,
                         const DrawnTable* table) {
@@ -228,6 +251,10 @@ ObjectId addNew(Document& d, LfoKind kind = LfoKind::Lfo);
 // Links `target` to LFO `lfo` around the knob at `amount` (an existing link keeps its settings).
 // False: no such LFO, not a target, or a loop (Document::lastLinkRefusal says which).
 bool link(Document& d, ObjectId lfo, ParamId target, float amount = 0.25f);
+// K-476 M3: `target` is a parameter of an installed plugin (a channel's instrument or a mixer
+// slot's effect: VST3, VST2, CLAP, AU, LV2). New links to one smooth over kHostedLinkSmoothMs.
+bool hostedParam(const Song& s, ParamId target);
+inline constexpr float kHostedLinkSmoothMs = 5.0f;
 // A new LFO moving `target` (25 percent around the knob), in one step. Its id (kNoId: refused).
 ObjectId newForKnob(Document& d, ParamId target, const SongLfo* preset = nullptr, LfoKind kind = LfoKind::Lfo);
 // Random's Roll: a new value now (one undo step, synced as any edit).
@@ -245,6 +272,8 @@ struct Preset {
 };
 // The factory LFO presets (original settings).
 const std::vector<Preset>& presets();
+// K-476 M2: the factory presets of a kind (Envelope: Pluck, Swell, Gate; any other: presets()).
+const std::vector<Preset>& presets(LfoKind kind);
 // The preset's settings on an LFO (keeps its id, name, colour, on switch and note channel).
 void applyPreset(SongLfo& l, const SongLfo& preset);
 // What a preset keeps of `l` (no id, name, colour, on switch, note channel or Roll count).

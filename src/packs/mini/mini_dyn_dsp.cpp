@@ -3,6 +3,7 @@
 #include <array>
 #include "mini_curves.h"
 #include "mini_rt.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::mini::rt {
 
@@ -101,8 +102,8 @@ class Ceiling final : public MiniFx {
       dl_[p] = static_cast<float>(l);
       dr_[p] = static_cast<float>(r);
       const int d = (p - (la_ - 1) + kMax) % kMax;
-      L[i] = static_cast<float>(std::clamp(dl_[d] * g, -c, c));
-      R[i] = static_cast<float>(std::clamp(dr_[d] * g, -c, c));
+      L[i] = static_cast<float>(gl::clampSafe(dl_[d] * g, -c, c));
+      R[i] = static_cast<float>(gl::clampSafe(dr_[d] * g, -c, c));
       pos_ = (p + 1) % kMax;
       minG = std::min(minG, g);
     }
@@ -269,7 +270,17 @@ class Latch final : public MiniFx {
   bool open_ = false;
   int hold_ = 0;
   double g_ = 0;
+  double closed_ = 0;  // the gain it settles to on silence (floor, or unity when flipped)
   bool init_ = false;
+  // K-481 batch 19 (K-142): moves on at rest, so its detector, hold and gain recover through a gap as on
+  // silence (a long hold and release froze part-way). Settled once the gate is shut, the hold has run out,
+  // the detector is under -240 dB and the gain sits within 1e-12 of its closed value: both then snap exact.
+  bool movesAtRest() const override { return true; }
+  bool settled() const override { return !open_ && hold_ == 0 && det_.env < 1e-12 && std::fabs(g_ - closed_) < 1e-12; }
+  void clocks(const PluginState&, const ProcessContext&, int) override {
+    det_.env = 0;
+    g_ = closed_;
+  }
   void clear() override {
     det_.env = 0;
     open_ = false;
@@ -285,8 +296,9 @@ class Latch final : public MiniFx {
     const bool flip = pb(s, latch::Flip);
     const bool side = pb(s, latch::Sidechain) && io_.scL && io_.scR;
     det_.set(sr_, 0.0, 10.0);
+    closed_ = flip ? 1.0 : fg;
     if (!init_) {
-      g_ = flip ? 1.0 : fg;
+      g_ = closed_;
       init_ = true;
     }
     double peakIn = -120;

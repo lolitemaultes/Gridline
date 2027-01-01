@@ -1,10 +1,9 @@
-# Gridline - K-112 (R3): every editor body has exactly one host at a time, in every layout.
+# Gridline - K-112 (R3): every editor body has exactly one host at a time, in Studio and the Tracker.
 # With the Device chain open, the instrument, an effect, the master chain and Loupe are opened
 # from their windows and from the chain's chips. Each frame's body draws ("layout bodies") must
 # never show a body twice, nor a Loupe effect both as an effect editor and in the Loupe panel, and
-# the device last opened is drawn exactly once, by its own window in every layout (in Clips the
-# device band shows the cards and the editors float, nothing above the band; in the Tracker the lower
-# band shows only its own screens and draws no plugin; elsewhere the chain's chips open the window).
+# the device last opened is drawn exactly once, by its own window in both layouts (in the Tracker the
+# lower band shows only its own screens and draws no plugin; in Studio the chain's chips open the window).
 #   cmake -DAPP=<gridline-app> -DDEMO=<song> -DOUT=<dir> -P k112_hosts_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -74,7 +73,7 @@ macro(expect tag f b what host)
   endif()
 endmacro()
 
-foreach(lay studio live logic tracker)
+foreach(lay studio tracker)
   # (K-391: the Tracker too: every plugin's editor and settings float in their windows, as in Studio)
   set(h window)
   # ---- instrument, effect, chips, master chain ----
@@ -132,4 +131,4 @@ endforeach()
 if(failures GREATER 0)
   message(FATAL_ERROR "${failures} failure(s)")
 endif()
-message(STATUS "ok - every body has one host, in every layout")
+message(STATUS "ok - every body has one host, in Studio and the Tracker")

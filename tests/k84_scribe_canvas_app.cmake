@@ -1,8 +1,8 @@
-# Gridline: K-84 phase 6, the Scribe note canvas in the running app, in every layout (Studio, Clips,
-# Smooth, Tracker), driven by a real pointer. Runs the app hidden (isolated config and HOME, SDL's dummy
+# Gridline: K-84 phase 6, the Scribe note canvas in the running app, in Studio and the
+# Tracker, driven by a real pointer. Runs the app hidden (isolated config and HOME, SDL's dummy
 # audio driver, off-screen 1440x900) on the test song with a sampler channel playing a synthetic sung
 # phrase (written by the unit test binary) as an audio clip (id 70), the clip's menu pinned open. In each
-# layout the script:
+# of the three runs the script:
 #   1. opens the clip's notes ("Note edits" > "Edit notes"); the notes are found and drawn;
 #   2. drags note 2 up 2 semitones with the pointer (snap off): one undo step, and the clip plays the take;
 #   3. undo: note 2 is back at its sung pitch;
@@ -18,12 +18,12 @@
 #       cleanly: the panel closes and the notes are as before it opened;
 #   6. "Correct..." again (snap Scale, centre 100 %, nothing selected) and Apply: every note lands on the
 #      scale, at the singer's own tuning.
-# A fifth run sings 30 cents sharp: Scribe reads the singer's A4 (about 447.7 Hz), and every check of a
+# A third run sings 30 cents sharp: Scribe reads the singer's A4 (about 447.7 Hz), and every check of a
 # note on its semitone or scale is made at that offset.
 # Each edit is checked to be one undo step. "scribe <tag>" prints the clip's link state and its notes.
 #   cmake -DAPP=<gridline-app> -DTESTBIN=<gridline_test_scribe_link> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -P k84_scribe_canvas_app.cmake
 cmake_minimum_required(VERSION 3.19)
-set(ENV{GRIDLINE_DEV_SCRIBE} "1")  # Scribe is held for 0.8.0 (src/core/HeldFeatures.h): offered in this run only
+set(ENV{GRIDLINE_DEV_SCRIBE} "1")  # Scribe is public in 0.8.0; kept so these runs still offer it if it is held again (src/core/HeldFeatures.h)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 set(failures 0)
@@ -83,6 +83,26 @@ function(noteof prefix blk i)
     set(${prefix}_ok 0 PARENT_SCOPE)
   endif()
 endfunction()
+# Note `i` (1-based, in time order, as drawn) after "scribe probe <tag>": ok and its body's top and bottom (tenths of a px).
+function(drawnof okOut y0Out y1Out text tag i)
+  set(${okOut} 0 PARENT_SCOPE)
+  string(FIND "${text}" "scribe probe ${tag} " at)
+  if(at LESS 0)
+    return()
+  endif()
+  string(SUBSTRING "${text}" ${at} -1 rest)
+  string(REGEX MATCHALL "scribe drawn [^ ]+ [-0-9.]+ [-0-9.]+ [-0-9.]+ [-0-9.]+" lines "${rest}")
+  list(LENGTH lines n)
+  if(n LESS i)
+    return()
+  endif()
+  math(EXPR k "${i} - 1")
+  list(GET lines ${k} ln)
+  string(REGEX MATCH "scribe drawn [^ ]+ [-0-9.]+ ([-0-9]+)\\.([0-9]) [-0-9.]+ ([-0-9]+)\\.([0-9])" _m "${ln}")
+  set(${okOut} 1 PARENT_SCOPE)
+  set(${y0Out} "${CMAKE_MATCH_1}${CMAKE_MATCH_2}" PARENT_SCOPE)
+  set(${y1Out} "${CMAKE_MATCH_3}${CMAKE_MATCH_4}" PARENT_SCOPE)
+endfunction()
 function(countnotes out blk)
   string(REGEX MATCHALL "scribe clip 70 note [0-9]+ " all "${blk}")
   list(LENGTH all n)
@@ -114,11 +134,11 @@ function(ongrid okOut semiOut pitch off)
   set(${semiOut} ${semi} PARENT_SCOPE)
 endfunction()
 
-set(kLayouts "studio;live;logic;tracker;studio")
-set(kNames "Studio;Clips;Smooth;Tracker;Studio, the singer 30 cents sharp")
-set(kDirs "studio;live;logic;tracker;studio-sharp")
-set(kDetune "0;0;0;0;0.3")
-foreach(li RANGE 4)
+set(kLayouts "studio;tracker;studio")
+set(kNames "Studio;Tracker;Studio, the singer 30 cents sharp")
+set(kDirs "studio;tracker;studio-sharp")
+set(kDetune "0;0;0.3")
+foreach(li RANGE 2)
   list(GET kLayouts ${li} lay)
   list(GET kNames ${li} layName)
   list(GET kDirs ${li} dname)
@@ -149,10 +169,12 @@ foreach(li RANGE 4)
 18 scribe seeded
 19 scribe snap off
 20 scribe aim 2 2
+21 scribe probe rest
 22 shot \"${dir}/canvas.ppm\"
 23 atitem \"scribe note 2\"
 25 down 0
 27 atitem \"scribe note 2\" 0 -6
+28 scribe probe lag
 29 atitem \"scribe aim\"
 31 atitem \"scribe aim\"
 33 up 0
@@ -186,6 +208,7 @@ foreach(li RANGE 4)
 84 down 0
 85 up 0
 88 scribe centred
+88 scribe probe tuned
 89 scribe select 3
 92 scribe overlays
 93 shot \"${dir}/card.ppm\"
@@ -233,7 +256,28 @@ foreach(li RANGE 4)
 166 up 0
 169 scribe corrected
 170 shot \"${dir}/corrected.ppm\"
-173 quit discard
+173 scribe snap off
+174 scribe select
+176 scribe escbefore
+177 atitem \"scribe note 5\"
+179 down 0
+181 atitem \"scribe note 5\" 0 -20
+183 key escape
+185 atitem \"scribe note 5\" 0 -40
+187 up 0
+190 scribe escafter
+191 scribe probe escsel
+223 atitem \"scribe note 5\"
+225 mod shift 1
+226 down 0
+228 atitem \"scribe note 5\" 0 -20
+230 up 0
+231 mod shift 0
+234 scribe fine
+235 scribe probe finesel
+236 scribe ref 440
+239 scribe probe ref440
+241 quit discard
 ")
   set(ENV{GRIDLINE_CONFIG_HOME} "${dir}/cfg")
   set(ENV{HOME} "${dir}/home")
@@ -291,6 +335,19 @@ foreach(li RANGE 4)
   if(NOT b_ok OR d LESS 1950 OR d GREATER 2050)
     fail("${layName}: dragging note 2 up 2 semitones moved it by ${d} millisemitones:\n${moved}")
   endif()
+  # 2a. (c080-scribe-ux) no frame of lag: the frame the pointer moves 6 px up draws note 2 there already (the
+  # edit is drawn the frame it is made, not the frame after, so the note never trails the pointer and its
+  # pitch label never stands beside the old place)
+  drawnof(r_ok r_y0 r_y1 "${out}" rest 2)
+  drawnof(l_ok l_y0 l_y1 "${out}" lag 2)
+  if(NOT r_ok OR NOT l_ok)
+    fail("${layName}: no probe of note 2 before or inside the drag")
+  else()
+    math(EXPR dy "(${r_y0} + ${r_y1}) - (${l_y0} + ${l_y1})")  # twice the rise of its centre, in tenths of a px
+    if(dy LESS 100 OR dy GREATER 140)
+      fail("${layName}: the frame the pointer moved 6 px up drew note 2 ${dy}/20 px higher (a frame late when 0)")
+    endif()
+  endif()
   noteof(c "${moved}" 1)
   noteof(c0 "${seeded}" 1)
   if(NOT c_pitch EQUAL c0_pitch)
@@ -342,6 +399,30 @@ foreach(li RANGE 4)
   math(EXPR want "${uRestored} + 1")
   if(NOT g4 EQUAL 1 OR r4_pitch EQUAL c4_pitch OR NOT c5_pitch EQUAL r5_pitch OR NOT uCentred EQUAL want)
     fail("${layName}: the double-click did not centre note 4 at offset ${offm} (${r4_pitch} -> ${c4_pitch}, undo ${uRestored} -> ${uCentred}):\n${centred}")
+  endif()
+  # 5d. (c080-scribe-ux) the centred note reads +0 ct and sits in the middle of its row: names, cents and rows
+  # follow the tuning the snap uses (the singer's own A4); the status line shows that A4 and can set 440 Hz
+  string(REGEX MATCH "scribe probe tuned [^\n]* status \"Note [A-G]#?-?[0-9] ([-+][0-9]+) ct" _m "${out}")
+  set(tct "${CMAKE_MATCH_1}")
+  if(NOT tct STREQUAL "+0")
+    fail("${layName}: the note a double-click centred reads ${tct} ct (want +0: the readout follows the tuning the snap uses)")
+  endif()
+  string(FIND "${out}" "scribe probe tuned " tat)
+  if(tat GREATER -1)
+    string(SUBSTRING "${out}" ${tat} -1 trest)
+    string(REGEX MATCHALL "scribe drawn [^\n]*" tl "${trest}")
+    list(LENGTH tl tn)
+    if(tn GREATER 3)
+      list(GET tl 3 t4)
+      string(REGEX MATCH "rowdy (-?[0-9]+)\\.([0-9])" _m "${t4}")
+      set(rd "${CMAKE_MATCH_1}${CMAKE_MATCH_2}")
+      if("${rd}" STREQUAL "" OR rd LESS -10 OR rd GREATER 10)
+        fail("${layName}: the centred note 4 is drawn '${rd}' tenths of a px off the middle of its row (want within 1 px): ${t4}")
+      endif()
+    endif()
+  endif()
+  if(NOT out MATCHES "scribe probe ref440 [^\n]* ref 440\\.0")
+    fail("${layName}: the tuning did not go to 440 Hz from the status line's control")
   endif()
   # 5c. the card leaves the selected note uncovered
   string(REGEX MATCHALL "scribe overlays card [^\n]*" ov "${out}")
@@ -441,6 +522,34 @@ foreach(li RANGE 4)
     if(NOT off EQUAL 0 OR NOT uCorrected EQUAL want OR NOT offc EQUAL offm)
       fail("${layName}: Correct... left ${off} notes off the scale at offset ${offc} (singer ${offm}; undo ${uPasted} -> ${uCorrected}):\n${corrected}")
     endif()
+  endif()
+  # 7. (c080-scribe-ux) Escape inside a pitch drag calls it off: note 5 is back where it was (the drag leaves
+  # no step), the selection stays, and moving on before the release changes nothing
+  stateblock(escbefore u_escbefore escbefore "${out}")
+  stateblock(escafter u_escafter escafter "${out}")
+  stateblock(fine u_fine fine "${out}")
+  noteof(e0 "${escbefore}" 5)
+  noteof(e1 "${escafter}" 5)
+  if(NOT e0_ok OR NOT e1_ok OR NOT e0_pitch EQUAL e1_pitch OR NOT u_escafter EQUAL u_escbefore)
+    fail("${layName}: Escape inside a drag kept the drag (note 5 ${e0_pitch} -> ${e1_pitch}, undo ${u_escbefore} -> ${u_escafter})")
+  endif()
+  if(NOT out MATCHES "scribe probe escsel [^\n]* sel 1 ")
+    fail("${layName}: Escape inside a drag dropped the selection")
+  endif()
+  # 8. (c080-scribe-ux) Shift held at the press: a fine pitch drag (a tenth of the pointer's travel), one undo step,
+  # not a selection toggle (the hint promises "Shift: fine")
+  noteof(f1 "${fine}" 5)
+  if(NOT f1_ok)
+    fail("${layName}: no state after the Shift drag")
+  else()
+    math(EXPR fd "${f1_pitch} - ${e1_pitch}")
+    math(EXPR want "${u_escafter} + 1")
+    if(fd LESS 20 OR fd GREATER 300 OR NOT u_fine EQUAL want)
+      fail("${layName}: a Shift drag of 20 px moved note 5 by ${fd} millisemitones (want a fine move, 20..300), undo ${u_escafter} -> ${u_fine}")
+    endif()
+  endif()
+  if(NOT out MATCHES "scribe probe finesel [^\n]* sel 1 ")
+    fail("${layName}: the Shift drag toggled the selection")
   endif()
   foreach(shot canvas moved deleted card correctpanel corrected)
     if(NOT EXISTS "${dir}/${shot}.ppm")

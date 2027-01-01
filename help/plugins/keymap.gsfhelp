@@ -1,0 +1,237 @@
+--- topic
+id: plugin[gl.keymap]
+kind: window
+title: Key Remap
+summary: Moves each note of the octave by its own offset, or snaps notes to a scale.
+keywords: [scale, remap, transpose, notes]
+tags: [plugins, effects]
+status: draft
+---
+A note effect. Each of the 12 notes can be moved up to 12 semitones either way, or muted. Root, scale and snap move notes outside a scale onto it, and Mode plays the moved notes alone or together with the originals.
+
+--- topic
+id: plugin[gl.keymap]/params/cOffset
+kind: pluginParam
+param: 0
+title: C offset
+summary: How many semitones every C is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/cOffset[#param:1]
+kind: pluginParam
+param: 1
+title: C♯ offset
+summary: How many semitones every C♯ is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/dOffset
+kind: pluginParam
+param: 2
+title: D offset
+summary: How many semitones every D is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/dOffset[#param:3]
+kind: pluginParam
+param: 3
+title: D♯ offset
+summary: How many semitones every D♯ is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/eOffset
+kind: pluginParam
+param: 4
+title: E offset
+summary: How many semitones every E is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/fOffset
+kind: pluginParam
+param: 5
+title: F offset
+summary: How many semitones every F is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/fOffset[#param:6]
+kind: pluginParam
+param: 6
+title: F♯ offset
+summary: How many semitones every F♯ is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/gOffset
+kind: pluginParam
+param: 7
+title: G offset
+summary: How many semitones every G is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/gOffset[#param:8]
+kind: pluginParam
+param: 8
+title: G♯ offset
+summary: How many semitones every G♯ is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/aOffset
+kind: pluginParam
+param: 9
+title: A offset
+summary: How many semitones every A is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/aOffset[#param:10]
+kind: pluginParam
+param: 10
+title: A♯ offset
+summary: How many semitones every A♯ is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/bOffset
+kind: pluginParam
+param: 11
+title: B offset
+summary: How many semitones every B is moved, up to 12 either way, or muted.
+keywords: [offset, remap, key]
+tags: [plugins, instruments]
+status: draft
+---
+Pick the key in the view and use its stepper or Mute button, or drag its line to a new key. In mapped + original mode, a muted key silences the original too.
+
+--- topic
+id: plugin[gl.keymap]/params/root
+kind: pluginParam
+param: 12
+title: Root
+summary: The key of the scale that notes snap to.
+keywords: [root, key, scale]
+tags: [plugins, instruments]
+status: draft
+---
+It needs snap on.
+
+--- topic
+id: plugin[gl.keymap]/params/scale
+kind: pluginParam
+param: 13
+title: Scale
+summary: The scale notes snap to.
+keywords: [scale, snap]
+tags: [plugins, instruments]
+status: draft
+---
+It needs snap on. Chromatic never moves a note.
+
+--- topic
+id: plugin[gl.keymap]/params/snap
+kind: pluginParam
+param: 14
+title: Snap
+summary: Moves notes outside the scale to the nearest scale note, or the one above or below.
+keywords: [snap, quantize, scale]
+tags: [plugins, instruments]
+status: draft
+---
+Nearest picks the note above when both are equally close.
+
+--- topic
+id: plugin[gl.keymap]/params/transpose
+kind: pluginParam
+param: 15
+title: Transpose
+summary: Shifts every note by up to 24 semitones.
+keywords: [transpose, shift]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Shift. It applies before snapping.
+
+--- topic
+id: plugin[gl.keymap]/params/octave
+kind: pluginParam
+param: 16
+title: Octave
+summary: Shifts every note by up to four octaves.
+keywords: [octave, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.keymap]/params/mode
+kind: pluginParam
+param: 17
+title: Mode
+summary: Plays only the moved notes, or the moved notes with the originals.
+keywords: [mode, output]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Output.
+
+--- topic
+id: plugin[gl.keymap]/params/keyFrom
+kind: pluginParam
+param: 18
+title: Key from
+summary: Snaps notes to its own key, the song's key, or the tones of the song's current chord.
+keywords: [key, scale, chord lane, song, snap]
+tags: [plugins, instruments]
+status: draft
+---
+Own key uses Root and Scale. Song key follows the song's key changes, and Chord tones follows the chords on the chord lane (the song's key where there is no chord). With a song choice, Snap Off snaps to the nearest tone. Where the song has no key, or when a pattern plays on its own, it uses its own key.

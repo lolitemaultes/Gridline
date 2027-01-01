@@ -10,6 +10,7 @@
 // draws the same pixels from the first frame, before its file has decoded,
 // and never rescans an hour-long take. UI thread only.
 #pragma once
+#include <map>
 #include <string>
 #include <vector>
 #include "../engine/AudioRecord.h"
@@ -37,6 +38,10 @@ struct View {
 
 // Each frame of a session, after the recorder drained (AudioRecordUi).
 void update(App& a);
+// K-94: the playlist tracks takes are recorded for, while tracks are put in, deleted and moved (Document::tracksPlaced);
+// `homes`: what commitTakes has to know of them (TakeCommitOptions::homes).
+void tracksPlaced(const std::vector<int>& to);
+std::map<ObjectId, int> homes(const App& a);
 // Forgets the live takes (no session, or the takes were committed).
 void reset();
 // Every take is closed and has been shown complete for a frame: committing now

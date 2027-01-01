@@ -5,6 +5,7 @@
 #include <cstdio>
 #include "../Packs.h"
 #include "chater.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::chater {
 
@@ -191,7 +192,7 @@ double applyMacros(int param, double page, const double* macros) {
       if (param == PDivision && page < kDivisionStraight) return std::clamp(v, 0.0, static_cast<double>(kDivisionStraight - 1));
       return d->clamp(v);
     }
-    return std::clamp(v, d->min, d->max);
+    return gl::clampSafe(v, d->min, d->max);
   }
   return v;
 }
@@ -541,7 +542,7 @@ std::vector<float> roll(const std::vector<float>& params, int scopes, int amount
     } else {
       const double w = amount == DiceNudge ? 0.1 : 0.3;
       n = cur + (rnd(seed, k, 1) * 2 - 1) * w;
-      if (amount == DiceShake) n = std::clamp(n, std::min(lo, cur), std::max(hi, cur));
+      if (amount == DiceShake) n = gl::clampSafe(n, std::min(lo, cur), std::max(hi, cur));
     }
     n = std::clamp(n, 0.0, 1.0);
     if (vibe && amount != DiceNew) n = std::min(n, std::max(cur, bankCap(bank, k)));

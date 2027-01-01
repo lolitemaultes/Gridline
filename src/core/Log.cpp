@@ -1,5 +1,7 @@
 // Gridline — debug log (see Log.h).
 #include "Log.h"
+#include <cctype>
+#include <cstdlib>
 #include <chrono>
 #include <cstdio>
 #include <deque>
@@ -43,10 +45,28 @@ void add(Level level, const std::string& source, const std::string& text) {
   std::lock_guard<std::mutex> lk(s.mu);
   if (static_cast<int>(level) > static_cast<int>(s.max)) return;
   Entry e;
-  e.time = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.start).count();
+  // (K-534 dev: GRIDLINE_DEV_STILL keeps the times at 0, so test pictures of the log repeat byte for byte)
+  static const bool still = std::getenv("GRIDLINE_DEV_STILL") != nullptr;
+  e.time = still ? 0.0 : std::chrono::duration<double>(std::chrono::steady_clock::now() - s.start).count();
   e.level = level;
   e.source = source;
   e.text = text.size() > 4000 ? text.substr(0, 4000) : text;
+  if (still) {  // (K-534 dev: measured durations, "Opened x in 9 ms", read "0 ms" in test pictures)
+    std::string t;
+    t.reserve(e.text.size());
+    for (size_t i = 0; i < e.text.size();) {
+      size_t j = i;
+      while (j < e.text.size() && (std::isdigit(static_cast<unsigned char>(e.text[j])) || (j > i && e.text[j] == '.'))) ++j;
+      if (j > i && e.text.compare(j, 3, " ms") == 0) {
+        t += "0";
+        i = j;
+      } else {
+        t += e.text[i];
+        ++i;
+      }
+    }
+    e.text = std::move(t);
+  }
   if (!s.file.empty()) {
     std::ofstream os(s.file, std::ios::app);
     os << format(e) << "\n";

@@ -1,0 +1,508 @@
+--- topic
+id: plugin[gl.flex]
+kind: window
+title: Preset Stand-in
+summary: Plays a stand-in sound for an imported preset whose own sound is not available.
+keywords: [preset, import, stand-in, placeholder]
+tags: [plugins, instruments]
+status: draft
+---
+Stand-in picks which kind of built-in sound plays, or Auto. The envelope, filter, macro, delay, reverb and limiter controls are applied on top. The post filter, delay and limiter types and the hold stages are kept for FL projects; they do not change the sound.
+
+--- topic
+id: plugin[gl.flex]/params/ampAttack
+kind: pluginParam
+param: 0
+title: Amp attack
+summary: Makes the stand-in's attack shorter or longer.
+keywords: [attack, envelope, volume]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves the stand-in's own time; the ends make it up to 8 times shorter or longer. Only the analog and bell stand-ins use it.
+
+--- topic
+id: plugin[gl.flex]/params/ampHold
+kind: pluginParam
+param: 1
+title: Amp hold
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [hold, envelope, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+It is kept so the imported settings stay as they were.
+
+--- topic
+id: plugin[gl.flex]/params/ampDecay
+kind: pluginParam
+param: 2
+title: Amp decay
+summary: Makes the stand-in's decay shorter or longer.
+keywords: [decay, envelope, volume]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves the stand-in's own time; the ends make it up to 8 times shorter or longer. Every stand-in uses it; on drums it sets how long every pad rings.
+
+--- topic
+id: plugin[gl.flex]/params/ampSustain
+kind: pluginParam
+param: 3
+title: Amp sustain
+summary: Lowers or raises the stand-in's sustain level.
+keywords: [sustain, envelope, volume]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves it as it is. Only the analog and bell stand-ins use it.
+
+--- topic
+id: plugin[gl.flex]/params/ampRelease
+kind: pluginParam
+param: 4
+title: Amp release
+summary: Makes the stand-in's release shorter or longer.
+keywords: [release, envelope, volume]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves the stand-in's own time; the ends make it up to 8 times shorter or longer. The drum stand-in ignores it.
+
+--- topic
+id: plugin[gl.flex]/params/filterEnvAttack
+kind: pluginParam
+param: 5
+title: Filter env attack
+summary: Makes the filter envelope's attack shorter or longer.
+keywords: [filter, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves the stand-in's own time; the ends make it up to 8 times shorter or longer. Only the analog stand-in uses it.
+
+--- topic
+id: plugin[gl.flex]/params/filterEnvDecay
+kind: pluginParam
+param: 7
+title: Filter env decay
+summary: Makes the filter envelope's decay shorter or longer.
+keywords: [filter, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves the stand-in's own time; the ends make it up to 8 times shorter or longer. Only the analog stand-in uses it.
+
+--- topic
+id: plugin[gl.flex]/params/filterEnvRelease
+kind: pluginParam
+param: 9
+title: Filter env release
+summary: Makes the filter envelope's release shorter or longer.
+keywords: [filter, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves the stand-in's own time; the ends make it up to 8 times shorter or longer. Only the analog stand-in uses it.
+
+--- topic
+id: plugin[gl.flex]/params/filterEnvHold
+kind: pluginParam
+param: 6
+title: Filter env hold
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [hold, filter, envelope, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+It is kept so the imported settings stay as they were.
+
+--- topic
+id: plugin[gl.flex]/params/filterEnvSustain
+kind: pluginParam
+param: 8
+title: Filter env sustain
+summary: Lowers or raises the filter envelope's sustain level.
+keywords: [filter, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves it as it is. Only the analog stand-in uses it.
+
+--- topic
+id: plugin[gl.flex]/params/macro{n}
+kind: pluginParam
+param: 10
+title: Macro {n}
+summary: One of eight macros; each shapes the stand-in in its own way.
+keywords: [macro]
+tags: [plugins, instruments]
+status: draft
+---
+1 Tone brightens. 2 Character adds edge or body. 3 Attack slows the start. 4 Length makes notes ring longer. 5 Movement adds motion. 6 Width spreads the sound. 7 Drive adds grit. 8 Space adds reverb, even with the reverb off. Which ones act depends on the stand-in: the drum and guitar stand-ins use fewer of them. Hover the stand-in grid to see which engine plays.
+
+--- topic
+id: plugin[gl.flex]/params/cutoff
+kind: pluginParam
+param: 18
+title: Cutoff
+summary: Brightens or darkens the stand-in by up to 3 octaves.
+keywords: [cutoff, brightness, tone]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves it as it is. Each stand-in brightens in its own way.
+
+--- topic
+id: plugin[gl.flex]/params/filterEnvAmount
+kind: pluginParam
+param: 19
+title: Filter env amount
+summary: How far the filter envelope moves the cutoff.
+keywords: [filter, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves it as it is. Only the analog stand-in uses it.
+
+--- topic
+id: plugin[gl.flex]/params/resonance
+kind: pluginParam
+param: 20
+title: Resonance
+summary: Adds or removes ring and edge.
+keywords: [resonance, edge]
+tags: [plugins, instruments]
+status: draft
+---
+On the keys and bell stand-ins it changes hardness and feedback. Drums and guitar ignore it.
+
+--- topic
+id: plugin[gl.flex]/params/postFilterCutoff
+kind: pluginParam
+param: 21
+title: Post filter cutoff
+summary: Darkens the sound by up to 1.5 octaves.
+keywords: [post filter, cutoff, darken]
+tags: [plugins, instruments]
+status: draft
+---
+At the top it leaves the sound as it is. It needs the post filter on.
+
+--- topic
+id: plugin[gl.flex]/params/postFilterResonance
+kind: pluginParam
+param: 22
+title: Post filter resonance
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [post filter, resonance, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+It is kept so the imported settings stay as they were.
+
+--- topic
+id: plugin[gl.flex]/params/postFilterType
+kind: pluginParam
+param: 23
+title: Post filter type
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [post filter, type, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+It is kept so the imported settings stay as they were.
+
+--- topic
+id: plugin[gl.flex]/params/delayType
+kind: pluginParam
+param: 24
+title: Delay type
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [delay, type, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+It is kept so the imported settings stay as they were.
+
+--- topic
+id: plugin[gl.flex]/params/delayMix
+kind: pluginParam
+param: 25
+title: Delay mix
+summary: How loud the echoes are, up to half the level.
+keywords: [delay, mix]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the delay on.
+
+--- topic
+id: plugin[gl.flex]/params/delayTime
+kind: pluginParam
+param: 26
+title: Delay time
+summary: The echo time, snapped to the nearest tempo step.
+keywords: [delay, time, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+From a sixteenth of a beat to 4 beats.
+
+--- topic
+id: plugin[gl.flex]/params/delayFeedback
+kind: pluginParam
+param: 27
+title: Delay feedback
+summary: How many echoes repeat.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+At the top, 85% of each echo comes back.
+
+--- topic
+id: plugin[gl.flex]/params/delayModulation
+kind: pluginParam
+param: 28
+title: Delay modulation
+summary: How much the delay's echoes waver in time.
+keywords: [delay, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+Moves the echo time back and forth a little, so repeats waver like tape. At 0 the echoes stay steady; turned up, the wobble deepens (up to a few milliseconds). Only heard with the delay on.
+
+--- topic
+id: plugin[gl.flex]/params/delayTone
+kind: pluginParam
+param: 29
+title: Delay tone
+summary: Darkens or brightens the echoes.
+keywords: [delay, tone]
+tags: [plugins, instruments]
+status: draft
+---
+Below the middle the echoes grow darker, above it brighter; in the middle they keep their tone. Only heard with the delay on.
+
+--- topic
+id: plugin[gl.flex]/params/reverbMix
+kind: pluginParam
+param: 30
+title: Reverb mix
+summary: How loud the reverb is.
+keywords: [reverb, mix]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the reverb on. Macro 8 adds reverb on top of it.
+
+--- topic
+id: plugin[gl.flex]/params/reverbDecay
+kind: pluginParam
+param: 31
+title: Reverb decay
+summary: How long the reverb rings, from 0.3 to 7.5 seconds.
+keywords: [reverb, decay, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.flex]/params/reverbSize
+kind: pluginParam
+param: 32
+title: Reverb size
+summary: How big the reverb's room is.
+keywords: [reverb, size, room]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.flex]/params/reverbModulation
+kind: pluginParam
+param: 33
+title: Reverb modulation
+summary: How much the reverb's tail shimmers.
+keywords: [reverb, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+Moves the reverb's inner delays a little, so the tail shimmers and rings less. At 0 the tail is still. Only heard with the reverb on.
+
+--- topic
+id: plugin[gl.flex]/params/reverbTone
+kind: pluginParam
+param: 34
+title: Reverb tone
+summary: How bright the reverb is: a high cut from 1.5 to 15 kHz.
+keywords: [reverb, tone, high cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.flex]/params/limiterInput
+kind: pluginParam
+param: 35
+title: Limiter input
+summary: Lowers or raises the level, from about −10 dB to +3 dB.
+keywords: [limiter, input, gain]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves it as it is. It acts even with the limiter off.
+
+--- topic
+id: plugin[gl.flex]/params/output
+kind: pluginParam
+param: 36
+title: Output
+summary: The stand-in's output level.
+keywords: [output, volume]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 it is silent.
+
+--- topic
+id: plugin[gl.flex]/params/delayOn
+kind: pluginParam
+param: 37
+title: Delay on
+summary: Turns the delay on.
+keywords: [delay, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.flex]/params/reverbOn
+kind: pluginParam
+param: 38
+title: Reverb on
+summary: Turns the reverb on.
+keywords: [reverb, on]
+tags: [plugins, instruments]
+status: draft
+---
+Macro 8 above 0 turns the reverb on too.
+
+--- topic
+id: plugin[gl.flex]/params/pitch
+kind: pluginParam
+param: 39
+title: Pitch
+summary: Shifts every note up or down by up to 24 semitones.
+keywords: [pitch, tune, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+On drum kits each pad is retuned by whole semitones.
+
+--- topic
+id: plugin[gl.flex]/params/postFilterOn
+kind: pluginParam
+param: 40
+title: Post filter on
+summary: Turns the post filter on.
+keywords: [post filter, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.flex]/params/limiterOn
+kind: pluginParam
+param: 41
+title: Limiter on
+summary: Softly rounds off peaks above about −6 dB.
+keywords: [limiter, clip]
+tags: [plugins, instruments]
+status: draft
+---
+Quieter sound passes unchanged.
+
+--- topic
+id: plugin[gl.flex]/params/limiterBandMix
+kind: pluginParam
+param: 42
+title: Limiter band mix
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [limiter, bands, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+It is kept so the imported settings stay as they were.
+
+--- topic
+id: plugin[gl.flex]/params/limiterType
+kind: pluginParam
+param: 43
+title: Limiter type
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [limiter, type, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+It is kept so the imported settings stay as they were.
+
+--- topic
+id: plugin[gl.flex]/params/reverbModulationRate
+kind: pluginParam
+param: 44
+title: Reverb modulation rate
+summary: How fast the reverb's shimmer moves.
+keywords: [reverb, modulation, rate]
+tags: [plugins, instruments]
+status: draft
+---
+Sets the speed of the reverb modulation, from 0.05 to 5 Hz (the middle is 0.5 Hz). Only heard with the reverb on and Reverb modulation above 0.
+
+--- topic
+id: plugin[gl.flex]/params/standIn
+kind: pluginParam
+param: 45
+title: Stand-in
+summary: Which kind of sound plays the imported preset, or Auto.
+keywords: [stand-in, category, engine]
+tags: [plugins, instruments]
+status: draft
+---
+Auto guesses the kind from the pack and preset names. Each kind is played by one of five Gridline engines: keys, bell, drums, guitar, or analog for the rest. Hover a kind to see which.
+
+--- topic
+id: plugin[gl.flex]/params/standInTone
+kind: pluginParam
+param: 46
+title: Stand-in tone
+summary: Brightens or darkens the stand-in.
+keywords: [tone, brightness]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves it as it is.
+
+--- topic
+id: plugin[gl.flex]/params/standInLevel
+kind: pluginParam
+param: 47
+title: Stand-in level
+summary: Lowers or raises the stand-in's level, from −24 to +12 dB.
+keywords: [level, gain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.flex]/params/standInOctave
+kind: pluginParam
+param: 48
+title: Stand-in octave
+summary: Shifts the stand-in up or down by up to two octaves.
+keywords: [octave, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+It moves in whole octaves. Drum kits ignore it.

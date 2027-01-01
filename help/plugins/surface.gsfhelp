@@ -1,0 +1,34 @@
+--- topic
+id: plugin[gl.surface]
+kind: window
+title: Control Deck
+summary: A deck of up to 64 controls, each sending its value as a modulation output.
+keywords: [controls, knobs, deck, modulation]
+tags: [plugins, controls]
+status: draft
+---
+Every control is its own output, and one smoothing setting sets how gently all the outputs follow.
+
+--- topic
+id: plugin[gl.surface]/params/control{n}
+kind: pluginParam
+param: 0
+title: Control {n}
+summary: The value of control {n} on the deck.
+keywords: [control, knob, slider, pad]
+tags: [plugins, effects]
+status: draft
+---
+Link its output to other controls. The deck names and shapes it.
+
+--- topic
+id: plugin[gl.surface]/params/smoothing
+kind: pluginParam
+param: 16
+title: Smoothing
+summary: How gently the outputs follow the controls.
+keywords: [smoothing, glide]
+tags: [plugins, effects]
+status: draft
+---
+At the bottom it is off.

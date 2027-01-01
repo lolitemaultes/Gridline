@@ -5,7 +5,7 @@
 #      hidden folders are shown. The list is saved per user (browser-hidden.txt).
 #   2. A second start reads it back, and Show hidden (left on at quit) starts off again; Show folder
 #      from the menu brings the folder back.
-#   3. Clips, Smooth and Tracker leave the folder out too.
+#   3. The Tracker leaves the folder out too.
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P k078_browser_hidden.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -148,14 +148,10 @@ expect("sdlat frame 18: brshowfolder at " "a hidden folder's menu offers Show fo
 expect("browserhidden frame 26: count 0 " "Show folder shows it again")
 has_row(26 "${dir}/Breaks" TRUE "its row is back")
 
-# 3. The other layouts: the folder hidden, the folder place shows the rest.
-foreach(lay live logic tracker)
+# 3. The Tracker: the folder hidden, the folder place shows the rest.
+foreach(lay tracker)
   settings(${lay})
-  if(lay STREQUAL "tracker")
-    set(show "8 browser showtab 5\n")
-  else()
-    set(show "8 sdlat brplace0\n10 sdldown 0\n11 sdlup 0\n")
-  endif()
+  set(show "8 browser showtab 5\n")
   run(${lay} "4 browser rows on
 5 layout open Browser
 6 browser hide ${dir}/Breaks

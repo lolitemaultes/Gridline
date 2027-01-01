@@ -6,13 +6,17 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdlib>
+#include <chrono>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <vector>
 #include "../core/Midi2Ump.h"
 #include "../core/MidiSync.h"
 #include "../core/Mpe.h"
 #include "AudioLogger.h"
+#include "Binaural.h"
 #include "Program.h"
 #include "TimeStretch.h"
 #include "TransportClock.h"
@@ -62,6 +66,26 @@ struct CpuMeter {
   bool seeded_ = false;
 };
 
+// K-612: what the preview player plays: who started it, and the file or the channel it stands for.
+struct PreviewInfo {
+  std::string from;         // "browser", "playlist", ...
+  std::string path;         // the file, as the caller names it (a patch of a bank: "<file>#patch=<bank>:<program>")
+  ObjectId channel = kNoId;
+  ObjectId clip = kNoId;    // the clip of the song it was started from, or whose sound it is
+  bool inSong = false;      // rendered as the song plays it, not the file as it is
+};
+
+// K-627: the beats of a sound as a synced preview plays them: its own tempo, or half or double of it, whichever is nearer the
+// song's; and how many of them it repeats after: the number its file states (`statedBeats`, in its own tempo), else the nearest
+// whole one, so a file a little too long or short stays in time.
+struct PreviewBeats {
+  double beatFrames = 0;
+  double loopBeats = 0;
+};
+PreviewBeats previewBeats(double frames, double sampleRate, double sampleBpm, double songBpm, double statedBeats = 0);
+// The frame a jump asked for at `frame` lands on.
+double previewSnap(const PreviewBeats& b, double frame, bool eighths, bool exact);
+
 namespace tap {
 class Pass;
 }
@@ -82,6 +106,18 @@ class AudioEngine {
   void setProgram(std::shared_ptr<const Program> p);
   void collectGarbage();  // frees retired programs once the audio thread is done with them
   const std::shared_ptr<const Program>& program() const { return current_; }
+  // K-471 P2: parameter values written into the playing Program (ProgramBuilder::patchParams) instead of
+  // a new Program: the audio thread stores them at the start of its next block that plays `prog` (where a
+  // new Program would arrive), all of one call in the same block. False (nothing queued) when `prog` is
+  // not the one set last or the queue has no room for all of them: build instead.
+  bool patchProgram(const Program* prog, const std::vector<ProgramBuilder::ParamWrite>& writes);
+  // Calls of patchProgram whose values the audio thread has stored (tests).
+  uint64_t programPatchesApplied() const { return patchesApplied_.load(std::memory_order_relaxed); }
+  // Writes queued by patchProgram that the audio thread has not stored yet (or is storing now). While
+  // there are, the interface thread must not read the patched values of the playing Program.
+  bool programPatchesPending() const {
+    return patchHead_.load(std::memory_order_relaxed) != patchTail_.load(std::memory_order_acquire);
+  }
 
   void play();
   // J-49 transport position rules (FL-like song position marker):
@@ -105,6 +141,13 @@ class AudioEngine {
   void setPattern(ObjectId pattern);
   void setPosition(Tick tick, bool seek = true);
   void setReturnToSeek(bool on) { returnToSeek_.store(on, std::memory_order_relaxed); }
+  // K-529 (tests only): called on the audio thread right after a block has read its commands (null: nothing).
+  // The test holds the block there to press Stop at the moment a block is under way.
+  using AfterDrainHook = void (*)(void*);
+  void setAfterDrainHookForTest(AfterDrainHook fn, void* ctx) {
+    afterDrainCtx_.store(ctx, std::memory_order_release);
+    afterDrainHook_.store(fn, std::memory_order_release);
+  }
   bool returnToSeek() const { return returnToSeek_.load(std::memory_order_relaxed); }
   double seekPosition() const { return seekTick_.load(std::memory_order_relaxed); }
   // Where stop() lands now (UI thread).
@@ -113,10 +156,23 @@ class AudioEngine {
   // Offline render (export): hosted plugins are told (time info / process
   // mode). Set before processing starts.
   void setOffline(bool on) { offline_ = on; }
+  // K-480: what the surround bed is heard on (Speakers by default). Any thread; the audio thread reads it
+  // once per call of process / processInterleaved.
+  void setListenOn(spatial::ListenOn m) { listen_.store(static_cast<int>(m), std::memory_order_relaxed); }
+  spatial::ListenOn listenOn() const { return static_cast<spatial::ListenOn>(listen_.load(std::memory_order_relaxed)); }
+  // The head Headphones is heard through: a measured one (spatial::measuredHeadFor, kept until the program ends), or null:
+  // the calculated one. Any thread; a change while playing fades from one to the other.
+  void setMeasuredHead(const spatial::MeasuredHead* h) { earHead_.store(h, std::memory_order_release); }
   // K-322: the Track Receipt pass this engine's reads go to (an offline render's; set before
   // processing starts). Every graph task binds it on the thread that runs it. The live
   // engine has none, so playing never marks into a receipt that is measuring.
-  void setTapPass(const tap::Pass* p) { tapPass_ = p; }
+  void setTapPass(const tap::Pass* p) { tapPass_ = fixedTap_ = p; }
+  // K-321n: a live pass (a recording's trail, prov::Recorder) the playing engine marks into, set on
+  // the interface thread (null: none). The audio thread takes it up at its next block; `keep`
+  // holds the pass and is let go once the audio thread has passed it. Returns the engine block
+  // after which the pass it replaced is no longer written (liveTapDone).
+  uint64_t setLiveTapPass(const tap::Pass* p, std::shared_ptr<const void> keep);
+  bool liveTapDone(uint64_t block) const { return blocks_.load(std::memory_order_acquire) >= block; }
   // K-277: Rest silent instruments (Options > Rest silent instruments; on by default). Realtime
   // playback leaves an instrument out of the blocks once it has been silent for a moment with
   // nothing playing it (ProgChannel::restSilent: instruments only, Channel::keepRunning opts one
@@ -129,6 +185,7 @@ class AudioEngine {
   // muted strip; and the silence after which sound with no cause marks one that plays by itself.
   static constexpr float kRestFloor = 1e-6f;
   static constexpr double kRestHoldKnown = 0.5, kRestHoldListened = 2.0, kRestHoldMuted = 0.5, kRestSelfAfter = 0.25;
+  static constexpr double kRestHoldListenedPlaying = 4.0;  // K-546 (noteQuiet)
   // GitHub #66: a hosted plugin whose sound only its output tells (an instrument, or an effect
   // fed silence) never goes below kRestFloor when it has a noise floor of its own (a chip
   // emulation, an analogue model, a little DC). At or below kRestFaint (-90 dBFS peak, under the
@@ -147,6 +204,8 @@ class AudioEngine {
   // (frames since construction), so a command sent when the caller reaches it
   // (e.g. stop at the end of an export's body) takes effect exactly there.
   void addBlockBarrier(int64_t sample);
+  // K-603: a render plays its last pass up to this frame and stops: no note is announced for later, though the transport loops.
+  void setNothingAfter(int64_t sample) { nothingAfter_ = sample; }
   // Offline render: sampler interpolation quality (RenderInterp, 0 = linear).
   // Builds the interpolation tables (call before processing starts).
   void setInterpolation(int quality);
@@ -243,6 +302,10 @@ class AudioEngine {
   // UI thread: the sample preview playing now is `s` (an editor's own preview,
   // not one started since by the browser or another editor).
   bool previewingSample(const Sample* s) const { return s && previewing_.load() && previewOwner_.get() == s; }
+  // K-612 (UI thread): stops the preview only while it plays `s`: an editor stops its own sound, never another's.
+  void stopPreviewOf(const Sample* s) {
+    if (previewingSample(s)) preview(nullptr);
+  }
   uint32_t panicsDone() const { return panicsDone_.load(std::memory_order_relaxed); }
   // Peak of the output since the last call (dev checks).
   float takeOutputPeak() { return outPeakRecent_.exchange(0.f, std::memory_order_relaxed); }
@@ -309,24 +372,51 @@ class AudioEngine {
     int64_t loopFrom = -1;
     bool synced = false;
     double sampleBpm = 0.0;
+    double loopBeats = 0.0;  // the quarter notes its file says it lasts (0: it does not say): what a synced one repeats after
     PreviewQuant quant = PreviewQuant::Bar;
     double speedMult = 1.0;
     double pitchSemitones = 0.0;
-    double startNorm = 0.0;
-    bool immediate = false;
+    // Where it starts, 0..1 of the sound; below 0: at its beginning, or (synced, the song playing) where the song's place falls
+    // in it. K-627: a synced sound started at a place starts there on the next line, `exact` or on its nearest beat.
+    double startNorm = -1.0;
+    bool exact = false;
+    bool live = true;  // K-554: follows setPreviewPitch / Speed / Quant while it plays (the Browser's own preview)
   };
   // Plays a sample directly to the output (browser preview); nullptr stops it.
   // J-112: `own` = an editor's own Play (Loupe standalone), plugin playback.
   // `loopFrom` >= 0 (an editor's own loop): at the end the preview goes on from that frame,
-  // with no gap, until it is stopped or replaced.
-  void preview(SamplePtr sample, bool own = false, int64_t loopFrom = -1);
-  void preview(SamplePtr sample, const PreviewOptions& opt);
-  // K-416: moves the preview playhead immediately to normalized position [0, 1).
-  void seekPreview(double normPos);
+  // with no gap, until it is stopped or replaced. It plays as it is: the Browser's live controls leave it alone (as any `own` one).
+  // K-612: `info` says what it is, kept with the sound; left out, the player knows no file for it (an
+  // editor's own rendering).
+  void preview(SamplePtr sample, bool own = false, int64_t loopFrom = -1, const PreviewInfo& info = {});
+  void preview(SamplePtr sample, const PreviewOptions& opt, const PreviewInfo& info = {});
+  // K-612 (UI thread): what plays now; empty when nothing does.
+  const PreviewInfo& previewInfo() const;
+  // K-612 (UI thread): only the newest request may play. A sound that is not ready yet asks first and
+  // plays only while its request is still the newest: every preview() and every Stop is a newer one.
+  uint64_t askPreview() { return ++previewAsk_; }
+  bool previewAsked(uint64_t ask) const { return ask == previewAsk_; }
+  uint64_t previewSerial() const { return previewAsk_; }  // of the newest request
+  // K-627 (K-416): goes on from `frame` of the sound that plays: at once, exactly there; or, a synced sound while the song
+  // plays, on the next line of the preview's grid, at the nearest beat of the sound (its eighths with the 1/8 grid; `exact`: at
+  // that frame). A newer one replaces a queued one.
+  void jumpPreview(double frame, bool exact = false);
+  void cancelPreviewJump();  // takes a queued one back
+  void seekPreview(double normPos) { jumpPreview(previewOwner_ ? std::clamp(normPos, 0.0, 0.9999) * static_cast<double>(previewOwner_->frames()) : 0.0, true); }
+  // K-627: the jump that is queued, as the audio thread has it.
+  struct PreviewQueue {
+    bool queued = false;
+    double pos = 0;   // the frame it goes to
+    double at = 0;    // the song tick it comes at
+    double fill = 0;  // 0 (just queued) .. 1 (now)
+    PreviewBeats beats;  // the playing sound's beats, as the jumps land on them (beatFrames 0: it plays out of time)
+  };
+  PreviewQueue previewQueue() const;
   // K-417 / K-407: live updates while a preview plays (allocation-free, atomic).
   void setPreviewPitch(double semitones);
   void setPreviewSpeed(double speedMult);
   void setPreviewQuant(PreviewQuant q);
+  void setPreviewVolume(double gain);  // K-612: of every preview, 0..1 (1: as it is)
   bool previewing() const { return previewing_.load(); }
   bool previewPending() const { return pvPendingUi_.load(std::memory_order_relaxed); }
   float previewPosition() const { return pvNormPos_.load(std::memory_order_relaxed); }
@@ -334,6 +424,10 @@ class AudioEngine {
   void setMetronome(bool on) { metronome_.store(on); }
   // MIDI input (called from the MIDI driver thread; single producer).
   void midiEvent(uint8_t status, uint8_t d1, uint8_t d2);
+  // K-567 b (the caller of midiEvent, in order with its events): ends the MIDI notes of a key (-1: every key) on a
+  // MIDI channel (0..15, -1: all). choke: silent within about 4 ms, notes let go before too; else let go as by
+  // their note-offs.
+  void endMidiNotes(int channel, int key, bool choke);
   // K-215: MIDI 2.0 UMP high-resolution input (lock-free, zero allocation; 16-bit velocity,
   // 32-bit CC / pitch bend / poly pressure / per-note pitch bend & controllers).
   void midi2Event(const midi2::UmpPacket& pkt);
@@ -439,12 +533,27 @@ class AudioEngine {
   bool playing() const { return playing_.load(); }
   PlayMode mode() const { return mode_.load(); }
   ObjectId pattern() const { return pattern_.load(); }
-  double position() const { return posTick_.load(); }  // current tick
+  // The current tick. K-529: a position the UI set (Stop, a click) reads from the moment it is set, until the
+  // audio thread has published a block that applied it (a block under way never shows the spot it left).
+  double position() const {
+    if (posSeqDone_.load(std::memory_order_acquire) != uiPosSeq_.load(std::memory_order_acquire)) return uiPosTick_.load(std::memory_order_relaxed);
+    return posTick_.load();
+  }
   // Time-weighted average (CpuMeter). c080-hype-bugs: negative until the first window of real blocks is
   // measured (no reading yet: readouts show a dash, not a number made of the engine's first blocks).
-  float cpuLoad() const { return cpu_.load(); }
+  // (K-534 dev: GRIDLINE_DEV_STILL pins the measured loads at 0, so test pictures repeat byte for byte)
+  float cpuLoad() const { return devStillCpu() ? 0.0f : cpu_.load(); }
   // Worst block load (fraction of real time) since the UI last read it.
-  float takeCpuPeak() { return cpuPeak_.exchange(0.f, std::memory_order_relaxed); }
+  float takeCpuPeak() {
+    const float p = cpuPeak_.exchange(0.f, std::memory_order_relaxed);
+    return devStillCpu() ? 0.0f : p;
+  }
+  static bool devStillCpu() {
+    static const bool on = std::getenv("GRIDLINE_DEV_STILL") != nullptr;
+    return on || stillCpu_.load(std::memory_order_relaxed);
+  }
+  // GSF A2: the same for a --fixed-dt --screenshot run (main.cpp): its picture shows no load measured in that run.
+  static void setStillCpu(bool on) { stillCpu_.store(on, std::memory_order_relaxed); }
 
   // Processing threads for the mixer graph, including the audio thread
   // (1 = single-threaded). UI thread; starts pool threads as needed. The
@@ -465,11 +574,61 @@ class AudioEngine {
   // (tests) false: never sleep the whole graph nor lengthen a block (each node rests on its own, as before)
   void setGraphSleep(bool on) { graphSleep_.store(on, std::memory_order_relaxed); }
   uint64_t parallelBlocks() const { return parallelBlocks_.load(std::memory_order_relaxed); }
-  uint64_t workerWakeups() const { return pool_.wakeups(); }  // GitHub #66: pool threads woken for a block
+  uint64_t workerWakeups() const { return pool_.wakeups(); }
+  // K-546 (tests, bench): threads park when they have nothing to do in a block (on by default; off: they
+  // spin as before), and what the parking did (task waits and the audio thread's wait for the last task).
+  void setWorkerParking(bool on) { parking_.store(on, std::memory_order_relaxed); }
+  // How long a worker / the audio thread spins with nothing ready before it parks (ns).
+  void setParkSpin(uint64_t workerNs, uint64_t audioNs) {
+    parkSpinWorkerNs_.store(workerNs, std::memory_order_relaxed);
+    parkSpinAudioNs_.store(audioNs, std::memory_order_relaxed);
+  }
+  const Parking& taskParking() const { return taskPark_; }
+  const Parking& doneParking() const { return donePark_; }  // GitHub #66: pool threads woken for a block
   // Worker threads that run with real-time scheduling (the others can be
   // preempted mid-block and stall the audio thread waiting for their tasks).
   int realtimeWorkers() const { return pool_.realtimeThreads(); }
   int workerThreads() const { return pool_.threads(); }
+  uint64_t workerPeriodNs() const { return pool_.periodNs(); }  // K-474 I-3: the device buffer the workers keep time with
+  // K-474 (0.8.0): device callbacks timed against their deadline (DeadlineCounter): all of them, the
+  // ones that took longer than their buffer lasts (a dropout) and the ones over 80 % of it. Counted
+  // since the engine was made, by processInterleaved and by drivers that wrap their callback in a
+  // CallbackClock; the counts mean something only with a real-time clock (App::audioClockRealtime).
+  uint64_t deviceCallbacks() const { return callbacks_.load(std::memory_order_relaxed); }
+  uint64_t deadlineMisses() const { return deadlineMisses_.load(std::memory_order_relaxed); }
+  uint64_t deadlineNearMisses() const { return deadlineNear_.load(std::memory_order_relaxed); }
+  // K-474 (bench): engine blocks rendered so far (a device buffer splits at barriers into several).
+  uint64_t engineBlocks() const { return blocks_.load(std::memory_order_relaxed); }
+  // Audio thread: one device callback of `frames` (0: no deadline, not counted), timed from here to
+  // the end of the scope. Two clock reads and a relaxed add per callback.
+  class CallbackClock {
+   public:
+    CallbackClock(AudioEngine& e, int frames) noexcept;
+    ~CallbackClock();
+    CallbackClock(const CallbackClock&) = delete;
+    CallbackClock& operator=(const CallbackClock&) = delete;
+
+   private:
+    AudioEngine& e_;
+    int frames_;
+    std::chrono::steady_clock::time_point t0_;
+  };
+  // K-474 (tests and the paced benchmark): realtime playback shares every graph block out over every
+  // thread, whatever the gate and the heavy-task estimate say (they depend on timing; forced, the
+  // realtime path is deterministic and its output can be compared across thread counts).
+  void setForceParallel(bool on) { forceParallel_.store(on, std::memory_order_relaxed); }
+  // K-474 M9: instruments in their own process handed their block at the start of the graph (early
+  // dispatch; on by default, real time only); and how many blocks were handed over so (tests, bench).
+  void setEarlyDispatch(bool on) { earlyDispatch_.store(on, std::memory_order_relaxed); }
+  // K-474 M9 (tests, bench A/B): 0 = the gate as it is (waiting is not working); 1 = as before M6; 2 = M6.
+  void setGateMode(int mode) { gateMode_.store(mode, std::memory_order_relaxed); }
+  uint64_t earlyBlocks() const { return earlyBlocks_.load(std::memory_order_relaxed); }
+  // K-474 M9 (tests): what the parallel gate was given for the last realtime block: the tasks' CPU work,
+  // the time they waited for sandboxed plugins, and how many of them waited (any thread).
+  void lastGateInput(uint64_t& work, uint64_t& wait, int& waiters) const {
+    work = gateWork_.load(std::memory_order_relaxed), wait = gateWait_.load(std::memory_order_relaxed);
+    waiters = gateWaiters_.load(std::memory_order_relaxed);
+  }
   // Per channel / insert / slot CPU time (CpuStat in the runtimes). Off by
   // default; costs two clock reads per object per block when on.
   void setProfiling(bool on) { profiling_.store(on, std::memory_order_relaxed); }
@@ -571,6 +730,9 @@ class AudioEngine {
     // a pre-roll or post-roll), or it lies on the punch range's in or out point.
     size_t armPos = 0;
     bool punch = false;
+    // K-321n: the engine frame (a live receipt pass's output clock) the boundary's frame was played
+    // at, the track's latency taken off.
+    int64_t clock = -1;
   };
   bool popRecEvent(RecEvent& e);
 
@@ -603,6 +765,10 @@ class AudioEngine {
                     std::memory_order_relaxed);
   }
   static int snapToScaleMask(int pitch, int root, uint16_t mask);
+  // K-477 H2: incoming MIDI notes land on the tones of the song's chord at the playhead (song mode, where
+  // the song has a chord; elsewhere the scale snap above applies). A note-off releases the pitch its
+  // note-on was snapped to, so a chord change while a key is held never strands a note.
+  void setMidiChordSnap(bool on) { midiChordSnap_.store(on, std::memory_order_relaxed); }
   // Audio logger (nullptr = off). UI thread; the previous logger is freed once
   // the audio thread can no longer use it.
   void setLogger(std::shared_ptr<AudioLogger> logger);
@@ -664,22 +830,38 @@ class AudioEngine {
   // Writes n frames to separate buffers (overwrites). `taps`: extra outputs
   // (direct mode only; with a fixed block they are silent).
   void process(float* L, float* R, int frames, const OutputTaps* taps = nullptr);
+  // K-480: also the Master's surround bed into `bed` (spatial::kMaxBed planes of `frames`), in the
+  // layout's channel order (engine/Spatial.h); the stereo output is then its fold-down. With no
+  // surround layout, planes 0-1 are L and R and the others silence.
+  // With Listen on: Headphones (setListenOn), a surround layout and no `bed` asked for, L and R are the
+  // two ears of the Master's bed (spatial::BinauralRenderer).
+  void process(float* L, float* R, int frames, const OutputTaps* taps, float* const* bed);
+  // K-480: the live program's bed channels (6 for 5.1, 8 for 7.1; 2 with no surround layout).
+  int bedChannels() const;
   static constexpr int kOfflineBlock = 512;  // fixed block of offline renders
 
  private:
   struct Cmd {
-    enum Kind { Play, Stop, Pause, Mode, Pattern, Position, NoteOn, NoteOff, Panic, Loop, Preview, PreviewSeek, LoopRange,
+    enum Kind { Play, Stop, Pause, Mode, Pattern, Position, NoteOn, NoteOff, Panic, Loop, Preview, PreviewJump, LoopRange,
                 Launch, Release, LiveStop, LiveStopAll, Jump, ReleaseAll, ReleaseLive, StopOwn, BackToArrangement, LaunchScene } kind;
     ObjectId id = kNoId;
     int pitch = 0;
     float value = 0;
     double tick = 0, tick2 = 0;
+    uint32_t seq = 0;  // K-529: a position the UI set (sendPosition), 0: none
     const Sample* sample = nullptr;
     PreviewOptions pvOpt = {};
   };
-  void send(const Cmd& c);
+  bool send(const Cmd& c);  // false: the queue was full, dropped
+  void sendPosition(Cmd& c);  // K-529: a command that puts the playhead at c.tick, shown at once
+  void publishPos() {  // (audio thread) the playhead and the UI's position requests it includes
+    posTick_.store(curTick_);
+    posSeqDone_.store(rtPosSeq_, std::memory_order_release);
+  }
   void processDirect(float* L, float* R, int frames);  // host blocks as given
   void copyTaps(const Program* p, int offset, int n);   // extra outputs of one block
+  void processBed(float* L, float* R, int frames, const OutputTaps* taps, float* const* bed);  // K-480: process, before the ears
+  void writeBed(const Program* p, const float* L, const float* R, int n, bool silent);  // K-480: the Master's bed of one block
   void drain(const Program* p);
   void processBlock(const Program* p, float* L, float* R, int n);
   void dispatch(const Program* p, int from, int to);  // sequenced events for block samples [from, to)
@@ -706,6 +888,9 @@ class AudioEngine {
   bool holdForPedal(const ProgChannel& ch, uint32_t id);
   void setChannelPedal(const ProgChannel& ch, bool fromParam, bool down, int offset);
   void applySustainParams(const Program* p);
+  void applyChannelCc(const Program* p);
+  void applyCcLanes(const Program* p, double tick, double blockTick);
+  double ccTick(const Program* p, int gpos, double blockTick) const;
   void releasePedals(const Program* p, int offset, bool hard);
   // Live note on/off (keyboard, MIDI): also plays a layer channel's children.
   void liveOn(const Program* p, const ProgChannel& ch, uint32_t id, float pitch, float velocity, int color);
@@ -723,6 +908,7 @@ class AudioEngine {
     ChannelRuntime::Pending pd{};
     NoteProps props;
     bool hasProps = false;
+    int from = -1;          // K-674: its place in heldFrom_ (-1: its props point into no Program)
     // K-144: a slide that moved it while it waited: its pitch then, and the engine clock where the
     // slide ends (slideTo < 0: none).
     float slideTo = -1;
@@ -741,6 +927,16 @@ class AudioEngine {
   static constexpr int kMaxHeld = 64;
   HeldNote held_[kMaxHeld];
   int heldCount_ = 0;
+  // K-674: the Programs waiting notes came from, whose props point into them (a module note's tracker cells). They stay
+  // (collectGarbage, UI thread) until those notes have played or are dropped. Only the audio thread writes them, inside a
+  // block: a place is filled before that block counts as over and emptied at the end of the block that played or dropped
+  // the last note using it. All notes of one block share a place (one Program), so there are never more in use than notes
+  // wait, and one: the place of a note that a new one pushed out is free only after the block. Were it full all the same,
+  // the note would wait without its properties: no note ever points into a Program that is not here.
+  std::array<std::atomic<const Program*>, kMaxHeld + 1> heldFrom_{};
+  bool heldFromUsed_ = false;
+  void keepHeldFrom(const Program* p, HeldNote& n);
+  void releaseHeldFrom();
   HeldOff heldOffs_[kMaxHeld];
   int heldOffCount_ = 0;
   const Program* heldProg_ = nullptr;
@@ -756,6 +952,11 @@ class AudioEngine {
   // K-87 (tests): notes that waited for an unloaded instrument and were played once it loaded.
   uint64_t heldNotesDelivered() const { return heldDelivered_.load(std::memory_order_relaxed); }
   int heldNotesWaiting() const { return heldCount_; }
+  int heldFromCount() const {  // K-674: Programs kept for waiting notes
+    int n = 0;
+    for (const auto& h : heldFrom_) n += h.load() != nullptr;
+    return n;
+  }
 
  private:
   // Sequenced note start with the channel's note settings (cut groups, mono,
@@ -784,6 +985,7 @@ class AudioEngine {
   // K-247: the LFO pass (Program::lfoOps) after the links and automation of the control block.
   void runLfoPass(const Program* p, int n, double blockTick, double* vars);
   void evaluateLfo(const Program* p, const ProgLfo& f, int n, double blockTick);
+  void evaluateEnvelope(const Program* p, const ProgLfo& f, int n, uint32_t triggers);  // K-476 M2
   void applyLfoTarget(const Program* p, const ProgLfoTarget& t, int n);
   // K-247: a note of channel `ch` starts: the Each note LFOs that follow it restart.
   static void restartNoteLfos(const Program* p, const ProgChannel& ch);
@@ -876,13 +1078,18 @@ class AudioEngine {
   void runTask(int task, int worker);
   uint64_t runTaskFrom(int task, int worker, uint64_t t0);  // K-142: realtime, timed from t0; returns its end
   void runChannel(size_t channel, int worker);
-  void noteQuiet(ChannelRuntime& rt, float peak, bool calm, bool muted, int n);  // K-277
+  void noteQuiet(ChannelRuntime& rt, float peak, bool calm, bool muted, int n, bool jumpOnly = false);  // K-277, K-546
   // GitHub #66: after a block a hosted effect ran with `silentIn` (its input exact silence) and
   // `may` (it may rest now): counts its inaudible output, rests it.
   void noteEffectQuiet(EffectRuntime& rt, const float* L, const float* R, bool silentIn, bool may, int n);
   void runMixer(size_t mixer, int worker);
   // `early`: the Stage room track's reflections input (its room senders add their reflections there).
-  void pullInput(const ProgInput& in, float* accL, float* accR, depth::RoomEarly* early = nullptr) const;
+  void pullInput(const ProgInput& in, float* accL, float* accR, depth::RoomEarly* early = nullptr, SurroundState* bed = nullptr) const;
+  void finishBed(const ProgMixer& m, float* bL, float* bR, float gain, int n) const;  // K-480
+  // K-480 S6a: one effect slot of a bed track over its bed (BedFx Linked, Pairs or Bypassed); returns the
+  // nanoseconds it took when profiling.
+  uint64_t runSlotOnBed(const ProgMixer& m, const ProgSlot& slot, SurroundState& s, size_t idx, int n);
+  void stripEqOnBed(const ProgMixer& m, SurroundState& s, int n);
   bool inputSilent(const ProgInput& in) const;                    // K-142: pullInput would add nothing, change nothing
   bool trackHushed(const ProgMixer& m, size_t idx, int n) const;  // K-142: the track stays at rest this block
   // K-142 (0.7.8 follow-up): the whole graph at rest. noteGraphRest (after a graph block): did every
@@ -921,6 +1128,7 @@ class AudioEngine {
   bool fireMarker(const Program* p, const ProgMarkerEvent& e, int at);
   // Where the transport wraps now: loopEnd, or the song end while pastLoop_.
   double transportEnd(const Program* p) const;
+  bool addVideoSound(const Program* p, const ProgChannel& ch, int n, float* L, float* R);  // K-94
   // Moves the transport to `tick` (sample clock 0) and updates pastLoop_.
   void landAt(double tick);
 
@@ -928,38 +1136,87 @@ class AudioEngine {
   // Programs: owned on the UI thread, published to the audio thread.
   std::shared_ptr<const Program> current_;
   std::vector<std::pair<std::shared_ptr<const Program>, uint64_t>> retired_;
-  std::vector<const Program*> pinned_;  // K-288: retired Programs an instrument still holds (collectGarbage)
+  std::vector<const Program*> pinned_;  // K-288, K-674: retired Programs an instrument or a waiting note still holds (collectGarbage)
   SamplePtr previewOwner_;
+  PreviewInfo previewInfo_;  // K-612 (UI thread): what previewOwner_ is
+  uint64_t previewAsk_ = 0;  // K-612 (UI thread): the newest request
   std::vector<std::pair<SamplePtr, uint64_t>> retiredSamples_;
   const Sample* pvSample_ = nullptr;  // audio thread
   double pvPos_ = 0;
   double pvLoop_ = -1;  // frame the preview loops back to (-1 = plays once)
   // K-407 / K-416 / K-417: realtime-safe stretched & phase-locked browser preview state (audio thread).
-  stretch::Voice pvStretch_;
+  // K-627: two voices. One plays; the other gets the place the sound goes to next ready in the blocks before it: a voice's
+  // start-up is several buffers' worth of work.
+  struct PvVoice {
+    stretch::Voice voice;
+    const Sample* smp = nullptr;
+    int64_t cursor = 0;      // the next frame its reader gives
+    int64_t loopFrames = 0;  // 0: no loop; past the sound's end: silence
+    int seam = 0;            // frames of the crossfade where a loop shorter than its sound is cut (the sound's next frames, fading out)
+    int fadeOut = 0, fadeIn = 0;  // frames of the fades at the end of a sound shorter than its loop, and of a loud beginning after it
+    double pos = 0.0, speed = 1.0, credit = 0.0;
+    bool on = false;
+  };
+  PvVoice pvVoice_[2];
+  int pvNow_ = 0;
+  PvVoice& pvCur() { return pvVoice_[pvNow_]; }
+  PvVoice& pvNextVoice() { return pvVoice_[pvNow_ ^ 1]; }
   std::vector<float> pvOutL_, pvOutR_;
   bool pvStretchActive_ = false;
   bool pvSynced_ = false;
   bool pvPendingLaunch_ = false;
   bool pvStopOnTransportStop_ = false;
-  double pvSampleBpm_ = 0.0;
-  double pvOctaveFold_ = 1.0;
   double pvLastSpeed_ = 1.0;
-  double pvLaunchBeat_ = -1.0;
-  double pvPhaseOffsetBeats_ = 0.0;
-  int64_t pvReadCursor_ = 0;
-  bool pvReadLoop_ = false;
+  // K-627: in time, the sound's beat = pvAt_ + (the song's beat - pvFrom_) x speed; both 0 until a jump.
+  PreviewBeats pvBeats_;
+  double pvFrom_ = 0.0, pvAt_ = 0.0;
+  bool pvJump_ = false;       // a jump (or a start at a place) waits for its line ...
+  double pvJumpFrame_ = 0.0;  // ... to go here
+  bool pvJumpExact_ = false;
+  double pvWaitAll_ = 0.0;    // ticks it waits in all
+  int pvSoon_ = 0;            // frames to a restart of the voice that needs no line: a jump at once, a tempo step (0: none)
+  double pvSoonFrame_ = -1.0; // the place it goes to (below 0: where the song's place falls)
+  bool segsFree_ = false;     // the block's stretch is not the song's time (stopped, or counting in)
+  // K-627: 5 ms of the sound that was cut, fading out under what comes after it (a jump, another sound, Stop).
+  static constexpr double kPvSoon = 0.012;  // seconds pvSoon_ gives the other voice
+  static constexpr int kPvTail = 1024;
+  std::array<float, kPvTail> pvTailL_{}, pvTailR_{};
+  int pvTailLeft_ = 0, pvTailPos_ = 0, pvTailFrom_ = 0;  // frames left, the next one, where in the block it goes on
+  bool pvSounded_ = false;    // the sound has been heard
+  int pvFadeIn_ = 0;          // frames of its fade in left, after a cut (-1: decided at its first frame)
+  void pvReset();
+  void pvCut(float* L, float* R, int at);
+  void pvMixTail(float* L, float* R, int to);
+  double pvVoicePitch() const;
+  int pvNext(int count);  // the sound's next frames into pvOutL_ / R_; fewer: its end
+  bool pvMix(float* L, float* R, int at, int count);  // the same, onto the output; false: it has ended
+  // K-627: the grid's lines around a song tick.
+  void pvLines(const Program* p, double tick, double& down, double& up) const;
+  double pvFrameAt(double songBeat) const;
+  // What the interface reads (previewQueue): written under a counter that is odd meanwhile.
+  std::atomic<uint32_t> pvqSeq_{0};
+  std::atomic<bool> pvqOn_{false};
+  std::atomic<double> pvqPos_{0}, pvqAt_{0}, pvqFill_{0}, pvqBeat_{0}, pvqBeats_{0};
+  double pvWaitAt_ = 0, pvWaitLeft_ = 0;
+  void pvPublish();
   static void pvStretchReader(void* ctx, float* const* dst, int frames);
-  void pvStartStretch(const Sample& smp, double startFrame, double speed, double pitch, bool loop);
+  void pvPrepare(PvVoice& v, double frame, double speed, bool loop);  // its place, no work yet
+  bool pvReady(const PvVoice& v, double frame, double speed, bool loop) const;
+  void pvStart(double frame, double speed, bool loop);  // the sound goes on from there, on the other voice
+  void pvPlan(double frame, double speed, bool loop, double framesLeft, int n);  // it will, in framesLeft: ready by then
   void renderPreview(const Program* p, float* L, float* R, int n);
   void stopPreviewRt();
   std::atomic<bool> previewing_{false};
   std::atomic<bool> pvPendingUi_{false};
   std::atomic<float> pvNormPos_{-1.0f};
+  std::atomic<float> pvVolume_{1.0f};
+  float pvGain_ = 1.0f, pvGainStep_ = 0.0f;  // (audio thread) at the block's first frame, and what each frame adds
   std::atomic<float> pvPitchSt_{0.0f};
   std::atomic<float> pvSpeedMult_{1.0f};
   std::atomic<int> pvQuant_{static_cast<int>(PreviewQuant::Bar)};
   std::atomic<bool> metronome_{false};
   // MIDI queue (single producer: MIDI thread, single consumer: audio).
+  static constexpr uint8_t kEndChoke = 0xF4, kEndLetGo = 0xF5;  // MidiMsg::s of endMidiNotes (key or 0xFF, channel or 0xFF)
   struct MidiMsg {
     uint8_t s, a, b;
   };
@@ -995,6 +1252,8 @@ class AudioEngine {
   void keepCaptureBlock();
   ObjectId midiNoteCh_[128] = {};  // channel each sounding MIDI note was sent to
   bool sustain_ = false;
+  bool ccAgain_ = false;  // applyChannelCc sends every controller
+  const Program* ccProg_ = nullptr;  // the Program applyChannelCc last ran for
   bool sustained_[128] = {};
   std::atomic<ObjectId> midiRoute_[16] = {};
   std::atomic<float> bendRange_[16] = {};
@@ -1003,6 +1262,7 @@ class AudioEngine {
   bool sostenuto_ = false, soft_ = false;
   bool sostenutoHeld_[128] = {};  // notes caught by the sostenuto pedal
   bool sostenutoOff_[128] = {};   // their key was released while the pedal was down
+  uint32_t midiNoteGen_[128] = {};  // K-567 b: raised by a choke of that key, so its next note has an id of its own
   uint8_t midiNoteSrc_[128] = {}; // MIDI channel each sounding MIDI note came from
   float bend_[16] = {};           // current pitch bend per MIDI channel (semitones)
   std::atomic<bool> mpeInput_{false};       // K-144 / K-99
@@ -1041,6 +1301,8 @@ class AudioEngine {
   // the stops asked for (UI) and done (audio thread), the preview's owner.
   std::atomic<uint64_t> ownPlay_{0};
   std::atomic<uint32_t> ownStopReq_{0}, ownStopDone_{0};
+  double previewSpeed() const;  // audio thread: the playing preview's speed (1 for an editor's own)
+  bool previewLive_ = true;     // UI thread: the playing preview follows setPreviewPitch / Speed / Quant
   std::atomic<bool> previewOwn_{false};
   std::atomic<float> outPeakRecent_{0};
   std::atomic<uint64_t> audibleBlocks_{0};  // K-277
@@ -1084,16 +1346,27 @@ class AudioEngine {
   bool tPlaying_ = false, tLoop_ = true;
   bool offline_ = false;         // offline render (see setOffline)
   const tap::Pass* tapPass_ = nullptr;  // K-322 (see setTapPass)
+  const tap::Pass* fixedTap_ = nullptr;  // K-321n: setTapPass's (it wins over a live pass)
+  std::atomic<const tap::Pass*> liveTap_{nullptr};  // K-321n (setLiveTapPass)
+  std::shared_ptr<const void> liveTapKeep_;
+  std::vector<std::pair<std::shared_ptr<const void>, uint64_t>> retiredTaps_;
   std::atomic<bool> restInstruments_{true};  // K-277
   // Fixed-block mode (setFixedBlock): rendered frames not handed out yet.
   int fixed_ = 0;
   std::vector<float> fifoL_, fifoR_;
+  // K-480: the bed planes in fixed-block mode (kMaxBed * fixed_), and where process() puts the bed.
+  std::vector<float> fifoBed_;
+  float* const* bedDst_ = nullptr;
+  int bedOff_ = 0;
+  bool bedQuiet_ = true;  // the Master's bed is not this block's (at rest, or reset after a bad value)
   int fifoPos_ = 0, fifoLen_ = 0;
   static constexpr int kMaxBarriers = 16;
   int64_t barriers_[kMaxBarriers] = {};
   int barrierCount_ = 0;
+  int64_t nothingAfter_ = std::numeric_limits<int64_t>::max();
   int interp_ = 0;               // offline render interpolation (see setInterpolation)
   bool ctxWasPlaying_ = false;   // transport state of the previous block (ProcessContext::jumped)
+  int ctxTsNum_ = 0, ctxTsDen_ = 0;  // K-546: the previous block's time signature (BlockCtx::meterMoved)
   double ctxNextTick_ = 0;
   double loopA_ = 0, loopB_ = 0;  // song-mode time selection (audio thread)
   // J-40: the position was moved past the time selection (ruler click, marker
@@ -1117,6 +1390,12 @@ class AudioEngine {
   std::atomic<PlayMode> mode_{PlayMode::Pattern};
   std::atomic<ObjectId> pattern_{kNoId};
   std::atomic<double> posTick_{0};
+  std::atomic<double> uiPosTick_{0};     // K-529 (UI thread): the position it set last
+  std::atomic<uint32_t> uiPosSeq_{0};    // K-529 (UI thread): its position requests sent
+  uint32_t rtPosSeq_ = 0;                // K-529 (audio thread): the newest of them applied
+  std::atomic<uint32_t> posSeqDone_{0};  // K-529: published with posTick_: the requests it includes
+  std::atomic<AfterDrainHook> afterDrainHook_{nullptr};  // K-529 (tests only)
+  std::atomic<void*> afterDrainCtx_{nullptr};
   std::atomic<double> seekTick_{0};        // J-49: the song position marker (where Stop returns)
   std::atomic<bool> returnToSeek_{true};
   double uiLoopA_ = 0, uiLoopB_ = 0;       // UI-thread copy of the time selection
@@ -1128,6 +1407,7 @@ class AudioEngine {
     double anchor;
     int64_t clock;
   };
+  int pvLineIn(const Program* p, const Segment& seg, int off, double& line);  // K-627: its frame at which what waits comes (-1: not in it)
   static constexpr int kMaxSegments = 72;
   Segment segs_[kMaxSegments];
   double segT0_[kMaxSegments] = {}, segTA_[kMaxSegments] = {};  // K-64: ticks each segment's clips are looked for in
@@ -1157,6 +1437,14 @@ class AudioEngine {
     ObjectId repeat = kNoId;  // grid-1118: a Repeat clip held down: it starts again on every launch grid line
   };
   LiveTrack liveTracks_[kMaxPlaylistTracks];
+  // K-94: after tracks were inserted, deleted or moved, what is kept by track number (the launched clips' state, which
+  // tracks the clip grid has taken from the arrangement) goes to where those tracks are now.
+  void rehomeLive(const Program* p);
+  bool rehomeTracks(const Program* p);
+  uint32_t trackKeys_[kMaxPlaylistTracks] = {};  // Program::trackKeys of that program
+  int trackKeyCount_ = 0;
+  uint64_t liveSerial_ = 0;  // the program that was last done for
+  LiveTrack liveScratch_[kMaxPlaylistTracks];
   // grid-1118: the clip grid over the arrangement (setSessionOverArrangement): per track, its arrangement
   // clips are silenced (a launched clip started there); the song tick the last live dispatch ended at
   // (a jump of the song position moves the launched clips' times by as much).
@@ -1192,6 +1480,15 @@ class AudioEngine {
   NoteHitBus hits_;    // J-165: notes / clip starts / MIDI input notes of the current block (note triggers)
   std::vector<float> tmpL_, tmpR_;
   std::vector<float> devTapL_, devTapR_;  // kMaxDevicePairs * kMaxBlock: extra pairs of a multichannel device
+  std::atomic<int> listen_{0};            // K-480: spatial::ListenOn
+  std::atomic<const spatial::MeasuredHead*> earHead_{nullptr};
+  spatial::BinauralRenderer ears_[2];     // K-480: Headphones (audio thread): ears_[earNow_], and the other fading out
+  int earNow_ = 0, earFade_ = 0;          // frames of the fade left
+  static constexpr int kEarFade = 2048, kEarWarm = 2048;  // the new ears run unheard first: their filters start from silence
+  std::vector<float> earOut_;             // 2 * kMaxBlock: the ears fading out
+  bool earsOn_ = false;                   // the last call rendered the ears (audio thread)
+  std::vector<float> earBed_;             // K-480: spatial::kMaxBed * kMaxBlock: the bed the ears are made from
+  std::vector<float> devBed_;            // K-480: spatial::kMaxBed * kMaxBlock: a multichannel device's bed
   // Per-thread scratch for tasks (index = worker; 0 = audio thread).
   struct Scratch {
     float chL[kEngineMaxBlock], chR[kEngineMaxBlock];
@@ -1212,6 +1509,7 @@ class AudioEngine {
     bool count = false;  // K-142: dspCalls counted (setCallCounting)
     bool rest = false;  // K-64: realtime playback: idle channels and effects are left out
     bool restInstruments = true;  // K-277: Rest silent instruments (setRestInstruments)
+    bool meterMoved = false;  // K-546: the time signature differs from the previous block's (wakes resting hosted plugins)
     int64_t outFrame = 0;  // K-321: the block's first frame since the engine was made (a receipt pass's output clock)
     ProcessContext ctx;
   } bc_;
@@ -1226,16 +1524,39 @@ class AudioEngine {
   static constexpr int kHeavyHoldBlocks = 64;
   std::atomic<int> heavyNow_{0};
   std::atomic<uint64_t> workNow_{0};
+  std::atomic<uint64_t> waitNow_{0};  // K-474 M9: time the tasks waited for sandboxed plugins (not in workNow_)
+  std::atomic<int> waitersNow_{0};    // ... and how many of them waited
+  std::atomic<uint64_t> gateWork_{0}, gateWait_{0};  // K-474 M9 (tests): what the gate was last given
+  std::atomic<int> gateWaiters_{0};
+  std::atomic<bool> earlyDispatch_{true};  // K-474 M9: see setEarlyDispatch
+  std::atomic<int> gateMode_{0};           // K-474 M9: see setGateMode
+  std::atomic<uint64_t> earlyBlocks_{0};
   uint64_t heavyNs_ = 0;
   int heavyEst_ = 0, heavyHold_ = 0;
   ParallelGate gate_;
   std::atomic<uint64_t> serialBlocks_{0}, parallelBlocks_{0};  // K-277: graph blocks run on one thread / shared out
+  std::atomic<bool> forceParallel_{false};                      // K-474 (tests, bench): see setForceParallel
+  std::atomic<uint64_t> callbacks_{0}, deadlineMisses_{0}, deadlineNear_{0};  // K-474: see CallbackClock
   std::atomic<uint64_t> hushedTracks_{0};                       // K-142
   // K-142 (0.7.8 follow-up, audio thread): the Program whose whole graph rested in the last block (none:
   // it did not), with what the rest depended on then: Rest silent instruments, low-latency monitoring
   // while recording, and the count of values links and automation changed (applyLinkValue).
   const Program* restProg_ = nullptr;
   bool restInstrPrev_ = true, lowLatPrev_ = false;
+  // K-471 P2: parameter writes for the playing Program (patchProgram): a ring the interface thread fills
+  // (patchHead_) and the audio thread empties at the start of a block (patchTail_, applyPatches).
+  struct PatchOp {
+    uint64_t serial = 0;  // Program::serial of the Program the write is for
+    float* at = nullptr;
+    float value = 0;
+    int wake = -1;
+    bool last = false;  // the last write of one patchProgram call
+  };
+  static constexpr size_t kPatchRing = 2048;
+  PatchOp patchRing_[kPatchRing];
+  std::atomic<size_t> patchHead_{0}, patchTail_{0};
+  std::atomic<uint64_t> patchesApplied_{0};
+  void applyPatches(const Program* p);
   uint64_t linkChanges_ = 0, linkChangesRest_ = 0;
   bool linksSettled_ = false;  // the last evaluateLinks changed no value
   // K-142 (0.7.8 close): the last evaluateLinks changed nothing at all (no value applied changed, no
@@ -1265,6 +1586,7 @@ class AudioEngine {
   std::atomic<bool> profiling_{false};
   std::atomic<bool> countCalls_{false};          // K-142
   std::atomic<uint64_t> countedBlocks_{0};        // K-142: blocks made while counting
+  static inline std::atomic<bool> stillCpu_{false};  // setStillCpu
   std::atomic<float> cpuPeak_{0};
   CpuMeter cpuMeter_;  // audio thread only
   // Audio input (J-8, K-430).
@@ -1347,6 +1669,12 @@ class AudioEngine {
   double pendJumpAt_ = 0, pendJumpTo_ = 0;
   std::atomic<bool> jumpPendingUi_{false};
   std::atomic<uint32_t> midiSnap_{0};
+  std::atomic<bool> midiChordSnap_{false};  // K-477 H2
+  int8_t inSnap_[16][128];                  // K-477 H2: the pitch each held input key (per MIDI channel) sounded (-1: none)
+  uint8_t heldKeys_[128] = {};              // K-477 H2: input keys holding each sounded pitch (shared input paths)
+  // (audio thread) The pitch an input key sounds (on) or releases (off). `shared`: a path whose notes are keyed
+  // by sounded pitch (midiNoteCh_): a note-off that leaves another key holding that pitch sets `keep`.
+  int snapInput(const Program* p, int mch, int raw, bool on, bool shared, bool& keep);
   std::shared_ptr<AudioLogger> loggerOwner_;
   std::vector<std::pair<std::shared_ptr<AudioLogger>, uint64_t>> retiredLoggers_;
   std::atomic<AudioLogger*> logger_{nullptr};
@@ -1354,6 +1682,11 @@ class AudioEngine {
 
   // Task hand-out (see claimTasks).
   std::atomic<int> head_{0}, readyTail_{0}, done_{0};
+  // K-546: threads with nothing ready park here (after kParkSpin*Ns of spinning) instead of spinning on.
+  Parking taskPark_, donePark_;
+  std::atomic<bool> parking_{true};
+  std::atomic<uint64_t> parkSpinWorkerNs_{10000}, parkSpinAudioNs_{100000};
+  static constexpr uint64_t kParkTimeoutNs = 2000000;
 
   // PH-09: host transport, macros and extra outputs (audio thread).
   HostTransport hostIn_;

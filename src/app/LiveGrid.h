@@ -15,7 +15,7 @@ constexpr float kPad = 8;
 // One tile size's measures. Every size keeps one gap and one header height, and its stop squares centre
 // on its launch keys, so a column's parts share their edges whatever the size.
 struct Metrics {
-  float titleH;     // the track header: the name row and the meter row
+  float titleH;     // the track header: the name row and the meter row (GitHub #91: 48, the meter row holds a 22 px knob)
   float nameH;      // the header's name row (the meter and volume row is the rest)
   float gap;        // between columns, slot rows, under the headers and above the stop row
   float cellH;      // a tile's height
@@ -31,9 +31,9 @@ enum TileSize : int { kTilesCompact = 0, kTilesNormal = 1, kTilesLarge = 2, kTil
 
 inline Metrics metricsFor(int size) {
   switch (size) {
-    case kTilesCompact: return {44, 22, 4, 24, 124, 184, 24.5f, 12, 32};
-    case kTilesLarge: return {44, 22, 4, 56, 180, 232, 38.5f, 19, 46};
-    default: return {44, 22, 4, 40, 152, 208, 30.5f, 15, 38};
+    case kTilesCompact: return {48, 22, 4, 24, 124, 184, 24.5f, 12, 32};
+    case kTilesLarge: return {48, 22, 4, 56, 180, 232, 38.5f, 19, 46};
+    default: return {48, 22, 4, 40, 152, 208, 30.5f, 15, 38};
   }
 }
 // The tile size in use (the app sets it from the setting each frame; normal by default).

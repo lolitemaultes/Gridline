@@ -8,6 +8,7 @@
 //     falling), with the Attack and Release knobs;
 //   Note off: the Note-off value switch and its level (sent when every key is up).
 // All 4 parameters and the 128 key values have a control; ids, ranges and defaults are unchanged.
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -20,6 +21,7 @@
 #include "../../core/PluginParams.h"
 #include "../models/b21_ui.h"
 #include "../synths/hdr_parts.h"
+#include "../../app/ModRing.h"
 #include "modulation.h"
 #include "modulation_dsp.h"
 #include "modulation_editors.h"
@@ -50,19 +52,23 @@ std::map<uint64_t, int>& stripKey() {
 
 // B2: the controller's live outputs (the key's value and the velocity) on the plugin header row; drawn alone
 // (a device chain card) they stay in its title band.
-constexpr const char* kOutHint = "The controller's outputs now: the key's value and the velocity";
-std::string outText(const char* label, float v) { return std::string(i18n::tr(label)) + b21::fmt(" %.1f%%", v * 100.0); }
+constexpr const char* kOutHint = "The controller's outputs now: the key's value and the velocity (drag onto a control to modulate it)";
 pui::HeaderParts keyHeader(App&, const PluginTarget&) {
   pui::HeaderParts p;
-  const float w = hdr::textW(outText("Out", 1.0f));
-  const float wv = hdr::textW(outText("Vel", 1.0f));
-  p.switchesW = hdr::width(w + hdr::kGap + 4 + wv);
+  // K-518 (user approved 2026-12-11): the two live outputs as framed readouts on the header row (bare text floated there)
+  const float w = hdr::readoutW(i18n::tr("Out"), "100.0%");
+  const float wv = hdr::readoutW(i18n::tr("Vel"), "100.0%");
+  p.switchesW = hdr::width(w + hdr::kGap + wv);
   p.switches = [w, wv](App& a2, const PluginTarget& t2) {
     const EditTarget e = targetFor(a2, t2, 0);
     const float outV = e.output(0), velV = e.output(1);
-    hdr::text(outText("Out", outV), w, true, kOutHint);
-    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x + 4, ImGui::GetCursorScreenPos().y));
-    hdr::text(outText("Vel", velV), wv, true, kOutHint);
+    // K-476 M1: each readout is its output's drag source (drag onto a control to modulate it).
+    const ImVec2 r0 = ImGui::GetCursorScreenPos();
+    hdr::readout(i18n::tr("Out"), b21::fmt("%.1f%%", outV * 100.0), w, 0, kOutHint);
+    if (e.owner != kNoId) modring::sourceItem(mod::controllerSource(e.owner, e.slot, 0), "Key value", r0, ImVec2(r0.x + w, r0.y + hdr::kCtl));
+    const ImVec2 r1 = ImGui::GetCursorScreenPos();
+    hdr::readout(i18n::tr("Vel"), b21::fmt("%.1f%%", velV * 100.0), wv, 0, kOutHint);
+    if (e.owner != kNoId) modring::sourceItem(mod::controllerSource(e.owner, e.slot, 1), "Velocity", r1, ImVec2(r1.x + wv, r1.y + hdr::kCtl));
     hdr::end();
   };
   return p;
@@ -126,6 +132,7 @@ void keyEditorB(App& a, const PluginTarget& t, float width) {
     }
     ImGui::SetCursorScreenPos(p0);
     ImGui::InvisibleButton("##vals", ImVec2(p1.x - p0.x, p1.y - p0.y));
+    a11ytree::node(a11y::Role::Image, i18n::tr("Key values"));  // K-475 A8g: pointer edits
     const bool act = ImGui::IsItemActive(), hov = ImGui::IsItemHovered();
     const ImGuiIO& io = ImGui::GetIO();
     const float top = p0.y + cv.d(4), bot = p1.y - cv.d(2);
@@ -179,7 +186,7 @@ void keyEditorB(App& a, const PluginTarget& t, float width) {
   {  // Auto map
     const float ry = y0 + ch - kIn - lg::kCtl;
     lg::text(cv, app().fontBold, lg::kFCap, kx, ry + 7, C.textDim, lg::upper(i18n::tr("Auto map")).c_str());
-    const float bx = kx + 84, bw = (kx + kw - bx - 4 * 6) / 5.0f;
+    const float bx = kx + 84, bw = (kx + kw - bx - 4 * 8) / 5.0f;  // K-544 (batch 5): actions 8 px apart (6)
     static const bool black[12] = {false, true, false, true, false, false, true, false, true, false, true, false};
     struct Map {
       const char* id;
@@ -188,11 +195,12 @@ void keyEditorB(App& a, const PluginTarget& t, float width) {
     };
     static const Map maps[5] = {{"##ramp", "Ramp", "Values rise evenly from C1 to B7"},
                                 {"##white", "White keys", "White keys rise evenly; each black key takes the key below it"},
-                                {"##smooth", "Smooth", "Softens the steps between neighbouring keys"},
-                                {"##invert", "Invert", "Turns every value upside down"},
+                                {"##smooth", C_("smoothing", "Smooth"), "Softens the steps between neighbouring keys"},
+                                {"##invert", C_("flip", "Invert"), "Turns every value upside down"},
                                 {"##clear", "Clear", "Sets every key to 0"}};
+    static const char* const kMapSeg[5] = {"ramp", "whiteKeys", "smooth", "invert", "clear"};
     for (int i = 0; i < 5; ++i) {
-      if (!lg::button(cv, maps[i].id, bx + static_cast<float>(i) * (bw + 6), ry, bw, lg::kCtl, maps[i].label, false, maps[i].hint)) continue;
+      const bool mapHit = lg::button(cv, maps[i].id, bx + static_cast<float>(i) * (bw + 8), ry, bw, lg::kCtl, maps[i].label, false, maps[i].hint); gsf::live::item((std::string("maps/") + kMapSeg[i]).c_str()); if (!mapHit) continue;
       std::vector<float> v = vals;
       if (i == 0)
         for (int k = 0; k < 128; ++k) v[static_cast<size_t>(k)] = std::clamp((k - kLo) / static_cast<float>(kHi - kLo), 0.0f, 1.0f);
@@ -247,13 +255,22 @@ void keyEditorB(App& a, const PluginTarget& t, float width) {
     for (int i = 0; i < kN; ++i) pts[i] = ImVec2(ix0 + (ix1 - ix0) * static_cast<float>(i) / static_cast<float>(kN - 1), Y(v[i]));
     dusk::fillUnder(cv.dl, pts, kN, iy1, smCol, 0.16f, 0.02f, iy0);
     dusk::glowPoly(cv.dl, pts, kN, smCol, cv.d(1.7f), C.dark);
+    // K-539: the labels never run into each other: "note off" starts after the key's label when the two
+    // markers are close (a short attack), and the right-hand note is left out when there is no room for it.
+    ImGui::PushFont(app().fontMono, cv.font(9.0f));
+    float labelEnd = p0.x;
     for (int m = 0; m < 2; ++m) {
       const float x = X(m ? offAt : onAt);
       dusk::dashedLine(cv.dl, ImVec2(x, p0.y + cv.d(16)), ImVec2(x, iy1), C.gridLine, cv.d(3), cv.d(3), 1.0f);
       const std::string s = m ? std::string(i18n::tr("note off")) : std::string(i18n::tr("key")) + " " + pn::noteName(key);
-      b21::axisText(cv, ImVec2(x + cv.d(4), p0.y + cv.d(3)), s.c_str(), -1);
+      const float lx = std::max(x + cv.d(4), labelEnd + cv.d(8));
+      b21::axisText(cv, ImVec2(lx, p0.y + cv.d(3)), s.c_str(), -1);
+      labelEnd = lx + ui::TextSizeExact(s.c_str()).x;
     }
-    if (!noteOff) b21::axisText(cv, ImVec2(p1.x - cv.d(6), p0.y + cv.d(3)), i18n::tr("holds after note off"), 1);
+    const char* holds = i18n::tr("holds after note off");
+    if (!noteOff && p1.x - cv.d(6) - ui::TextSizeExact(holds).x >= labelEnd + cv.d(10))
+      b21::axisText(cv, ImVec2(p1.x - cv.d(6), p0.y + cv.d(3)), holds, 1);
+    ImGui::PopFont();
     b21::hintOver(a, cv, wx, wy, ww, wh,
                   "How the output follows a press of " + pn::noteName(key) + " and its release: Attack " + msText(atk) + ", Release " + msText(rel));
     const float cell = kc / 2.0f, kxk = wx + ww;

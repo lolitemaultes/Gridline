@@ -1,0 +1,210 @@
+--- topic
+id: settings/askToSetUpATrackWhenNothingIsArmed
+kind: control
+title: Ask to arm a track
+summary: Record and Play with no mixer track armed asks whether to arm one with your audio input
+tags: [settings]
+status: draft
+---
+When recording would start with no track ready, Gridline asks which track and input to use instead of
+recording nothing. Answering "Don't ask again" turns this off.
+
+It never asks when recording comes from a script, OSC or a collaborator.
+
+--- topic
+id: settings/indev
+kind: control
+title: Input device
+summary: Device that mixer track inputs record from (the mixer's INPUT selector picks the channels)
+tags: [settings]
+status: draft
+---
+The audio device mixer tracks record from: none, the system default, or one of your devices. Changing it
+reopens the audio device. With ASIO or JACK the inputs are chosen there instead.
+
+--- topic
+id: settings/measure
+kind: control
+title: Measure latency
+summary: Measures the round trip through a loopback cable
+tags: [settings]
+status: draft
+---
+Measures how long sound takes to go out of your interface and back in, so recordings line up exactly.
+Connect an output to an input with a cable, turn the speakers down, pick the input and press Measure: a short
+burst of noise plays three times.
+
+Use this keeps the result for the same device, rate and buffer.
+
+--- topic
+id: settings/offms
+kind: control
+title: Manual offset
+summary: Manual offset on top of the automatic one (positive = recordings land later)
+tags: [settings]
+status: draft
+---
+Moves recordings in time by a fixed amount on top of the automatic offset, from -200 to +200 ms. Positive
+values make recordings land later. Drag to change it.
+
+--- topic
+id: settings/systemAudio
+kind: control
+title: System audio
+summary: The operating system's audio: works with every device
+tags: [settings]
+status: draft
+---
+Uses the operating system's audio, which works with every device. You can keep the change or go back within
+a few seconds; if you do nothing it goes back by itself.
+
+--- topic
+id: settings
+kind: window
+title: Settings
+summary: Every preference of Gridline, by page: audio, MIDI, project, interface and more.
+keywords: [settings, preferences, options]
+tags: [settings]
+status: draft
+---
+Pick a page from the tabs at the top. Most changes apply at once; a few, such as the interface size, the theme, the language
+and the audio device, ask whether to keep them and undo themselves after 15 seconds.
+
+--- topic
+id: settings/tab[#option:*]
+kind: control
+title: Settings page
+summary: One page of the settings; click it to show its settings.
+keywords: [settings, page, tab]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/dev
+kind: control
+type: choice.dropdown
+title: Output device
+summary: The audio device Gridline plays through; a change asks whether to keep it.
+keywords: [audio, output, device]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/rate[#option:*]
+kind: control
+title: Sample rate choice
+summary: One sample rate: 44.1, 48, 88.2 or 96 kHz; a change asks whether to keep it.
+keywords: [audio, sample rate]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/bufferSize[#option:*]
+kind: control
+title: Buffer size choice
+summary: One buffer size, 64 to 2048 samples: smaller answers sooner, larger is safer.
+keywords: [audio, buffer, latency]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/bits[#option:*]
+kind: control
+title: Record format choice
+summary: One recording format: 32-bit float, 24-bit or 16-bit WAV.
+keywords: [record, bit depth, wav]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/inputChannels[#option:*]
+kind: control
+title: Input channels choice
+summary: How many input device channels open: 1, 2, 4 or 8.
+keywords: [input, channels]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/outputChannels[#option:*]
+kind: control
+title: Output channels choice
+summary: How many output channels open: 2, 4, 6 or 8.
+statusline: Channels opened on the output device: 3-4, 5-6 and 7-8 are extra pairs for Hardware Insert sends and Voltage Out
+keywords: [output, channels]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/listenOn[#option:*]
+kind: control
+title: Hear surround on choice
+summary: How you hear a surround project here: speakers, headphones or a stereo fold-down.
+hint: runtime (each choice has its own hint)
+keywords: [surround, speakers, headphones, fold-down]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/threads[#option:*]
+kind: control
+title: Processing threads choice
+summary: How many threads process the mixer: automatic, or 1 to 8.
+hint: runtime (each choice has its own hint)
+keywords: [threads, cpu]
+tags: [settings]
+status: draft
+---
+Automatic uses half the hardware threads, at most 8. The sound is the same for any count.
+
+--- topic
+id: settings/delayCompensation
+kind: control
+title: Plugin delay compensation
+summary: Delays faster paths so tracks with latent effects stay in time.
+statusline: Delays faster paths so tracks with latent effects (look-ahead, linear phase, oversampling) stay in time
+keywords: [latency, compensation, pdc]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/inputOnly
+kind: control
+title: Input only
+summary: Armed tracks in Auto always hear their input; off, only inside the punch range.
+statusline: On: armed tracks in Auto always hear their input. Off: they hear it inside the punch range only, and the playback around it
+keywords: [monitor, input, punch]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/lowLatency
+kind: control
+title: Low latency
+summary: While recording, armed tracks skip effects that add latency.
+statusline: While recording, armed tracks skip their effects that add latency, so the performer hears the input sooner
+keywords: [monitor, latency]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/jackPipeWire
+kind: control
+title: JACK or PipeWire
+summary: Plays through JACK, or PipeWire with its JACK support, with named ports.
+statusline: Named inputs and outputs that other apps can connect to (JACK, or PipeWire with its JACK support)
+keywords: [jack, pipewire, linux]
+tags: [settings]
+status: draft
+---

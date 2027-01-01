@@ -180,7 +180,18 @@ void catalogue() {
     const PluginInfo* p = findPlugin(t);
     ex(p != nullptr, std::string(t) + " registered");
     if (!p) continue;
-    ex(p->presets.size() >= 2 && p->presets.size() <= 6, std::string(t) + " has 2-6 factory presets");
+    constexpr size_t kAlloyPresets = 48;  // K-481 batch 6 (target 48): the count changes only with its bank batch
+    constexpr size_t kSpectraMorphPresets = 24;  // K-481 batch 9 (target 24)
+    if (std::string(t) == "gl.alloy")
+      ex(p->presets.size() == kAlloyPresets, std::string(t) + " has 48 factory presets (K-481 batch 6)");
+    else if (std::string(t) == "gl.spectramorph")
+      ex(p->presets.size() == kSpectraMorphPresets, std::string(t) + " has 24 factory presets (K-481 batch 9)");
+    else if (std::string(t) == "gl.grainscan")
+      ex(p->presets.size() == 16, std::string(t) + " has 16 factory presets (K-481 batch 10)");
+    else if (std::string(t) == "gl.splinescratch")
+      ex(p->presets.size() == 16, std::string(t) + " has 16 factory presets (K-481 batch 20)");
+    else
+      ex(p->presets.size() >= 2 && p->presets.size() <= 6, std::string(t) + " has 2-6 factory presets");
     ex(packs::createGenerator(t) != nullptr, std::string(t) + " creates");
   }
   const PluginInfo* a = findPlugin("gl.alloy");

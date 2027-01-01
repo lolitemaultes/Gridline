@@ -1,0 +1,67 @@
+--- topic
+id: plugin[gl.minivowel]
+kind: window
+title: Vowel
+summary: A formant filter that shapes the sound into vowels, picked on a pad.
+keywords: [formant, vowel, filter, talk]
+tags: [plugins, effects]
+status: draft
+---
+The pad's two axes move the vowel from closed to open and from back to front. Sharpness sets how resonant it is, and Shift moves all formants up or down by up to 12 semitones.
+
+--- topic
+id: plugin[gl.minivowel]/params/open
+kind: pluginParam
+param: 0
+title: Open
+summary: Moves the vowel from closed (oo, ee) to open (ah).
+keywords: [vowel, open, formant]
+tags: [plugins, effects]
+status: draft
+---
+The pad's left-right axis.
+
+--- topic
+id: plugin[gl.minivowel]/params/front
+kind: pluginParam
+param: 1
+title: Front
+summary: Moves the vowel from back (oo, oh) to front (ee).
+keywords: [vowel, front, formant]
+tags: [plugins, effects]
+status: draft
+---
+The pad's up-down axis.
+
+--- topic
+id: plugin[gl.minivowel]/params/sharpness
+kind: pluginParam
+param: 2
+title: Sharpness
+summary: How sharp and resonant the vowel sounds.
+keywords: [sharpness, resonance]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minivowel]/params/shift
+kind: pluginParam
+param: 3
+title: Shift
+summary: Moves all the vowel's formants up or down by up to 12 semitones.
+keywords: [shift, formant]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minivowel]/params/mix
+kind: pluginParam
+param: 4
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

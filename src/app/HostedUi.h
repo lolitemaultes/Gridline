@@ -1,6 +1,8 @@
 // Gridline — hosted (VST3) plugins in the app: per-frame sync with the song,
 // native editor windows, and the generic parameter editor.
 #pragma once
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 #include "../host/PluginPrefs.h"
@@ -40,12 +42,19 @@ std::vector<std::string> devTakeHostedDraws();
 // state changes are captured into the song (throttled), editor windows that
 // lost their plugin close, the Linux plugin run loop runs.
 void pumpHostedPlugins(App& a);
+// K-546: between frames: the X11 run loop (VST3 interfaces' timers and file descriptors) and
+// hostedui::tickEditorTimers. UI thread.
+void pumpPluginTimers(App& a);
 // Called around the Linux plugin run loop (true before, false after), whose timers let interfaces draw:
 // the application releases its own OpenGL context there when it draws through another API than the
 // interfaces (Wayland, app/ForeignGl.h). Unset: nothing is done.
 void setRunLoopGlBracket(void (*bracket)(bool enter));
 // Writes every hosted plugin's current state into the song (before saving).
 void captureHostedStates(App& a);
+// K-562: the plugin's state as it is right now, for a preset or a comparison. An installed plugin may change its
+// state without telling (a sample loaded or a page switched in its own window): it is asked, and the song takes
+// the answer too, else its older state would be loaded over the plugin's with the next edit.
+PluginState livePluginState(App& a, const PluginTarget& t);
 
 // The plugin's own programs (factory presets): selecting one reads the
 // parameters back into the song and captures the new state.
@@ -58,6 +67,12 @@ void reloadHostedPlugin(App& a, const PluginTarget& t);
 // "Run in sandbox" for every instance of a hosted type (plugin manager,
 // plugin window); running instances are replaced.
 void setHostedSandbox(App& a, const std::string& type, bool on);
+// K-473: runs `change` (a moved-after-a-crash or turned-off setting of the type) and replaces the
+// running instances accordingly, from their current state; their windows open again.
+void changeHostedPlacement(App& a, const std::string& type, const std::function<void()>& change);
+// K-473 S6: "Turn it off for now" after repeat crashes in its own process: Gridline stops loading it (its
+// placeholder keeps its place and settings in every project); Plugin Manager turns it back on.
+void turnOffForNow(App& a, const std::string& type);
 // K-437: "Block internet access" for every instance of these hosted types (one plugin's formats, or
 // several plugins at once); running instances are replaced and their windows open again.
 void setHostedNetAccess(App& a, const std::vector<std::string>& types, host::NetAccess access);
@@ -103,9 +118,20 @@ struct PluginWindowPolicy {
   ObjectId channel = kNoId;  // the selected track: its channel ...
   ObjectId mixer = kNoId;    // ... and the mixer track its chain runs through
 };
-void setPluginWindowPolicy(const PluginWindowPolicy& p);
 bool pluginWindowPolicyManaged();  // a layout called setPluginWindowPolicy last frame
 bool hostedEditorOpen(const PluginTarget& t);
+// K-472 V3: the hosted plugins whose stored state is older than their last change (a change reported and not
+// read yet; a slow plugin read only on Save), oldest first: their names and since when (UTC seconds). Versions and
+// the live copy's sidecar name them, so a recovery can tell which plugins come back with an older state.
+struct StaleState {
+  std::string name;
+  int64_t since = 0;
+};
+std::vector<StaleState> staleHostedStates(App& a);
+// The longest time the interface stood still since the last call while an installed plugin opened or
+// closed its interface (its own code runs on the interface's thread then), in ms; name and what
+// ("opening", "closing") say whose. 0 when none.
+uint32_t takeHostedUiWait(std::string& name, std::string& what);
 // GitHub #66: the plugin's own window is open and may be played or changed right now: the
 // pointer is over it, it has the keyboard, or Gridline cannot tell (a sandbox's own window, a
 // window of its own on Wayland). Set aside, or open behind other windows untouched: false.
@@ -183,6 +209,14 @@ void setPluginWindowDevKeys(bool on);
 // plugin (HostOptions::window). Sandboxed interfaces on macOS (shown by the sandbox process) and
 // Gridline on Wayland keep windows of their own.
 namespace hostedui {
+// K-476 M3 (touch to link): the installed plugin whose window is at main-window point (mx, my): its own
+// window (title bar included) or its interface shown inside Gridline. False when none.
+bool pluginWindowAtMainPoint(float mx, float my, PluginTarget& t);
+// Which of Gridline's windows has the keyboard: 1 the main window, 2 an installed plugin's own window,
+// 0 another (a detached panel, another program, or it cannot be told).
+int keyboardWindow();
+// The main window's top-left corner on the screen (dev reports; 0, 0 when unknown).
+void mainWindowOrigin(int& x, int& y);
 // K-437: the "Block internet access" controls for one plugin (all of `types`, its formats): the
 // choice, what it means now, "allow until Gridline closes", and what it does not cover. `guard`:
 // how its running instance is kept off the internet (NetBlock.h), 0 when none runs blocked.
@@ -204,6 +238,8 @@ float dockedWidth(App& a, const PluginTarget& t, float fallback);
 // After ImGui::Render(): every docked interface is moved, clipped and holed for this frame (hidden
 // when its pane did not draw it).
 void placeDockedInterfaces();
+// K-559: a file is dragged over an installed plugin's interface inside Gridline, nothing of Gridline's own between (app only).
+bool fileOverDocked();
 // A key, text or mouse event of one of Gridline's windows that holds a docked interface: true when
 // the interface has the keyboard and the event is its own (the main loop drops it: keys the
 // interface does not use come back to Gridline as before). A click on Gridline's part of the window
@@ -213,6 +249,8 @@ bool dockedKeyEvent(const SDL_Event& ev);
 // plugin's interface, from a shortcut the interface passed on: the main window comes forward and takes
 // the keyboard, so the next keys reach it and not the interface (whose copies would only move it).
 void keyboardToMainWindow();
+// The interfaces inside Gridline's own windows let go of the keyboard, as after a click beside them.
+void dockedKeyboardBack();
 // Dev (tests): in the first interface inside Gridline, a view like a plugin's takes the keyboard
 // (native::devTestKeyView kinds: 0 passes keys on, 1 uses every key, 2 a text field, 3 a text field
 // that takes the keyboard without a click); with `space`
@@ -227,6 +265,9 @@ void devCoverDocked(int frames);
 // the computer where it was touched (an edit in its interface, a preset, the pointer in it). A
 // collaborator connected: the states touched here are written now, so they arrive with the project.
 void collabFlushStates(App& a);
+// K-472 V2: the plugin states waiting for their capture (0.4 s after a change) are read now, before a
+// version is taken; slow plugins and collaborators' plugins are left alone.
+void flushDueStates(App& a);
 // Something here changed the plugin (a preset loaded through Gridline): its new state is written.
 void collabTouch(App& a, const PluginTarget& t);
 
@@ -254,13 +295,19 @@ bool isChainEmbedded(const PluginTarget& t);
 // Immediately hides and detaches an inline Device chain native view.
 void detachChainEmbed(const PluginTarget& t, const char* why = nullptr);
 void detachAllChainEmbeds(const char* why = nullptr);
+// Why the chain cannot open the plugin's interface inside it (None: it can, or may once tried); `loading`: only
+// because the plugin is not there yet.
+devchain::EmbedFallbackReason chainRefusal(App& a, const PluginTarget& t, bool* loading = nullptr);
 // Evaluates embed eligibility & negotiated size for `availBodyH` (ImGui logical px) before laying
 // out the Device chain row. Never creates or leaves an unshown editor attached.
 ChainEmbedInfo probeChainEmbed(App& a, const PluginTarget& t, float availBodyH, float maxBodyW);
 // Draws the Device chain inline native view slot at the current cursor, attaching or smoothly
-// resizing the real native child view. Returns true if embedded (or opening); returns false if
-// fallback to the compact card should be drawn this frame.
-bool drawChainInterface(App& a, const PluginTarget& t, float bodyW, float bodyH, float maxBodyW, bool unclippedInViewport);
+// resizing the real native child view. The view is clipped to the bodyW x bodyH body; one taller
+// than the body sits `scrollY` up (the card body scrolls). `topAlign`: at the body's top (else
+// centred in it). Returns true if embedded (or opening); returns false if fallback to the compact
+// card should be drawn this frame.
+bool drawChainInterface(App& a, const PluginTarget& t, float bodyW, float bodyH, float maxBodyW, bool unclippedInViewport,
+                        float scrollY = 0.0f, bool topAlign = true);
 // K-404: in-process offscreen compositing of visible docked native child views into a top-down RGB
 // screenshot buffer (pure AppKit view caching on macOS; zero screen-recording APIs; no-op elsewhere).
 void compositeDockedViewsForScreenshot(SDL_Window* win, unsigned char* topDownRgb, int fbW, int fbH);
@@ -271,6 +318,11 @@ bool mainWindowVisible();
 // K-142: true when any hosted editor is currently visible on screen (or an external sandbox window
 // is actively in use). False lets IdlePace enter deep sleep cleanly.
 bool hasVisibleHostedEditor();
+// K-546: the timers and idle of plugin interfaces in this process (backend idle: CLAP timers and
+// main-thread callbacks; the editor's idle: VST2 effEditIdle and the like), without drawing anything.
+// The main loop calls it between its own frames, so an interface in use keeps its own rate while
+// Gridline's window draws at its idle pace. UI thread.
+void tickEditorTimers(App& a);
 // K-142: true when a separate OS floating / external plugin window is open & shown (may remain
 // visible even when Gridline's main window is hidden/occluded).
 bool hasFloatingOrExternalEditor();

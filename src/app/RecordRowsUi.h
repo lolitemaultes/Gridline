@@ -1,5 +1,5 @@
 // Gridline - K-123 (0.7.7 recording rows): the takes list with ratings, solo and audition; the MIDI
-// input filter's menu rows; Recover what I just played; their dev commands.
+// input filter's menu rows; Capture what I just played; their dev commands.
 //
 // Ratings are song data (engine/TakeLanes setRating): undoable, saved, shared in a collaboration.
 // Solo and audition are listening only: the engine plays a copy of the song in which one take plays
@@ -48,9 +48,9 @@ void takesList(App& a, bool recording);
 // ---- notes ----
 // The input filter's rows of the record menu (pitch bend, pressure, program changes).
 void filterMenuItems(App& a);
-// Recover what I just played (the record menu, the Record window's Notes page). Returns the notes placed.
-int recoverPlayed(App& a);
-void recoverMenuItem(App& a);
+// K-479: Capture what I just played (the record menu, the Record window's Notes page). Returns the notes placed.
+int capturePlayed(App& a);
+void captureMenuItem(App& a);
 
 // --dev-input: "rectake list|rate <track> <take> <0..3>|solo <track> <take>|audition <track> <take>|unsolo",
 // "recfilter show|<notes|controllers|bend|pressure|program> <0|1>|test <status> <d1>",

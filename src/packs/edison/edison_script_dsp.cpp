@@ -12,6 +12,7 @@
 #include "edison_script.h"
 #include "lua/src/lauxlib.h"
 #include "lua/src/lua.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -250,7 +251,7 @@ int b_clip(lua_State* L) {
   double lo = optNum(L, 2, -1.0), hi = optNum(L, 3, 1.0);
   if (hi < lo) std::swap(lo, hi);
   charge(L, b.n);
-  for (int64_t i = 0; i < b.n; ++i) b.d[i] = static_cast<float>(std::clamp(static_cast<double>(b.d[i]), lo, hi));
+  for (int64_t i = 0; i < b.n; ++i) b.d[i] = static_cast<float>(gl::clampSafe(static_cast<double>(b.d[i]), lo, hi));
   return 0;
 }
 int b_softclip(lua_State* L) {
@@ -455,7 +456,7 @@ int b_noise(lua_State* L) {
 int onePole(lua_State* L, bool high) {
   Buf b = checkBuf(L, 1);
   double hz = num(L, 2), rate = rateArg(L, 3);
-  hz = std::clamp(hz, 1.0, rate * 0.49);
+  hz = gl::clampSafe(hz, 1.0, rate * 0.49);
   charge(L, b.n, 8);
   const double a = std::exp(-kTwoPi * hz / rate);
   double y = 0;
@@ -473,7 +474,7 @@ int b_biquad(lua_State* L) {
   std::string kind = luaL_checkstring(L, 2);
   double hz = num(L, 3), q = std::clamp(num(L, 4), 0.05, 50.0), db = std::clamp(num(L, 5), -48.0, 48.0);
   double rate = rateArg(L, 6);
-  hz = std::clamp(hz, 5.0, rate * 0.49);
+  hz = gl::clampSafe(hz, 5.0, rate * 0.49);
   const double A = std::pow(10.0, db / 40.0), w = kTwoPi * hz / rate, cw = std::cos(w), sw = std::sin(w), al = sw / (2 * q);
   double b0, b1, b2, a0, a1, a2;
   if (kind == "lowpass") {
@@ -629,8 +630,8 @@ int a_read(lua_State* L) {
   lua_Integer c = luaL_checkinteger(L, 1);
   if (c < 1 || c > a->channels) luaL_argerror(L, 1, "no such channel");
   lua_Integer from = luaL_checkinteger(L, 2), to = luaL_checkinteger(L, 3);
-  from = std::clamp<lua_Integer>(from, 0, a->frames());
-  to = std::clamp<lua_Integer>(to, from, a->frames());
+  from = gl::clampSafe<lua_Integer>(from, 0, a->frames());
+  to = gl::clampSafe<lua_Integer>(to, from, a->frames());
   charge(L, to - from);
   pushCopy(L, a->ch(static_cast<int>(c - 1)) + from, to - from);
   return 1;
@@ -873,7 +874,7 @@ Range AudioScript::targetRange(const AudioScriptContext& ctx) const {
   Range s = clampRange(ctx.content, ctx.sel);
   if (!s.empty()) return s;
   if (atCursor_ || ctx.content.frames() == 0) {
-    const int64_t c = std::clamp<int64_t>(ctx.cursor, 0, ctx.content.frames());
+    const int64_t c = gl::clampSafe<int64_t>(ctx.cursor, 0, ctx.content.frames());
     return {c, c};
   }
   return {0, ctx.content.frames()};
@@ -940,7 +941,7 @@ AudioScriptResult AudioScript::run(const AudioScriptContext& ctx, const std::vec
               double p = script::fieldNumber(S, lua_gettop(S), "pos", 0);
               std::string nm = script::fieldString(S, lua_gettop(S), "name", "");
               if (nm.size() > 256) nm.resize(256);
-              if (std::isfinite(p)) markers.emplace_back(std::clamp<int64_t>(static_cast<int64_t>(std::llround(std::clamp(p, -1e15, 1e15))), 0, n), nm);
+              if (std::isfinite(p)) markers.emplace_back(gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(std::clamp(p, -1e15, 1e15))), 0, n), nm);
             }
             lua_pop(S, 1);
           }
@@ -983,7 +984,7 @@ AudioScriptResult AudioScript::run(const AudioScriptContext& ctx, const std::vec
   if (hasSel && std::isfinite(sel.first) && std::isfinite(sel.second)) {
     // Relative to the target start; may reach outside it (not outside the file).
     const int64_t total = r.content.frames();
-    auto at = [&](double v) { return std::clamp<int64_t>(tr.a + static_cast<int64_t>(std::llround(std::clamp(v, -1e15, 1e15))), 0, total); };
+    auto at = [&](double v) { return gl::clampSafe<int64_t>(tr.a + static_cast<int64_t>(std::llround(std::clamp(v, -1e15, 1e15))), 0, total); };
     r.sel = {at(std::min(sel.first, sel.second)), at(std::max(sel.first, sel.second))};
   } else {
     r.sel = clampRange(ctx.content, ctx.sel).empty() && !(tr.empty() && n > 0) ? Range{} : r.out;

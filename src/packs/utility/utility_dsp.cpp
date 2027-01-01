@@ -6,6 +6,7 @@
 #include <cstring>
 #include "../../engine/Dsp.h"
 #include "utility_rt.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::utility {
 
@@ -302,7 +303,7 @@ class FreeFilterFx final : public UtilityFx {
       return;
     }
     int type = std::clamp(static_cast<int>(prm(s, FfType) + 0.5f), 0, FtCount - 1);
-    double tf = std::log(std::clamp<double>(prm(s, FfFreq, 1000), 10.0, sr * 0.49)), tq = prm(s, FfQ, 0.707), tg = prm(s, FfGain);
+    double tf = std::log(gl::clampSafe<double>(prm(s, FfFreq, 1000), 10.0, sr * 0.49)), tq = prm(s, FfQ, 0.707), tg = prm(s, FfGain);
     if (!primed_ || type != type_) {
       lf_ = tf, q_ = tq, g_ = tg;
       primed_ = true;
@@ -571,8 +572,8 @@ class ClockFx final : public UtilityFx {
  public:
   void reset() override {}
   void process(const PluginState&, const ProcessContext& ctx, float*, float*, int n) override {
-    if (ctx.playing && !wasPlaying_) played_ = 0;
-    if (ctx.playing) played_ += n;
+    if (ctx.playing && !wasPlaying_) played_ = 0, playedTicks_ = 0;
+    if (ctx.playing) played_ += n, playedTicks_ += n * ctx.tempo * ctx.ppq / (60.0 * std::max(1.0, ctx.sampleRate));
     wasPlaying_ = ctx.playing;
     t_.tick.store(ctx.tick, std::memory_order_relaxed);
     t_.tempo.store(ctx.tempo, std::memory_order_relaxed);
@@ -580,6 +581,7 @@ class ClockFx final : public UtilityFx {
     t_.ppq.store(ctx.ppq, std::memory_order_relaxed);
     t_.playing.store(ctx.playing, std::memory_order_relaxed);
     t_.playedSamples.store(played_, std::memory_order_relaxed);
+    t_.playedTicks.store(playedTicks_, std::memory_order_relaxed);
   }
   const TransportState* transportOf() const override { return &t_; }
   // K-142: rests by the hosted rule (stopped, fed silence, its output inaudible) while nobody watches it.
@@ -588,6 +590,7 @@ class ClockFx final : public UtilityFx {
  private:
   TransportState t_;
   bool wasPlaying_ = false;
+  double playedTicks_ = 0;  // K-535
   int64_t played_ = 0;
 };
 
@@ -639,6 +642,7 @@ class StereoMatrixFx final : public UtilityFx {
     std::memset(dl_, 0, sizeof dl_);
     std::memset(dr_, 0, sizeof dr_);
     w_ = 0;
+    dPrimed_ = false;
     ap_[0] = ap_[1] = {};
     for (auto& g : g_) g.primed = false;
     sub_ = {};
@@ -660,6 +664,12 @@ class StereoMatrixFx final : public UtilityFx {
       fc = (std::pow(5001.0, 1.0 - std::fabs(pk)) - 1.0) * 4.398 + 10.0;
     }
     int d = std::min(kDelay - 1, static_cast<int>(std::lround(std::fabs(delayMs) * 0.001 * sr)));
+    // K-535: a new delay crossfades from the old tap over 5 ms (it jumped a whole number of samples, and from one
+    // side to the other: clicks). Settled, the output is the one tap, as before.
+    const int dTarget = delayMs > 0 ? d : -d;  // > 0: right later
+    if (!dPrimed_) dOld_ = dNew_ = dTarget, xf_ = 1.0, dPrimed_ = true;
+    if (dTarget != dNew_) dOld_ = xf_ >= 0.5 ? dNew_ : dOld_, dNew_ = dTarget, xf_ = 0.0;
+    const double xfStep = 1.0 / std::max(1.0, 0.005 * sr);
     double t = std::tan(kPi * std::min(fc, sr * 0.45) / sr), apc = (t - 1) / (t + 1);
     const bool pre = prm(s, SmFxPos, 1) < 0.5f;  // delay / dephase before the matrix
     float* diffL = io_.multiL[0];  // J-45 difference output: dry input minus the result
@@ -677,10 +687,22 @@ class StereoMatrixFx final : public UtilityFx {
       double orr = pre ? r : g_[2].cur * l + g_[3].cur * r;
       dl_[w_] = static_cast<float>(ol);
       dr_[w_] = static_cast<float>(orr);
-      if (d > 0) {
-        int rd = (w_ - d + kDelay) % kDelay;
-        if (delayMs > 0) orr = dr_[rd];  // positive: right later
-        else ol = dl_[rd];
+      {
+        // The pair through a signed delay ds (> 0: the right later, < 0: the left later).
+        auto tap = [&](int ds, double& tl, double& tr) {
+          tl = ol, tr = orr;
+          if (ds > 0) tr = dr_[(w_ - ds + kDelay) % kDelay];
+          else if (ds < 0) tl = dl_[(w_ + ds + kDelay) % kDelay];
+        };
+        double nl, nr;
+        tap(dNew_, nl, nr);
+        if (xf_ < 1.0) {
+          double fl, fr;
+          tap(dOld_, fl, fr);
+          xf_ = std::min(1.0, xf_ + xfStep);
+          nl = fl + (nl - fl) * xf_, nr = fr + (nr - fr) * xf_;
+        }
+        ol = nl, orr = nr;
       }
       w_ = (w_ + 1) % kDelay;
       if (std::fabs(deph) > 1e-4) {
@@ -712,6 +734,9 @@ class StereoMatrixFx final : public UtilityFx {
   };
   float dl_[kDelay] = {}, dr_[kDelay] = {};
   int w_ = 0;
+  int dOld_ = 0, dNew_ = 0;  // K-535: the delay crossfaded from and to (samples; > 0: right later)
+  double xf_ = 1.0;          // the crossfade's progress (1: only dNew_)
+  bool dPrimed_ = false;
   SideIo io_;
   Ap ap_[2];
   Ramp g_[4];

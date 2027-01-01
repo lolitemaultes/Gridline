@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# Gridline - K-467: the Tracker Sampler's plugin window in Studio, Smooth and Clips (the user's pick, option B:
+# Gridline - K-467: the Tracker Sampler's plugin window in Studio (the user's pick, option B:
 # the entry rail and two pages). In the real app (hidden, an isolated config folder and HOME, SDL's dummy audio
 # driver, no plugin scan), with the real pointer:
-#   A. (each of Studio, Smooth, Clips) a click on a rail row picks that entry; a click on a page tab switches page;
+#   A. (in Studio) a click on a rail row picks that entry; a click on a page tab switches page;
 #      a loop point dragged on the waveform, a volume envelope point dragged and a key-map zone dragged are each
 #      ONE undo step, and each is heard: a held key's voice wraps inside the new loop, the key given to another
 #      entry plays that entry, the envelope dragged to silence makes the held key silent;
@@ -183,9 +183,8 @@ def gestures(layout):
 
 
 STATES = {}
-for layout in ("studio", "logic", "live"):
-    # (Clips keeps its device band under the window: a taller screen shows the whole editor without scrolling)
-    out = run("a_" + layout, layout, gestures(layout), 512, extra=["--plugin", "gl.tracker"], size="1600x1300" if layout == "live" else "1440x900")
+for layout in ("studio",):
+    out = run("a_" + layout, layout, gestures(layout), 512, extra=["--plugin", "gl.tracker"], size="1440x900")
     d = dumps(out)
     snd = sound(out)
     L = layout

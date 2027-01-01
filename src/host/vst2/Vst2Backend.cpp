@@ -76,12 +76,14 @@ class Vst2Backend final : public Backend {
     b->readInfo();
     return b;
   }
-  ~Vst2Backend() override {
+  ~Vst2Backend() override { close(); }
+  void close() override {
     if (!fx_) return;
     if (editor_) editor_->b_ = nullptr;
     closeEditor();
     deactivate();
     dispatch(abi::opClose);
+    fx_ = nullptr;
   }
 
   abi::Effect* effect() const { return fx_; }
@@ -145,6 +147,10 @@ class Vst2Backend final : public Backend {
   }
   int latency() const override { return latency_.load(); }
   int tailSamples() const override { return static_cast<int>(std::clamp<intptr_t>(dispatch(abi::opGetTailSize), 0, 1 << 30)); }
+  int restTail() override {
+    const intptr_t t = dispatch(abi::opGetTailSize);  // 0: not told (unknown), 1: no tail
+    return t == 0 || t >= (1 << 30) || t < 0 ? -1 : t == 1 ? 0 : static_cast<int>(t);
+  }
   bool getState(std::string& data) override {
     if (fx_->flags & abi::kFlagChunks) {
       void* chunk = nullptr;
@@ -280,6 +286,7 @@ class Vst2Backend final : public Backend {
         break;
       case NoteEvent::Tuning:
       case NoteEvent::Expression:
+      case NoteEvent::Choke:
         return;  // no per-note tuning in this format
       case NoteEvent::Midi:
         std::memcpy(e.data, n.midi, 3);
@@ -659,7 +666,7 @@ ScanResult vst2Scan(const std::string& path) {
     describe(*b, c, path);
     r.classes.push_back(std::move(c));
   }
-  (void)b.release();
+  keepForever(b.release());
   r.ok = !r.classes.empty();
   if (!r.ok && r.error.empty()) r.error = "no plugins";
   return r;

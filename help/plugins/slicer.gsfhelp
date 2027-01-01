@@ -1,0 +1,1427 @@
+--- topic
+id: plugin[gl.slicer]
+kind: window
+title: Kerf
+summary: A slicer that cuts a sample into slices and plays them from the keys.
+keywords: [slicer, slices, beats, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+It can cut at hits, evenly, by hand, on a beat grid or at warp markers. Fit to tempo makes the sample match the song, with or without keeping its pitch. Each slice has an envelope, fades, a filter and a reverse switch.
+
+--- topic
+id: plugin[gl.slicer]/params/slicing
+kind: pluginParam
+param: 0
+title: Slicing
+summary: How the sample is cut: at hits, evenly, by hand, on a beat grid or at warp markers.
+keywords: [slicing, slices, transients]
+tags: [plugins, instruments]
+status: draft
+---
+Slice 1 plays on the base note and each later slice one key higher.
+
+--- topic
+id: plugin[gl.slicer]/params/sensitivity
+kind: pluginParam
+param: 1
+title: Sensitivity
+summary: How easily a hit makes a new slice when slicing at hits.
+keywords: [sensitivity, transients]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/minimumSliceGap
+kind: pluginParam
+param: 23
+title: Minimum slice gap
+summary: The shortest slice allowed when slicing at hits.
+keywords: [slice, gap, transients]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/baseNote
+kind: pluginParam
+param: 2
+title: Base note
+summary: The key slice 1 plays on.
+keywords: [base note, key]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/pitch
+kind: pluginParam
+param: 3
+title: Pitch
+summary: Transposes every slice by up to 24 semitones; they also play faster or slower.
+keywords: [pitch, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/fine
+kind: pluginParam
+param: 8
+title: Fine
+summary: Fine-tunes every slice by up to 100 cents.
+keywords: [fine, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/attack
+kind: pluginParam
+param: 4
+title: Attack
+summary: How long each slice takes to fade in.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/decay
+kind: pluginParam
+param: 1008
+title: Decay
+summary: How long each slice takes to fall to its sustain level.
+keywords: [decay, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/sustain
+kind: pluginParam
+param: 1009
+title: Sustain
+summary: The level each slice holds while the key is down.
+keywords: [sustain, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/release
+kind: pluginParam
+param: 5
+title: Release
+summary: How long a slice takes to fade after the key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/reverse
+kind: pluginParam
+param: 6
+title: Reverse all
+summary: Plays every slice backwards.
+keywords: [reverse]
+tags: [plugins, instruments]
+status: draft
+---
+A slice with its own reverse on then plays forwards.
+
+--- topic
+id: plugin[gl.slicer]/params/volume
+kind: pluginParam
+param: 7
+title: Volume
+summary: The output level.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/masterLevel
+kind: pluginParam
+param: 859
+title: Master level
+summary: The output level for slices imported as regions.
+keywords: [level, regions]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/playToEnd
+kind: pluginParam
+param: 9
+title: Play to end
+summary: Lets a slice play on to the end of the sample instead of stopping at the next cut.
+keywords: [play to end, slice]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/hold
+kind: pluginParam
+param: 10
+title: Hold key
+summary: Plays each slice to its end however briefly the key is held.
+keywords: [hold, one shot]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/monophonic
+kind: pluginParam
+param: 11
+title: Mono
+summary: A new slice stops the one already playing.
+keywords: [mono, choke]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/fadeIn
+kind: pluginParam
+param: 12
+title: Fade in
+summary: Fades each slice in over this share of its length.
+keywords: [fade in]
+tags: [plugins, instruments]
+status: draft
+---
+On a reversed slice the fade is heard at its end.
+
+--- topic
+id: plugin[gl.slicer]/params/fadeOut
+kind: pluginParam
+param: 13
+title: Fade out
+summary: Fades each slice out over this share of its length.
+keywords: [fade out]
+tags: [plugins, instruments]
+status: draft
+---
+On a reversed slice the fade is heard at its start.
+
+--- topic
+id: plugin[gl.slicer]/params/declick
+kind: pluginParam
+param: 14
+title: Declick
+summary: Softens each slice's edges to avoid clicks.
+keywords: [declick, click]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.slicer]/params/fitToTempo
+kind: pluginParam
+param: 15
+title: Fit to tempo
+summary: Speeds the sample up or slows it down so it lasts the loop length at the song's tempo.
+keywords: [tempo, fit, stretch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/keepPitch
+kind: pluginParam
+param: 2053
+title: Keep pitch
+summary: Keeps the pitch when fit to tempo changes the speed.
+keywords: [keep pitch, stretch]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.slicer]/params/loopLength
+kind: pluginParam
+param: 16
+title: Loop length
+summary: How many beats the sample lasts, for fit to tempo and the beat grid.
+keywords: [loop, beats, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/filter
+kind: pluginParam
+param: 17
+title: Filter
+summary: The slice filter: off, low-pass, high-pass or band-pass.
+keywords: [filter, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/cutoff
+kind: pluginParam
+param: 18
+title: Cutoff
+summary: Where the filter works.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/resonance
+kind: pluginParam
+param: 19
+title: Resonance
+summary: How much the filter rings at its cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/pan
+kind: pluginParam
+param: 20
+title: Pan
+summary: Places all slices left or right.
+keywords: [pan, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/velocityAmount
+kind: pluginParam
+param: 21
+title: Velocity amount
+summary: How much softer notes change their velocity target.
+keywords: [velocity, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/velocityTarget
+kind: pluginParam
+param: 879
+title: Velocity target
+summary: What softer notes change: level, cutoff, resonance, pitch, pan or start.
+keywords: [velocity, target]
+tags: [plugins, instruments]
+status: draft
+---
+Start does nothing yet: softer notes cannot move the start earlier.
+
+--- topic
+id: plugin[gl.slicer]/params/chromaticSlice
+kind: pluginParam
+param: 22
+title: Chromatic slice
+summary: Plays one slice on every key, pitched by the key.
+keywords: [chromatic, slice]
+tags: [plugins, instruments]
+status: draft
+---
+It counts slices from 0; at -1 it is off.
+
+--- topic
+id: plugin[gl.slicer]/params/modulationX
+kind: pluginParam
+param: 856
+title: Modulation X
+summary: A free control that moves its target; the middle changes nothing.
+keywords: [mod x, xy pad]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/modulationY
+kind: pluginParam
+param: 857
+title: Modulation Y
+summary: A free control that moves its target; the middle changes nothing.
+keywords: [mod y, xy pad]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/modulationXTarget
+kind: pluginParam
+param: 875
+title: Modulation X target
+summary: What modulation X moves: level, cutoff, resonance, pitch, pan or start.
+keywords: [modulation, target]
+tags: [plugins, instruments]
+status: draft
+---
+Start only moves later.
+
+--- topic
+id: plugin[gl.slicer]/params/modulationXAmount
+kind: pluginParam
+param: 876
+title: Modulation X amount
+summary: How far modulation X moves its target.
+keywords: [modulation, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/modulationYTarget
+kind: pluginParam
+param: 877
+title: Modulation Y target
+summary: What modulation Y moves: level, cutoff, resonance, pitch, pan or start.
+keywords: [modulation, target]
+tags: [plugins, instruments]
+status: draft
+---
+Start only moves later.
+
+--- topic
+id: plugin[gl.slicer]/params/modulationYAmount
+kind: pluginParam
+param: 878
+title: Modulation Y amount
+summary: How far modulation Y moves its target.
+keywords: [modulation, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/engine
+kind: pluginParam
+param: 858
+title: Engine
+summary: How slices play: classic, as imported regions, or processed.
+keywords: [engine, regions, processed]
+tags: [plugins, instruments]
+status: draft
+---
+It has no control in the editor; importing a loop sets it.
+
+--- topic
+id: plugin[gl.slicer]/params/processedPitch
+kind: pluginParam
+param: 860
+title: Processed pitch
+summary: Shifts processed slices by up to 12 semitones without changing their length.
+keywords: [processed, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/processedStretch
+kind: pluginParam
+param: 861
+title: Processed stretch
+summary: Makes processed slices up to four times longer or shorter.
+keywords: [processed, stretch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/stretchMethod
+kind: pluginParam
+param: 862
+title: Stretch method
+summary: Whether processed slices keep their own audio or are time-stretched.
+keywords: [stretch, method]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/processedFadeIn
+kind: pluginParam
+param: 863
+title: Processed fade in
+summary: Fades each processed slice in, up to a second.
+keywords: [processed, fade in]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/processedFadeOut
+kind: pluginParam
+param: 864
+title: Processed fade out
+summary: Fades each processed slice out, up to a second.
+keywords: [processed, fade out]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/processedDeclick
+kind: pluginParam
+param: 865
+title: Processed declick
+summary: Softens the edges of processed slices.
+keywords: [processed, declick]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.slicer]/params/markerSnap
+kind: pluginParam
+param: 866
+title: Marker snap
+summary: Where dragged slice markers snap: zero crossings, bars, beats or parts of a beat.
+keywords: [snap, markers]
+tags: [plugins, instruments]
+status: draft
+---
+A setting of the editor's view; it does not change the sound.
+
+--- topic
+id: plugin[gl.slicer]/params/snapThenZeroCrossing
+kind: pluginParam
+param: 867
+title: Snap then zero crossing
+summary: After snapping, moves a marker to the nearest zero crossing.
+keywords: [snap, zero crossing]
+tags: [plugins, instruments]
+status: draft
+---
+A setting of the editor's view; it does not change the sound.
+
+--- topic
+id: plugin[gl.slicer]/params/ruler
+kind: pluginParam
+param: 868
+title: Ruler
+summary: Whether the ruler shows seconds or bars and beats.
+keywords: [ruler]
+tags: [plugins, instruments]
+status: draft
+---
+A setting of the editor's view; it does not change the sound.
+
+--- topic
+id: plugin[gl.slicer]/params/beatGridLines
+kind: pluginParam
+param: 869
+title: Beat grid lines
+summary: Shows the beat grid over the wave.
+keywords: [grid, lines]
+tags: [plugins, instruments]
+status: draft
+---
+A setting of the editor's view; it does not change the sound.
+
+--- topic
+id: plugin[gl.slicer]/params/gridSliceSize
+kind: pluginParam
+param: 870
+title: Grid slice size
+summary: How long each beat-grid slice is, from a bar to a 32nd note.
+keywords: [grid, size]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/gridMeter
+kind: pluginParam
+param: 871
+title: Grid meter
+summary: The meter of the beat grid, or the one detected in the sample.
+keywords: [grid, meter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/gridCutsOnTheHits
+kind: pluginParam
+param: 872
+title: Grid cuts on the hits
+summary: Moves each grid cut onto the nearest hit.
+keywords: [grid, hits]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.slicer]/params/gridCutsOnZeroCrossings
+kind: pluginParam
+param: 873
+title: Grid cuts on zero crossings
+summary: Then moves each cut onto the nearest zero crossing.
+keywords: [grid, zero crossing]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.slicer]/params/gridFollowsTheDetectedBeats
+kind: pluginParam
+param: 874
+title: Grid follows the detected beats
+summary: Lays the grid on the beats found in the sample instead of evenly.
+keywords: [grid, beats]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.slicer]/params/sliceLayer
+kind: pluginParam
+param: 1091
+title: Slice layer
+summary: Which of the two slice layers, A or B, plays.
+keywords: [layer]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerSwitchKey
+kind: pluginParam
+param: 1092
+title: Layer switch key
+summary: A key that switches to layer A, with the key above switching to B.
+keywords: [layer, key switch]
+tags: [plugins, instruments]
+status: draft
+---
+Neither key plays a sound.
+
+--- topic
+id: plugin[gl.slicer]/params/panEnvelopeAttack
+kind: pluginParam
+param: 1010
+title: Pan envelope attack
+summary: How long the main set's pan envelope takes to rise.
+keywords: [pan, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/panEnvelopeDecay
+kind: pluginParam
+param: 1011
+title: Pan envelope decay
+summary: How long the main set's pan envelope takes to fall to its sustain level.
+keywords: [pan, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/panEnvelopeSustain
+kind: pluginParam
+param: 1012
+title: Pan envelope sustain
+summary: The level the main set's pan envelope holds while the key is down.
+keywords: [pan, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/panEnvelopeRelease
+kind: pluginParam
+param: 1013
+title: Pan envelope release
+summary: How long the main set's pan envelope takes to fall after the key is let go.
+keywords: [pan, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/panEnvelopeAmount
+kind: pluginParam
+param: 1014
+title: Pan envelope amount
+summary: How far the pan envelope moves the pan.
+keywords: [pan, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 it is off.
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}PanEnvelopeAttack
+kind: pluginParam
+param: 1029
+title: Set {n} pan envelope attack
+summary: How long set {n}'s pan envelope takes to rise.
+keywords: [pan, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}PanEnvelopeDecay
+kind: pluginParam
+param: 1030
+title: Set {n} pan envelope decay
+summary: How long set {n}'s pan envelope takes to fall to its sustain level.
+keywords: [pan, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}PanEnvelopeSustain
+kind: pluginParam
+param: 1031
+title: Set {n} pan envelope sustain
+summary: The level set {n}'s pan envelope holds while the key is down.
+keywords: [pan, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}PanEnvelopeRelease
+kind: pluginParam
+param: 1032
+title: Set {n} pan envelope release
+summary: How long set {n}'s pan envelope takes to fall after the key is let go.
+keywords: [pan, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}PanEnvelopeAmount
+kind: pluginParam
+param: 1033
+title: Set {n} pan envelope amount
+summary: How far set {n}'s pan envelope moves the pan.
+keywords: [pan, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 it is off.
+
+--- topic
+id: plugin[gl.slicer]/params/pitchEnvelopeAttack
+kind: pluginParam
+param: 1015
+title: Pitch envelope attack
+summary: How long the main set's pitch envelope takes to rise.
+keywords: [pitch, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/pitchEnvelopeDecay
+kind: pluginParam
+param: 1016
+title: Pitch envelope decay
+summary: How long the main set's pitch envelope takes to fall to its sustain level.
+keywords: [pitch, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/pitchEnvelopeSustain
+kind: pluginParam
+param: 1017
+title: Pitch envelope sustain
+summary: The level the main set's pitch envelope holds while the key is down.
+keywords: [pitch, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/pitchEnvelopeRelease
+kind: pluginParam
+param: 1018
+title: Pitch envelope release
+summary: How long the main set's pitch envelope takes to fall after the key is let go.
+keywords: [pitch, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/pitchEnvelopeAmount
+kind: pluginParam
+param: 1019
+title: Pitch envelope amount
+summary: How far the pitch envelope bends the pitch, up to 48 semitones.
+keywords: [pitch, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 it is off.
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}PitchEnvelopeAttack
+kind: pluginParam
+param: 1034
+title: Set {n} pitch envelope attack
+summary: How long set {n}'s pitch envelope takes to rise.
+keywords: [pitch, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}PitchEnvelopeDecay
+kind: pluginParam
+param: 1035
+title: Set {n} pitch envelope decay
+summary: How long set {n}'s pitch envelope takes to fall to its sustain level.
+keywords: [pitch, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}PitchEnvelopeSustain
+kind: pluginParam
+param: 1036
+title: Set {n} pitch envelope sustain
+summary: The level set {n}'s pitch envelope holds while the key is down.
+keywords: [pitch, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}PitchEnvelopeRelease
+kind: pluginParam
+param: 1037
+title: Set {n} pitch envelope release
+summary: How long set {n}'s pitch envelope takes to fall after the key is let go.
+keywords: [pitch, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}PitchEnvelopeAmount
+kind: pluginParam
+param: 1038
+title: Set {n} pitch envelope amount
+summary: How far set {n}'s pitch envelope bends the pitch, up to 48 semitones.
+keywords: [pitch, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 it is off.
+
+--- topic
+id: plugin[gl.slicer]/params/filterEnvelopeAttack
+kind: pluginParam
+param: 1020
+title: Filter envelope attack
+summary: How long the main set's filter envelope takes to rise.
+keywords: [filter, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/filterEnvelopeDecay
+kind: pluginParam
+param: 1021
+title: Filter envelope decay
+summary: How long the main set's filter envelope takes to fall to its sustain level.
+keywords: [filter, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/filterEnvelopeSustain
+kind: pluginParam
+param: 1022
+title: Filter envelope sustain
+summary: The level the main set's filter envelope holds while the key is down.
+keywords: [filter, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/filterEnvelopeRelease
+kind: pluginParam
+param: 1023
+title: Filter envelope release
+summary: How long the main set's filter envelope takes to fall after the key is let go.
+keywords: [filter, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/filterEnvelopeAmount
+kind: pluginParam
+param: 1024
+title: Filter envelope amount
+summary: How far the filter envelope moves the cutoff, up to 8 octaves.
+keywords: [filter, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 it is off. It needs the filter on.
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}FilterEnvelopeAttack
+kind: pluginParam
+param: 1039
+title: Set {n} filter envelope attack
+summary: How long set {n}'s filter envelope takes to rise.
+keywords: [filter, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}FilterEnvelopeDecay
+kind: pluginParam
+param: 1040
+title: Set {n} filter envelope decay
+summary: How long set {n}'s filter envelope takes to fall to its sustain level.
+keywords: [filter, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}FilterEnvelopeSustain
+kind: pluginParam
+param: 1041
+title: Set {n} filter envelope sustain
+summary: The level set {n}'s filter envelope holds while the key is down.
+keywords: [filter, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}FilterEnvelopeRelease
+kind: pluginParam
+param: 1042
+title: Set {n} filter envelope release
+summary: How long set {n}'s filter envelope takes to fall after the key is let go.
+keywords: [filter, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}FilterEnvelopeAmount
+kind: pluginParam
+param: 1043
+title: Set {n} filter envelope amount
+summary: How far set {n}'s filter envelope moves the cutoff, up to 8 octaves.
+keywords: [filter, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 it is off. It needs the filter on.
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}Attack
+kind: pluginParam
+param: 1025
+title: Set {n} attack
+summary: How long slices using envelope set {n} take to fade in.
+keywords: [envelope, set, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}Decay
+kind: pluginParam
+param: 1026
+title: Set {n} decay
+summary: How long slices using envelope set {n} take to fall to their sustain.
+keywords: [envelope, set, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}Sustain
+kind: pluginParam
+param: 1027
+title: Set {n} sustain
+summary: The level slices using envelope set {n} hold.
+keywords: [envelope, set, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/set{n}Release
+kind: pluginParam
+param: 1028
+title: Set {n} release
+summary: How long slices using envelope set {n} fade after the key is let go.
+keywords: [envelope, set, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/lfoShape
+kind: pluginParam
+param: 1082
+title: LFO shape
+summary: The LFO's wave: sine, triangle, saws, square or random steps.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/lfoRate
+kind: pluginParam
+param: 1083
+title: LFO rate
+summary: How fast the LFO runs, 0.05 to 30 Hz, when it is not synced.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/lfoTempoSync
+kind: pluginParam
+param: 1084
+title: LFO tempo sync
+summary: Times the LFO to the tempo, from 4 bars to a 32nd note, or free.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/lfoDelay
+kind: pluginParam
+param: 1085
+title: LFO delay
+summary: How long the LFO takes to fade in after a slice starts.
+keywords: [lfo, delay, fade in]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/lfoRestartsWithEachNote
+kind: pluginParam
+param: 1086
+title: LFO restarts with each note
+summary: Starts the LFO afresh for each slice played.
+keywords: [lfo, restart]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.slicer]/params/lfoToVolume
+kind: pluginParam
+param: 1087
+title: LFO to volume
+summary: How much the LFO dips the level.
+keywords: [lfo, volume, tremolo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/lfoToPan
+kind: pluginParam
+param: 1088
+title: LFO to pan
+summary: How far the LFO swings the pan.
+keywords: [lfo, pan]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/lfoToPitch
+kind: pluginParam
+param: 1089
+title: LFO to pitch
+summary: How far the LFO bends the pitch, up to 12 semitones.
+keywords: [lfo, pitch, vibrato]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/lfoToCutoff
+kind: pluginParam
+param: 1090
+title: LFO to cutoff
+summary: How far the LFO moves the cutoff, up to 4 octaves.
+keywords: [lfo, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Position
+kind: pluginParam
+param: 24
+title: Slice {n} position
+summary: Where slice {n}'s marker sits in the sample.
+keywords: [slice, marker, position]
+tags: [plugins, instruments]
+status: draft
+---
+Markers are dragged on the wave; unused slices have no marker.
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Position
+kind: pluginParam
+param: 1093
+title: Layer B slice {n} position
+summary: Where layer B's slice {n}'s marker sits in the sample.
+keywords: [layer, slice, marker, position]
+tags: [plugins, instruments]
+status: draft
+---
+Markers are dragged on the wave; unused slices have no marker.
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Gain
+kind: pluginParam
+param: 88
+title: Slice {n} gain
+summary: Boosts or cuts slice {n} by up to 12 dB, or lowers it by up to 24.
+keywords: [slice, gain, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Gain
+kind: pluginParam
+param: 1157
+title: Layer B slice {n} gain
+summary: Boosts or cuts layer B's slice {n} by up to 12 dB, or lowers it by up to 24.
+keywords: [layer, slice, gain, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Pan
+kind: pluginParam
+param: 89
+title: Slice {n} pan
+summary: Places slice {n} left or right.
+keywords: [slice, pan]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Pan
+kind: pluginParam
+param: 1158
+title: Layer B slice {n} pan
+summary: Places layer B's slice {n} left or right.
+keywords: [layer, slice, pan]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Pitch
+kind: pluginParam
+param: 90
+title: Slice {n} pitch
+summary: Retunes slice {n} by up to 24 semitones.
+keywords: [slice, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Pitch
+kind: pluginParam
+param: 1159
+title: Layer B slice {n} pitch
+summary: Retunes layer B's slice {n} by up to 24 semitones.
+keywords: [layer, slice, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Reverse
+kind: pluginParam
+param: 91
+title: Slice {n} reverse
+summary: Plays slice {n} backwards.
+keywords: [slice, reverse]
+tags: [plugins, instruments]
+status: draft
+---
+With reverse all on, it plays forwards.
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Reverse
+kind: pluginParam
+param: 1160
+title: Layer B slice {n} reverse
+summary: Plays layer B's slice {n} backwards.
+keywords: [layer, slice, reverse]
+tags: [plugins, instruments]
+status: draft
+---
+With reverse all on, it plays forwards.
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Cutoff
+kind: pluginParam
+param: 92
+title: Slice {n} cutoff
+summary: Moves the filter's cutoff for slice {n}, up to 5 octaves either way.
+keywords: [slice, cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Cutoff
+kind: pluginParam
+param: 1161
+title: Layer B slice {n} cutoff
+summary: Moves the filter's cutoff for layer B's slice {n}, up to 5 octaves either way.
+keywords: [layer, slice, cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Start
+kind: pluginParam
+param: 93
+title: Slice {n} start
+summary: Starts slice {n} later within its span.
+keywords: [slice, start, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Start
+kind: pluginParam
+param: 1162
+title: Layer B slice {n} start
+summary: Starts layer B's slice {n} later within its span.
+keywords: [layer, slice, start, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Mute
+kind: pluginParam
+param: 94
+title: Slice {n} mute
+summary: Silences slice {n}'s key.
+keywords: [slice, mute]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Mute
+kind: pluginParam
+param: 1163
+title: Layer B slice {n} mute
+summary: Silences layer B's slice {n}'s key.
+keywords: [layer, slice, mute]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}End
+kind: pluginParam
+param: 536
+title: Slice {n} end
+summary: Where slice {n} stops, or at the next cut.
+keywords: [slice, end]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}End
+kind: pluginParam
+param: 1605
+title: Layer B slice {n} end
+summary: Where layer B's slice {n} stops, or at the next cut.
+keywords: [layer, slice, end]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Resonance
+kind: pluginParam
+param: 537
+title: Slice {n} resonance
+summary: Raises or lowers the filter's resonance for slice {n}.
+keywords: [slice, resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Resonance
+kind: pluginParam
+param: 1606
+title: Layer B slice {n} resonance
+summary: Raises or lowers the filter's resonance for layer B's slice {n}.
+keywords: [layer, slice, resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Delay
+kind: pluginParam
+param: 538
+title: Slice {n} delay
+summary: A silence of up to a second before slice {n} starts.
+keywords: [slice, delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Delay
+kind: pluginParam
+param: 1607
+title: Layer B slice {n} delay
+summary: A silence of up to a second before layer B's slice {n} starts.
+keywords: [layer, slice, delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}CutGroup
+kind: pluginParam
+param: 539
+title: Slice {n} cut group
+summary: Slices in the same cut group stop each other; 0 is none.
+keywords: [slice, cut group, choke]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}CutGroup
+kind: pluginParam
+param: 1608
+title: Layer B slice {n} cut group
+summary: Layer B slices in the same cut group stop each other; 0 is none.
+keywords: [layer, slice, cut group, choke]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Key
+kind: pluginParam
+param: 540
+title: Slice {n} key
+summary: The key that plays slice {n}, or automatic.
+keywords: [slice, key, note]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Key
+kind: pluginParam
+param: 1609
+title: Layer B slice {n} key
+summary: The key that plays layer B's slice {n}, or automatic.
+keywords: [layer, slice, key, note]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}Speed
+kind: pluginParam
+param: 880
+title: Slice {n} speed
+summary: Plays slice {n} faster or slower, like tape, from a quarter to four times.
+keywords: [slice, speed, tape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}Speed
+kind: pluginParam
+param: 1925
+title: Layer B slice {n} speed
+summary: Plays layer B's slice {n} faster or slower, like tape, from a quarter to four times.
+keywords: [layer, slice, speed, tape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/slice{n}EnvelopeSet
+kind: pluginParam
+param: 881
+title: Slice {n} envelope set
+summary: Which envelope set slice {n} uses: main or set 2 to 4.
+keywords: [slice, envelope, set]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.slicer]/params/layerBSlice{n}EnvelopeSet
+kind: pluginParam
+param: 1926
+title: Layer B slice {n} envelope set
+summary: Which envelope set layer B's slice {n} uses: main or set 2 to 4.
+keywords: [layer, slice, envelope, set]
+tags: [plugins, instruments]
+status: draft
+---

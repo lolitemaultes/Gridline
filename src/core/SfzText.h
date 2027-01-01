@@ -14,6 +14,11 @@ struct Expanded {
   bool looped = false;                // an #include led back to a file being read: that one was skipped
 };
 
+// K-643: a map stored in a project under its content's name ("Audio/<sha256>.sfz") names what lies beside it, and may
+// have come from another member of a shared project. Every path in it is read as one plain name (its separators become
+// "_", so it leads nowhere) and it includes nothing.
+bool storedMap(const std::string& path);
+
 // An included file is looked for beside the map first, then beside the file that names it. Samples in
 // included files stay relative to the map, as in other SFZ players. False when `path` cannot be read.
 bool expand(const std::string& path, Expanded& out);

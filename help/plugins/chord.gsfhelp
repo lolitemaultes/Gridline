@@ -1,0 +1,101 @@
+--- topic
+id: plugin[gl.chord]
+kind: window
+title: Chord Generator
+summary: Turns each played note into a chord.
+keywords: [chord, harmony, strum, notes]
+tags: [plugins, effects]
+status: draft
+---
+A note effect. Chord picks one of 18 shapes or the song's own chord, and inversion and voicing spread its notes. Strum spaces the notes up to 250 ms apart (upwards, downwards or at random), and an extra bass note an octave below can be added.
+
+--- topic
+id: plugin[gl.chord]/params/chord
+kind: pluginParam
+param: 0
+title: Chord
+summary: The chord each note plays.
+keywords: [chord, type]
+tags: [plugins, instruments]
+status: draft
+---
+Lane chord plays the chord on the song's chord lane where the note starts, built up from the key you play: its bass (or the slash chord's bass) at or below the key, the other tones above it within an octave. Voicing and Bass note still apply. Where the lane has no chord, the key plays on its own.
+
+--- topic
+id: plugin[gl.chord]/params/inversion
+kind: pluginParam
+param: 1
+title: Inversion
+summary: Moves the lowest notes up an octave.
+keywords: [inversion]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chord]/params/voicing
+kind: pluginParam
+param: 2
+title: Voicing
+summary: How the chord's notes are spread: close, drop 2, open or wide.
+keywords: [voicing, spread]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chord]/params/strum
+kind: pluginParam
+param: 3
+title: Strum
+summary: The gap between the chord's notes, up to 250 ms.
+keywords: [strum, delay]
+tags: [plugins, instruments]
+status: draft
+---
+Notes still waiting when the key is let go do not play.
+
+--- topic
+id: plugin[gl.chord]/params/strumDirection
+kind: pluginParam
+param: 4
+title: Strum direction
+summary: Strums up, down, or in random order.
+keywords: [strum, direction]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chord]/params/velocitySpread
+kind: pluginParam
+param: 5
+title: Velocity spread
+summary: Makes each later note of the strum softer.
+keywords: [velocity, spread]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chord]/params/transpose
+kind: pluginParam
+param: 6
+title: Transpose
+summary: Shifts the chord by up to 24 semitones.
+keywords: [transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chord]/params/bassNote
+kind: pluginParam
+param: 7
+title: Bass note
+summary: Adds the root an octave below.
+keywords: [bass, root]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Octave below.

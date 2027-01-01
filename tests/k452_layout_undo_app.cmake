@@ -1,7 +1,6 @@
-# Gridline - undo with a plugin window focused, in every layout (Studio, Clips, Smooth, Tracker), each with
-# its own default key set: a knob drag in the instrument's editor is one undo step, the set's undo chord
-# typed while that window has the keyboard takes it back and its redo chord brings it again. On macOS the
-# Smooth set keeps Command apart from Control, so its chords are Cmd+Z and Cmd+Shift+Z there.
+# Gridline - undo with a plugin window focused, in Studio and Tracker, each with its own default key set:
+# a knob drag in the instrument's editor is one undo step, the set's undo chord typed while that window
+# has the keyboard takes it back and its redo chord brings it again.
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DOUT=<dir> -P k452_layout_undo_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -11,16 +10,13 @@ set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
 file(READ "${DEMO}" demo)
 set(failed 0)
 
-foreach(L studio live logic tracker)
+foreach(L studio tracker)
   set(cfg "${OUT}/cfg_${L}")
   file(MAKE_DIRECTORY "${cfg}/gridline" "${cfg}/home")
   file(WRITE "${cfg}/gridline/settings.json"
        "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layoutDev\": true, \"ui.layout\": \"${L}\", \"keys.profile\": \"${L}\", \"ui.menuStyle\": \"${L}\"}}\n")
   file(WRITE "${cfg}/song.gridline.json" "${demo}")
   set(mod "ctrl")
-  if(CMAKE_HOST_APPLE AND L STREQUAL "logic")
-    set(mod "super")
-  endif()
   file(WRITE "${cfg}/input.txt" "10 plug 0
 12 atparam 0
 14 down 0

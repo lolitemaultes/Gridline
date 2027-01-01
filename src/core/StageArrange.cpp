@@ -342,4 +342,62 @@ std::vector<Pos> arrangePreset(int k, const std::vector<Role>& roles) {
   return out;
 }
 
+namespace {
+// Each role's places round the listener (degrees, + right; distance 0 near .. 1 far), in the order a
+// second and third of the role take them.
+std::vector<RoundPos> roundSlotsOf(Role r) {
+  switch (r) {
+    case Role::LeadVocal: return {{0, 0.10}, {-15, 0.15}, {15, 0.15}};
+    case Role::BackingVocal: return {{-30, 0.35}, {30, 0.35}};
+    case Role::Kick: return {{0, 0.30}};
+    case Role::Bass: return {{0, 0.45}};
+    case Role::Snare: return {{-10, 0.35}};
+    case Role::Clap: return {{10, 0.35}};
+    case Role::Hats: return {{25, 0.40}, {-25, 0.40}};
+    case Role::Perc: return {{-35, 0.50}, {35, 0.50}};
+    case Role::Drums: return {{0, 0.35}};
+    case Role::Keys: return {{-45, 0.45}, {45, 0.45}};
+    case Role::Guitar: return {{-60, 0.50}, {60, 0.50}};
+    case Role::Lead: return {{20, 0.25}, {-20, 0.25}};
+    case Role::Pad: return {{-100, 0.60}, {100, 0.60}, {-75, 0.65}, {75, 0.65}};
+    case Role::Strings: return {{-90, 0.55}, {90, 0.55}};
+    case Role::Brass: return {{-40, 0.50}, {40, 0.50}};
+    case Role::Fx: return {{180, 0.80}, {-150, 0.80}, {150, 0.80}};
+    case Role::Loop: return {{-130, 0.60}, {130, 0.60}};
+    default: return {{-60, 0.50}, {60, 0.50}, {-120, 0.55}, {120, 0.55}};
+  }
+}
+
+double gapDeg(double a, double b) {
+  double d = std::fmod(std::fabs(a - b), 360.0);
+  return d > 180.0 ? 360.0 - d : d;
+}
+}  // namespace
+
+std::vector<RoundPos> arrangeRoundByRole(const std::vector<Role>& roles) {
+  std::vector<RoundPos> out(roles.size());
+  std::map<int, int> used;
+  std::vector<RoundPos> taken;
+  for (size_t i = 0; i < roles.size(); ++i) {
+    const std::vector<RoundPos> slots = roundSlotsOf(roles[i]);
+    const int n = static_cast<int>(slots.size());
+    const int k = used[static_cast<int>(roles[i])]++;
+    RoundPos s = slots[static_cast<size_t>(k % n)];
+    if (k >= n)  // more of a role than it has places: further round, alternating sides
+      s.az = wrapAzimuth(s.az + (k % 2 ? -1.0 : 1.0) * 15.0 * (k / n));
+    // Never two on one point: step round, away from the front; once all the way round, further back.
+    const double dir = s.az >= 0 ? 1.0 : -1.0;
+    for (int guard = 0, steps = 0; guard < 120; ++guard) {
+      bool clash = false;
+      for (const RoundPos& p : taken) clash = clash || (gapDeg(p.az, s.az) < 8.0 && std::fabs(p.depth - s.depth) < 0.05);
+      if (!clash) break;
+      s.az = wrapAzimuth(s.az + dir * 12.0);
+      if (++steps >= 30) steps = 0, s.depth = std::min(1.0, s.depth + 0.12);
+    }
+    out[i] = s;
+    taken.push_back(s);
+  }
+  return out;
+}
+
 }  // namespace gl::stage

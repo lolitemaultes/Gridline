@@ -1,6 +1,7 @@
 // Gridline - K-199: controller rules (see Gamepad.h).
 #include "Gamepad.h"
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace gl::gamepad {
@@ -127,12 +128,41 @@ int noteFor(Button b, bool l1Held, int octave, int root, const std::vector<int>&
   return std::clamp(pitch, 0, 127);
 }
 
+Notches StickScroll::step(int x, int y, double now) {
+  const int ax = std::abs(x), ay = std::abs(y), push = std::max(ax, ay);
+  const int dir = push < kScrollDeadZone ? 0 : ay >= ax ? (y > 0 ? 2 : -2) : (x > 0 ? 1 : -1);
+  if (dir == 0) {
+    dir_ = 0;
+    return {};
+  }
+  if (dir != dir_) next_ = now;
+  dir_ = dir;
+  if (now < next_) return {};
+  const double t = std::min(1.0, static_cast<double>(push - kScrollDeadZone) / (32767 - kScrollDeadZone));
+  next_ = now + 1.0 / (kScrollSlowest + (kScrollFastest - kScrollSlowest) * t * t);
+  return {dir == 1 ? 1 : dir == -1 ? -1 : 0, dir == 2 ? 1 : dir == -2 ? -1 : 0};
+}
+
+ScreenKeyboard::Act ScreenKeyboard::step(bool on, bool typing, double now) {
+  if (on && typing) {
+    last_ = now;
+    if (open_) return Act::None;
+    open_ = true;
+    return Act::Open;
+  }
+  if (!open_ || (on && now - last_ < kKeyboardLinger)) return Act::None;
+  open_ = false;
+  return Act::Close;
+}
+
 std::vector<BindingRow> bindingRows(const std::function<const char*(const std::string&)>& commandLabel) {
   auto name = [&](const std::string& id) -> std::string {
     if (id.empty()) return "";
     if (const char* p = padCommandLabel(id)) return p;
     const char* l = commandLabel(id);
-    return l ? l : id;
+    if (!l) return id;
+    const std::string name = l;  // its name alone ("Command palette: find and run ..." was cut by its column)
+    return name.substr(0, name.find(": "));
   };
   static const char* const degrees[8] = {"Note 1", "Note 2", "Note 3", "Note 4", "Note 5", "Note 6", "Note 7", "Note 8 (octave)"};
   static const Button order[8] = {Button::Left, Button::Down, Button::Right, Button::Up, Button::X, Button::A, Button::B, Button::Y};

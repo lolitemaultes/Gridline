@@ -97,7 +97,7 @@ int exportSamples(App& a, ObjectId channel, const std::string& path) {
   const int n = tp::exportSampleFiles(c->plugin, path, &out);
   if (n == 0) a.notify(i18n::tr("No sample could be written (its file is missing, or the instrument has none)"), true);
   else if (n == 1) a.notify(std::string(i18n::tr("Saved the sample as ")) + fs::u8path(out[0]).filename().u8string());
-  else a.notify(std::to_string(n) + " " + i18n::tr("samples saved in") + " " + fs::u8path(out[0]).parent_path().filename().u8string());
+  else a.notify(i18n::plural(n, "%d sample saved in %s", "%d samples saved in %s", fs::u8path(out[0]).parent_path().filename().u8string()));
   return n;
 }
 

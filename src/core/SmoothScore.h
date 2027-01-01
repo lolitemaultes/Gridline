@@ -55,7 +55,7 @@ std::vector<EventRow> buildEventRows(const Song& s, const Pattern& pat, ObjectId
 
 // ---- Score Editor notation model ----
 
-enum class ClefMode : int { Treble = 0, Bass = 1, Grand = 2 };
+enum class ClefMode : int { Treble = 0, Bass = 1, Grand = 2, Alto = 3, Tenor = 4, Drums = 5 };
 enum class QuantGrid : int { Quarter = 0, Eighth = 1, Sixteenth = 2 };
 
 // Chooses Treble, Bass, or Grand from the pitch range of `notes`.
@@ -68,6 +68,8 @@ Tick quantizeTick(Tick t, int ppq, QuantGrid grid);
 // Circle-of-fifths key signature (-7..+7; negative = flats, positive = sharps) from (root 0..11, tools::scales() index).
 int keySignatureFifths(int root, int scale);
 std::string keySignatureLabel(int root, int scale);
+std::string keySignatureName(int root, int scale);  // the same in the interface language ("D-Dur"), for showing
+std::string keySigns(std::string keyName);  // a key's name with a real sharp or flat sign on its root ("B\xE2\x99\xAD Blues"), for showing
 
 // Diatonic staff steps for key signature accidentals (in standard engraving order).
 // Step convention: C0 = 0, D0 = 1, ..., C4 (middle C) = 28, E4 = 30, G4 = 32, B4 = 34, D5 = 36, F5 = 38.
@@ -82,6 +84,10 @@ struct SpelledPitch {
 SpelledPitch spellPitch(int midiPitch, int keyFifths);
 // Inverse of spellPitch: maps a staff diatonic step to MIDI pitch (0..127) applying the key signature.
 int diatonicToMidi(int diatonicStep, int keyFifths);
+// K-560: `pitch` moved by staff steps: the key's note on the line or space it lands on (0 steps: as it is).
+// `steps` held so that every pitch stays a MIDI pitch.
+int movedBySteps(int pitch, int steps, int keyFifths);
+int clampSteps(const std::vector<int>& pitches, int steps, int keyFifths);
 
 enum class NoteValue : uint8_t {
   Whole = 0,

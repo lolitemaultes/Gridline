@@ -162,6 +162,18 @@ void testPatterns() {
              s.patterns[0].steps.at(s.channels[1].id) == std::vector<uint8_t>({100, 0, 64, 127}),
          "patterns: setSteps (booleans, clamping)");
   expect(f.eval("#project.patterns.notes(1, 3)") == "1", "patterns: notes read");
+  {  // K-687: the fields a script does not name go through it (every field: test_scripting's note fields)
+    const ObjectId pat = s.patterns[0].id, ch = s.channels[2].id;
+    const std::vector<Note> was = s.patterns[0].notes.at(ch);
+    Note n(12, 48, 64, 90);
+    n.program = 5, n.group = 2, n.frac = 0.25f, n.endFrac = -0.5f, n.vib.depth = 40, n.tracker = {1, 0, 200};
+    f.doc.setNotes(pat, ch, {n}, "test");
+    expect(f.run("project.patterns.setNotes(1, 3, project.patterns.notes(1, 3))").empty() && s.patterns[0].notes.at(ch) == std::vector<Note>{n},
+           "patterns: notes read and set again are unchanged");
+    expect(f.run("project.patterns.addNote(1, 3, project.patterns.notes(1, 3)[1])").empty() && s.patterns[0].notes.at(ch) == std::vector<Note>{n, n},
+           "patterns: a note added from one that was read takes everything along");
+    f.doc.setNotes(pat, ch, was, "test");
+  }
   expect(f.eval("project.patterns.notes(1, 3)[1].pitch") == "60", "patterns: note fields");
   expect(f.run("local n = project.patterns.notes(1, 3) n[1].pitch = 64 n[2] = {time = 96, length = 24, pitch = 67}"
                " project.patterns.setNotes(1, 3, n)")

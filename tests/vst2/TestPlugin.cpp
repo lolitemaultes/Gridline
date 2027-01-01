@@ -13,8 +13,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <stdexcept>
 #include "host/vst2/Vst2Abi.h"
+#include "../common/TestEnv.h"
 #include "Probe.h"
 #include "core/Platform.h"
 
@@ -123,6 +126,7 @@ intptr_t dispatch(abi::Effect* e, int32_t op, int32_t index, intptr_t value, voi
   Plugin* p = self(e);
   switch (op) {
     case abi::opClose:
+      if (testEnv("GRIDLINE_TEST_THROW_ON_CLOSE")) throw std::runtime_error("write: Broken pipe");
       delete p;
       return 1;
     case abi::opSetSampleRate:

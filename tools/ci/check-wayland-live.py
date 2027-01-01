@@ -134,7 +134,7 @@ def main():
     home = work / "home"
     home.mkdir()
     env = dict(os.environ, HOME=str(home), GRIDLINE_CONFIG_HOME=str(work / "config"), SDL_AUDIODRIVER="dummy",
-               GRIDLINE_NO_PLUGIN_SCAN="1", GRIDLINE_NO_UPDATE_CHECK="1", GRIDLINE_DEV_DROP_TRACE="1",
+               GRIDLINE_NO_PLUGIN_SCAN="1", GRIDLINE_NO_SUITE_INSTALL="1", GRIDLINE_NO_UPDATE_CHECK="1", GRIDLINE_DEV_DROP_TRACE="1",
                GRIDLINE_TEST_INSTANCE_ENDPOINT=f"gl-live-{os.getpid()}.sock", GRIDLINE_NO_GSETTINGS="1")
     env.pop("GRIDLINE_VIDEO_DRIVER", None)
     env.pop("XDG_ACTIVATION_TOKEN", None)

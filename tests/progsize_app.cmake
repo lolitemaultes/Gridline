@@ -1,8 +1,8 @@
 # Gridline - 0.7.8: progress windows keep one size and one place for their whole life, in the real
-# app (hidden, isolated config and HOME, dummy audio), in all four layouts (Studio, Clips, Smooth,
-# Tracker). Each progress window is driven by a stand-in state (dev-input "progsize show") through
-# 0% to 100%, short, long, empty and path-like names, a stalled job's warning on and off; every frame
-# its rect is printed ("progsize trace on") and must never change while it shows:
+# app (hidden, isolated config and HOME, dummy audio), in Studio and the Tracker. Each progress window
+# is driven by a stand-in state (dev-input "progsize show") through 0% to 100%, short, long, empty and
+# path-like names, a stalled job's warning on and off; every frame its rect is printed ("progsize trace
+# on") and must never change while it shows:
 #   filejob        saving the zipped project (and every file job: data files, bones, render to audio, ...)
 #   render         audio export progress
 #   projectload    opening a project
@@ -134,7 +134,7 @@ function(steady tag ranges)
   endforeach()
 endfunction()
 
-foreach(layout studio live logic tracker)
+foreach(layout studio tracker)
   script(main 20 "${popups}")
   run(${layout} ${layout} 1 "${main_script}")
   steady(${layout} "${main_ranges}")

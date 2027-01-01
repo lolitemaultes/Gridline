@@ -1,9 +1,9 @@
 # The chord lane and the song key
 
-The **chord lane** holds the song's chords: one strip under the ruler, the same in Studio's
-playlist, Smooth and the Clips arrangement. Beside it the song has a **key track**. Together they say
-what every part plays over: the piano roll can show and snap to the chord tones, the melody tool
-writes over them, other views show them, and an ARA plugin is told about them.
+The **chord lane** holds the song's chords: one strip under the ruler in Studio's playlist. Beside
+it the song has a **key track**. Together they say what every part plays over: the piano roll can
+show and snap to the chord tones, the melody tool writes over them, other views show them, and an
+ARA plugin is told about them.
 
 The lane shows once the song has a chord. Before that, show it with **View > Panels > Chord lane >
 Show the chord lane**; **Fold the chord lane** shrinks it to a thin strip (click its name in the
@@ -54,8 +54,8 @@ menu, in **Time markers** or on the lane to open the key editor: pick the key an
 A song that already has key markers can move them onto the key track with **Move key markers to the
 key track** (in the **Time markers** menu). Once the song has a key track, keys are set there.
 
-The key shows wherever Gridline names it (Clips' key box, the Smooth display, the piano roll), always
-from the key track, and flat keys are written with flats.
+The key shows wherever Gridline names it (such as the piano roll), always from the key track, and
+flat keys are written with flats.
 
 ## The chord tool
 
@@ -92,22 +92,70 @@ the pattern as it was.
 
 The piano roll's menu has:
 
-- **Show chord tones**: the rows of the tones of the chord sounding over them are tinted.
-- **Snap to chord tones**: drawn notes land on the nearest tone of the chord over them.
+- **Show chord tones**: the rows of the tones of the chord sounding over them are tinted, and dots on
+  the keyboard mark the tones of the chord under the pointer (or the playhead), the root's a little larger.
+- **Snap to chord tones**: drawn, moved and played notes land on the nearest tone of the chord over them.
+
+The piano roll reads the chords where the pattern plays: the placement it was opened from, else the one
+under the playhead, else its first. The chord stamp's **Chord of the lane** draws the song's chord at the
+clicked time, its bass on the clicked key.
 
 ## Chords in other views
 
-- **Clips**: each scene shows the chords over the bars it covers at the right of its name. A scene's
-  menu has **Type chords for this scene...**.
 - **Tracker**: a chord column beside the pattern shows the song's chords at the pattern's place in the
   song; its heading names the key. Double-click to type chords there, right-click for the chord menu.
-- **Smooth**: the score editor writes the chord symbols over the staff, as a lead sheet does.
+
+## Tools that follow
+
+The chord lane is something tools can read; nothing changes on its own. A song without chords looks and
+plays exactly as before.
+
+**Fit to chords...** (the piano roll's Edit menu, which shows its key, and the Tracker's right-click
+menu on a marked block) moves the selected notes, or all of them, onto the chords where the pattern
+plays. Only pitches change, by at most 6 semitones; lengths, velocities and times stay. Three ways:
+
+- **Keep passing notes** (the default): notes on a beat go to the nearest chord tone; notes between
+  beats only need to be in the key.
+- **Nearest chord tone**: every note goes to the nearest chord tone.
+- **Follow the root**: the notes move with the chord's root from the first chord.
+
+Where a pattern plays in more than one place over different chords, the card asks which place to read,
+and can make a copy for that clip so the others keep the pattern. The fit is one undo step.
+
+**Note effects** on a channel can take their notes from the lane while the song plays:
+
+- **Arpeggiator**, **Notes from**: *Held keys* (as before); *Chord lane*: the chord's tones from your
+  lowest held key up through the whole octaves your keys span; or *Chord lane in held range*: up to your
+  highest held key (at least an octave). A new chord starts on the next step.
+- **Chord Generator**: the last chord type, **Lane chord**, plays the lane's chord voiced from the key
+  you hold, its bass at or below it.
+- **Key Remap**, **Key from**: *Own key*, *Song key* or *Chord tones*.
+
+**Plugins** with a key can take it from the song:
+
+- **Autox**, **Key from**: *Own*, *Song key*, or *Song chords* (the chord's tones first, then the key).
+  A change waits for a pause in the voice, or at most 50 ms, so held notes don't jump.
+- **Plasma**, **Key from**: *Own* or *Song key*; the arpeggiator follows a key change from that exact
+  moment.
+- **Scribe**: **From the song's key** in the scale menu takes the song's key where each take starts.
+
+A new Autox or Plasma in a song that has a key starts on *Song key*; projects and presets saved before
+keep their own key. Plugins follow the lane in Song mode; in Pattern mode they use their own settings.
+VST3 plugins that read chords are told the lane's chord while the song plays; **Send song chords** in a
+plugin's options turns that off for that plugin.
+
+**Next chord**: while a song with chords plays, the lane outlines the next chord in the last beat before
+it, the piano roll's keyboard shows its tones as rings, and the Tracker frames its cell. **View > Chord
+lane > Show next chord** turns these off. The **+** at the end of the lane (or **Suggest a next
+chord...** in its menu) offers three chords that could come next, each with a word on what it does.
 
 ## Export, saving and sharing
 
 **File > Export > Chord track as MIDI file...** writes the chords as a MIDI file. The chords and keys
-are saved with the project. Every change is one undo step and, in a collaboration session, reaches the
-others; their pointers over the lane outline the chord they are on.
+are saved with the project. FL Studio has no chord lane: exporting to FL Studio keeps the settings that
+follow it in the Gridline project only, and the export report counts them. Every change is one undo
+step and, in a collaboration session, reaches the others (Fit to chords and the plugins' settings too;
+View switches stay your own); their pointers over the lane outline the chord they are on.
 
 ## See also
 

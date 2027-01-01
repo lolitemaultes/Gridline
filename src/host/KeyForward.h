@@ -11,6 +11,7 @@
 // turned into USB HID usages (= SDL scancodes) here, without AppKit or SDL.
 #pragma once
 #include <cstdint>
+#include <set>
 #include "../core/Keymap.h"
 
 namespace gl::host {
@@ -66,6 +67,23 @@ class KeyCopies {
  private:
   static constexpr int kUsages = 256;
   bool down_[kUsages] = {};
+};
+// K-558, macOS: the interface passes the keys it does not use on to its container, so only the typing keyboard's
+// keys need a copy (an interface may swallow every key): taken as the key arrives, before the interface gets it. If the
+// interface passes that key on as well, it is not taken twice. Key codes are macOS virtual key codes.
+class MacKeys {
+ public:
+  // A key-down on its way to the interface. True: a copy goes to Gridline.
+  bool arriving(uint16_t code, uint32_t mods, bool textField, bool typingKeys);
+  // A key-down the interface passed on. True: it goes to Gridline (false: Gridline has it already).
+  bool passedOn(uint16_t code);
+  // A key-up. True: Gridline had the key-down, so it gets this too.
+  bool up(uint16_t code);
+  // The keys Gridline still holds, forgotten here (their key-ups are due now).
+  std::set<uint16_t> releaseAll();
+
+ private:
+  std::set<uint16_t> held_, copied_;
 };
 // User 2026-11-21: in the Smooth layout the arrow keys (with or without modifiers) a plugin's window
 // passes on stay with the open instrument instead of reaching the arrangement, where they would select

@@ -7,6 +7,8 @@
 // and a Pixel Tone channel row take them too, BrowserDrop.cpp), decoded on a
 // worker thread and applied on the UI thread as one undo step; reverse /
 // flip / invert / reset, the file name and sizes under the picture.
+#include "app/A11yTree.h"  // K-475 A8c
+#include "app/GsfLive.h"
 #include <algorithm>
 #include "../../core/ThreadName.h"
 #include <atomic>
@@ -207,12 +209,14 @@ void drawPixelToneEditor(App& a, const PluginTarget& t, float W) {
         {"##load", i18n::N_("Load picture..."), i18n::N_("Load a picture: PNG, JPEG, BMP, GIF, TGA, PSD or HDR (or drop one on the picture)")},
         {"##rev", i18n::N_("Reverse"), i18n::N_("Play the picture right to left (mirror it)")},
         {"##flip", i18n::N_("Flip"), i18n::N_("Turn the picture upside down (high rows become low)")},
-        {"##inv", i18n::N_("Invert"), i18n::N_("Colour negative: dark becomes loud, bright becomes quiet")},
+        {"##inv", C_("flip", "Invert"), i18n::N_("Colour negative: dark becomes loud, bright becomes quiet")},
         {"##reset", i18n::N_("Reset"), i18n::N_("Back to the built-in picture")},
     };
+    static const char* const kPicSeg[5] = {"loadPicture", "reverse", "flip", "invert", "reset"};
     for (int k = 0; k < 5; ++k) {
       const B& b = bs[k];
       const bool hit = duskr::button(a, cv, b.id, g.left(k), 54, g.colW(), 24, i18n::tr(b.text), false, true, i18n::tr(b.hint));
+      gsf::live::item(kPicSeg[k]);
       traceRect(b.id + 2, cv.p(g.left(k), 54), cv.p(g.left(k) + g.colW(), 78));
       if (!hit) continue;
       const std::string id = b.id;
@@ -277,6 +281,8 @@ void drawPixelToneEditor(App& a, const PluginTarget& t, float W) {
     const bool fileDrag = pl && (pl->IsDataType("GL_FILE") || pl->IsDataType("GL_ITEM") || pl->IsDataType("GL_FILES"));
     ImGui::SetCursorScreenPos(p0);
     ImGui::InvisibleButton("##picture", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Picture"), dims);  // K-475 A8c: its size as the value
+    gsf::live::item("picture");
     if (ImGui::IsItemHovered() && !fileDrag)
       a.setHint(i18n::tr("Rows are sine partials (top = high), columns are time: red = left level, green = right level, blue bends the pitch. Drop a picture here to load it"));
     // (a custom target over the picture: smaller than the plugin window's, so it wins the drop)
@@ -337,10 +343,11 @@ void drawPixelToneEditor(App& a, const PluginTarget& t, float W) {
   dusk::tintKnob(a, t, cv, PxMaxHeight, g.centre(2), 316, 40, "Max rows", g.colW(), col, false, fmtInt);
   static const char* scales[3] = {"Log", "Linear", "Harmonics"};
   dusk::segSwitch(a, t, cv, PxScale, g.left(3), 316, g.spanW(3, 4), 26, scales, 3);
-  dusk::togglePill(a, t, cv, PxUseBlue, g.left(3), 350, g.colW(), 24, "Blue bends pitch", true, col);
-  dusk::togglePill(a, t, cv, PxGrainy, g.left(4), 350, g.colW(), 24, "Grainy", true, col);
-  dusk::togglePill(a, t, cv, PxLoop, g.left(3), 382, g.colW(), 24, "Loop", true, col);
-  dusk::togglePill(a, t, cv, PxWiden, g.left(4), 382, g.colW(), 24, "Widen", true, col);
+  // K-542: worded switch faces ("Blue bends pitch" was cut beside its pair)
+  dusk::togglePill(a, t, cv, PxUseBlue, g.left(3), 350, g.colW(), 24, "Blue bends pitch", false, col);
+  dusk::togglePill(a, t, cv, PxGrainy, g.left(4), 350, g.colW(), 24, "Grainy", false, col);
+  dusk::togglePill(a, t, cv, PxLoop, g.left(3), 382, g.colW(), 24, "Loop", false, col);
+  dusk::togglePill(a, t, cv, PxWiden, g.left(4), 382, g.colW(), 24, "Widen", false, col);
   {
     char b[160];
     const int n = columnSamples44(ival(st, PxLength));

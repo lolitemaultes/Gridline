@@ -21,6 +21,7 @@
 #include "../../core/I18n.h"
 #include "../../app/EditorZoomUi.h"
 #include "seltmann_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::seltmann::sui {
 
@@ -54,7 +55,7 @@ void deleteRegionUi(App& a, const PluginTarget& t, Ed& e, int region) {
   char lab[64];
   std::snprintf(lab, sizeof lab, "%s %s", i18n::tr("Delete region"), regionName(region).c_str());
   commit(a, t, e, nm, lab);
-  e.selSlice = std::clamp(region == 0 ? 0 : region - 1, 0, std::max(0, static_cast<int>(nm.slices.size()) - 1));
+  e.selSlice = gl::clampSafe(region == 0 ? 0 : region - 1, 0, std::max(0, static_cast<int>(nm.slices.size()) - 1));
   e.selStep = -1;
 }
 
@@ -172,8 +173,8 @@ float pitchChip(App& a, const PluginTarget& t, Ed& e, const char* id, ImVec2 p0,
   // paint: quiet at 0, lit when the slice is pitched
   const ImVec2 q1(p0.x + w, p0.y + h);
   const ImU32 face = zero ? theme::withAlpha(P.well, hv || ac ? 0.95f : 0.75f) : theme::withAlpha(accent(), hv || ac ? 1.0f : 0.88f);
-  dl->AddRectFilled(p0, q1, face, theme::kRadiusSm);
-  if (hv || ac) dl->AddRect(p0, q1, theme::withAlpha(P.paper, 0.8f), theme::kRadiusSm, 0, 1.0f);
+  dl->AddRectFilled(p0, q1, face, theme::kRadiusSmBase);
+  if (hv || ac) dl->AddRect(p0, q1, theme::withAlpha(P.paper, 0.8f), theme::kRadiusSmBase, 0, 1.0f);
   const ImU32 ink = zero ? P.textDim : theme::contrastText(accent());
   textC(dl, a.fontMono, fs, ImVec2((p0.x + q1.x) * 0.5f, (p0.y + q1.y) * 0.5f), ink, s.c_str());
   return w;
@@ -196,7 +197,7 @@ void cutDragTo(App& a, const PluginTarget& t, Ed& e, int cut, double frame) {
   const int n = static_cast<int>(base.slices.size());
   if (e.cutDrag != cut || cut <= 0 || cut >= n || cut >= static_cast<int>(e.m.slices.size())) return;
   SamplePtr smp = sampleOf(e);
-  auto f = static_cast<int64_t>(std::llround(std::clamp(frame, 0.0, static_cast<double>(std::max<int64_t>(1, base.srcFrames)))));
+  auto f = static_cast<int64_t>(std::llround(gl::clampSafe(frame, 0.0, static_cast<double>(std::max<int64_t>(1, base.srcFrames)))));
   if (!ImGui::GetIO().KeyAlt) f = snapFrame(base, smp.get(), f, base.chop.snap);
   Model nm = base;
   if (!resizeCut(nm, cut, f)) nm = base;
@@ -261,7 +262,7 @@ void fillMenu(App& a, const PluginTarget& t, Ed& e, int step) {
       ImGui::PopStyleColor(4);
       if (ImGui::IsItemHovered()) {
         char b[96];
-        std::snprintf(b, sizeof b, "%s %d %s %s", i18n::tr("Step"), step + 1, i18n::tr("plays region"), L.c_str());
+        std::snprintf(b, sizeof b, "%s %d %s %s", i18n::tr(C_("grid step", "Step")), step + 1, i18n::tr("plays region"), L.c_str());  // count-ok (a step's number)
         ui::Tooltip(b);
       }
       ImGui::PopID();
@@ -283,7 +284,7 @@ void regionMenuItems(App& a, const PluginTarget& t, Ed& e, int region) {
       Model probe = e.m;
       const bool ok = splitRegion(probe, region, parts);
       char it[64];
-      std::snprintf(it, sizeof it, "1/%d   %s %d %s", parts, i18n::tr("into"), parts, i18n::tr("equal parts"));
+      std::snprintf(it, sizeof it, "1/%d   %s %d %s", parts, i18n::tr("into"), parts, i18n::tr("equal parts"));  // count-ok (two or more)
       if (ImGui::MenuItem(it, nullptr, false, ok)) splitRegionUi(a, t, e, region, parts);
       if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         std::string tip = L + " " + i18n::tr("keeps the first part; the next parts become") + " ";
@@ -333,12 +334,12 @@ void drawRegionMenu(App& a, const PluginTarget& t, Ed& e) {
   {
     char b[96];
     if (blank) {
-      std::snprintf(b, sizeof b, "%s %d  \xC2\xB7  %s", i18n::tr("Step"), e.menuStep + 1, i18n::tr("blank"));
+      std::snprintf(b, sizeof b, "%s %d  \xC2\xB7  %s", i18n::tr(C_("grid step", "Step")), e.menuStep + 1, i18n::tr("blank"));
     } else {
       const double secs = static_cast<double>(e.m.slices[static_cast<size_t>(region)].end - e.m.slices[static_cast<size_t>(region)].start) /
                           std::max(1.0, e.m.srcRate);
       if (e.menuStep >= 0 && e.menuStep < ns)
-        std::snprintf(b, sizeof b, "%s %d  \xC2\xB7  %s %s  \xC2\xB7  %.3f s", i18n::tr("Step"), e.menuStep + 1, i18n::tr("region"), regionName(region).c_str(), secs);
+        std::snprintf(b, sizeof b, "%s %d  \xC2\xB7  %s %s  \xC2\xB7  %.3f s", i18n::tr(C_("grid step", "Step")), e.menuStep + 1, i18n::tr("region"), regionName(region).c_str(), secs);
       else std::snprintf(b, sizeof b, "%s %s  \xC2\xB7  %.3f s", i18n::tr("Region"), regionName(region).c_str(), secs);
     }
     ImGui::TextDisabled("%s", b);
@@ -597,7 +598,7 @@ void drawSequence(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, co
         Model nm = m;
         Step& st = nm.pattern.steps[static_cast<size_t>(i)];
         st.slot = false;
-        st.src = std::clamp(slice, 0, std::max(0, nSl - 1));
+        st.src = gl::clampSafe(slice, 0, std::max(0, nSl - 1));
         markEdited(nm);
         commit(a, t, e, nm, i18n::N_("Place a region on a step"));
       }
@@ -614,13 +615,13 @@ void drawSequence(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, co
     const bool blankTile = s.src == kRest || k < 0;
     if (hv && !ImGui::IsItemActive() && e.seqDrag < 0 && blankTile) {
       char b[320];
-      std::snprintf(b, sizeof b, "%s %d: %s  \xC2\xB7  %.4g %s\n%s", i18n::tr("Step"), i + 1, i18n::tr("blank"), stepBeats(m.pattern, i), i18n::tr("beats"),
+      std::snprintf(b, sizeof b, "%s %d: %s  \xC2\xB7  %.4g %s\n%s", i18n::tr(C_("grid step", "Step")), i + 1, i18n::tr("blank"), stepBeats(m.pattern, i), i18n::tr("beats"),
                     i18n::tr("Silent, it keeps its place. Right-click to fill it with a region, or drag a region's pad onto it."));
       ui::Tooltip(b);
     } else if (hv && !ImGui::IsItemActive() && e.seqDrag < 0) {
       char b[320];
       const std::string pt = k >= 0 ? pitchText(m.slices[static_cast<size_t>(k)].pitch + s.pitch) : std::string("0");
-      std::snprintf(b, sizeof b, "%s %d: %s %s  \xC2\xB7  %.4g %s%s  \xC2\xB7  %s %s %s\n%s", i18n::tr("Step"), i + 1, i18n::tr("region"),
+      std::snprintf(b, sizeof b, "%s %d: %s %s  \xC2\xB7  %.4g %s%s  \xC2\xB7  %s %s %s\n%s", i18n::tr(C_("grid step", "Step")), i + 1, i18n::tr("region"),
                     k >= 0 ? regionName(k).c_str() : "-", stepBeats(m.pattern, i), i18n::tr("beats"),
                     s.beats > 0 ? (std::string(" (") + i18n::tr("its own length") + ")").c_str() : "", i18n::tr("pitch"), pt.c_str(), i18n::tr("st"),
                     i18n::tr("Click to hear it. Drag to move it. Wheel: this step's pitch (Shift: finer). Right-click: remove it (a blank keeps its place), pitch, split or delete the region."));
@@ -637,7 +638,7 @@ void drawSequence(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, co
       const bool target = pl && pl->IsDataType("GL_SELT_SLICE") && ImGui::IsMouseHoveringRect(q0, q1);
       const bool lit = hv || target;
       const float fade = dragged ? 0.35f : 1.0f;
-      dl->AddRectFilled(q0, q1, theme::withAlpha(theme::mix(P.well, accent(), target ? 0.16f : lit ? 0.06f : 0.0f), fade), theme::kRadius);
+      dl->AddRectFilled(q0, q1, theme::withAlpha(theme::mix(P.well, accent(), target ? 0.16f : lit ? 0.06f : 0.0f), fade), theme::kRadiusBase);
       const ImU32 edgeCol = theme::withAlpha(lit ? accent() : P.textDim, (lit ? 0.95f : 0.5f) * fade);
       const float dash = 4, gap = 3;
       const ImVec2 r0(q0.x + 0.5f, q0.y + 0.5f), r1(q1.x - 0.5f, q1.y - 0.5f);
@@ -661,7 +662,7 @@ void drawSequence(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, co
       }
     } else {
       const ImU32 face = playing ? regionColor(k) : regionFace(k, hv ? 0.42f : sel ? 0.36f : 0.28f);
-      skin::raisedFace(dl, q0, q1, dragged ? theme::withAlpha(face, 0.3f) : face, theme::kRadius);
+      skin::raisedFace(dl, q0, q1, dragged ? theme::withAlpha(face, 0.3f) : face, theme::kRadiusBase);
       if (!playing && !dragged)
         dl->AddRectFilled(ImVec2(q0.x + 1, q1.y - 3), ImVec2(q1.x - 1, q1.y - 1), regionColor(k, 0.95f), 1.0f, ImDrawFlags_RoundCornersBottom);
       if (s.reverse)
@@ -690,8 +691,8 @@ void drawSequence(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, co
     // J-214: a step with its own length carries a small corner mark
     if (s.beats > 0 && q1.x - q0.x >= 12 && !dragged)
       dl->AddTriangleFilled(ImVec2(q1.x - 7, q0.y + 1), ImVec2(q1.x - 1, q0.y + 1), ImVec2(q1.x - 1, q0.y + 7), theme::withAlpha(accent(), 0.95f));
-    if (playing && !dragged) dl->AddRect(ImVec2(q0.x - 1, q0.y - 1), ImVec2(q1.x + 1, q1.y + 1), P.paper, theme::kRadius + 1, 0, 2.0f);
-    else if (sel && !dragged) dl->AddRect(ImVec2(q0.x - 1, q0.y - 1), ImVec2(q1.x + 1, q1.y + 1), accent(), theme::kRadius + 1, 0, 2.0f);
+    if (playing && !dragged) dl->AddRect(ImVec2(q0.x - 1, q0.y - 1), ImVec2(q1.x + 1, q1.y + 1), P.paper, theme::kRadiusBase + 1, 0, 2.0f);
+    else if (sel && !dragged) dl->AddRect(ImVec2(q0.x - 1, q0.y - 1), ImVec2(q1.x + 1, q1.y + 1), accent(), theme::kRadiusBase + 1, 0, 2.0f);
     e.seqCentres.push_back(ImVec2((q0.x + q1.x) * 0.5f, (q0.y + q1.y) * 0.5f));
   }
   // J-214: the rest up to the bar line (once a step has its own length): the loop always restarts
@@ -704,7 +705,7 @@ void drawSequence(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, co
       for (float hx = q0.x - (q1.y - q0.y); hx < q1.x; hx += 7)
         dl->AddLine(ImVec2(hx, q1.y), ImVec2(hx + (q1.y - q0.y), q0.y), theme::withAlpha(P.textDim, 0.16f), 1);
       dl->PopClipRect();
-      dl->AddRect(q0, q1, theme::withAlpha(P.line, 1.0f), theme::kRadius);
+      dl->AddRect(q0, q1, theme::withAlpha(P.line, 1.0f), theme::kRadiusBase);
       const char* rl = i18n::tr("REST");
       if (a.fontMono->CalcTextSizeA(theme::kFontLabel - 1, 1e9f, 0, rl).x + 8 <= q1.x - q0.x)
         textC(dl, a.fontMono, theme::kFontLabel - 1, ImVec2((q0.x + q1.x) * 0.5f, (q0.y + q1.y) * 0.5f), P.textFaint, rl);
@@ -766,9 +767,9 @@ void drawSequence(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, co
         const bool own = m.pattern.steps[static_cast<size_t>(i)].beats > 0;
         char b[320];
         if (ac)
-          std::snprintf(b, sizeof b, "%s %d: %.4g %s", i18n::tr("Step"), i + 1, stepBeats(m.pattern, i), i18n::tr("beats"));
+          std::snprintf(b, sizeof b, "%s %d: %.4g %s", i18n::tr(C_("grid step", "Step")), i + 1, stepBeats(m.pattern, i), i18n::tr("beats"));
         else
-          std::snprintf(b, sizeof b, "%s %d: %.4g %s (%s)\n%s", i18n::tr("Step"), i + 1, stepBeats(m.pattern, i), i18n::tr("beats"),
+          std::snprintf(b, sizeof b, "%s %d: %.4g %s (%s)\n%s", i18n::tr(C_("grid step", "Step")), i + 1, stepBeats(m.pattern, i), i18n::tr("beats"),
                         own ? i18n::tr("its own length") : i18n::tr("default length"),
                         i18n::tr("Drag: this step's length in the sequence; its region stays (Shift: finer, Alt: no snap). Double-click: default length."));
         ui::Tooltip(b);
@@ -791,13 +792,13 @@ void drawSequence(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, co
       const int k = stepSlice(m.pattern, s, nSl);
       const float gw = std::clamp(edge[static_cast<size_t>(e.seqDrag) + 1] - edge[static_cast<size_t>(e.seqDrag)], 22.0f, 80.0f);
       const ImVec2 g0(std::round(mp.x - gw * 0.5f), std::round(by0 - 14)), g1(std::round(mp.x + gw * 0.5f), std::round(by0 + (by1 - by0) * 0.5f - 6));
-      dl->AddRectFilled(ImVec2(g0.x + 2, g0.y + 4), ImVec2(g1.x + 2, g1.y + 5), IM_COL32(0, 0, 0, 80), theme::kRadius + 1);
-      skin::raisedFace(dl, g0, g1, regionColor(k, 0.9f), theme::kRadius);
-      dl->AddRect(g0, g1, P.paper, theme::kRadius, 0, 1.5f);
+      dl->AddRectFilled(ImVec2(g0.x + 2, g0.y + 4), ImVec2(g1.x + 2, g1.y + 5), IM_COL32(0, 0, 0, 80), theme::kRadiusBase + 1);
+      skin::raisedFace(dl, g0, g1, regionColor(k, 0.9f), theme::kRadiusBase);
+      dl->AddRect(g0, g1, P.paper, theme::kRadiusBase, 0, 1.5f);
       textC(dl, a.fontBold, 14, ImVec2((g0.x + g1.x) * 0.5f, (g0.y + g1.y) * 0.5f), theme::contrastText(regionColor(k)), regionName(k).c_str());
     }
     if (!noop) {  // where it lands (drawn over the lifted block)
-      const float cx = std::round(std::clamp(edge[static_cast<size_t>(best)], bx0 + 1, bx1 - 1));
+      const float cx = std::round(gl::clampSafe(edge[static_cast<size_t>(best)], bx0 + 1, bx1 - 1));
       dl->AddLine(ImVec2(cx, by0 - 3), ImVec2(cx, by1 + 3), accent(), 2.5f);
       dl->AddTriangleFilled(ImVec2(cx - 5, by1 + 5), ImVec2(cx + 5, by1 + 5), ImVec2(cx, by1 - 1), accent());
     }

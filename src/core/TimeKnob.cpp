@@ -4,12 +4,15 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include "ClampSafe.h"
 #include "KnobMagnet.h"
 #include "Params.h"
 #include "Song.h"
 #include "../packs/mini/mini.h"
+#include "../packs/modulation/modulation.h"
 #include "../packs/spacefx/spacefx.h"
 #include "PluginParams.h"
+#include "ClampSafe.h"
 
 namespace gl::timeknob {
 
@@ -41,17 +44,34 @@ Spec stepsSpec(double lo, double hi) {
   for (double t : noteTicks(lo * kPpq / 4, hi * kPpq / 4)) s.magnets.push_back(t / (kPpq / 4));
   return s;
 }
+// K-477 rule (user decision 2026-12-18): a knob with the log travel keeps only ticks at least 8 % of the ring
+// apart, taken from the top down (the round values near 0 crowd the bottom sliver: 1, 2, 5 ms ... at 5000 ms).
+void thinTicks(Spec& s, double lo, double hi) {
+  if (!(s.offset > 0) || !(hi > lo)) return;
+  const double span = std::log((hi - lo + s.offset) / s.offset);
+  auto pos = [&](double v) { return std::log((clampSafe(v, lo, hi) - lo + s.offset) / s.offset) / span; };
+  std::vector<double> kept;
+  for (auto it = s.magnets.rbegin(); it != s.magnets.rend(); ++it)
+    if (kept.empty() || pos(kept.back()) - pos(*it) >= kMinTickGap) kept.push_back(*it);
+  std::reverse(kept.begin(), kept.end());
+  s.magnets.swap(kept);
+}
+
 Spec msSpec(double lo, double hi, bool linear) {
   Spec s;
   s.unit = Unit::Ms;
   s.magnets = roundMs(std::max(lo, 1.0), hi);
   if (linear) s.offset = 5, s.quantum = 1;
+  thinTicks(s, lo, hi);
   return s;
 }
-Spec secondsSpec(double lo, double hi) {
+// K-477 rule: a linear one from 0 up spanning at least 0.2 s travels like a wide linear one in ms (a 5 ms offset).
+Spec secondsSpec(double lo, double hi, bool linear = false) {
   Spec s;
   s.unit = Unit::Seconds;
   for (double m : roundMs(lo * 1000, hi * 1000)) s.magnets.push_back(m / 1000);
+  if (linear) s.offset = 0.005;
+  thinTicks(s, lo, hi);
   return s;
 }
 
@@ -92,7 +112,7 @@ std::optional<Spec> classify(const ParamDesc& d, double tempo) {
     const bool linear = d.scale == ParamScale::Linear && d.max - d.min >= 200 && d.min >= 0;
     s = msSpec(d.min, d.max, linear);
   } else if (u == "s" || u == "sec" || u == "seconds") {
-    s = secondsSpec(d.min, d.max);
+    s = secondsSpec(d.min, d.max, d.scale == ParamScale::Linear && d.max - d.min >= 0.2 && d.min >= 0);
   } else if (u == "beats" || u == "beat") {
     s = beatsSpec(d.min, d.max);
   } else if (u == "steps" || u == "step") {
@@ -109,6 +129,14 @@ std::optional<Spec> classify(const ParamDesc& d, double tempo) {
 }
 
 std::optional<Spec> forParam(const std::string& type, int param, double tempo) {
+  if (type == "gl.chord" && param == packs::modulation::ChStrum) {
+    // K-477 H4 review: Strum (0-250 ms, linear seconds) has ticks from 5 ms (1 and 2 ms crowded the start of
+    // the ring and are no strum anyone aims for). Its travel is the time-knob rule's (user 2026-12-18): the even
+    // log curve with a 5 ms offset, like every other linear seconds knob from 0 (time_tick_gaps checks it).
+    Spec s = secondsSpec(0.005, 0.25);
+    s.offset = 0.005, s.quantum = 0.001;  // whole milliseconds on a coarse drag
+    return s;
+  }
   if (type == "gl.delay") {
     if (param == pp::DlyTicks) return ticksSpec(1, 768);
     if (param == pp::DlyTimeMs) return msSpec(1, 3000, false);
@@ -135,13 +163,21 @@ std::optional<Spec> forParam(const std::string& type, int param, double tempo) {
   if (isHostedType(type)) return std::nullopt;
   const PluginInfo* info = findPlugin(type);
   if (!info || param < 0 || static_cast<size_t>(param) >= info->params.size()) return std::nullopt;
-  return classify(info->params[static_cast<size_t>(param)], tempo);
+  const ParamDesc& d = info->params[static_cast<size_t>(param)];
+  std::optional<Spec> s = classify(d, tempo);
+  if (s && type == "gl.furrow") {  // K-541: newer than the K-477 rule, so its knobs with their own travel keep to it too
+    std::vector<double> kept;
+    for (auto it = s->magnets.rbegin(); it != s->magnets.rend(); ++it)
+      if (kept.empty() || toPos(*s, d, kept.back()) - toPos(*s, d, *it) >= kMinTickGap) kept.push_back(*it);
+    s->magnets.assign(kept.rbegin(), kept.rend());
+  }
+  return s;
 }
 
 std::optional<Spec> forParam(const Song& song, ParamId pid) {
   if (const Channel* c = song.channel(pid.owner)) {
     if (pid.index >= kChannelPluginBase && pid.index < kNoteFxBase) return forParam(c->plugin.type, static_cast<int>(pid.index - kChannelPluginBase), song.tempo);
-    if (pid.index >= kNoteFxBase) {  // K-240: a note processor's time controls (an arpeggiator's gate, a strum)
+    if (pid.index >= kNoteFxBase && !isChannelCc(pid.index)) {  // K-240: a note processor's time controls (an arpeggiator's gate, a strum)
       const uint32_t fx = (pid.index - kNoteFxBase) / kNoteFxStride, k = (pid.index - kNoteFxBase) % kNoteFxStride;
       if (fx < c->noteFx.size()) return forParam(c->noteFx[fx].type, static_cast<int>(k), song.tempo);
     }
@@ -158,7 +194,7 @@ std::optional<Spec> forParam(const Song& song, ParamId pid) {
 
 double toPos(const Spec& s, const ParamDesc& d, double v) {
   if (!(s.offset > 0) || !(d.max > d.min)) return d.toNormalized(v);
-  v = std::clamp(v, d.min, d.max);
+  v = gl::clampSafe(v, d.min, d.max);
   return std::clamp(std::log((v - d.min + s.offset) / s.offset) / std::log((d.max - d.min + s.offset) / s.offset), 0.0, 1.0);
 }
 
@@ -170,7 +206,7 @@ double toValue(const Spec& s, const ParamDesc& d, double pos, bool quantise) {
   // a magnet stays exact (no rounding error from the log and back)
   for (double m : s.magnets)
     if (std::fabs(v - m) < 1e-7 * std::max(1.0, std::fabs(m))) v = m;
-  return std::clamp(v, std::min(d.min, d.max), std::max(d.min, d.max));
+  return gl::clampSafe(v, std::min(d.min, d.max), std::max(d.min, d.max));
 }
 
 std::string noteName(double ticks, bool compact) {
@@ -181,7 +217,7 @@ std::string noteName(double ticks, bool compact) {
   if (t <= 0) return {};
   if (t % static_cast<long>(whole) == 0) {
     const long bars = t / static_cast<long>(whole);
-    std::snprintf(b, sizeof b, bars == 1 ? "%ld bar" : "%ld bars", bars);
+    std::snprintf(b, sizeof b, bars == 1 ? "%ld bar" : "%ld bars", bars);  // count-ok: English-only like its "dotted"/"triplet" names, one/many already
     return b;
   }
   for (int den : {2, 4, 8, 16, 32, 64}) {

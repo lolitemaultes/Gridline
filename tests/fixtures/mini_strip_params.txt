@@ -6,6 +6,12 @@ gl.minitrim params 3 width 440
   preset 'Up 6 dB' 0=6
   preset 'Polarity Flip' 1=1 2=1
   preset 'Left Flipped' 1=1
+  preset 'Down 3 dB' 0=-3
+  preset 'Up 2 dB' 0=2
+  preset 'Down 12 dB' 0=-12
+  preset 'Right Flipped' 2=1
+  preset 'Up 1 dB' 0=1
+  preset 'Down 1 dB' 0=-1
 gl.minibreadth params 4 width 440
   0 'Width' '%' 0 2 1 kind 0 scale 0
   1 'Mid' '%' 0 1 1 kind 0 scale 0
@@ -14,7 +20,13 @@ gl.minibreadth params 4 width 440
   preset 'Wide' 0=1.60000002
   preset 'Mono' 0=0
   preset 'Tight Low End' 0=1.29999995 3=150
-  preset 'Narrow Left' 0=0.5 2=-0.400000006
+  preset 'Narrow Left' 0=0.5 2=-0.300000012
+  preset 'Slightly Wide' 0=1.20000005
+  preset 'Very Wide' 0=2
+  preset 'Half Width' 0=0.5
+  preset 'Mono Lows 100' 3=100
+  preset 'Wide, Mono Lows' 0=1.60000002 3=200
+  preset 'Pan Right Wide' 0=1.29999995 2=0.300000012
 gl.miniskew params 3 width 440
   0 'Delay' 'ms' 0.1 40 8 kind 0 scale 1
   1 'Side' '' 0 1 1 kind 2 scale 0 |Left |Right
@@ -23,6 +35,12 @@ gl.miniskew params 3 width 440
   preset 'Subtle' 0=3
   preset 'Right Lead' 0=18 1=0
   preset 'Slap Side' 0=35 2=-0.200000003
+  preset 'Tight' 0=1
+  preset 'Medium Room' 0=6
+  preset 'Left Lead' 0=10 2=0.200000003
+  preset 'Long Slap' 0=40
+  preset 'Wide, Balanced Left' 0=15 2=-0.400000006
+  preset 'Haas Short' 0=5
 gl.miniweave params 4 width 440
   0 'Left to Left' '%' -1 1 1 kind 0 scale 0
   1 'Right to Left' '%' -1 1 0 kind 0 scale 0
@@ -33,16 +51,27 @@ gl.miniweave params 4 width 440
   preset 'Left Only' 1=0 2=1 3=0
   preset 'Right Only' 0=0 1=1
   preset 'Sides Only' 0=0.5 1=-0.5 2=-0.5 3=0.5
+  preset 'Flip Right' 3=-1
+  preset 'Flip Left' 0=-1
+  preset 'Narrow' 0=0.800000012 1=0.200000003 2=0.200000003 3=0.800000012
+  preset 'Wider' 1=-0.25 2=-0.25
+  preset 'Bleed' 1=0.25 2=0.25
 gl.minibands params 5 width 440
   0 'Low' 'dB' -18 18 0 kind 0 scale 0
   1 'Mid' 'dB' -18 18 0 kind 0 scale 0
   2 'High' 'dB' -18 18 0 kind 0 scale 0
   3 'Low Split' 'Hz' 40 1000 250 kind 0 scale 1
   4 'High Split' 'Hz' 1000 12000 2500 kind 0 scale 1
-  preset 'Smile' 0=4 1=-3 2=4
-  preset 'Telephone' 0=-18 1=4 2=-18 3=400 4=3000
+  preset 'Smile' 0=3 1=-3 2=3
+  preset 'Telephone' 0=-18 1=11 2=-18 3=400 4=3000
   preset 'Warmth' 0=3 2=-2
   preset 'Bass Cut' 0=-18 3=120
+  preset 'Bass Boost' 0=3
+  preset 'Mid Scoop' 1=-4
+  preset 'Bright' 2=4
+  preset 'Dark' 2=-6
+  preset 'Vocal Forward' 0=-3 1=3
+  preset 'Loudness' 0=4 1=-1 2=3
 gl.minisieve params 5 width 440
   0 'Type' '' 0 6 0 kind 2 scale 0 |Low pass |High pass |Band pass |Notch |Peak |Low shelf |High shelf
   1 'Cutoff' 'Hz' 20 20000 1000 kind 0 scale 1
@@ -54,16 +83,27 @@ gl.minisieve params 5 width 440
   preset 'Radio Band' 0=2 1=1500 2=1.20000005
   preset 'Presence' 0=4 1=3000 2=1 3=6
   preset 'Air' 0=6 1=9000 3=5
+  preset 'Gentle Low Pass' 1=6000
+  preset 'High Pass 100' 0=1 1=100
+  preset 'Hum Notch' 0=3 1=60 2=4
+  preset 'Warm Shelf' 0=5 1=200 3=3
+  preset 'Soft Top' 0=6 1=6000 3=-4
 gl.minirungs params 5 width 440
   0 'Cutoff' 'Hz' 20 20000 800 kind 0 scale 1
   1 'Resonance' '%' 0 1 0.2 kind 0 scale 0
   2 'Drive' 'dB' 0 36 0 kind 0 scale 0
   3 'Mode' '' 0 3 0 kind 2 scale 0 |LP 24 |LP 12 |Band |HP 24
   4 'Mix' '%' 0 1 1 kind 0 scale 0
-  preset 'Squelch' 0=400 1=0.850000024 2=12
-  preset 'Soft Low' 0=1200 1=0.100000001
+  preset 'Squelch' 0=400 1=0.850000024 2=6
+  preset 'Soft Low' 0=1200 1=0.100000001 2=3
   preset 'Band Talk' 3=2 0=900 1=0.600000024
-  preset 'Screamer' 0=700 1=0.949999988 2=30
+  preset 'Screamer' 0=700 1=0.949999988 2=30 4=0.449999988
+  preset 'Gentle Ladder' 0=3000 1=0.100000001
+  preset 'Resonant Point' 0=1000 1=0.699999988 2=8
+  preset 'Dirty Low' 0=800 2=14 4=0.400000006
+  preset 'High Pass Ladder' 3=3 0=100 1=0.200000003
+  preset 'Warm Twelve' 3=1 0=2000 1=0.200000003 2=4
+  preset 'Band Squeal' 3=2 0=1800 1=0.699999988 2=8 4=0.449999988
 gl.miniscorch params 6 width 440
   0 'Type' '' 0 3 0 kind 2 scale 0 |Low pass |Band pass |High pass |Notch
   1 'Cutoff' 'Hz' 20 20000 1000 kind 0 scale 1
@@ -71,10 +111,16 @@ gl.miniscorch params 6 width 440
   3 'Drive' '%' 0 1 0.3 kind 0 scale 0
   4 'Flavour' '' 0 3 0 kind 2 scale 0 |Soft |Hot |Fold |Lean
   5 'Mix' '%' 0 1 1 kind 0 scale 0
-  preset 'Hot Low' 1=600 2=3 3=0.699999988 4=1
+  preset 'Hot Low' 1=600 2=3 3=0.699999988 4=1 5=0.400000006
   preset 'Folded Band' 0=1 2=5 3=0.800000012 4=2
   preset 'Lean Highs' 0=2 1=2000 3=0.600000024 4=3
   preset 'Clean Notch' 0=3 1=1200 2=2 3=0
+  preset 'Warm Low' 1=1500 3=0
+  preset 'Hot Band' 0=1 1=1000 2=1 3=0.5 4=1 5=0.200000003
+  preset 'Fold Highs' 0=2 1=3000 3=0.400000006 4=2
+  preset 'Gentle Notch' 0=3 1=800 2=1 3=0
+  preset 'Lean Low' 1=900 3=0.5 4=3
+  preset 'Parallel Heat' 1=700 3=0.899999976 4=1 5=0.300000012
 gl.minivowel params 5 width 440
   0 'Open' '%' 0 1 0.5 kind 0 scale 0
   1 'Front' '%' 0 1 0.5 kind 0 scale 0
@@ -86,6 +132,11 @@ gl.minivowel params 5 width 440
   preset 'Aah' 0=0.899999976 1=0.400000006
   preset 'Talk Box' 0=0.600000024 1=0.600000024 2=0.850000024
   preset 'Small Voice' 0=0.400000006 1=0.699999988 3=7
+  preset 'Wide Aah' 0=0.949999988 1=0.600000024
+  preset 'Oh' 0=0.5 1=0.100000001
+  preset 'Ih' 0=0.300000012 1=0.800000012
+  preset 'Low Voice' 3=-7
+  preset 'Soft Talk' 2=0.200000003 4=0.5
 gl.minitines params 6 width 440
   0 'Frequency' 'Hz' 20 8000 220 kind 0 scale 1
   1 'Feedback' '%' -0.95 0.95 0.5 kind 0 scale 0
@@ -97,6 +148,12 @@ gl.minitines params 6 width 440
   preset 'Flutter' 0=3000 1=0.300000012
   preset 'Hollow' 0=400 1=0.600000024 4=1
   preset 'Wide Comb' 0=300 1=0.699999988 3=7
+  preset 'Short Comb' 0=1200 1=0.400000006
+  preset 'Bass Resonance' 0=55 1=0.800000012 2=0.5 5=0.300000012
+  preset 'Bright Ring' 0=2000 1=0.800000012 2=0 5=0.25
+  preset 'Subtract Thin' 0=800 1=0.5 4=1
+  preset 'Light Comb' 0=500 1=0.300000012 5=0.25
+  preset 'Stereo Rings' 0=250 1=0.800000012 3=12 5=0.219999999
 gl.minichime params 5 width 440
   0 'Note' 'note' 24 96 57 kind 0 scale 0
   1 'Decay' 'ms' 5 4000 300 kind 0 scale 1
@@ -107,6 +164,12 @@ gl.minichime params 5 width 440
   preset 'Plucked A' 0=45 1=150
   preset 'Odd Drone' 0=36 3=1 1=3000
   preset 'Glass' 0=84 2=0.899999976 1=900
+  preset 'Low Bell' 0=36 3=2 1=2000
+  preset 'Hollow Pluck' 3=2 1=120
+  preset 'Soft Glass' 0=79 2=0.5 1=600 4=0.300000012
+  preset 'Odd Bells' 0=60 3=1 1=1200
+  preset 'Short Ping' 0=72 1=40
+  preset 'Long Drone' 0=48 1=4000 2=0.300000012
 gl.minipress params 8 width 440
   0 'Threshold' 'dB' -60 0 -18 kind 0 scale 0
   1 'Ratio' 'x' 1 20 4 kind 0 scale 1
@@ -117,26 +180,44 @@ gl.minipress params 8 width 440
   6 'Detect' '' 0 1 0 kind 2 scale 0 |Peak |RMS
   7 'Sidechain' '' 0 1 0 kind 1 scale 0
   preset 'Glue' 0=-20 1=2 2=30 3=200 4=10 5=3
-  preset 'Vocal Even' 0=-24 1=4 2=5 3=80 5=6
-  preset 'Smash' 0=-40 1=20 2=0.5 3=60 4=0 5=18
-  preset 'Slow Lift' 0=-30 1=3 2=80 3=400 5=6 6=1
+  preset 'Vocal Even' 0=-24 1=4 2=5 3=80 5=8
+  preset 'Smash' 0=-30 1=20 2=0.100000001 3=60 4=0 5=17.5
+  preset 'Slow Lift' 0=-20 1=3 2=80 3=400 5=3 6=1
+  preset 'Light Glue' 0=-14 1=1.5 2=30 3=200 4=10 5=1
+  preset 'Drum Punch' 0=-22 1=4 2=20 3=60 5=5
+  preset 'Bass Even' 0=-22 1=3 2=10 3=150 6=1 5=4.5
+  preset 'Vocal Smooth' 0=-20 1=2.5 2=5 3=200 6=1 5=4
+  preset 'Bus Squeeze' 0=-18 1=3 2=30 3=100 5=4
+  preset 'Fast Level' 0=-26 1=6 2=1 3=50 5=12
 gl.miniceiling params 3 width 440
   0 'Input' 'dB' 0 24 0 kind 0 scale 0
   1 'Ceiling' 'dB' -12 0 -0.3 kind 0 scale 0
   2 'Release' 'ms' 1 1000 60 kind 0 scale 1
-  preset 'Loud' 0=8
+  preset 'Loud' 0=8 1=-1.5
   preset 'Safe Peaks' 1=-1
-  preset 'Pumping' 0=14 2=20
-  preset 'Gentle' 0=4 2=300
+  preset 'Pumping' 0=14 1=-1.5 2=20
+  preset 'Gentle' 0=1.5 2=300
+  preset 'Light Ceiling' 0=2 1=-1
+  preset 'Medium Ceiling' 0=3.5 1=-1
+  preset 'Hard Ceiling' 0=10 1=-2 2=30
+  preset 'Drum Peaks' 0=2 2=10
+  preset 'Slow Loud' 0=8 1=-1.5 2=500
+  preset 'Low Ceiling' 0=4 1=-6
 gl.minishear params 4 width 440
   0 'Drive' 'dB' 0 24 0 kind 0 scale 0
   1 'Ceiling' 'dB' -24 0 0 kind 0 scale 0
   2 'Softness' '%' 0 1 0.2 kind 0 scale 0
   3 'Output' 'dB' -24 12 0 kind 0 scale 0
-  preset 'Hard Edge' 0=6 2=0
-  preset 'Round Edge' 0=6 2=0.800000012
-  preset 'Drum Bus' 0=4 2=0.400000006
-  preset 'Crunch' 0=18 2=0 3=-10
+  preset 'Hard Edge' 0=6 2=0 3=-6
+  preset 'Round Edge' 0=6 2=0.800000012 3=-5.5
+  preset 'Drum Bus' 0=4 2=0.400000006 3=-4
+  preset 'Crunch' 0=18 2=0 3=-15
+  preset 'Light Clip' 0=2 2=0.5 3=-2
+  preset 'Medium Clip' 0=8 2=0.300000012 3=-7
+  preset 'Soft Saturation' 0=10 2=1 3=-9
+  preset 'Bass Clip' 0=6 2=0.600000024 3=-5
+  preset 'Snare Clip' 0=9 2=0 3=-7
+  preset 'Low Ceiling' 1=-6 3=0
 gl.minipack params 6 width 440
   0 'Threshold' 'dB' -48 0 -12 kind 0 scale 0
   1 'Amount' '%' 0 2 1 kind 0 scale 0
@@ -146,8 +227,14 @@ gl.minipack params 6 width 440
   5 'Detect' '' 0 1 0 kind 2 scale 0 |Peak |RMS
   preset 'Level Out' 0=-18
   preset 'Flatten' 0=-30 1=1.60000002
-  preset 'Breathe' 1=0.600000024 3=300
+  preset 'Breathe' 1=0.5 3=300
   preset 'Inverted' 0=-24 1=2
+  preset 'Gentle Level' 1=0.5
+  preset 'Vocal Level' 0=-20 5=1
+  preset 'Hard Flatten' 0=-24 1=1.5
+  preset 'Fast Pack' 0=-20 2=0 3=20
+  preset 'Slow Pack' 0=-18 3=800
+  preset 'Unlinked' 0=-18 4=0
 gl.minispan params 6 width 440
   0 'Low Threshold' 'dB' -70 0 -45 kind 0 scale 0
   1 'Low Amount' '%' -1 1 0 kind 0 scale 0
@@ -159,6 +246,12 @@ gl.minispan params 6 width 440
   preset 'Tame Peaks' 2=-10 3=4
   preset 'Both Ends' 1=0.5 3=3
   preset 'Expand Noise' 0=-50 1=-0.800000012
+  preset 'Gentle Lift' 1=0.300000012
+  preset 'Hard Peak Tamer' 2=-12 3=10
+  preset 'Upward Glue' 0=-35 1=0.800000012
+  preset 'Gate Low' 0=-40 1=-1
+  preset 'Both Ends Strong' 1=0.800000012 3=6
+  preset 'Fast Both' 4=1 1=0.400000006 3=3
 gl.minilatch params 8 width 440
   0 'Threshold' 'dB' -80 0 -40 kind 0 scale 0
   1 'Hysteresis' 'dB' 0 20 6 kind 0 scale 0
@@ -172,16 +265,28 @@ gl.minilatch params 8 width 440
   preset 'Noise Floor' 0=-55 5=-24 4=300
   preset 'Duck' 0=-30 5=-18 6=1
   preset 'Choppy' 0=-20 3=1 4=5
+  preset 'Soft Gate' 5=-12 4=200
+  preset 'Kick Gate' 0=-24 3=20 4=60
+  preset 'Vocal Gate' 0=-45 3=50 4=250 5=-30
+  preset 'Hard Chop' 0=-15 3=1 4=5
+  preset 'Long Hold' 0=-10 3=400 4=500
+  preset 'Gentle Duck' 0=-35 5=-1.5 6=1
 gl.minipunch params 5 width 440
   0 'Attack' '%' -1 1 0 kind 0 scale 0
   1 'Sustain' '%' -1 1 0 kind 0 scale 0
   2 'Speed' 'times' 0.25 4 1 kind 0 scale 1
   3 'Output' 'dB' -24 12 0 kind 0 scale 0
   4 'Clip' '' 0 1 0 kind 1 scale 0
-  preset 'Snap Up' 0=0.600000024
+  preset 'Snap Up' 0=0.400000006 3=-3.5
   preset 'Tighten' 1=-0.600000024
   preset 'Room Bloom' 0=-0.200000003 1=0.699999988
-  preset 'Smack' 0=1 3=-3 4=1
+  preset 'Smack' 0=0.400000006 3=-3 4=1
+  preset 'Light Snap' 0=0.200000003 3=-1.5
+  preset 'Slow Snap' 0=0.400000006 2=0.5 3=-3
+  preset 'Dry Room' 1=-0.800000012
+  preset 'Long Tails' 1=0.5
+  preset 'Soft Attack' 0=-0.349999994
+  preset 'Fast Punch' 0=0.300000012 2=2 3=-3.5
 gl.miniburn params 6 width 440
   0 'Drive' 'dB' 0 36 12 kind 0 scale 0
   1 'Type' '' 0 5 0 kind 2 scale 0 |Warm |Tube |Hard |Fold |Sine |Step
@@ -189,22 +294,32 @@ gl.miniburn params 6 width 440
   3 'Tone' '%' -1 1 0 kind 0 scale 0
   4 'Output' 'dB' -24 12 0 kind 0 scale 0
   5 'Mix' '%' 0 1 1 kind 0 scale 0
-  preset 'Warm Tape' 0=8
-  preset 'Tube Edge' 0=18 1=1 2=0.200000003
-  preset 'Wavefolder' 0=20 1=3
-  preset 'Sine Grit' 0=14 1=4
-  preset 'Low Steps' 0=10 1=5 5=0.600000024
+  preset 'Warm Tape' 0=8 4=-7
+  preset 'Tube Edge' 0=18 1=1 2=0.200000003 4=-14
+  preset 'Wavefolder' 0=20 1=3 4=-15
+  preset 'Sine Grit' 0=14 1=4 4=-12
+  preset 'Low Steps' 0=10 1=5 5=0.600000024 4=-8
+  preset 'Light Tape' 0=4 4=-3
+  preset 'Hard Clip' 1=2 0=14 4=-12
+  preset 'Bias Grit' 0=12 2=0.5 4=-10
+  preset 'Dark Tube' 1=1 0=12 3=-0.600000024 4=-9
+  preset 'Parallel Warm' 0=20 5=0.300000012 4=-10
 gl.minibend params 5 width 440
   0 'Shape' '' 0 5 0 kind 2 scale 0 |Smooth S |Steep S |Steps |Ripple |Lean |Bounce
   1 'Amount' '%' 0 1 0.5 kind 0 scale 0
   2 'Drive' 'dB' -6 24 0 kind 0 scale 0
   3 'Edge' '' 0 2 0 kind 2 scale 0 |Clamp |Mirror |Wrap
   4 'Mix' '%' 0 1 1 kind 0 scale 0
-  preset 'Soft S' 1=0.699999988
-  preset 'Steep' 0=1 1=1 2=6
+  preset 'Soft S' 1=0.699999988 2=-6
+  preset 'Steep' 0=1 1=0.5 2=-6
   preset 'Stairs' 0=2 1=0.800000012
-  preset 'Ripple Fold' 0=3 2=12 3=1
-  preset 'Bounce Wrap' 0=5 2=8 3=2
+  preset 'Ripple Fold' 0=3 2=-3 3=1
+  preset 'Bounce Wrap' 0=5 2=1 3=2
+  preset 'Gentle S' 1=0.300000012 2=-6
+  preset 'Lean Curve' 0=4 1=0.600000024
+  preset 'Fine Steps' 0=2 1=0.400000006
+  preset 'Mirror Fold' 0=3 3=1 2=3 4=0.5
+  preset 'Steep Blend' 0=1 1=0.300000012 2=-6 4=0.300000012
 gl.miniwarp params 5 width 440
   0 'Drive' '%' 0 1 0.3 kind 0 scale 0
   1 'Tone' 'Hz' 20 10000 600 kind 0 scale 1
@@ -214,7 +329,13 @@ gl.miniwarp params 5 width 440
   preset 'Brighten' 0=0.300000012 1=2000
   preset 'Growl' 0=0.800000012 1=200
   preset 'Wide Warp' 0=0.5 3=0.800000012
-  preset 'Edge' 0=1 1=6000 4=0.699999988
+  preset 'Edge' 0=1 1=6000 4=0.400000006
+  preset 'Subtle Warm' 0=0.150000006 1=1000
+  preset 'Bass Growl' 0=0.600000024 1=120
+  preset 'Bias Fuzz' 0=0.699999988 2=0.100000001
+  preset 'Wide Edge' 0=0.5 3=0.5 1=4000
+  preset 'Half Mix' 0=0.800000012 4=0.5
+  preset 'Air Drive' 0=0.400000006 1=8000
 gl.minicrumble params 6 width 440
   0 'Rate' 'Hz' 200 48000 12000 kind 0 scale 1
   1 'Bits' 'bits' 1 16 16 kind 0 scale 0
@@ -226,6 +347,12 @@ gl.minicrumble params 6 width 440
   preset 'Phone Grit' 0=4000 1=10 3=0.600000024
   preset 'Broken' 0=1500 1=4 2=0.699999988
   preset 'Dusty' 0=18000 1=12 4=0.5 5=0.699999988
+  preset 'Twelve Bit' 1=12
+  preset 'Six Bit' 1=6
+  preset 'Low Rate' 0=8000
+  preset 'Jitter Rate' 0=6000 2=0.400000006
+  preset 'Smooth Lo-fi' 0=10000 1=10 3=0.5
+  preset 'Light Dust' 1=14 4=0.300000012 5=0.5
 gl.miniclang params 6 width 440
   0 'Frequency' 'Hz' 1 5000 220 kind 0 scale 1
   1 'Shape' '' 0 3 0 kind 2 scale 0 |Sine |Triangle |Square |Ramp
@@ -235,18 +362,29 @@ gl.miniclang params 6 width 440
   5 'Mix' '%' 0 1 1 kind 0 scale 0
   preset 'Robot' 0=90
   preset 'Bell Tone' 0=740 2=0.200000003
-  preset 'Tremble' 0=6 2=0.5
-  preset 'Square Clank' 0=330 1=2
+  preset 'Tremble' 0=6 2=0.5 5=0.600000024
+  preset 'Square Clank' 0=330 1=2 5=0.550000012
   preset 'Wide Metal' 0=500 3=0.600000024
+  preset 'Low Ring' 0=60
+  preset 'Sweet Ring' 0=440 2=0.400000006 5=0.5
+  preset 'Triangle Bell' 0=600 1=1
+  preset 'Ramp Metal' 0=250 1=3 5=0.5
+  preset 'Slow Tremor' 0=3 2=0.699999988 5=0.5
 gl.minislide params 4 width 440
   0 'Shift' 'Hz' -2000 2000 0 kind 0 scale 0
   1 'Stereo' 'Hz' 0 100 0 kind 0 scale 0
   2 'Feedback' '%' 0 0.9 0 kind 0 scale 0
   3 'Mix' '%' 0 1 1 kind 0 scale 0
-  preset 'Detune Wide' 1=6 3=0.5
-  preset 'Rising Loop' 0=40 2=0.699999988 3=0.5
+  preset 'Detune Wide' 1=6 3=0.349999994
+  preset 'Rising Loop' 0=40 2=0.600000024 3=0.5
   preset 'Inharmonic' 0=300
   preset 'Down Grime' 0=-150 2=0.300000012
+  preset 'Slight Shift' 0=5 3=0.5
+  preset 'Up Shift' 0=120
+  preset 'Down Shift' 0=-80
+  preset 'Wide Detune' 1=15 3=0.400000006
+  preset 'Falling Loop' 0=-30 2=0.699999988 3=0.5
+  preset 'Metal Shift' 0=700 3=0.5
 gl.miniinterval params 5 width 440
   0 'Pitch' 'st' -24 24 0 kind 0 scale 0
   1 'Fine' 'ct' -100 100 0 kind 0 scale 0
@@ -258,6 +396,11 @@ gl.miniinterval params 5 width 440
   preset 'Fifth Blend' 0=7 4=0.5
   preset 'Thick Detune' 1=12 2=40 4=0.5
   preset 'Grain Shimmer' 0=12 3=0.600000024 4=0.400000006
+  preset 'Fifth Up' 0=7
+  preset 'Fourth Down' 0=-5
+  preset 'Octave Blend' 0=12 4=0.400000006
+  preset 'Sub Octave Blend' 0=-12 4=0.5
+  preset 'Light Detune' 1=8 4=0.400000006
 gl.minidouble params 6 width 440
   0 'Delay' 'ms' 1 40 8 kind 0 scale 1
   1 'Depth' 'ms' 0 20 3 kind 0 scale 0
@@ -269,16 +412,28 @@ gl.minidouble params 6 width 440
   preset 'Vibrato' 0=3 1=2 2=5 5=1
   preset 'Doubler' 0=25 1=1 2=0.200000003
   preset 'Thin Shimmer' 0=2 1=1.5 2=1.5 3=1
+  preset 'Gentle Chorus' 1=2 2=0.400000006
+  preset 'Wide Chorus' 3=1 1=4 4=1
+  preset 'Slow Lush' 3=2 1=8 2=0.150000006
+  preset 'Fast Shimmer' 1=1 2=3
+  preset 'Slap Double' 0=35 1=0.5
+  preset 'Deep Vibrato' 0=4 1=4 2=5 5=1
 gl.minicrowd params 5 width 440
   0 'Voices' '' 2 12 6 kind 0 scale 0
   1 'Detune' '%' 0 1 0.3 kind 0 scale 0
   2 'Spread' '%' 0 1 0.6 kind 0 scale 0
   3 'Motion' '' 0 1 0 kind 2 scale 0 |Drift |Swirl
   4 'Mix' '%' 0 1 0.6 kind 0 scale 0
-  preset 'Choir Room' 0=8 1=0.25
+  preset 'Choir Room' 0=8 1=0.25 4=0.5
   preset 'Wall' 0=12 1=0.600000024 2=1
   preset 'Subtle Width' 0=4 1=0.100000001
   preset 'Swirl' 3=1 1=0.400000006
+  preset 'Small Group' 0=3 1=0.150000006
+  preset 'Big Crowd' 0=10 1=0.400000006 4=0.5
+  preset 'Tight Unison' 0=6 1=0.0500000007 2=0.300000012 4=0.449999988
+  preset 'Wide Unison' 0=6 1=0.200000003 2=1
+  preset 'Swirl Wall' 0=12 1=0.5 3=1
+  preset 'Light Blend' 4=0.300000012
 gl.minijet params 6 width 440
   0 'Delay' 'ms' 0.1 10 1 kind 0 scale 1
   1 'Depth' '%' 0 1 0.5 kind 0 scale 0
@@ -290,6 +445,12 @@ gl.minijet params 6 width 440
   preset 'Metallic' 0=3 3=-0.850000024
   preset 'Slow Wash' 2=0.0500000007 1=0.899999976
   preset 'Fast Wobble' 2=6 1=0.300000012 3=0.200000003
+  preset 'Gentle Flange' 1=0.300000012 3=0.300000012
+  preset 'Deep Jet' 1=0.899999976 3=0.899999976 2=0.0799999982
+  preset 'Negative Flange' 3=-0.600000024
+  preset 'Fast Flange' 2=2 1=0.400000006
+  preset 'Wide Flange' 4=1
+  preset 'Short Metal' 0=0.300000012 3=0.600000024 5=0.25
 gl.miniorbit params 7 width 440
   0 'Stages' '' 0 4 1 kind 2 scale 0 |2 |4 |6 |8 |12
   1 'Centre' 'Hz' 50 8000 700 kind 0 scale 1
@@ -300,8 +461,14 @@ gl.miniorbit params 7 width 440
   6 'Mix' '%' 0 1 0.5 kind 0 scale 0
   preset 'Deep Twelve' 0=4 4=0.600000024
   preset 'Slow Swirl' 3=0.0799999982 2=0.899999976
-  preset 'Bubbles' 0=0 3=3 4=0.699999988
+  preset 'Bubbles' 0=0 3=3 4=0.649999976
   preset 'Notch Sweep' 0=3 4=-0.5 3=0.200000003
+  preset 'Gentle Phase' 2=0.400000006 4=0.100000001
+  preset 'Four Stage' 0=1 3=0.300000012
+  preset 'Eight Deep' 0=3 4=0.5
+  preset 'Fast Swirl' 3=2
+  preset 'Low Centre' 1=300
+  preset 'Wide Stereo' 5=1
 gl.miniecho params 8 width 440
   0 'Time' 'ms' 1 2000 300 kind 0 scale 1
   1 'Sync' '' 0 1 1 kind 1 scale 0
@@ -315,6 +482,12 @@ gl.miniecho params 8 width 440
   preset 'Slapback' 1=0 0=90 3=0.100000001
   preset 'Dub Dark' 2=8 3=0.699999988 5=-0.699999988
   preset 'Ducked Vocal' 6=0.699999988 7=0.400000006
+  preset 'Quarter Echo' 2=8
+  preset 'Dotted Eighth' 2=7 3=0.449999988
+  preset 'Sixteenths' 2=2 3=0.300000012 7=0.25
+  preset 'Bright Ping Pong' 2=5 4=1 5=0.5
+  preset 'Long Dub' 2=8 3=0.800000012 5=-0.400000006 7=0.300000012
+  preset 'Light Slap' 1=0 0=120 3=0 7=0.200000003
 gl.minivolley params 6 width 440
   0 'Time' 'ms' 10 2000 250 kind 0 scale 1
   1 'Ratio' 'times' 0.25 4 1.5 kind 0 scale 1
@@ -326,6 +499,12 @@ gl.minivolley params 6 width 440
   preset 'Cross Chaos' 2=0.800000012 3=1
   preset 'Short Space' 0=40 1=1.29999995 2=0.5
   preset 'Dark Repeats' 0=420 1=0.75 4=-0.600000024 2=0.600000024
+  preset 'Wide Eighths' 0=250 1=1 3=0.600000024
+  preset 'Tight Doubles' 0=60 1=1.20000005 2=0.200000003
+  preset 'Long Spread' 0=600 1=1.5 2=0.5
+  preset 'Bright Repeats' 4=0.5
+  preset 'Ratio Two' 0=200 1=2
+  preset 'Soft Space' 2=0.300000012 5=0.200000003
 gl.minivault params 7 width 440
   0 'Size' '%' 0 1 0.5 kind 0 scale 0
   1 'Decay' 's' 0.2 30 2.5 kind 0 scale 1
@@ -339,6 +518,11 @@ gl.minivault params 7 width 440
   preset 'Cathedral' 0=1 1=9 2=0.300000012
   preset 'Dark Plate' 0=0.400000006 1=2 2=0.800000012 5=0
   preset 'Endless' 0=0.800000012 1=30 6=0.5
+  preset 'Tight Room' 0=0.200000003 1=0.5 6=0.200000003
+  preset 'Bright Hall' 0=0.699999988 1=2.5 2=0.100000001
+  preset 'Vocal Plate' 0=0.400000006 1=1.5 2=0.5 3=30
+  preset 'Drum Room' 0=0.300000012 1=0.699999988 5=0.600000024
+  preset 'Long Pad Space' 0=0.899999976 1=6 6=0.400000006
 gl.minirewind params 5 width 440
   0 'Length' 'ms' 30 2000 250 kind 0 scale 1
   1 'Sync' '' 0 1 1 kind 1 scale 0
@@ -349,6 +533,12 @@ gl.minirewind params 5 width 440
   preset 'Bar Rewind' 2=4
   preset 'Free 120 ms' 1=0 0=120
   preset 'Soft Halves' 2=3 3=0.400000006 4=0.5
+  preset 'Sixteenth Stutter' 2=0 4=0.5
+  preset 'Quarter Repeat' 2=2 4=0.600000024
+  preset 'Soft Eighths' 2=1 3=0.300000012 4=0.5
+  preset 'Free 60 ms' 1=0 0=60 4=0.5
+  preset 'Free 400 ms' 1=0 0=400 4=0.5
+  preset 'Half Bar' 2=3 4=0.699999988
 gl.minihalt params 4 width 440
   0 'Run' '' 0 1 1 kind 1 scale 0
   1 'Stop Time' 'ms' 20 4000 600 kind 0 scale 1
@@ -358,6 +548,12 @@ gl.minihalt params 4 width 440
   preset 'Slow Down' 1=2500 3=0.5
   preset 'Spin Up' 2=1200
   preset 'Brake' 1=400 3=3
+  preset 'Very Quick Stop' 1=60
+  preset 'Long Stop' 1=4000
+  preset 'Fast Start' 2=60
+  preset 'Slow Start' 2=3000
+  preset 'Soft Curve' 3=0.300000012
+  preset 'Hard Curve' 3=4
 gl.minipulse params 22 width 440
   0 'Step 1' '' 0 1 1 kind 1 scale 0
   1 'Step 2' '' 0 1 0 kind 1 scale 0
@@ -386,3 +582,8 @@ gl.minipulse params 22 width 440
   preset 'Soft Pump' 0=0 1=1 2=1 3=1 4=0 5=1 6=1 7=1 8=0 9=1 10=1 11=1 12=0 13=1 14=1 15=1 17=30 18=120 19=-12
   preset 'Stutter' 0=1 1=1 2=1 3=0 4=1 5=1 6=1 7=0 8=1 9=1 10=1 11=0 12=1 13=1 14=0 15=0 16=4 18=10
   preset 'Swung Eighths' 0=1 1=0 2=1 3=0 4=1 5=0 6=1 7=0 8=1 9=0 10=1 11=0 12=1 13=0 14=1 15=0 16=0 20=0.5
+  preset 'Four on the Floor' 0=1 1=0 2=0 3=0 4=1 5=0 6=0 7=0 8=1 9=0 10=0 11=0 12=1 13=0 14=0 15=0
+  preset 'Off Beats' 0=0 1=0 2=1 3=0 4=0 5=0 6=1 7=0 8=0 9=0 10=1 11=0 12=0 13=0 14=1 15=0 19=-6
+  preset 'Gentle Chop' 0=1 1=1 2=0 3=1 4=1 5=1 6=0 7=1 8=1 9=1 10=0 11=1 12=1 13=1 14=0 15=1 19=-9
+  preset 'Busy Gate' 0=1 1=0 2=1 3=1 4=1 5=0 6=1 7=1 8=1 9=0 10=1 11=1 12=1 13=0 14=1 15=1
+  preset 'Triplet Gate' 0=1 1=1 2=0 3=1 4=1 5=0 6=1 7=1 8=0 9=1 10=1 11=0 12=1 13=1 14=0 15=1 16=1 19=-15 17=5

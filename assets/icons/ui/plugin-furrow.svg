@@ -1,0 +1,5 @@
+<!-- Gridline original (GPL-3.0), drawn on the 24-unit grid by tools/wordmarks: three waves in the plugin tile (Furrow). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><title>Furrow</title>
+<path id="mark-1" d="M5.6 0H18.4A5.6 5.6 0 0 1 24 5.6V18.4A5.6 5.6 0 0 1 18.4 24H5.6A5.6 5.6 0 0 1 0 18.4V5.6A5.6 5.6 0 0 1 5.6 0Z" fill="#FF53A9"/>
+<path id="cut-2" d="M 5 7.5 C 7.33 4.9 9.67 4.9 12 7.5 S 16.67 10.1 19 7.5 M 5 12 C 7.33 9.4 9.67 9.4 12 12 S 16.67 14.6 19 12 M 5 16.5 C 7.33 13.9 9.67 13.9 12 16.5 S 16.67 19.1 19 16.5" fill="none" stroke="#353D42" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

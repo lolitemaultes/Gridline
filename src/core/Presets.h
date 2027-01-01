@@ -25,6 +25,11 @@ struct PresetEntry {
 
 std::string presetRoot(const std::string& configDir);
 
+// The folder of a plugin type's presets under <root>: the type, with the characters a folder name
+// cannot hold on some system (an installed plugin's ':', an AU's or LV2's '/') written as %XX, and
+// back. A built-in's type is its folder name unchanged.
+std::string presetTypeFolder(const std::string& type);
+std::string presetTypeOfFolder(const std::string& folder);
 // All presets for a plugin type, recursively, sorted by folder then name.
 std::vector<PresetEntry> listPresets(const std::string& root, const std::string& type);
 bool loadPreset(const std::string& file, const std::string& type, PluginState& out);

@@ -8,15 +8,20 @@
 #include <cstdio>
 #include <string>
 #include <unordered_map>
+#include "ColourKeep.h"  // K-598
+#include "GsfLive.h"
 #include "Look.h"
 #include "XyPadMath.h"
 #include "../core/Params.h"
 #include "App.h"
 #include "Inset.h"
 #include "LayoutAudit.h"
+#include "PlotLine.h"
 #include "PluginSkin.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl::skin {
 
@@ -252,7 +257,7 @@ bool paramBox(App& a, const PluginTarget& t, int param, const Form& F, float x, 
   bool ch = wheel(a, t, param, m.wheelTl, m.wheelSize, k, flags);
   b = bind(a, t, param);
   std::string cap = caption ? std::string(caption) : b.d.name;
-  for (char& c : cap) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  cap = i18n::upper(cap);
   pill(dl, m.pill0, m.pill1, k, cap.c_str(), F.font(8.5f));
   std::string v = value ? std::string(value) : b.d.format(b.val);
   valueStrip(dl, m.row0, m.row1, k, v.c_str(), F.font(8.5f));
@@ -267,7 +272,7 @@ bool toggle(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, co
   bool isOn = b.val >= 0.5 * (b.d.min + b.d.max) && b.val > b.d.min;
   std::string txt = s ? std::string(s) : b.d.name;
   bool pressed = button("##tg", tl, size, k, txt.c_str(), isOn, font);
-  if (ImGui::IsItemHovered()) a.setHint(b.d.name + ": " + (isOn ? "on" : "off") + "   (click to toggle)");
+  if (ImGui::IsItemHovered()) a.setHint(keycaps::fill(isOn ? i18n::N_("%s: on   (click to toggle)") : i18n::N_("%s: off   (click to toggle)"), {b.d.name}));
   if (pressed) a.doc.setParam(b.pid, isOn ? b.d.min : b.d.max, false);
   ImGui::PopID();
   return pressed;
@@ -285,17 +290,18 @@ bool menuBox(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, c
   ImGui::PushID(param);
   ImGui::SetCursorScreenPos(tl);
   bool pressed = ImGui::InvisibleButton("##mb", size);
+  pui::describeParamItem(b.pid);  // K-475
   bool hov = ImGui::IsItemHovered();
   ImGuiIO& io = ImGui::GetIO();
   bool changed = false;
   int n = b.d.choices.empty() ? static_cast<int>(b.d.max - b.d.min) + 1 : static_cast<int>(b.d.choices.size());
   n = std::max(1, n);
-  int cur = std::clamp(static_cast<int>(std::lround(b.val - b.d.min)), 0, n - 1);
+  int cur = gl::clampSafe(static_cast<int>(std::lround(b.val - b.d.min)), 0, n - 1);
   if (hov && io.MouseWheel != 0) {
-    int sel = std::clamp(cur - static_cast<int>(io.MouseWheel), 0, n - 1);
+    int sel = gl::clampSafe(cur - static_cast<int>(io.MouseWheel), 0, n - 1);
     if (sel != cur) a.doc.setParam(b.pid, b.d.min + sel, false), cur = sel, changed = true;
   }
-  if (hov) a.setHint(b.d.name + ": " + b.d.format(b.d.min + cur) + "   (click for the list · wheel steps)");
+  if (hov) a.setHint(keycaps::fill(i18n::N_("%s: %s   (click for the list · wheel steps)"), {b.d.name, b.d.format(b.d.min + cur)}));
   if (pressed) ImGui::OpenPopup("##mbpop");
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p1(tl.x + size.x, tl.y + size.y);
@@ -334,18 +340,18 @@ bool iconSel(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, c
   ImGui::InvisibleButton("##is", size);
   bool hov = ImGui::IsItemHovered();
   ImGuiIO& io = ImGui::GetIO();
-  int cur = std::clamp(static_cast<int>(std::lround(b.val - b.d.min)), 0, count - 1);
+  int cur = gl::clampSafe(static_cast<int>(std::lround(b.val - b.d.min)), 0, count - 1);
   float cell = (horizontal ? size.x : size.y) / count;
   bool changed = false;
   int hovCell = -1;
   if (hov) {
     float off = horizontal ? io.MousePos.x - tl.x : io.MousePos.y - tl.y;
-    hovCell = std::clamp(static_cast<int>(off / cell), 0, count - 1);
+    hovCell = gl::clampSafe(static_cast<int>(off / cell), 0, count - 1);
   }
   if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && hovCell >= 0 && hovCell != cur)
     a.doc.setParam(b.pid, b.d.min + hovCell, false), cur = hovCell, changed = true;
   if (hov && io.MouseWheel != 0) {
-    int sel = std::clamp(cur - static_cast<int>(io.MouseWheel), 0, count - 1);
+    int sel = gl::clampSafe(cur - static_cast<int>(io.MouseWheel), 0, count - 1);
     if (sel != cur) a.doc.setParam(b.pid, b.d.min + sel, false), cur = sel, changed = true;
   }
   if (hov && hovCell >= 0) a.setHint(b.d.name + ": " + b.d.format(b.d.min + hovCell));
@@ -378,7 +384,7 @@ bool stepGrid(App& a, const PluginTarget& t, int first, int count, ImVec2 tl, Im
   ImGuiStorage* st = ImGui::GetStateStorage();
   const ImGuiID kPaint = ImGui::GetID("paint");
   float cw = size.x / count;
-  int hovCell = hov || act ? std::clamp(static_cast<int>((io.MousePos.x - tl.x) / cw), 0, count - 1) : -1;
+  int hovCell = hov || act ? gl::clampSafe(static_cast<int>((io.MousePos.x - tl.x) / cw), 0, count - 1) : -1;
   bool changed = false;
   Bound b0 = bind(a, t, first);
   bool toggles = b0.ok && b0.d.kind == ParamKind::Toggle;
@@ -404,7 +410,7 @@ bool stepGrid(App& a, const PluginTarget& t, int first, int count, ImVec2 tl, Im
   }
   if (hovCell >= 0) {
     Bound bc = bind(a, t, first + hovCell * stride);
-    if (bc.ok) a.setHint(bc.d.name + ": " + bc.d.format(bc.val) + (toggles ? "   (click / drag to paint)" : "   (drag to draw levels)"));
+    if (bc.ok) a.setHint(keycaps::fill(toggles ? i18n::N_("%s: %s   (click / drag to paint)") : i18n::N_("%s: %s   (drag to draw levels)"), {bc.d.name, bc.d.format(bc.val)}));
   }
   ImDrawList* dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(tl, ImVec2(tl.x + size.x, tl.y + size.y), k.panelLo, 3);
@@ -448,7 +454,7 @@ bool xyPad(App& a, const PluginTarget& t, int px, int py, ImVec2 tl, ImVec2 size
     if (std::fabs(vy - by.val) > 1e-12) a.doc.setParam(by.pid, vy, true), changed = true;
     bx = bind(a, t, px), by = bind(a, t, py);
   }
-  if (hov || act) a.setHint(bx.d.name + ": " + bx.d.format(bx.val) + "  ·  " + by.d.name + ": " + by.d.format(by.val) + "   (drag)");
+  if (hov || act) a.setHint(keycaps::fill(i18n::N_("%s: %s  ·  %s: %s   (drag)"), {bx.d.name, bx.d.format(bx.val), by.d.name, by.d.format(by.val)}));
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p1(tl.x + size.x, tl.y + size.y);
   graphWell(dl, tl, p1, k);
@@ -484,6 +490,7 @@ bool envelope(App& a, const PluginTarget& t, const EnvParams& e, ImVec2 tl, ImVe
   ImGui::PushID(e.att * 97 + e.rel + 31000);
   ImGui::SetCursorScreenPos(tl);
   ImGui::InvisibleButton("##env", size);
+  gsf::live::item("envelope");
   bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   ImGuiIO& io = ImGui::GetIO();
   ImGuiStorage* st = ImGui::GetStateStorage();
@@ -550,8 +557,8 @@ bool envelope(App& a, const PluginTarget& t, const EnvParams& e, ImVec2 tl, ImVe
     }
     hot = g;
   }
-  if (hot >= 0 && hot < 5 && bs[hot].ok) a.setHint(bs[hot].d.name + ": " + bs[hot].d.format(bs[hot].val) + "   (drag the handle)");
-  else if (hot == 5 && bsus.ok) a.setHint(bsus.d.name + ": " + bsus.d.format(bsus.val) + "   (drag the level)");
+  if (hot >= 0 && hot < 5 && bs[hot].ok) a.setHint(keycaps::fill(i18n::N_("%s: %s   (drag the handle)"), {bs[hot].d.name, bs[hot].d.format(bs[hot].val)}));
+  else if (hot == 5 && bsus.ok) a.setHint(keycaps::fill(i18n::N_("%s: %s   (drag the level)"), {bsus.d.name, bsus.d.format(bsus.val)}));
   ImDrawList* dl = ImGui::GetWindowDrawList();
   graphWell(dl, tl, p1, k);
   for (int i = 1; i < 4; ++i) dl->AddLine(ImVec2(tl.x + 1, tl.y + size.y * i / 4), ImVec2(p1.x - 1, tl.y + size.y * i / 4), k.graphGrid);
@@ -560,7 +567,7 @@ bool envelope(App& a, const PluginTarget& t, const EnvParams& e, ImVec2 tl, ImVe
   for (int i = 0; i < 6; ++i)
     if (pts[i + 1].x > pts[i].x + 0.5f)
       dl->AddQuadFilled(ImVec2(pts[i].x, yBot), pts[i], pts[i + 1], ImVec2(pts[i + 1].x, yBot), theme::withAlpha(k.graphCurve, 0.14f));
-  dl->AddPolyline(pts, 7, k.graphCurve, 0, 2.0f);
+  ui::plotLine(dl, pts, 7, k.graphCurve, 2.0f);
   for (const H& hh : handles) {
     if (!bs[hh.seg].ok) continue;
     bool on = hot == hh.seg;
@@ -650,6 +657,7 @@ int keyboard(const char* id, ImVec2 tl, ImVec2 size, int lo, int hi, const Skin&
 }
 
 void meter(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, float db, float rangeDb, bool reduction) {
+  colourlog::keep(p0, p1, "meter");
   const Skin k = themed(k_in);
   if (look::styled()) {  // J-129 control style
     look::Meter m;

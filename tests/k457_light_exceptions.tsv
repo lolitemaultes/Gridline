@@ -7,3 +7,4 @@ gl.scratcher	36	72	184	172	the drawn vinyl record on the platter (a picture of a
 gl.splinescratch	96	312	664	48	the patches keyboard: its black keys are piano keys (content, as on the other editors' keyboards)
 gl.keymap	74	198	550	50	the input keyboard's black keys (piano keys: content, as on the other editors' keyboards)
 gl.keymap	74	322	550	50	the output keyboard's black keys (piano keys: content, as on the other editors' keyboards)
+gl.harmor	56	92	400	108	the partials graph (Advanced and Image pages): many high partials drawn close together merge into a dark block (data, as a spectrum; user OK 2026-12-09)

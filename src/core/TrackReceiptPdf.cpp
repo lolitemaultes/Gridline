@@ -2,11 +2,13 @@
 // look: a dark banner with the Gridline mark and wordmark (vectors), white
 // pages, slate text, one warm accent for the parts of the originals used.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <set>
 #include "PdfWriter.h"
+#include "ReceiptSnapshot.h"
 #include "TrackReceipt.h"
 
 namespace gl::receipt {
@@ -166,7 +168,7 @@ struct Page {
   double usable() const { return d.height() - 56 - kTop; }
   bool atTop() const { return y <= kTop + 0.5; }
 
-  void firstPage(const Report& r) {
+  void firstPage(const Report& r, const std::string& date) {
     d.newPage();
     // Banner
     d.fillColor(kBanner);
@@ -175,7 +177,7 @@ struct Page {
     d.fillColor(rgb(0xC9CFD3));
     d.text(d.width() - kM, 44, "TRACK RECEIPT", 9, true, Align::Right);
     d.fillColor(rgb(0x8A9398));
-    d.text(d.width() - kM, 58, today(), 9, false, Align::Right);
+    d.text(d.width() - kM, 58, date.empty() ? today() : date, 9, false, Align::Right);
     y = 112;
     y += wrapped(&d, kM, y, r.project.empty() ? "Untitled" : r.project, 26, true, contentW(), 30, kInk);
     y += 2;
@@ -222,7 +224,7 @@ struct Page {
     for (int i = 0; i < n; ++i) {
       d.selectPage(i);
       d.fillColor(kFaint);
-      d.text(kM, d.height() - 28, "A helper, not legal advice. Check the figures against your license on Tracklib.", 7.5);
+      d.text(kM, d.height() - 28, "A helper, not legal advice. Check the figures against your licence on Tracklib.", 7.5);
       d.text(d.width() - kM, d.height() - 28, "Page " + std::to_string(i + 1) + " of " + std::to_string(n), 7.5, false, Align::Right);
     }
   }
@@ -293,7 +295,31 @@ void timelineBar(Page& w, const Timeline& t, double x, double y, double bw) {
 
 // One song. On an endless page it measures; on a real page it breaks between
 // rows only when the card is taller than a page (the caller keeps it whole otherwise).
-void songCard(Page& w, const SongRow& s, int index) {
+// K-321k: how a song's samples are used, in words (the export's detail).
+std::vector<std::string> detailWords(const DetailCells& c) {
+  std::vector<std::string> out;
+  if (c.plays >= 0) out.push_back("Plays in the song: " + secondsText(c.plays) + " s" + (c.playsPartial ? " (plus uses that are not measured)" : ""));
+  else if (c.playsPartial) out.push_back("Plays in the song: not measured");
+  if (c.heard >= 0) out.push_back("Heard in the mix: " + secondsText(c.heard) + " s");
+  auto lower = [](std::string t) {  // (inside a sentence)
+    if (!t.empty()) t[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(t[0])));
+    return t;
+  };
+  if (!c.basis.empty()) out.push_back("Licence based on: " + lower(c.basis));
+  if (!c.source.empty()) out.push_back("How it is known: " + lower(c.source));
+  std::string how;
+  auto add = [&how](const std::string& t) { how += (how.empty() ? "" : "  \xC2\xB7  ") + t; };
+  if (!c.pitch.empty()) add("pitch " + c.pitch);
+  if (!c.speed.empty()) add("speed " + c.speed);
+  if (c.reversed > 0) add(std::to_string(static_cast<int>(c.reversed)) + "% reversed");
+  if (c.chops > 0) add("chops: " + std::to_string(c.chops));  // (a label: no plural form, the export stays English)
+  if (!c.effects.empty()) add("effects: " + c.effects);
+  if (!how.empty()) out.push_back("Played: " + how);
+  if (c.recognisable >= 0) out.push_back("Recognisable: " + std::to_string(c.recognisable) + " of 100");
+  return out;
+}
+
+void songCard(Page& w, const SongRow& s, int index, const DetailCells* detail = nullptr) {
   pdf::Doc& d = w.d;
   const double x = kM, cw = w.contentW();
   const double lw = cw - 14 - 160;  // header text column (the seconds and the tier sit at the right)
@@ -361,6 +387,22 @@ void songCard(Page& w, const SongRow& s, int index) {
       w.y += rh;
     }
     w.y += 4;
+  }
+  if (detail) {  // K-321k
+    const auto lines = detailWords(*detail);
+    if (!lines.empty()) {
+      w.need(14 + 11);
+      d.fillColor(kDim);
+      d.text(x + 14, w.y + 8, "How each sample is used", 8.5, true);
+      w.y += 13;
+      for (const std::string& l : lines) {
+        const double lh = wrapped(nullptr, 0, 0, l, 8.5, false, cw - 14, 11, kText);
+        w.need(lh);
+        wrapped(&d, x + 14, w.y - 0.5, l, 8.5, false, cw - 14, 11, kText);
+        w.y += lh;
+      }
+      w.y += 6;
+    }
   }
   // stems + fields
   std::string stems;
@@ -469,11 +511,13 @@ void table(Page& w, const std::vector<double>& cols, const std::vector<std::stri
 
 }  // namespace
 
-std::string resultsPdf(const Report& r) {
+std::string resultsPdf(const Report& r) { return resultsPdf(r, ExportOptions{}); }
+
+std::string resultsPdf(const Report& r, const ExportOptions& o) {
   Page w;
   w.project = r.project.empty() ? "Untitled" : r.project;
   w.d.setTitle(w.project + " - Track Receipt");
-  w.firstPage(r);
+  w.firstPage(r, o.date);
   // ---- summary tiles
   int songs = 0, over = 0;
   double secs = 0;
@@ -493,11 +537,11 @@ std::string resultsPdf(const Report& r) {
   const double th = tileHeight(sub);
   statTile(w, kM, w.y, tw, th, "ORIGINAL SONGS", std::to_string(songs), kInk);
   statTile(w, kM + (tw + 10), w.y, tw, th, "SECONDS USED", secondsText(secs) + " s", kInk);
-  statTile(w, kM + 2 * (tw + 10), w.y, tw, th, "LICENSES", std::to_string(songs), kInk, sub);
+  statTile(w, kM + 2 * (tw + 10), w.y, tw, th, "LICENCES", std::to_string(songs), kInk, sub);
   statTile(w, kM + 3 * (tw + 10), w.y, tw, th, "SAMPLE SHARES", r.sharesComplete ? pct(r.totalShare) : "To fill in", r.sharesComplete ? kInk : kFaint);
   w.y += th + 16;
-  w.para("One license per original song covers all of its stems. The time that counts is the time of the original used: loops and "
-         "repeats count once, chopped parts add up, and the same part taken from several stems counts once. A license covers up to "
+  w.para("One licence per original song covers all of its stems. The time that counts is the time of the original used: loops and "
+         "repeats count once, chopped parts add up, and the same part taken from several stems counts once. A licence covers up to "
          "2, 15 or 60 seconds of one song; more than 60 seconds cannot be licensed.",
          9.5, kDim);
   for (const auto& warn : r.warnings) w.para(warn, 9.5, kDanger);
@@ -506,15 +550,48 @@ std::string resultsPdf(const Report& r) {
   if (r.songs.empty()) w.para("No ticked files. Tick the files that are licensed samples in Track Receipt.", 10, kDim);
   int idx = 0;
   for (const SongRow& s : r.songs) {
+    const DetailCells dc = o.detail ? detailCells(r, s) : DetailCells{};
+    const DetailCells* dp = o.detail ? &dc : nullptr;
     Page m;
     m.endless = true;
     m.d.newPage();
     m.y = 0;
-    songCard(m, s, idx);
+    songCard(m, s, idx, dp);
     const double h = m.y;
     if (h <= w.usable()) w.need(h);
     else w.need(120);
-    songCard(w, s, idx++);
+    songCard(w, s, idx++, dp);
+  }
+  // ---- K-321k: not measured, and the changes since a version (with the detail only)
+  if (o.detail) {
+    w.heading("Not measured", 70);
+    const auto lines = notMeasuredLines(r);
+    if (lines.empty()) {
+      w.para("Every use is measured.", 9.5, kDim);
+    } else {
+      w.para("Uses inside a plugin Gridline cannot measure. Each counts as the whole file until you enter the parts or the length it uses; "
+             "the notes its channel plays give a hint.",
+             9.5, kDim);
+      w.y += 4;
+      std::vector<std::vector<std::string>> rows;
+      for (const NotMeasuredLine& l : lines) {
+        std::string hint = "notes played: " + std::to_string(l.notes) + ", " + secondsText(l.noteSeconds) + " s";  // (a label, as above)
+        if (l.atMost > 0) hint += "; at most " + secondsText(l.atMost) + " s of the file";
+        if (!l.standIn.empty()) hint += "; a stand-in for " + l.standIn;
+        rows.push_back({l.song + " \xE2\x80\x93 " + l.file, l.where, hint, l.entered.empty() ? "nothing entered: whole file" : l.entered});
+      }
+      table(w, {0, 0.30, 0.56, 0.80}, {"Song / file", "Where", "What it plays", "Entered"}, rows, 8, 10);
+    }
+    if (o.changes) {
+      w.pageHeader();
+      w.heading("Changes since " + (o.changesFrom.empty() ? std::string("the version compared with") : o.changesFrom), 60);
+      w.para("What changed from the version compared with (before) to these figures (after).", 9.5, kDim);
+      w.y += 4;
+      std::vector<std::vector<std::string>> rows;
+      for (const ChangeLine& l : changeLines(*o.changes)) rows.push_back({l.change, l.item, l.what, l.before, l.after});
+      if (rows.empty()) w.para("Nothing has changed.", 9.5, kDim);
+      else table(w, {0, 0.14, 0.40, 0.58, 0.79}, {"Change", "Song or file", "What", "Before", "After"}, rows, 8.5, 10.5);
+    }
   }
 
   // ---- marker areas: each one as if it were a song of its own
@@ -577,7 +654,7 @@ std::string resultsPdf(const Report& r) {
   double legendH = 15;
   for (const auto& p : parts) legendH += std::max(15.0, wrapped(nullptr, 0, 0, p.first, 8.5, false, nameW, 11, kText) + 4);
   w.heading("Splits when you release", std::max(170.0, legendH) + 40);
-  w.para("The share each license sets applies to both the master and the publishing of your song, so one chart shows both. With several "
+  w.para("The share each licence sets applies to both the master and the publishing of your song, so one chart shows both. With several "
          "samples the shares add up: the rest is yours. Choose each song's category in Track Receipt and these figures follow.",
          9.5, kDim);
   w.need(std::max(170.0, legendH + 30));
@@ -613,7 +690,7 @@ std::string resultsPdf(const Report& r) {
   w.para(ex, 9.5);
   // Rights holders (fill in)
   w.heading("Rights holders", 60);
-  w.para("Who owns each original (from your license). Share this with your distributor and co-writers.", 9, kDim);
+  w.para("Who owns each original (from your licence). Share this with your distributor and co-writers.", 9, kDim);
   w.y += 4;
   {
     std::vector<std::vector<std::string>> rows;
@@ -631,16 +708,16 @@ std::string resultsPdf(const Report& r) {
   }
 
   // ---- how to
-  w.heading("Registering your license", 80);
+  w.heading("Registering your licence", 80);
   const Release& rel = r.saved.release;
   const char* steps[] = {
-      "Open each original song on Tracklib and start a sample license for it. One license covers every stem of that song.",
+      "Open each original song on Tracklib and start a sample licence for it. One licence covers every stem of that song.",
       "Choose the length tier shown on this receipt for that song (up to 2, 15 or 60 seconds). Use the parts listed if you are asked "
       "which sections you used.",
       "Enter your song's details: title, performer or artist, a reference copy (an MP3 of at most 10 MB), the ISRC, the release date "
       "and your distributor, and the licensee (you or your company).",
-      "Check the category, fee and revenue share the license shows. In Track Receipt choose the category and type the fee: the share is calculated from the category and length, and a share you type replaces it.",
-      "Release only after every license is in place. If you sell or lease the beat, each buyer needs a license of their own.",
+      "Check the category, fee and revenue share the licence shows. In Track Receipt choose the category and type the fee: the share is calculated from the category and length, and a share you type replaces it.",
+      "Release only after every licence is in place. If you sell or lease the beat, each buyer needs a licence of their own.",
   };
   int k = 1;
   for (const char* s : steps) {

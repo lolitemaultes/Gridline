@@ -203,12 +203,43 @@ ImU32 inkOn(ImU32 ink, ImU32 bg) {
   const bool faint = a < 0.75f || opaque(ink) == opaque(P.textFaint) || opaque(ink) == opaque(textInk(P.textFaint));
   const float need = faint ? 3.2f : 4.5f;
   auto seen = [&](ImU32 x, float al) { return theme::contrastRatio(theme::mix(bg, opaque(x), al), bg); };
+  // K-518 (user approved 2026-12-11): a coloured readout keeps its hue, deepened on that fill until it reads (it turned plain
+  // grey, losing the link to the trace it names); the theme's ink only when no shade of its hue reads.
+  if (sat01(opaque(ink)) >= 0.3f && lum01(bg) > 0.5f) {
+    const ImVec4 v = theme::vec(opaque(ink));
+    float h = 0, sa = 0, val = 0;
+    ImGui::ColorConvertRGBtoHSV(v.x, v.y, v.z, h, sa, val);
+    sa = std::min(1.0f, sa * 1.1f + 0.05f);
+    auto at = [&](float vv) {
+      float r = 0, g = 0, b = 0;
+      ImGui::ColorConvertHSVtoRGB(h, sa, vv, r, g, b);
+      return ImGui::ColorConvertFloat4ToU32(ImVec4(r, g, b, 1.0f));
+    };
+    // a readout is information, not a disabled word: its shade reads at 4.5:1, opaque, even where faded ink would do with 3.2:1
+    // ... and holds 3:1 on a fill 30 % darker than the one found (a lit or pressed overlay the look-up cannot see:
+    // a hue on its own tint would sink there; the theme's ink below does not)
+    const float al = 1.0f, needHue = std::max(need, 4.5f);
+    const ImU32 darker = theme::mix(bg, opaque(P.text), 0.3f);
+    auto holds = [&](ImU32 x) { return seen(x, al) >= needHue && theme::contrastRatio(x, darker) >= 3.0f; };
+    if (holds(opaque(ink))) return opaque(ink);  // reads already, at full strength
+    if (holds(at(0.0f))) {
+      float lo = 0.0f, hi = val;
+      for (int i = 0; i < 16; ++i) {  // the brightest shade that reads
+        const float mid = 0.5f * (lo + hi);
+        if (holds(at(mid))) lo = mid;
+        else hi = mid;
+      }
+      return (at(lo) & ~IM_COL32_A_MASK) | (static_cast<ImU32>(al * 255.0f + 0.5f) << IM_COL32_A_SHIFT);
+    }
+  }
   if (seen(ink, a) >= need) return ink;
   // the stronger of the theme's ink and white on that fill (faint text stays a little faded)
   const ImU32 dark = opaque(P.text), light = IM_COL32_WHITE;
   const ImU32 pickc = seen(dark, 1.0f) >= seen(light, 1.0f) ? dark : light;
   float al = std::max(a, faint ? 0.8f : 1.0f);
   if (seen(pickc, al) < need) al = 1.0f;
+  // K-492: never short of the need either (the theme's ink can be, with a low contrast tweak)
+  if (seen(pickc, al) < need) return theme::readableOn(opaque(pickc), bg, need);
   return (pickc & ~IM_COL32_A_MASK) | (static_cast<ImU32>(al * 255.0f + 0.5f) << IM_COL32_A_SHIFT);
 }
 
@@ -274,7 +305,13 @@ void inkPass(ImDrawList* dl, int vtxFrom, ImU32 base) {
     if (col == lastCol && std::fabs(c.y - lastY) < 3.0f && c.x >= lastX - 2.0f && c.x - lastX < 24.0f) {
       outs[gi] = lastOut;
     } else {
-      outs[gi] = inkOn(textInk(col), fillUnder(tris, gl.order, c, base));
+      if (theme::isQuietInk(col)) {
+        // K-492: an editor's own disabled colour stays a disabled colour: only made readable at 3:1 on its fill
+        outs[gi] = keepAlpha(theme::readableOn(opaque(col), fillUnder(tris, gl.order, c, base), 3.0f), col);
+        if (outs[gi] != col) theme::quietInk(outs[gi]);
+      } else {
+        outs[gi] = inkOn(textInk(col), fillUnder(tris, gl.order, c, base));
+      }
       lastCol = col, lastOut = outs[gi];
     }
     lastY = c.y, lastX = c.x;

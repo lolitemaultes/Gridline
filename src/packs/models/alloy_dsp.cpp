@@ -23,6 +23,7 @@
 #include "metal.h"
 #include "metal_rt.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models::metal {
 
@@ -59,6 +60,18 @@ void setSvfQ(dsp::Svf& f, double sr, double hz, double q) {
 
 double decayMs(double d) { return (std::pow(21.0, std::clamp(d, 0.0, 1.0)) - 1.0) * 997.5 + 50.0; }
 
+// K-535: two envelope curves with the same points, marks and switches.
+bool sameCurve(const hm::Curve& a, const hm::Curve& b) {
+  if (a.pts.size() != b.pts.size() || a.sustain != b.sustain || a.loopStart != b.loopStart || a.decay != b.decay ||
+      a.enabled != b.enabled || a.tempo != b.tempo || a.global != b.global)
+    return false;
+  for (size_t i = 0; i < a.pts.size(); ++i) {
+    const hm::Pt &p = a.pts[i], &q = b.pts[i];
+    if (std::fabs(p.dt - q.dt) > 1e-6f || std::fabs(p.y - q.y) > 1e-6f || std::fabs(p.tension - q.tension) > 1e-6f || p.kind != q.kind) return false;
+  }
+  return true;
+}
+
 const AlloyAux& defaultAux() {
   static const AlloyAux a = [] {
     AlloyAux x;
@@ -77,6 +90,7 @@ const AlloyAux& defaultAux() {
 std::shared_ptr<const AuxData> buildAlloyAux(const PluginState& s) {
   AlloyData d;
   if (!parseAlloy(s.data, d)) d = AlloyData{};
+  static const AlloyData stock;
   auto a = std::make_shared<AlloyAux>();
   for (int i = 0; i < AaCount; ++i) {
     const AlloyArtData& A = d.arts[static_cast<size_t>(i)];
@@ -84,6 +98,7 @@ std::shared_ptr<const AuxData> buildAlloyAux(const PluginState& s) {
     r.bip = A.bipolar;
     r.env = A.env, r.lfo = A.lfo;
     r.envOn = i < kAlloyEnvArts && A.env.enabled && A.env.pts.size() >= 2;
+    r.stockEnv = i < kAlloyEnvArts && sameCurve(A.env, stock.arts[static_cast<size_t>(i)].env);
     r.lfoOn = i < kAlloyEnvArts && A.lfo.enabled && A.lfo.pts.size() >= 2;
     r.envLen = hm::curveLength(A.env);
     r.lfoLen = std::max(1e-6, hm::curveLength(A.lfo));
@@ -141,6 +156,7 @@ class AlloyGen final : public Generator {
   struct ArtState {
     double x = 0, lfoPh = 0;
     float relFrom = -1, mapBase = 1;
+    float mapX0 = 0.5f, mapY0 = 0.5f;  // K-535: the X / Y maps' values at the note's start (in mapBase)
   };
   struct Voice {
     bool on = false, held = false, released = false;
@@ -151,6 +167,7 @@ class AlloyGen final : public Generator {
     float hostVol = 1;
     double t = 0;
     int nOsc = 0, ctl = 0;
+    double modX = 256, modY = 256;  // K-535: Mod X / Y as this note follows them (smoothed with Mod smooth)
     uint32_t ph[kMaxOsc], inc[kMaxOsc];
     float harm[kMaxOsc], det[kMaxOsc];      // harmonic number, unison detune ratio
     float a1[kMaxOsc], a2[kMaxOsc];         // main / pre-decay components
@@ -158,6 +175,7 @@ class AlloyGen final : public Generator {
     float panL[kMaxOsc], panR[kMaxOsc];
     ArtState art[AaCount];
     float gate = 0;
+    double relSec = 0.6;  // K-535: the timbre release (s), set with the harmonics at note on
     dsp::Svf flt[2][4];
     float volSm = 0, volT = 0;
     VoiceExpr vx;  // K-193: the note's own pressure and timbre response
@@ -178,6 +196,10 @@ class AlloyGen final : public Generator {
                   std::clamp(0.5f * p_[AlRvRoom] / 100.0f + 0.5f * p_[AlRvDecay] / 200.0f, 0.0f, 1.0f));
     fx_.setKinds(std::clamp(static_cast<int>(p_[AlChOrder]) - 1, 0, 8), static_cast<int>(p_[AlDlMode]) % 2 == 1 ? 1 : 0,
                  std::clamp(static_cast<int>(p_[AlRvColor]), 0, 4), tempo_);
+    // K-535: chorus cross (the right voice's sweep phase: -32 of 128 = the quarter cycle it always used) and spread
+    // (wet width, 128 = full); delay offset (the right echo's time, -512..512).
+    fx_.setChorusStereo(-p_[AlChCross] / 128.0f, p_[AlChSpread] / 128.0f);
+    fx_.setDelayStereo(p_[AlDlOffset] / 512.0f, 0.0f);
     {  // K-464: low cut, high cut, predelay, diffusion and damping. A state from before K-464 (the
        // classic switch, or a vector too short to hold it) and neutral settings run the original reverb.
       const bool classic = s.params.size() <= static_cast<size_t>(AlRvClassic) || p_[AlRvClassic] >= 0.5f;
@@ -218,21 +240,47 @@ class AlloyGen final : public Generator {
     }
     return acc;
   }
+  // K-535: an LFO's phase (0..1) warped by its shape knobs (each -1..1, 0 = unchanged; the result stays in 0..1
+  // and rises with the phase). Width: the curve plays in a shorter part of the cycle (1 - 0.9 |w|) and holds its end
+  // (w > 0) or its start (w < 0) for the rest. Skew: the curve's middle falls at 0.5 + 0.45 s of the cycle. Tension:
+  // the cycle runs slow then fast (t > 0) or fast then slow (t < 0), up to a power of 4.
+  static double lfoWarp(double ph, double t, double s, double w) {
+    ph = std::clamp(ph, 0.0, 1.0);
+    if (w != 0) {
+      const double q = 1.0 - 0.9 * std::min(1.0, std::fabs(w));
+      ph = w > 0 ? std::min(1.0, ph / q) : std::max(0.0, (ph - (1.0 - q)) / q);
+    }
+    if (s != 0) {
+      const double m = 0.5 + 0.45 * std::clamp(s, -1.0, 1.0);
+      ph = ph < m ? 0.5 * ph / m : 0.5 + 0.5 * (ph - m) / (1.0 - m);
+    }
+    if (t != 0) ph = std::pow(ph, std::exp2(2.0 * std::clamp(t, -1.0, 1.0)));
+    return ph;
+  }
   // Envelope / LFO / maps of an articulation target (unipolar factor or bipolar 0..1 around 0.5).
   float art(Voice& v, int a, double dt) {
     const AlloyArtPrep& ap = prep_->arts[static_cast<size_t>(a)];
     ArtState& st = v.art[a];
     const float neutral = ap.bip ? 0.5f : 1.0f;
     if (!ap.any) return neutral;
-    const float kA = std::max(0.01f, p_[alKnob(a, AkAttack)] / 128.0f), kD = std::max(0.01f, p_[alKnob(a, AkDecay)] / 128.0f);
+    const bool released = v.released;
+    // K-535: the stock volume envelope's release runs over the timbre's tail (its Release, to -60 dB) times the
+    // Vol env Release knob (128 = 1x): at the defaults the timbre Release still sets the tail; the knob
+    // shortens or stretches the fade.
+    const bool stockRel = released && a == AaVolume && ap.stockEnv;
+    // K-535: velocity to attack time / length: a hard note shortens the attack / decay, a soft one lengthens them.
+    const float vf = std::exp2(1.0f - 2.0f * std::clamp(v.vel, 0.0f, 1.0f));
+    const float kA = std::max(0.01f, p_[alKnob(a, AkAttack)] / 128.0f * (p_[AlVelAttTime] >= 0.5f ? vf : 1.0f));
+    const float kD = std::max(0.01f, p_[alKnob(a, AkDecay)] / 128.0f * (p_[AlVelAttLen] >= 0.5f ? vf : 1.0f));
     const float kR = std::max(0.01f, p_[alKnob(a, AkRelease)] / 128.0f), kS = p_[alKnob(a, AkSustain)] / 128.0f;
     float e = neutral;
     if (ap.envOn) {
       const double tScale = ap.envTempo ? tempo_ / 120.0 : 1.0;
       const bool beforeSus = ap.susX < 0 || st.x < ap.susX;
-      const double scale = v.released && !beforeSus ? kR : st.x < ap.susX * 0.5 ? kA : kD;
-      double nx = st.x + dt * tScale / scale;
-      if (!v.released && ap.susX >= 0 && nx >= ap.susX) {
+      const double scale = released && !beforeSus ? kR : st.x < ap.susX * 0.5 ? kA : kD;
+      double nx = stockRel && !beforeSus ? st.x + dt * (ap.envLen - ap.susX) / std::max(1e-3, v.relSec * kR)
+                                         : st.x + dt * tScale / scale;
+      if (!released && ap.susX >= 0 && nx >= ap.susX) {
         if (ap.loopX >= 0 && ap.loopX < ap.susX) nx = ap.loopX + std::fmod(nx - ap.susX, std::max(1e-6, ap.susX - ap.loopX));
         else nx = ap.susX;
       }
@@ -242,7 +290,7 @@ class AlloyGen final : public Generator {
         const double ys = hm::curveAt(ap.env, ap.susX);
         y = ys > 1e-6 ? y * st.relFrom / ys : y;
       }
-      if (!v.released) y += kS;
+      if (!released) y += kS;
       e = static_cast<float>(ap.bip ? y : std::clamp(y, 0.0, 4.0));
     }
     float l = neutral;
@@ -252,12 +300,23 @@ class AlloyGen final : public Generator {
       double& ph = ap.lfoGlobal ? globalLfo_[a] : st.lfoPh;
       if (!ap.lfoGlobal) ph += hz * dt;
       ph -= std::floor(ph);
-      l = static_cast<float>(hm::curveAt(ap.lfo, ph * ap.lfoLen));
+      // K-535: the LFO shape knobs (tension, skew, width; -128..128, 0 = the drawn curve as it is) warp the phase.
+      const float kt = p_[alKnob(a, AkLfoTension)], ks = p_[alKnob(a, AkLfoSkew)], kw = p_[alKnob(a, AkLfoWidth)];
+      const double wph = kt != 0 || ks != 0 || kw != 0 ? lfoWarp(ph, kt / 128.0, ks / 128.0, kw / 128.0) : ph;
+      l = static_cast<float>(hm::curveAt(ap.lfo, wph * ap.lfoLen));
     }
     float val;
     if (ap.bip) val = 0.5f + (e - 0.5f) + (l - 0.5f) + st.mapBase;
     else val = e * l * st.mapBase;
-    // X / Y maps follow the live controls.
+    // K-535: drawn X / Y maps follow Mod X / Y while the note plays (mapBase holds their value at the note's start).
+    for (int m : {static_cast<int>(AmX), static_cast<int>(AmY)}) {
+      if (ap.mapFlat[static_cast<size_t>(m)]) continue;
+      const float y0 = m == AmX ? st.mapX0 : st.mapY0;
+      const float y = mapValue(ap, m, (m == AmX ? v.modX : v.modY) / 512.0);
+      if (y == y0) continue;
+      if (ap.bip) val += y - y0;
+      else if (y0 > 1e-6f) val *= std::max(0.0f, y) / y0;
+    }
     return val;
   }
   bool volumeDone(const Voice& v) const {
@@ -304,7 +363,7 @@ class AlloyGen final : public Generator {
       if (lim == 1) {
         while (std::fabs(diff) > 12.5) diff -= diff > 0 ? 12 : -12;
       } else if (lim >= 2) {
-        diff = std::clamp(diff, -(6.0 - lim), 6.0 - lim);
+        diff = gl::clampSafe(diff, -(6.0 - lim), 6.0 - lim);
       }
       from = pitch - diff;
       v.glideFrom = from, v.cur = from, v.glideT = 0;
@@ -312,11 +371,13 @@ class AlloyGen final : public Generator {
     }
     for (auto& f : v.flt)
       for (auto& s : f) s.reset();
+    v.modX = p_[AlModX], v.modY = p_[AlModY];
     for (int a = 0; a < AaCount; ++a) {
       const AlloyArtPrep& ap = prep_->arts[static_cast<size_t>(a)];
       v.art[a] = ArtState{};
       v.art[a].lfoPh = ap.lfoPhase;
       v.art[a].mapBase = noteMaps(ap, v);
+      v.art[a].mapX0 = mapValue(ap, AmX, p_[AlModX] / 512.0), v.art[a].mapY0 = mapValue(ap, AmY, p_[AlModY] / 512.0);
     }
     buildTimbre(v);
   }
@@ -369,6 +430,14 @@ class AlloyGen final : public Generator {
     return t[static_cast<size_t>(i0)] * (1 - f) + t[static_cast<size_t>(i1)] * f;
   }
 
+  // Where harmonic k of a note at f0 sits on the timbre EQ curves' axis (0..1, before the EQ shift). By default the
+  // harmonic number (log2 k / 15). K-535: Natural EQ scale puts it at its frequency, 20 Hz .. 20 kHz; Natural EQ
+  // weighting gives more of the axis to the low harmonics (square root).
+  double eqAxis(int k, double f0) const {
+    double x = p_[AlNatScale] >= 0.5f ? std::log2(std::max(1e-6, f0 * k / 20.0)) / std::log2(1000.0) : std::log2(static_cast<double>(k)) / 15.0;
+    if (p_[AlNatWeight] >= 0.5f) x = std::sqrt(std::clamp(x, 0.0, 1.0));
+    return x;
+  }
   // The note's harmonic set (audio thread; fixed-size scratch, no allocation).
   void buildTimbre(Voice& v) {
     const int richness = std::clamp(static_cast<int>(std::lround(p_[AlRichness])), 1, 11);
@@ -387,6 +456,7 @@ class AlloyGen final : public Generator {
     const float preAmt = std::clamp(p_[AlPreDecay] / 1000.0f * mapTarget(v, AaPreDecay), 0.0f, 1.0f);
     const double decayK = p_[AlDecay] >= 10000.0f ? -1.0 : p_[AlDecay] / 10000.0 * mapTarget(v, AaDecay);
     const double relK = p_[AlRelease] / 10000.0 * mapTarget(v, AaRelease);
+    v.relSec = decayMs(relK) * 0.001;
     const float rot = mapOffset(v, AaRotation);
     const float eqShift = mapOffset(v, AaEqShift);
     const int comb = static_cast<int>(p_[AlComb]);
@@ -403,7 +473,7 @@ class AlloyGen final : public Generator {
       const float t1 = r1 * r1 * r1 * r1, t2 = r2 * r2 * r2 * r2;
       float lvl = (t1 * (1 - morph) + t2 * morph) * std::pow(static_cast<float>(k), tilt);
       if (k <= 2) lvl = std::max(lvl, 0.35f * std::pow(static_cast<float>(k), tilt));  // keep a fundamental
-      const double ex = std::clamp(std::log2(static_cast<double>(k)) / 15.0 + (eqShift - 0.0) * 0.5, 0.0, 1.0);
+      const double ex = std::clamp(eqAxis(k, f0) + (eqShift - 0.0) * 0.5, 0.0, 1.0);
       if (prep_->eqUsed[AeForced]) lvl = std::max(lvl, eqAt(AeForced, ex) * std::pow(static_cast<float>(k), tilt));
       if (prep_->eqUsed[AeImpulse]) lvl *= std::pow(4.0f, (eqAt(AeImpulse, ex) - 0.5f) * 2.0f);
       cand_[n] = lvl, candK_[n] = k;
@@ -438,11 +508,12 @@ class AlloyGen final : public Generator {
       for (int i = 0; i < n && o < kMaxOsc; ++i, ++o) {
         const int c = order_[i];
         const int k = candK_[c];
-        const double ex = std::clamp(std::log2(static_cast<double>(k)) / 15.0 + eqShift * 0.5, 0.0, 1.0);
+        const double ex = std::clamp(eqAxis(k, f0) + eqShift * 0.5, 0.0, 1.0);
         double tauMs = decayK < 0 ? 1e9 : decayMs(decayK);
         if (prep_->eqUsed[AeDecay]) tauMs *= std::pow(4.0, (eqAt(AeDecay, ex) - 0.5) * 2.0);
         tauMs /= 1.0 + (alt ? 0.05 : 0.18) * std::log2(static_cast<double>(k));  // higher harmonics die sooner
         double relMs = decayMs(relK);
+        if (p_[AlRelLink] >= 0.5f) relMs *= std::max(0.01f, p_[alKnob(AaVolume, AkRelease)] / 128.0f);  // K-535: release link
         if (prep_->eqUsed[AeRelease]) relMs *= std::pow(4.0, (eqAt(AeRelease, ex) - 0.5) * 2.0);
         const float lvl = cand_[c] * norm * gain;
         v.harm[o] = static_cast<float>(k), v.det[o] = detune;
@@ -464,6 +535,13 @@ class AlloyGen final : public Generator {
 
   void control(Voice& v, double dt) {
     v.t += dt;
+    // K-535: the X / Y maps follow Mod X / Y while the note plays; Mod smooth glides a change over about 50 ms.
+    if (p_[AlModSmooth] >= 0.5f) {
+      const double k = 1.0 - std::exp(-dt / 0.05);
+      v.modX += (p_[AlModX] - v.modX) * k, v.modY += (p_[AlModY] - v.modY) * k;
+    } else {
+      v.modX = p_[AlModX], v.modY = p_[AlModY];
+    }
     if (v.glideT < 1) {
       v.glideT = std::min(1.0, v.glideT + dt / std::max(1e-4, v.glideLen));
       v.cur = v.glideFrom + (v.note - v.glideFrom) * v.glideT;
@@ -475,7 +553,8 @@ class AlloyGen final : public Generator {
     // Gate (when the volume envelope is off): declick attack, release fades with the timbre release.
     if (!prep_->arts[AaVolume].envOn) {
       const float att = p_[AlDeclick] >= 0.5f ? 0.004f : 0.0005f;
-      v.gate = v.released ? std::max(0.0f, v.gate - static_cast<float>(dt / 0.6)) : std::min(1.0f, v.gate + static_cast<float>(dt / att));
+      // K-535: over the timbre release time (it was a fixed 0.6 s, whatever Release asked for)
+      v.gate = v.released ? std::max(0.0f, v.gate - static_cast<float>(dt / v.relSec)) : std::min(1.0f, v.gate + static_cast<float>(dt / att));
     } else {
       v.gate = 1;
     }
@@ -542,6 +621,17 @@ class AlloyGen final : public Generator {
       exprVoice(v.vx, v.id);
       for (int i = 0; i < n; ++i) {
         if (v.ctl <= 0) {
+          // Done when every harmonic has died away (no sustain in the timbre). Checked on the
+          // voice's own control grid, not at block ends, so it ends on the same sample for any
+          // block size (K-481: block-size invariance).
+          if (v.t > 0.05) {
+            float peak = 0;
+            for (int o = 0; o < v.nOsc; ++o) peak = std::max(peak, v.a1[o] + v.a2[o]);
+            if (peak < 1e-6f) {
+              v.on = false;
+              break;
+            }
+          }
           control(v, dt);
           v.ctl = kCtl;
           if (!v.on) break;
@@ -555,7 +645,7 @@ class AlloyGen final : public Generator {
           const float s = sine.at(v.ph[o]) * (v.a1[o] + v.a2[o]);
           l += s * v.panL[o], r += s * v.panR[o];
           v.a1[o] *= rel ? v.m1[o] * v.mr[o] : v.m1[o];
-          v.a2[o] *= v.m2[o];
+          v.a2[o] *= rel ? v.m2[o] * v.mr[o] : v.m2[o];  // K-535: Release ends the pre-decay part too
           if (v.inc[o] == 0) v.a1[o] = v.a2[o] = 0;
         }
         float out[2] = {l * v.volSm, r * v.volSm};
@@ -572,12 +662,6 @@ class AlloyGen final : public Generator {
         if (v.vx.on) v.vx.apply(out[0], out[1]);  // K-193
         L[i] += out[0];
         R[i] += out[1];
-      }
-      // Done when every harmonic has died away (no sustain in the timbre).
-      if (v.on && (v.t > 0.05)) {
-        float peak = 0;
-        for (int o = 0; o < v.nOsc; ++o) peak = std::max(peak, v.a1[o] + v.a2[o]);
-        if (peak < 1e-6f) v.on = false;
       }
     }
     // Magic dust: gentle saturation plus air.

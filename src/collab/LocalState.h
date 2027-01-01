@@ -25,6 +25,8 @@
 //  - the Smooth layout's window state (Song::smooth.library: whether its Library pane shows; its Smart
 //    Control mappings, Song::smooth.controls, are song data and shared);
 //  - JACK / PipeWire port connections on this computer (Song::portLinks, K-357);
+//  - record setups (Song::recordSetups, K-358 R3: snapshots of this computer's arms and inputs);
+//  - where the song's video is (VideoSource::path, K-94) and whether the Playlist shows its row (Song::videoRow);
 //  - plugin parameters that are performance gestures or listening aids, not
 //    sound settings (isSessionParam: Solo / Listen / Delta / Hold / Freeze /
 //    Latch / Running toggles of Gridline's own plugins).

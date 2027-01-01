@@ -1,0 +1,180 @@
+# K-483: every row of the context menus (the lists of tests/k112) and how an assistant does the same. A new row needs a line.
+# menu (clip = both clip menus) <tab> row (* = any text: a list of numbers, tracks or names) <tab> way:
+#   tool:<tool>  cmd:<command>  patch:<object>.<field>   there is such a way
+#   menu:<row of the menu bar>                               the same row, with run_command
+#   part:<what a row opens or needs>   a submenu of rows listed here, a window, a selection: nothing to do by itself
+#   not:<reason>   an assistant cannot, and why
+clip	Edit pattern	cmd:view.pianoRoll
+clip	Automation in this pattern >	tool:edit_automation
+clip	Mute clip	patch:clip.muted
+clip	Loop	patch:clip.loop
+clip	Reset loop start	patch:clip.loopStart
+clip	Playback >	part:its rows
+clip	Playback > Quantize >	patch:clip.playQuantize
+clip	Playback > Reset	patch:clip.playTranspose
+clip	Duplicate	tool:duplicate
+clip	Make unique	tool:duplicate
+clip	Fit length to pattern	patch:clip.length
+clip	Split and merge >	part:its rows
+clip	Split and merge > Split at pattern repeats	tool:edit_clip
+clip	Split and merge > Slice at the song position	cmd:playlist.splitAtSongPos
+clip	Split and merge > Split by channel	tool:set_notes
+clip	Split and merge > Merge selected clips	cmd:playlist.merge
+clip	Chop >	part:its rows
+clip	Chop > Snap grid	cmd:playlist.sliceGrid
+clip	Chop > At the note starts	tool:edit_clip
+clip	Chop > *	cmd:playlist.chopWindow
+clip	Render clip to audio	tool:render_in_place
+clip	Render clip to file...	tool:render_audio
+clip	Render to audio >	part:its rows
+clip	Render to audio > As an audio clip	tool:render_in_place
+clip	Render to audio > Open in Loupe	part:opens the editor window
+clip	Render to audio > Render options...	part:opens the render sheet
+clip	Render to audio > *	not:the other destinations of the render sheet have no tool yet
+clip	Rename pattern... >	patch:pattern.name
+clip	Pattern colour >	patch:pattern.color
+clip	Select all clips of this pattern	tool:select
+clip	Show on Stage	cmd:view.stage
+clip	Move to Stage room >	part:its rows
+clip	Move to Stage room > *	patch:mixer.roomId
+clip	Delete	tool:remove_clip
+track	Insert one above	not:no tool puts a playlist track between two others yet
+track	Clone	not:duplicate copies its clips, no tool puts a playlist track between two others yet
+track	Add 8 tracks	tool:add_clip
+track	Rename... >	patch:track.name
+track	Colour >	patch:track.color
+track	Properties >	part:its rows
+track	Properties > Random colour	patch:track.color
+track	Properties > Icon >	patch:track.icon
+track	Properties > Name after its first clip	patch:track.name
+track	Properties > Size >	patch:track.height
+track	Properties > Reset name, colour and icon	patch:track.name
+track	Mute	patch:track.muted
+track	Lock	patch:track.locked
+track	Render to an audio clip	tool:render_in_place
+track	Live settings >	part:its rows
+track	Live settings > Trigger	patch:track.pad
+track	Live settings > Gate (while held)	patch:track.pad
+track	Live settings > Toggle	patch:track.pad
+track	Live settings > Repeat (while held)	patch:track.pad
+track	Live settings > Loop	patch:track.follow
+track	Live settings > Play once	patch:track.follow
+track	Live settings > Next clip	patch:track.follow
+track	Live settings > Next, hold last	patch:track.follow
+track	Live settings > Next, stop after last	patch:track.follow
+track	Live settings > Random clip	patch:track.follow
+track	Live settings > Random other clip	patch:track.follow
+track	Live settings > Launch on >	patch:track.launch
+track	Live settings > Keep in phase >	patch:track.syncStart
+track	Live settings > Stop this track	not:playing a live set is the user's to do
+track	Group >	part:its rows
+track	Group > Hold the next *	patch:track.groupSize
+track	Group > Group with the track above	patch:track.groupSize
+track	Group > Auto colour group	patch:track.color
+track	Group > Collapse grouped tracks	patch:track.folded
+track	Group > Fold	patch:track.folded
+track	Group > Ungroup	patch:track.groupSize
+track	Track mode >	part:its rows
+track	Track mode > Ordinary track	patch:track.mode
+track	Track mode > Audio track >	patch:track.mode
+track	Track mode > Instrument track >	patch:track.mode
+track	Select all clips on track	tool:select
+track	Clips >	part:its rows
+track	Clips > Send "*" clips here	patch:clip.track
+track	Clips > Merge pattern clips	cmd:playlist.merge
+track	Clips > Mute all clips	patch:clip.muted
+track	Clips > Unmute all clips	patch:clip.muted
+track	Move up	cmd:playlist.moveTrackUp
+track	Move down	cmd:playlist.moveTrackDown
+track	Delete all clips on track	tool:remove_clip
+track	Delete track	cmd:track.delete
+mixer	Insert one	tool:add_mixer_track
+mixer	Insert multiple...	tool:add_mixer_track
+mixer	Rename, colour and icon >	part:its rows
+mixer	Rename, colour and icon > Rename... >	patch:mixer.name
+mixer	Rename, colour and icon > Colour >	patch:mixer.color
+mixer	Rename, colour and icon > Random colour	patch:mixer.color
+mixer	Rename, colour and icon > Gradient colour	patch:mixer.color
+mixer	Rename, colour and icon > Icon >	patch:mixer.icon
+mixer	File >	part:its rows
+mixer	File > Open mixer track state...	not:files of the user's own, chosen in a dialog
+mixer	File > Save mixer track state as...	not:files of the user's own, chosen in a dialog
+mixer	File > Insert from state...	not:files of the user's own, chosen in a dialog
+mixer	Mute	patch:mixer.muted
+mixer	Solo	patch:mixer.solo
+mixer	Solo alone (without the tracks feeding it)	patch:mixer.soloAlone
+mixer	Disable track	patch:mixer.disabled
+mixer	Arm for disk recording	patch:mixer.armed
+mixer	Record from >	part:its rows
+mixer	Record from > *	patch:mixer.recPoint
+mixer	Stereo and polarity >	part:its rows
+mixer	Stereo and polarity > Make mono	patch:mixer.stereoSep
+mixer	Stereo and polarity > Swap left and right	patch:mixer.swapLR
+mixer	Stereo and polarity > Reverse polarity	patch:mixer.invertPolarity
+mixer	Stereo and polarity > Width >	patch:mixer.stereoSep
+mixer	Render selected tracks to wave files...	cmd:mixer.renderSelected
+mixer	Render selected tracks to audio clips	tool:render_in_place
+mixer	Send to >	part:its rows
+mixer	Send to > *	tool:set_send
+mixer	Route only to >	part:its rows
+mixer	Route only to > *	tool:set_send
+mixer	Routing >	part:its rows
+mixer	Routing > Channel routing >	patch:channel.mixerTrack
+mixer	Routing > Track routing >	patch:track.mixer
+mixer	Routing > Select >	tool:select
+mixer	Routing > Make an audio track for it	patch:track.mode
+mixer	Routing > Unroute tracks routed to this track	tool:set_send
+mixer	Routing > Reset routing to master	tool:set_send
+mixer	Group >	part:its rows
+mixer	Group > Create group...	patch:mixer.group
+mixer	Group > Add to group >	patch:mixer.group
+mixer	Group > Remove from group	patch:mixer.group
+mixer	Group > Link volume, pan, mute and solo	patch:mixer.groupLink
+mixer	Group > Arm together	patch:mixer.groupArm
+mixer	Group > Auto colour group	patch:mixer.color
+mixer	Group > Collapse group	patch:mixer.groupFolded
+mixer	Insert effect >	part:its rows
+mixer	Insert effect > *	tool:add_plugin
+mixer	Effect chain >	part:its rows
+mixer	Effect chain > Copy effect chain	patch:mixer.slots
+mixer	Effect chain > Paste effect chain	patch:mixer.slots
+mixer	Effect chain > Clear all effects	tool:remove_plugin
+mixer	Effect chain > Load effect chain >	not:files of the user's own, chosen in a dialog
+mixer	Effect chain > Save effect chain >	not:files of the user's own, chosen in a dialog
+mixer	Hide track	patch:mixer.hidden
+mixer	Narrow strip	patch:mixer.narrow
+mixer	Dock to >	part:its rows
+mixer	Dock to > *	patch:mixer.dock
+mixer	CPU >	part:its rows
+mixer	CPU > Freeze	menu:Freeze and hibernate
+mixer	CPU > Hibernate	patch:mixer.hibernate
+mixer	CPU > Allow threaded processing	patch:mixer.threaded
+mixer	CPU > Track latency >	patch:mixer.latencyOffset
+mixer	Move left	cmd:mixer.moveLeft
+mixer	Move right	cmd:mixer.moveRight
+mixer	Reset track >	part:its rows
+mixer	Reset track > Volume, pan and width	patch:mixer.volume
+mixer	Reset track > Volume	patch:mixer.volume
+mixer	Reset track > Pan	patch:mixer.pan
+mixer	Reset track > Width	patch:mixer.stereoSep
+mixer	Reset track > Stage distance and focus	patch:mixer.depth
+mixer	Reset track > Strip EQ	patch:mixer.eq
+mixer	Reset track > Everything but name, effects and routing	patch:mixer.volume
+mixer	Trim unused tracks at the end	tool:remove_mixer_track
+mixer	Delete	tool:remove_mixer_track
+knob	Copy value	tool:get_parameters
+knob	Paste value	tool:set_parameter
+knob	Copy note reference	part:text for the clipboard
+knob	Set to >	part:its rows
+knob	Set to > *	tool:set_parameter
+knob	Create automation clip	tool:add_automation
+knob	Create automation clip in pattern "*"	patch:pattern.automation
+knob	Edit automation clip >	tool:edit_automation
+knob	Edit events	tool:edit_automation
+knob	Start the song at this value	tool:set_parameter
+knob	Record automation	not:recording is the user's hands on the control
+knob	Modulate >	part:its rows
+knob	Modulate > Open the Modulation board	tool:windows
+knob	Modulate > *	tool:modulate
+knob	Link to controller…	patch:link.midiChannel
+knob	Multilink to controllers	part:switches a mode in which the next knobs moved are linked

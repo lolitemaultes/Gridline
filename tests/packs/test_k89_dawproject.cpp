@@ -2,9 +2,13 @@
 // keeps its tempo, meter, channels, instruments, levels, routing, effects, notes (with their
 // per-note expression), patterns, audio clips, automation and markers; what cannot be carried is
 // reported. A hand-written file in another app's style imports too.
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 #include "../Check.h"
@@ -13,6 +17,7 @@
 #include "core/NoteBend.h"
 #include "core/Params.h"
 #include "core/PluginInfo.h"
+#include "core/ProjectInterop.h"
 #include "core/Song.h"
 #include "core/WavWriter.h"
 #include "core/XmlDom.h"
@@ -187,6 +192,27 @@ void testRoundTrip() {
   std::string err;
   expect(dawproject::exportFile(s, file, &out, &err), ("export: " + err).c_str());
   std::printf("# export report:\n%s", out.text().c_str());
+  {  // K-561: a cancelled export says nothing, and leaves the file that was there and no other; a whole one tells how far it is
+    auto bytesOf = [](const std::string& p) {
+      std::ifstream in(p, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const std::string before = bytesOf(file);
+    std::atomic<bool> cancel{false};
+    std::vector<double> said;
+    ExportControl control;
+    control.cancel = &cancel;
+    control.progress = [&](double p, const std::string&) { said.push_back(p); };
+    expect(dawproject::exportFile(s, file, nullptr, &err, &control), ("export with progress: " + err).c_str());
+    expect(!said.empty() && std::is_sorted(said.begin(), said.end()) && said.back() <= 1.0, "its progress only goes up");
+    control.progress = [&](double, const std::string&) { cancel = true; };  // cancelled once the first audio is packed
+    err = "x";
+    expect(!dawproject::exportFile(s, file, nullptr, &err, &control) && err.empty(), "a cancelled export is no error");
+    expect(bytesOf(file) == before, "the file that was there stays as it was");
+    int others = 0;
+    for (const auto& e : fs::directory_iterator(dir())) others += e.path().filename().u8string().find(".tmp.") != std::string::npos ? 1 : 0;
+    expect(others == 0, "no temporary file stays");
+  }
   bool slideLine = false, stepLine = false;
   for (const auto& l : out.lines) slideLine = slideLine || l.find("slide") != std::string::npos, stepLine = stepLine || l.find("steps") != std::string::npos;
   expect(slideLine && stepLine, "export report: the slide and the steps are named");
@@ -263,6 +289,32 @@ void testRoundTrip() {
   Song c;
   expect(dawproject::importFile(file2, (dir() / "audio2").string(), c, nullptr, &err), "second import");
   expect(c.channels.size() == b.channels.size() && c.playlist.size() == b.playlist.size() && c.patterns.size() == b.patterns.size(), "second round: stable");
+  // The same file opened again keeps one copy of its audio; other audio of the same name gets a name of its own.
+  const auto names = [&] {
+    std::vector<std::string> v;
+    for (const auto& e : fs::directory_iterator(dir() / "audio2")) v.push_back(e.path().filename().u8string());
+    std::sort(v.begin(), v.end());
+    return v;
+  };
+  const auto bytesOf = [](const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), {});
+  };
+  const auto one = names();
+  Song again;
+  expect(one.size() == 1 && dawproject::importFile(file2, (dir() / "audio2").string(), again, nullptr, &err) && names() == one, "opened again: one copy of the audio");
+  if (one.size() == 1) {
+    const std::string kept = bytesOf(dir() / "audio2" / one[0]);
+    std::string other = kept;
+    if (!other.empty()) other.back() = static_cast<char>(other.back() ^ 1);
+    std::ofstream(dir() / "audio2" / one[0], std::ios::binary) << other;
+    expect(dawproject::importFile(file2, (dir() / "audio2").string(), again, nullptr, &err), "opened beside other audio of that name");
+    const auto two = names();
+    const std::string stem = fs::path(one[0]).stem().string();
+    expect(two.size() == 2 && bytesOf(dir() / "audio2" / one[0]) == other && fs::exists(dir() / "audio2" / (stem + "_2.wav")) &&
+               bytesOf(dir() / "audio2" / (stem + "_2.wav")) == kept,
+           "the other audio stays as it is, the archive's gets a name of its own");
+  }
 }
 
 void testForeign() {

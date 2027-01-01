@@ -26,6 +26,7 @@ long rawWrite(int fd, const void* p, size_t n) { return ::write(fd, p, n); }  //
 #endif
 #include <filesystem>
 #include "../core/AudioBuffer.h"
+#include "../core/Automation.h"
 #include "../core/Params.h"
 #include "../core/Platform.h"
 #include "../core/WavWriter.h"
@@ -72,6 +73,18 @@ const InertDoc kInert[] = {
     {"gl.clock", "*", "display setting of the clock (no audio path)"},
     {"gl.notes", "Page", "notebook page shown (no audio path)"},
     {"gl.scribe", "Bypass edits", "plays the audio without its note edits; a fresh instance has no edits, so it acts only after notes are edited (test_scribe_edit)"},
+    {"gl.patchplayer", "Reverb amount", "VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)"},
+    {"gl.patchplayer", "Reverb room", "VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)"},
+    {"gl.patchplayer", "Reverb tone", "VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)"},
+    {"gl.patchplayer", "Chorus amount", "VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)"},
+    {"gl.patchplayer", "Chorus rate", "VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)"},
+    {"gl.patchplayer", "Chorus depth", "VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)"},
+    {"gl.scribe", "Audio end", "VERIFIED: stops the file at this time; the audit's values (15 minutes and up) lie past its test file, so it acts on a file that long or a clip's trimmed end (test_scribe_song, the audio end)"},
+    // K-477 H4: note effects that follow the song's chord lane; the audit plays no song (no chords, no key).
+    {"gl.arp", "Notes from", "VERIFIED: plays the chord lane's tones in song mode; the audit plays no song, so it acts under a chord lane (test_k477_notefx)"},
+    {"gl.autox", "Key from", "VERIFIED: tunes to the song's key or chords in song mode; the audit plays no song, so it acts under a song key (test_k477_keys)"},
+    {"gl.plasma", "Key from", "VERIFIED: the arp and scale steps follow the song's key in song mode; the audit plays no song, so it acts under a song key (test_k477_keys)"},
+    {"gl.keymap", "Key from", "VERIFIED: snaps to the song's key or chord in song mode; the audit plays no song, so it acts under a key or chord lane (test_k477_notefx)"},
     // Editor views and tools.
     {"gl.eq", "Histogram", "analyzer display in the editor"},
     {"gl.eq", "Histogram range", "analyzer display in the editor"},
@@ -97,7 +110,7 @@ const InertDoc kInert[] = {
     {"gl.slicer", "Snap then zero crossing", "editor setting: where moved markers land"},
     {"gl.slicer", "Ruler", "editor display: the wave view's time units"},
     {"gl.slicer", "Beat grid lines", "editor display"},
-    {"gl.convolver", "Reported latency", "read-only: the latency the engine reports"},
+    {"gl.convolver", "Reported latency", "timing, not level: reported to the engine for delay compensation and delays the dry path by as much (test_k535_convolver_latency)"},
     // Routing (resolved by the engine graph / MIDI ports; covered by the routing tests).
     {"gl.midiout", "Port", "MIDI output port (routing)"},
     {"gl.hwinsert", "*", "acts on the audio device's outputs and inputs, which an offline render has none of (covered by test_k101)"},
@@ -105,6 +118,10 @@ const InertDoc kInert[] = {
     {"gl.send", "Target numbering", "send destination numbering (routing)"},
     {"gl.bussend", "Bus", "bus destination (routing)"},
     {"gl.busreturn", "Bus", "bus source (routing)"},
+    // Furrow: the audit's states have no links and play an effect no notes.
+    {"gl.furrow", "LFO *", "VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)"},
+    {"gl.furrow", "Filter key track", "VERIFIED: acts with notes from a MIDI input or port; the audit plays an effect none (test_furrow_fx)"},
+    {"gl.furrow", "Focus follows notes", "VERIFIED: acts with notes from a MIDI input or port; the audit plays an effect none (test_furrow)"},
     {"gl.splitter", "Send numbering", "send destination numbering (routing)"},
     {"gl.shaper", "Pattern notes*", "notes that pick the pattern: source, port, first note (needs the engine's notes; covered by test_k257b)"},
     {"gl.shaper", "Pattern chain", "plays the chain of the step text (empty in the audit's states; covered by test_k257b)"},
@@ -172,6 +189,10 @@ const InertDoc kInert[] = {
     {"gl.edison", "*", "recorder / preview playback setting of the audio editor (acts while recording or previewing, not on the effect's audio)"},
     // Acts on the transport, not on audio while playing.
     {"gl.timegate", "Run when stopped", "only acts while the transport is stopped"},
+    // K-504: the Kerf link acts on the interface thread (it writes volume slot 36; covered by test_k504_shuttle_kerf).
+    {"gl.timegate", "Follow Kerf", "the link writes volume slot 36 from a Kerf channel's regions (needs a Kerf channel; covered by test_k504_shuttle_kerf)"},
+    {"gl.timegate", "Kerf channel", "the channel the link follows (routing; covered by test_k504_shuttle_kerf)"},
+    {"gl.timegate", "Gate open", "shapes the pattern the link writes (needs a Kerf channel; covered by test_k504_shuttle_kerf)"},
     {"gl.hitloop", "Clear on stop", "acts when the transport stops"},
     // Data-dependent: the parameter acts on content the default state has none of.
     {"gl.patcher", "Param *", "drives the control the loaded patch maps to it; the default patch maps none"},
@@ -304,7 +325,7 @@ const InertDoc kInert[] = {
     {"gl.matrixfm", "Matrix RM * effects", "reserved column of the ring-mod layer; kept for the FL round trip"},
     {"gl.matrixfm", "Matrix RM * output", "reserved column of the ring-mod layer; kept for the FL round trip"},
     {"gl.matrixfm", "Matrix RM (unused) *", "reserved rows of the ring-mod layer"},
-    {"gl.dcosynth", "Arp quantize first step", "kept for the FL round trip; not used by the engine"},
+    {"gl.dcosynth", "Arp quantize first step", "acts only with the arpeggiator synced and the song playing; the audit renders stopped (test_k535_dco_arp_quantize)"},
     // Works, but the step lies after the audit's 0.6 s render window (beat 2.75+ at 128 BPM).
     {"gl.acid", "Step 13 *", "VERIFIED: works with the sequencer on; the step starts after the audit's 0.6 s render window"},
     {"gl.acid", "Step 14 *", "VERIFIED: works with the sequencer on; the step starts after the audit's 0.6 s render window"},
@@ -379,7 +400,7 @@ const InertDoc kInert[] = {
     {"gl.plasma", "Legacy Warp Mode", "kept for the round trip of imported presets; it has no audible behaviour of its own"},
     {"gl.plasma", "LFO * Grid Y", "drawing grid of the LFO editor (vertical snap); not part of the sound"},
     {"gl.plasma", "FX * Param 28", "reserved column of the effect slot (no module uses 28 parameters)"},
-    {"gl.plasma", "Filter * Filter Balance", "a filter output goes whole into the other filter (serial), so the F1 / F2 balance of the filter routes is unused"},
+    {"gl.plasma", "Filter * Balance", "a filter output goes whole into the other filter (serial), so the F1 / F2 balance of the filter routes is unused"},
     {"gl.plasma", "A *", "VERIFIED: acts with the oscillator type / settings it belongs to (sample, granular, spectral, multisample, warps, unison, key zone); tests/packs/test_plasma.cpp, parameter coverage"},
     {"gl.plasma", "B *", "VERIFIED: oscillator B: same code as A (parameter coverage test)"},
     {"gl.plasma", "C *", "VERIFIED: oscillator C: same code as A (parameter coverage test)"},
@@ -935,6 +956,11 @@ Out render(const PluginInfo& info, const RenderSpec& rs) {
   const PluginState& prep = rs.prep ? *rs.prep : cur;
   ProcessContext c;
   c.sampleRate = kSr, c.tempo = 128, c.ppq = 96, c.playing = true, c.offline = true;
+  // The render plays a song from its start (the tick runs with it): plugins that follow the song's tempo map
+  // (Scribe's follow mode plays in song mode only) get one, as the engine gives them in song mode.
+  TempoMap songMap;
+  songMap.setConstant(c.tempo, c.ppq);
+  c.songMap = &songMap;
   const Kind kind = kindOf(info);
   float co[32];
   if (kind == Kind::Gen) {
@@ -1244,11 +1270,22 @@ struct Applied {
   float get(int k) const { return st.params[static_cast<size_t>(k)]; }
 };
 
+// Parameters a combination base leaves at their defaults (USER 12-16, K-535 2c): a value there would hold the sound
+// back past the audit's render (Halftone's predelay starts a part up to 1 s late), so the base could not show what
+// the other parameters do.
+bool heldInBases(const PluginInfo& info, int k) {
+  static const char* const kHeld[][2] = {{"gl.harmor", "A predelay"}, {"gl.harmor", "B predelay"}};
+  for (const auto& h : kHeld)
+    if (info.type == h[0] && info.params[static_cast<size_t>(k)].name == h[1]) return true;
+  return false;
+}
+
 Applied applyBase(const PluginInfo& info, const PluginState& def, const std::vector<std::pair<int, double>>& set) {
   Applied a;
   a.st = def;
   for (const auto& [k, v] : set) {
     if (k < 0) a.sc = true;
+    else if (k < kLive && static_cast<size_t>(k) < info.params.size() && heldInBases(info, k)) continue;
     else if (k < kLive && static_cast<size_t>(k) < a.st.params.size())
       a.st.params[static_cast<size_t>(k)] = static_cast<float>(info.params[static_cast<size_t>(k)].clamp(v));
   }
@@ -1297,6 +1334,7 @@ const std::string& auditSample() {
       buf.plane(0)[i] = static_cast<float>(x * 0.7);
       buf.plane(1)[i] = static_cast<float>(x * 0.6 + 0.05 * std::sin(2 * kPi * 523.25 * t));
     }
+    // exempt: dev parameter audit output
     writeWav(p, buf, static_cast<int>(kSr), 16);
     std::atexit([] {
       std::error_code e;

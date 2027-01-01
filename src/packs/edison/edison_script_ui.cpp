@@ -134,7 +134,7 @@ void audioScriptMenuItems(App& a, Session& s) {
       cat = info.category;
       ImGui::SeparatorText(cat.c_str());
     }
-    std::string l = info.name + (info.user ? "  (yours)" : "") + "...##" + info.path;
+    std::string l = info.name + (info.user ? "  " + std::string(i18n::tr("(yours)")) : std::string()) + "...##" + info.path;
     if (ImGui::MenuItem(l.c_str(), nullptr, false, ok)) openAudioScript(a, s, info.path);
     if (!info.description.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", info.description.c_str());
   }
@@ -230,7 +230,7 @@ void drawScriptDialog(App& a, Session& s) {
   ImGui::EndDisabled();
   ImGui::SameLine(0, theme::kS2);
   if (ui::TextButton("Stop", false, 96) && r.pv) {
-    a.engine.preview(nullptr);
+    a.engine.stopPreviewOf(r.pv.get());
     r.pv = nullptr;
   }
   ImGui::SameLine(0, theme::kS2);
@@ -249,7 +249,7 @@ void drawScriptDialog(App& a, Session& s) {
     r.sched.ran(script::PreviewScheduler::Run::Full, wallNow(), r.lastLimitHit);
   }
   if (r.pv && (accept || cancel)) {
-    a.engine.preview(nullptr);
+    a.engine.stopPreviewOf(r.pv.get());
     r.pv = nullptr;
   }
   if (accept) {
@@ -261,7 +261,7 @@ void drawScriptDialog(App& a, Session& s) {
     if (r.last.changed) {
       s.sel = r.last.sel;  // kept valid by the edit's completion (clamped to the new version)
       Content next = r.last.content;
-      runEdit(a, s, label, [next](const Content&) { return next; });
+      runEdit(a, s, label, [next](const Content&) { return next; }, EditMap::unknown());  // K-321d: which parts only
     } else {
       s.sel = r.last.sel;
       say(s, label + ": no change to the audio");

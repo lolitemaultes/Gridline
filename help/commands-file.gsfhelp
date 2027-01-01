@@ -1,0 +1,111 @@
+--- topic
+id: cmd:file.exportMidi
+kind: command
+title: Export song as MIDI file
+summary: Opens the MIDI export dialog for the whole song.
+keywords: [midi, export]
+tags: [export]
+status: draft
+---
+
+--- topic
+id: cmd:file.importUrl
+kind: command
+title: Import audio from a link (URL)
+summary: Opens the dialog that imports audio from a web link.
+keywords: [import, url, link]
+tags: [files]
+status: draft
+---
+If a plugin that loads audio has focus, the audio goes to that plugin.
+
+--- topic
+id: cmd:file.projectInfo
+kind: command
+title: Project info
+summary: Shows or hides the Project info window.
+keywords: [project, info]
+tags: [files]
+status: draft
+---
+The menu item only opens it.
+
+--- topic
+id: cmd:file.quit
+kind: command
+title: Quit
+summary: Quits Gridline.
+keywords: [quit, exit]
+tags: [files]
+status: draft
+---
+
+--- topic
+id: cmd:file.render
+kind: command
+title: Render to audio file
+summary: Opens the Render dialog for an audio file (WAV, FLAC, MP3 or Ogg).
+keywords: [render, export]
+tags: [export]
+status: draft
+---
+
+--- topic
+id: cmd:file.renderMarkerAreas
+kind: command
+title: Export marker areas
+summary: Opens the Render dialog set to write each marker-to-marker span as its own file.
+keywords: [render, markers]
+tags: [export]
+status: draft
+---
+
+--- topic
+id: cmd:file.renderStems
+kind: command
+title: Render mixer tracks (stems)
+summary: Opens the Render dialog set to write each mixer track to its own file.
+keywords: [render, stems]
+tags: [export]
+status: draft
+---
+
+--- topic
+id: cmd:file.saveAs
+kind: command
+title: Save as
+summary: Saves the project under a new name or in a new place.
+keywords: [save]
+tags: [files]
+status: draft
+---
+
+--- topic
+id: cmd:file.versions
+kind: command
+title: Project versions
+summary: Opens the project's versions in the History window: when, why, and what differs from now.
+keywords: [versions, history, restore, backup, revert]
+tags: [files]
+status: draft
+---
+Each row says when the version was kept and why (the icon: a clock while you worked, a disk when saved, a shield before a big change, a flag when kept by hand, a warning after a crash), the last edit before it and what differs from the project now. The lock keeps a version, so it is never thinned out.
+
+Preview opens a version as a separate, unsaved project. Restore replaces the project with it as one step, and Undo brings the project back. In a shared project only its admin restores, for everyone, after a question that names the others; a line in the chat tells them. Delete asks first and never takes the newest version. File > Revert to last version goes back to the newest version that differs from the project now. Choose it again to go one version further back. Undo takes back each step.
+
+Large parts that rarely change, such as a plugin's saved state, the data kept from an imported project or a named checkpoint, are kept once and shared by every version that holds them, so many versions of a project with a large plugin state take little more room than one. A version file still opens with File > Open where it is, inside the versions folder; a copy moved out of that folder, or opened in a Gridline older than 0.8, does not open. If a shared part is damaged on the disk, Gridline never opens it: Preview and Restore say the version is damaged, mark the versions that used it, and offer the nearest good version.
+
+The shield left of the changed dot in the status line (in the Tracker, beside the song's name) shows once you have changed the project: its tooltip tells when the last version and the recovery copy were written, and a click opens this list. It turns orange when one could not be written; a click then opens Settings > Versions and recovery. No default key: bind one in Settings > Shortcuts.
+
+While you record audio, each take is also written about once a second into the project's versions folder. If Gridline stops during a take, the recovered project's notice says a recording was in progress; Recover recording places the takes where they were recorded, up to the last second written, as one step that Undo takes back. A normal Stop removes these files once the takes are in the project's Recorded folder. When the disk is nearly full, they stop being written and a notice says so; the recording itself goes on. Takes kept after a crash stay until you recover them and save the project, or discard them: saving the recovered project without recovering them, or Delete all versions, keeps them. Until then Options (in the Tracker layout, Recording and metronome) and File > Versions offer Recover recording and Discard recording with the number of takes. Kept takes nobody recovers are removed after 30 days.
+
+--- topic
+id: cmd:file.saveNewVersion
+kind: command
+title: Save new version
+summary: Saves a copy with the next free version number added to the name.
+keywords: [save, version]
+tags: [files]
+status: draft
+---
+For example "song 2", then "song 3". A project that was never saved gets Save as instead.

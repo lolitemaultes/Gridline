@@ -23,6 +23,7 @@
 #include "../../packs/dynamics/dynamics.h"
 #include "../PluginParams.h"
 #include "FlpFx.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::fx {
 
@@ -233,7 +234,7 @@ namespace dy = gl::packs::dynamics;
 double maxF7(double v) { return v == 1000 ? 1.0 : (std::pow(7.0, v / 1000.0) - 1.0) / 6.0; }
 double maxDb(double v, double lo, double hi) {
   double g = maxF7(v);
-  return std::clamp(g <= 0 ? lo : 20.0 * std::log10(g), lo, hi);
+  return gl::clampSafe(g <= 0 ? lo : 20.0 * std::log10(g), lo, hi);
 }
 double maxT(double v) { return 2.0 * (std::pow(501.0, v / 10000.0) - 1.0); }
 
@@ -476,7 +477,7 @@ std::shared_ptr<const KnobTable> maximusRawTable() {
     KnobTable k;
     for (int p = 0; p < 59; ++p) {
       const double lo = p < 7 ? glo[p] : blo[(p - 7) % 13], hi = p < 7 ? ghi[p] : bhi[(p - 7) % 13];
-      k.push_back({p, lo, hi, dy::MsRef0 + dy::MrRaw0 + p, [lo, hi](double v) { return std::clamp(std::round(v), lo, hi); }});
+      k.push_back({p, lo, hi, dy::MsRef0 + dy::MrRaw0 + p, [lo, hi](double v) { return gl::clampSafe(std::round(v), lo, hi); }});
     }
     return std::make_shared<const KnobTable>(k);
   }();

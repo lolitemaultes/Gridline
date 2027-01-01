@@ -8,6 +8,8 @@
 //               time · voice · wave scope).
 //   MIDI Out  → output fields, the 3 × 3 controller page and the bend / velocity row
 //               on one three-column grid (Dusk Grid); Hardware Insert on the same grid.
+#include "app/GsfLive.h"
+#include "../core/Motion.h"  // K-475 A1
 #include <array>
 #include <cfloat>
 #include <filesystem>
@@ -20,11 +22,14 @@
 #include "../engine/TimeStretch.h"
 #include "DuskGridUi.h"
 #include "DuskRowsUi.h"
+#include "HeaderPartsTable.h"
 #include "PluginEditorsB2.h"
 #include "PluginEditorsFlSynth.h"
 #include "SamplerDuskUi.h"
 #include "WarpWave.h"
 #include "../core/SampleWarp.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl {
 
@@ -114,15 +119,8 @@ std::string fmFmtOffset(double v) {
   return b;
 }
 
-void fmBadge(const dusk::Canvas& cv, float x, float y, float w, float h, const char* text, ImU32 col, ImU32 bgOverride = 0) {
-  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
-  const float r = cv.d(3.0f);
-  const ImU32 bg = bgOverride ? bgOverride : theme::withAlpha(col, cv.c.dark ? 0.14f : 0.12f);
-  cv.dl->AddRectFilled(p0, p1, bg, r);
-  cv.dl->AddRect(p0, p1, theme::withAlpha(col, cv.c.dark ? 0.45f : 0.58f), r, 0, 1.0f);
-  ImGui::PushFont(app().fontMonoBold, cv.font(9.0f));
-  theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.0f), p0, p1, col, text);
-  ImGui::PopFont();
+void fmBadge(const dusk::Canvas& cv, float x, float y, float w, float h, const char* text, ImU32 col) {
+  dusk::plainReadout(cv, x, y, w, h, nullptr, text, col, 9.0f, false, 2.0f);  // K-536: read-only, so no lit edge
 }
 
 void fmRule(const dusk::Canvas& cv, float x, float y, float w) {
@@ -203,7 +201,8 @@ void drawFmAlgoMatrix(App& a, const dusk::Canvas& cv, ImVec2 p0, ImVec2 p1, int 
   int maxD = 0;
   for (int d : depth) maxD = std::max(maxD, d);
 
-  const float padX = cv.d(perDepth[depth[3]] >= 4 ? 18.0f : 26.0f);
+  // three boxes on the bus stand closer together: "OUT BUS" needs its place at their right
+  const float padX = cv.d(perDepth[depth[3]] >= 4 ? 18.0f : perDepth[0] == 3 ? 38.0f : 26.0f);
   const float padTop = cv.d(maxD >= 3 ? 16.0f : 22.0f);
   const float padBot = cv.d(22.0f);
   const float spanY = std::max(cv.d(20.0f), hh - padTop - padBot);
@@ -271,9 +270,9 @@ void drawFmAlgoMatrix(App& a, const dusk::Canvas& cv, ImVec2 p0, ImVec2 p1, int 
     const ImVec2 r0(c.x - nw * 0.5f, c.y - nh * 0.5f), r1(c.x + nw * 0.5f, c.y + nh * 0.5f);
     ImGui::PushID(3100 + o);
     ImGui::SetCursorScreenPos(r0);
-    if (ImGui::InvisibleButton("##opnode", ImVec2(nw, nh))) focusOp = o;
+    const bool opnodeHit = ImGui::InvisibleButton("##opnode", ImVec2(nw, nh)); gsf::live::item(("operators/operator[#operator:" + std::to_string(o + 1) + "]/node").c_str()); if (opnodeHit) focusOp = o;
     const bool hov = ImGui::IsItemHovered();
-    if (hov) a.setHint("Operator " + std::to_string(o + 1) + " (" + (carrier ? "Carrier" : "Modulator") + ") · click to highlight card");
+    if (hov) a.setHint(keycaps::fill(carrier ? i18n::N_("Operator %s (Carrier) · click to highlight card") : i18n::N_("Operator %s (Modulator) · click to highlight card"), {std::to_string(o + 1)}));
     ImGui::PopID();
 
     const ImU32 fill = carrier ? theme::mix(C.wellBg, opCol[o], C.dark ? 0.18f : 0.14f) : theme::mix(C.wellBg, C.cardTop, 0.70f);
@@ -291,6 +290,13 @@ void drawFmAlgoMatrix(App& a, const dusk::Canvas& cv, ImVec2 p0, ImVec2 p1, int 
     ImGui::PushFont(app().fontMono, cv.font(9.0f));
     theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.0f), ImVec2(r0.x, c.y - cv.d(1.0f)), r1, C.textDim, botTxt);
     ImGui::PopFont();
+    if (a11ytree::collecting()) {  // K-475 A8c: the operator's node (by id, named once its texts are known)
+      ImGui::PushID(3100 + o);
+      const ImGuiID nodeItem = ImGui::GetID("##opnode");
+      ImGui::PopID();
+      a11ytree::nodeFor(nodeItem, a11y::Role::Button, std::string(i18n::tr("Operator")) + " " + std::to_string(o + 1),
+                        std::string(i18n::tr(carrier ? "Carrier" : "Modulator")) + ", " + botTxt);
+    }
   }
 }
 
@@ -601,19 +607,24 @@ void editorFmFl(App& a, const PluginTarget& t, float width) {
       char opTitle[12];
       std::snprintf(opTitle, sizeof opTitle, "OP %d", o + 1);
       ImGui::SetCursorScreenPos(cv.p(x + 8.0f, 223.0f));
-      if (ImGui::InvisibleButton("##op_pwr", cv.sz(56.0f, 18.0f))) {
+      const bool opPwrHit = ImGui::InvisibleButton("##op_pwr", cv.sz(56.0f, 18.0f)); gsf::live::item(("operators/operator[#operator:" + std::to_string(o + 1) + "]/power").c_str()); if (opPwrHit) {
         ui.focusOp = o;
         const double nextLvl = opOn ? 0.0 : static_cast<double>(ui.savedLvl[o] > 0.01f ? ui.savedLvl[o] : defLvls[o]);
         a.doc.setParam(t.pid(fmParam(o, FmLevel)), nextLvl, false);
       }
       if (ImGui::IsItemHovered())
-        a.setHint(opOn ? "Click to mute Operator " + std::to_string(o + 1) : "Click to enable Operator " + std::to_string(o + 1));
+        a.setHint(keycaps::fill(opOn ? i18n::N_("Click to mute Operator %s") : i18n::N_("Click to enable Operator %s"), {std::to_string(o + 1)}));
       dusk::cardTitle(cv, x + 10.0f, 225.0f, opTitle, opOn, true, col);
     }
 
     // Dynamic Role Badge + Fixed Toggle
     const std::string roleStr = fmOpRoleText(algo, o);
     fmBadge(cv, x + 68.0f, 225.0f, 74.0f, 15.0f, roleStr.c_str(), col);
+    if (a11ytree::collecting()) {  // K-475 A8c: the operator's power (its title), on while it sounds
+      const ImGuiID pwrItem = ImGui::GetID("##op_pwr");
+      a11ytree::nodeFor(pwrItem, a11y::Role::Toggle, std::string(i18n::tr("Operator")) + " " + std::to_string(o + 1));
+      if (opOn) a11ytree::statesFor(pwrItem, a11y::state::Pressed);
+    }
     dusk::togglePill(a, t, cv, fmExt(o, FmFixed), x + 150.0f, 223.0f, 63.0f, 18.0f, "Fixed", true, col);
 
     // Dual visualiser row: Phase-distorted wave (76w) + ADSR/Init curve (121w)
@@ -677,27 +688,9 @@ void editorFmFl(App& a, const PluginTarget& t, float width) {
 
     // Footer status strip: Carrier Out / Mod Index + Level & Pan bar
     {
-      const ImVec2 fp0 = cv.p(x + 10.0f, 558.0f), fp1 = cv.p(x + 213.0f, 582.0f);
-      const float rr = cv.d(3.0f);
-      cv.dl->AddRectFilled(fp0, fp1, C.fieldBg, rr);
-      cv.dl->AddRect(fp0, fp1, C.fieldBorder, rr, 0, 1.0f);
-      const float bx0 = fp0.x + cv.d(2.0f), bx1 = fp1.x - cv.d(2.0f);
-      const float bw = std::max(1.0f, bx1 - bx0);
-      if (lvls[o] > 0.002f) {
-        cv.dl->AddRectFilled(ImVec2(bx0, fp1.y - cv.d(3.0f)), ImVec2(bx0 + bw * std::clamp(lvls[o], 0.0f, 1.0f), fp1.y - cv.d(1.0f)),
-                             theme::withAlpha(col, 0.86f), 1.0f);
-      }
-      ImGui::PushFont(nullptr, cv.font(10.0f));
-      const float ly = theme::textTop(ImGui::GetFont(), cv.font(10.0f), fp0.y, fp1.y - fp0.y - cv.d(2.0f));
-      cv.dl->AddText(ImVec2(fp0.x + cv.d(7.0f), ly), C.textDim, carrier ? "Carrier Out" : "Mod Index");
-      ImGui::PopFont();
       char valBuf[32];
       std::snprintf(valBuf, sizeof valBuf, "%d%% \xC2\xB7 %s", static_cast<int>(std::lround(lvls[o] * 100.0f)), fmFmtPan(pans[o]).c_str());
-      ImGui::PushFont(app().fontMono, cv.font(9.8f));
-      const ImVec2 vs = ui::TextSizeExact(valBuf);
-      const float vy = theme::textTop(ImGui::GetFont(), cv.font(9.8f), fp0.y, fp1.y - fp0.y - cv.d(2.0f));
-      cv.dl->AddText(ImVec2(fp1.x - cv.d(7.0f) - vs.x, vy), opOn ? col : C.textFaint, valBuf);
-      ImGui::PopFont();
+      dusk::plainReadout(cv, x + 10.0f, 558.0f, 203.0f, 24.0f, carrier ? "Carrier Out" : "Mod Index", valBuf, opOn ? col : C.textFaint, 9.8f);
     }
     ImGui::PopID();
   }
@@ -732,11 +725,12 @@ void editorFmFl(App& a, const PluginTarget& t, float width) {
     const float kMid = kp0.y + kh * 0.50f;
     for (int o = 0; o < kFmOps; ++o) {
       const float stag = (static_cast<float>(o) - 1.5f) * cv.d(1.4f);
-      const float yL = std::clamp(kMid + keyScls[o] * kh * 0.34f + stag, kp0.y + cv.d(3.0f), kp1.y - cv.d(3.0f));
-      const float yR = std::clamp(kMid - keyScls[o] * kh * 0.34f + stag, kp0.y + cv.d(3.0f), kp1.y - cv.d(3.0f));
+      const float yL = gl::clampSafe(kMid + keyScls[o] * kh * 0.34f + stag, kp0.y + cv.d(3.0f), kp1.y - cv.d(3.0f));
+      const float yR = gl::clampSafe(kMid - keyScls[o] * kh * 0.34f + stag, kp0.y + cv.d(3.0f), kp1.y - cv.d(3.0f));
       cv.dl->AddLine(ImVec2(kp0.x + cv.d(6.0f), yL), ImVec2(kp1.x - cv.d(6.0f), yR), theme::withAlpha(opCol[o], 0.88f), cv.d(1.6f));
     }
-    fmBadge(cv, 776.0f, 609.0f, 144.0f, 15.0f, "KEY SCALING OVERLAY", C.text, theme::withAlpha(C.fieldBg, C.dark ? 0.88f : 0.92f));
+    // K-539: the overlay is named in the hint bar on hover; a tag drawn on the keys covered them.
+    if (ImGui::IsMouseHoveringRect(kp0, kp1)) a.setHint("Coloured lines: each operator's key scaling across the keyboard");
   }
 
   dusk::end(cv);
@@ -757,35 +751,8 @@ constexpr float kGranW = 920.0f, kGranH = 602.0f;
 // Theme-compliant recessed telemetry status bar.
 void granTelemetryBar(const dusk::Canvas& cv, float x, float y, float w, float h, const char* label, const char* valText,
                       float fill01, ImU32 accentCol, ImU32 valCol = 0) {
-  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
-  const float r = cv.d(3.5f);
-  cv.dl->AddRectFilled(p0, p1, cv.c.fieldBg, r);
-  const float barH = std::max(1.5f, cv.d(2.0f));
-  const float by1 = p1.y - cv.d(0.8f), by0 = by1 - barH;
-  const float bx0 = p0.x + cv.d(2.0f), bx1 = p1.x - cv.d(2.0f), bw = std::max(1.0f, bx1 - bx0);
-  const float f = std::clamp(fill01, 0.0f, 1.0f);
-  if (f > 0.002f) {
-    cv.dl->AddRectFilled(ImVec2(bx0, p0.y + 1.0f), ImVec2(bx0 + bw * f, by0 - 0.5f),
-                         theme::withAlpha(accentCol, cv.c.dark ? 0.11f : 0.09f), cv.d(1.5f));
-    cv.dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw * f, by1), theme::withAlpha(accentCol, 0.88f), cv.d(1.0f));
-  }
-  cv.dl->AddRect(p0, p1, cv.c.fieldBorder, r, 0, 1.0f);
-  const float fsz = cv.font(9.0f);
-  const float textH = std::max(4.0f, (by0 - cv.d(1.0f)) - p0.y);
-  cv.dl->PushClipRect(ImVec2(p0.x + cv.d(2.0f), p0.y), ImVec2(p1.x - cv.d(2.0f), by0), true);
-  if (label && *label) {
-    ImGui::PushFont(nullptr, fsz);
-    cv.dl->AddText(ImVec2(p0.x + cv.d(6.0f), theme::textTop(ImGui::GetFont(), fsz, p0.y, textH)), cv.c.textDim, label);
-    ImGui::PopFont();
-  }
-  if (valText && *valText) {
-    ImGui::PushFont(app().fontMono, fsz);
-    const ImVec2 vsz = ui::TextSizeExact(valText);
-    cv.dl->AddText(ImVec2(p1.x - cv.d(6.0f) - vsz.x, theme::textTop(ImGui::GetFont(), fsz, p0.y, textH)), valCol ? valCol : cv.c.text,
-                   valText);
-    ImGui::PopFont();
-  }
-  cv.dl->PopClipRect();
+  (void)fill01, (void)accentCol;
+  dusk::plainReadout(cv, x, y, w, h, label, valText, valCol, 9.0f, false, 6.0f);
 }
 
 // Exact Tukey raised-cosine grain window from Generators2.cpp.
@@ -929,8 +896,9 @@ void editorGranularFl(App& a, const PluginTarget& t, float width) {
       setPluginState(a, t, ns, "load sample");
     }
     if (fieldClicked) launchSamplePicker();
-    if (fieldHov) a.setHint(hasSample ? (st.data + "   (click to load another audio file · or drop onto waveform)")
-                                      : "Click to load an audio file, or drag and drop a sample onto the waveform");
+    if (fieldHov) a.setHint(keycaps::fill(hasSample ? i18n::N_("%s   (click to load another audio file · or drop onto waveform)")
+                                                    : i18n::N_("Click to load an audio file, or drag and drop a sample onto the waveform"),
+                                          {st.data}));
 
     const float r = cv.d(3.5f);
     cv.dl->AddRectFilled(sf0, sf1, fieldHov ? theme::mix(C.fieldBg, C.raisedTop, 0.25f) : C.fieldBg, r);
@@ -954,6 +922,11 @@ void editorGranularFl(App& a, const PluginTarget& t, float width) {
     const ImVec2 u0 = cv.p(444, 13), u1 = cv.p(468, 37);
     ImGui::SetCursorScreenPos(u0);
     if (ImGui::InvisibleButton("##gurl", ImVec2(u1.x - u0.x, u1.y - u0.y))) urlimportui::openForPlugin(a, t, 0);
+    if (a11ytree::collecting()) {  // K-475 A8c: this button, and the sample field beside it (by id: its file as the value)
+      a11ytree::node(a11y::Role::Button, i18n::tr("Import from URL"));
+      a11ytree::nodeFor(ImGui::GetID("##gsmp_field"), a11y::Role::Button, i18n::tr("Sample"),
+                        st.data.empty() ? std::string(i18n::tr("Load sample...")) : std::filesystem::path(st.data).filename().string());
+    }
     const bool uHov = ImGui::IsItemHovered();
     if (uHov) a.setHint("Import from URL: a web link's audio as the grain source");
     cv.dl->AddRectFilled(u0, u1, uHov ? theme::mix(C.fieldBg, C.raisedTop, 0.25f) : C.fieldBg, r);
@@ -1000,6 +973,7 @@ void editorGranularFl(App& a, const PluginTarget& t, float width) {
     // Interactive position drag + audio drop target over the whole waveform well
     ImGui::SetCursorScreenPos(wp0);
     ImGui::InvisibleButton("##gwave_cloud", ImVec2(ww, wh));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Grains"));  // K-475 A8c: the sample and its grains (drop a file on it)
     const std::string dropped = acceptAudioDrop();
     if (!dropped.empty()) {
       PluginState ns = st;
@@ -1046,11 +1020,6 @@ void editorGranularFl(App& a, const PluginTarget& t, float width) {
       };
       drawChannelWave(smp->left.data(), lCy);
       drawChannelWave(smp->right.data(), rCy);
-    } else {
-      ImGui::PushFont(nullptr, cv.font(10.0f));
-      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(10.0f), ImVec2(gx0, gy0), ImVec2(gx0 + gw, gy0 + gh), C.textFaint,
-                        "Drop an audio file here or click ... above to load a sample");
-      ImGui::PopFont();
     }
 
     ImGui::PushFont(a.fontMonoBold, cv.font(7.5f));
@@ -1063,6 +1032,7 @@ void editorGranularFl(App& a, const PluginTarget& t, float width) {
     const float sprF = static_cast<float>(spread);
     const float xPos = gx0 + posF * gw;
     const float xEnd = gx0 + std::min(1.0f, posF + sprF) * gw;
+    if (dusk::lg::tracing()) std::fprintf(stderr, "plottick pos %.4f %.1f %.1f\nplottick span %.4f %.1f %.1f\n", posF, xPos, gy0 + gh * 0.5f, 1.0f, gx0, gx0 + gw);  // (dev: k660_graph_pointer_app)
     cv.dl->AddRectFilled(ImVec2(xPos, gy0), ImVec2(std::max(xPos + cv.d(2.0f), xEnd), gy0 + gh),
                          theme::withAlpha(C.hot, C.dark ? 0.11f : 0.13f));
     cv.dl->AddLine(ImVec2(xPos, gy0), ImVec2(xPos, gy0 + gh), C.hot, cv.d(1.6f));
@@ -1073,7 +1043,7 @@ void editorGranularFl(App& a, const PluginTarget& t, float width) {
     // Overlapping pan-colored Tukey raised-cosine grain cloud envelopes
     const int nGrains = std::clamp(static_cast<int>(std::lround(overlap * 4.0)), 4, 14);
     const float durRef = hasSample ? static_cast<float>(sampleDur) : 3.0f;
-    const float grainW = std::clamp((static_cast<float>(grSize) / std::max(0.25f, durRef)) * gw * 2.0f, cv.d(20.0f), gw * 0.24f);
+    const float grainW = gl::clampSafe((static_cast<float>(grSize) / std::max(0.25f, durRef)) * gw * 2.0f, cv.d(20.0f), gw * 0.24f);
     const float cloudBase = gy0 + gh - cv.d(1.5f);
     const float cloudMaxH = gh * 0.72f;
     // A still sketch of the grain cloud the settings make (no sample: nothing to sketch).
@@ -1120,13 +1090,19 @@ void editorGranularFl(App& a, const PluginTarget& t, float width) {
       const float pillW = cv.d(68.0f), pillH = cv.d(14.0f);
       const float px = (scanX + cv.d(6.0f) + pillW <= gx0 + gw) ? (scanX + cv.d(6.0f)) : (scanX - cv.d(6.0f) - pillW);
       const ImVec2 b0(px, gy0 + cv.d(2.5f)), b1(px + pillW, gy0 + cv.d(2.5f) + pillH);
-      cv.dl->AddRectFilled(b0, b1, theme::withAlpha(C.fieldBg, 0.92f), cv.d(2.5f));
-      cv.dl->AddRect(b0, b1, theme::withAlpha(scanCol, 0.60f), cv.d(2.5f), 0, 1.0f);
+      ui::face::tag(cv.dl, b0, b1, cv.d(2.5f));
       ImGui::PushFont(a.fontMonoBold, cv.font(7.4f));
       theme::centreText(cv.dl, ImGui::GetFont(), cv.font(7.4f), b0, b1, scanCol, sb);
       ImGui::PopFont();
     }
     cv.dl->PopClipRect();
+    if (!hasSample) {  // the hint, beside the position lines and between R's middle line and the centre (K-660: they ran through it)
+      ImGui::PushFont(nullptr, cv.font(10.0f));
+      const char* hint = i18n::tr("Drop an audio file here or click ... above to load a sample");
+      const ImVec2 ts = ui::TextSizeExact(hint);
+      dusk::plotLabel(cv.dl, ImVec2(dusk::clearX(gx0, gx0 + gw, ts.x, {xPos, xEnd}, cv.d(6.0f)), std::round((midY + rCy - ts.y) * 0.5f)), C.textDim, hint);
+      ImGui::PopFont();
+    }
 
     // Top legend bar inside recessed well (clear of waveform)
     ImGui::PushFont(a.fontMonoBold, cv.font(7.5f));
@@ -1229,7 +1205,7 @@ void editorGranularFl(App& a, const PluginTarget& t, float width) {
     ImVec2 wobPts[kWobN + 1];
     const float wobAmp = static_cast<float>(std::clamp(wobble / 4.0, 0.0, 1.0)) * (gh * 0.44f);
     const float cycles = static_cast<float>(std::clamp(0.8 + std::log2(1.0 + wobbleRate) * 0.85, 1.0, 4.5));
-    const float phOfs = static_cast<float>(std::fmod(ImGui::GetTime() * std::min(wobbleRate, 6.0) * 0.20, 1.0));
+    const float phOfs = motion::sweep(ImGui::GetTime(), std::min(wobbleRate, 6.0) * 0.20);  // K-475 A1
     for (int i = 0; i <= kWobN; ++i) {
       const float u = static_cast<float>(i) / static_cast<float>(kWobN);
       const float v = std::sin((u * cycles + phOfs) * static_cast<float>(dsp::kTwoPi));
@@ -1393,10 +1369,11 @@ void editorMidiOutFl(App& a, const PluginTarget& t, float width) {
   duskr::numField(a, t, cv, MoPort, g.left(2), 56, hw, 26, "Port", 300.0f, fmtInt);
   {
     const bool none = !a.midi || a.midi->output.empty();
-    const std::string dev = none ? "no output set" : a.midi->output;
-    dusk::readoutSpan(cv, g.left(2) + hw + 8, 56, hw, 26, "", dev.c_str(), 0, 0, 0, none ? C.danger : C.textDim);
+    // K-518 (user approved 2026-12-11): no device is a state, in the dim ink (it read as an error in red)
+    const std::string dev = none ? i18n::tr("No output") : a.midi->output;  // (where to set it: the hint)
+    dusk::readoutSpan(cv, g.left(2) + hw + 8, 56, hw, 26, "", dev.c_str(), 0, 0, 0, C.textDim);
     if (ImGui::IsMouseHoveringRect(cv.p(g.left(2) + hw + 8, 56), cv.p(g.left(2) + g.colW(), 82)))
-      a.setHint(none ? "No MIDI output device is set (Options > MIDI)" : "The MIDI output device: " + dev);
+      a.setHint(keycaps::fill(none ? i18n::N_("No MIDI output device is set (Options > MIDI)") : i18n::N_("The MIDI output device: %s"), {dev}));
   }
 
   // ---- controllers (y 102..388)
@@ -1409,12 +1386,16 @@ void editorMidiOutFl(App& a, const PluginTarget& t, float width) {
   duskr::section(cv, 12, 102, 576, 286, "CONTROLLERS", col);
   {
     const float bx = 588 - 10 - 24, tw = 64;  // next button, the page text (tw wide, 6 apart), previous button
-    if (duskr::button(a, cv, "##pgn", bx, 108, 24, 20, ">", false, page < kPages - 1, "Next page of controllers")) page = std::min(kPages - 1, page + 1);
+    const bool nextHit = duskr::button(a, cv, "##pgn", bx, 108, 24, 20, ">", false, page < kPages - 1, "Next page of controllers");
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Next page of controllers"), pl);  // K-475 A8c
+    if (nextHit) page = std::min(kPages - 1, page + 1);
     ImGui::PushFont(app().fontMono, cv.font(9.6f));
     const ImVec2 ts = ui::TextSizeExact(pl);
     cv.dl->AddText(ImVec2(cv.p(bx - 6 - tw * 0.5f, 0).x - ts.x * 0.5f, cv.p(0, 112).y), C.textDim, pl);
     ImGui::PopFont();
-    if (duskr::button(a, cv, "##pgp", bx - 12 - tw - 24, 108, 24, 20, "<", false, page > 0, "Previous page of controllers")) page = std::max(0, page - 1);
+    const bool prevHit = duskr::button(a, cv, "##pgp", bx - 12 - tw - 24, 108, 24, 20, "<", false, page > 0, "Previous page of controllers");
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Previous page of controllers"), pl);  // K-475 A8c
+    if (prevHit) page = std::max(0, page - 1);
   }
   static const char* types[5] = {"CC", "RPN", "NRPN", "AT", "Note"};
   for (int i = 0; i < 9; ++i) {
@@ -1426,7 +1407,10 @@ void editorMidiOutFl(App& a, const PluginTarget& t, float width) {
       duskr::sideKnob(a, t, cv, moKnob(k, MoKnobValue), x + 10, y + 14, 48, nullptr, 0.0f, col);
       char lbl[24];
       std::snprintf(lbl, sizeof lbl, "%s %d", types[std::clamp(ival(st, moKnob(k, MoKnobType)), 0, 4)], ival(st, moKnob(k, MoKnobNumber)));
-      if (duskr::button(a, cv, "##cfg", x + 68, y + 12, g.colW() - 78, 24, lbl, false, true, "Set up this controller: type, number, channel, range"))
+      const bool cfgHit = duskr::button(a, cv, "##cfg", x + 68, y + 12, g.colW() - 78, 24, lbl, false, true, "Set up this controller: type, number, channel, range"); gsf::live::item(("controllers/controller[#controller:" + std::to_string(k + 1) + "]/setup").c_str());
+      if (a11ytree::collecting())  // K-475 A8c: the controller's setup, its type and number as the value
+        a11ytree::node(a11y::Role::Button, std::string(i18n::tr("Set up controller")) + " " + std::to_string(k + 1), lbl);
+      if (cfgHit)
         ImGui::OpenPopup("##knobcfg");
       const ParamId vp = t.pid(moKnob(k, MoKnobValue));
       char vb[48];
@@ -1501,10 +1485,14 @@ void editorHwInsert(App& a, const PluginTarget& t, float width) {
                   [](double v) { return std::to_string(static_cast<long>(std::lround(v))) + " smp"; });
   const bool canPing = fx && connected && ival(st, HwSend) > 0;
   const float pw = (g.colW() - 8.0f) * 0.5f;
-  if (duskr::button(a, cv, "##ping", g.left(2), 229, pw, 26, pinging ? "Pinging" : "Ping", pinging, canPing || pinging,
-                    canPing ? "Send one click out and time how long it takes to come back: that is the round trip"
-                            : "The ping needs a send and a return the audio device has") &&
-      canPing)
+  const bool pingHit = duskr::button(a, cv, "##ping", g.left(2), 229, pw, 26, pinging ? "Pinging" : "Ping", pinging, canPing || pinging,
+                                     canPing ? "Send one click out and time how long it takes to come back: that is the round trip"
+                                             : "The ping needs a send and a return the audio device has");
+  if (a11ytree::collecting()) {  // K-475 A8c: measures the round trip (disabled without a send and a return)
+    a11ytree::node(a11y::Role::Button, i18n::tr(pinging ? "Pinging" : "Ping"));
+    if (!(canPing || pinging)) a11ytree::states(a11y::state::Disabled);
+  }
+  if (pingHit && canPing)
     fx->requestPing();
   // A ping that ended since it was asked for writes its result (one undo step).
   static std::map<uint64_t, int> done;  // per insert: the last ping serial seen
@@ -1516,7 +1504,7 @@ void editorHwInsert(App& a, const PluginTarget& t, float width) {
       const int r = fx->pingResult();
       if (r >= 0) {
         a.doc.setParam(t.pid(HwLatency), r, false);
-        a.notify("Round trip: " + std::to_string(r) + " samples", false);
+        a.notify(i18n::plural(r, "Round trip: %d sample", "Round trip: %d samples"), false);
       } else if (r == -2) {
         a.notify("No click came back within a second: check the cables and the return input", true);
       }
@@ -1538,9 +1526,13 @@ void editorHwInsert(App& a, const PluginTarget& t, float width) {
 }
 
 // B2: the Level switch on the plugin header row (b2ed strip pass).
-const pui::HeaderPartsReg kHdrGranular("gl.granular", b2ed::stripParts<editorGranularFl, 480, 632, 25>);
+constexpr pui::HeaderPartsEntry kHeaderParts[] = {
+    {"gl.granular", b2ed::stripParts<editorGranularFl, 480, 632, 25>},
+};
 
 }  // namespace
+
+pui::HeaderPartsFn flSynth2HeaderParts(const std::string& type) { return pui::findParts(kHeaderParts, type); }
 
 bool drawFlSynthEditor2(App& a, const PluginTarget& t, float width) {
   const PluginState* st = t.state(a.doc.song());

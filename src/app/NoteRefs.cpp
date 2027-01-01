@@ -14,6 +14,7 @@
 #include "../core/PluginInfo.h"
 #include "../core/SemanticAnchor.h"
 #include "../core/StageRoomOps.h"
+#include "../core/StepNotes.h"
 #include "../core/TrackModes.h"
 #include "App.h"
 #include "BrowserUi.h"
@@ -21,6 +22,7 @@
 #include "LayoutPresets.h"
 #include "LayoutShellUi.h"
 #include "LfoUi.h"
+#include "ClipGridView.h"
 #include "PluginUI.h"
 #include "WorkspacesUi.h"
 #include "Theme.h"
@@ -222,7 +224,7 @@ noteedit::ChipView chip(App& a, const Ref& r) {
         const Marker& m = s.markers[static_cast<size_t>(i)];
         v.label = m.name.empty() ? i18n::tr("Marker") : m.name;
         char b[64];
-        std::snprintf(b, sizeof b, " \xC2\xB7 %s %d", i18n::tr("bar"), static_cast<int>(m.pos / std::max<Tick>(1, s.barTicks())) + 1);
+        std::snprintf(b, sizeof b, " \xC2\xB7 %s %d", i18n::tr("bar"), static_cast<int>(livelook::songTickOf(a, m.pos) / std::max<Tick>(1, s.barTicks())) + 1);  // K-489
         v.tip = std::string(i18n::tr("Marker")) + " \xC2\xB7 " + v.label + b;
       } else {
         gone(i18n::tr("Marker"));
@@ -342,7 +344,7 @@ noteedit::ChipView chip(App& a, const Ref& r) {
       const Pattern* pt = s.pattern(idOf(p, 0));
       const Channel* c = s.channel(idOf(p, 1));
       if (!pt || !c) {
-        gone(i18n::tr("Notes"));
+        gone(i18n::tr(C_("musical notes", "Notes")));
       } else {
         v.colour = rgbCol(c->color);
         v.tip = r.label + " \xC2\xB7 " + pt->name + " \xC2\xB7 " + c->name;
@@ -444,12 +446,10 @@ void open(App& a, const Ref& r, int clicks) {
       reveal(anchor::Kind::Pattern, idOf(p, 0), idOf(p, 1));
       const Tick t0 = tickOf(p, 2), t1 = tickOf(p, 3);
       if (const Pattern* pt = s.pattern(idOf(p, 0))) {
-        a.piano.selected.clear();
         a.piano.selPattern = idOf(p, 0);
         a.piano.selChannel = idOf(p, 1);
-        if (const auto it = pt->notes.find(idOf(p, 1)); it != pt->notes.end())
-          for (size_t i = 0; i < it->second.size(); ++i)
-            if (it->second[i].start >= t0 && it->second[i].start < t1) a.piano.selected.insert(i);
+        a.piano.selected = stepnotes::placesWhere(stepnotes::view(s, *pt, idOf(p, 1)),  // K-560: the piano roll's list
+                                                  [&](const Note& n) { return n.start >= t0 && n.start < t1; });
       }
       return;
     }
@@ -576,7 +576,7 @@ nt::Ref regionRef(App& a, ObjectId pattern, ObjectId channel, Tick t0, Tick t1, 
   const Song& s = a.doc.song();
   const Pattern* pt = s.pattern(pattern);
   char lab[160];
-  std::snprintf(lab, sizeof lab, "%d %s \xC2\xB7 %s", count, count == 1 ? i18n::tr("note") : i18n::tr("notes"), pt ? pt->name.c_str() : "");
+  std::snprintf(lab, sizeof lab, "%s \xC2\xB7 %s", i18n::plural(count, "%d note", "%d notes").c_str(), pt ? pt->name.c_str() : "");
   return Ref{"gl:region/" + num(pattern) + "/" + num(channel) + "/" + std::to_string(t0) + "/" + std::to_string(t1), lab, RefKind::Region, true};
 }
 nt::Ref chordRef(App& a, ObjectId chord) {

@@ -1,0 +1,671 @@
+--- topic
+id: plugin[gl.terrace]
+kind: window
+title: Terrace
+summary: A multiband rhythmic gate with volume, cutoff and pan steps for each band.
+keywords: [gate, multiband, steps, rhythm]
+tags: [plugins, effects]
+status: draft
+---
+It splits the sound into three or four bands, and each band has its own step lanes. You can chain eight patterns, and LFOs, an envelope follower and a sidechain can move settings through routes. Notes can restart the lanes or choose patterns.
+
+--- topic
+id: plugin[gl.terrace]/params/bands
+kind: pluginParam
+param: 0
+title: Bands
+summary: Splits the sound into 3 or 4 bands, each with its own step lanes.
+keywords: [bands]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/split{n}
+kind: pluginParam
+param: 1
+title: Split {n}
+summary: The frequency where band {n} ends and the next begins.
+keywords: [split, crossover]
+tags: [plugins, effects]
+status: draft
+---
+Split 3 is only used with 4 bands.
+
+--- topic
+id: plugin[gl.terrace]/params/slope
+kind: pluginParam
+param: 4
+title: Slope
+summary: How steeply the bands are split: 12, 24 or 48 dB per octave.
+keywords: [slope, crossover]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/length
+kind: pluginParam
+param: 5
+title: Length
+summary: How long the pattern runs before it repeats or the chain moves on.
+keywords: [length, pattern]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/smoothing
+kind: pluginParam
+param: 6
+title: Smoothing
+summary: How gently each step moves into the next, 0.5 to 50 ms.
+keywords: [smoothing, click]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/output
+kind: pluginParam
+param: 7
+title: Output
+summary: The output level, -24 to +12 dB.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/mix
+kind: pluginParam
+param: 8
+title: Mix
+summary: How much of the gated sound is heard against the dry sound.
+keywords: [mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/pattern
+kind: pluginParam
+param: 9
+title: Pattern
+summary: Which of the 8 step patterns plays.
+keywords: [pattern]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/patternChain
+kind: pluginParam
+param: 10
+title: Pattern chain
+summary: Plays the chain of patterns, one per length.
+keywords: [pattern, chain]
+tags: [plugins, effects]
+status: draft
+---
+It needs at least one pattern in the chain.
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}VolumeSteps
+kind: pluginParam
+param: 11
+title: Band {n} volume steps
+summary: How many steps band {n}'s volume lane has, 1 to 64.
+keywords: [volume, steps, lane]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}VolumeStepSize
+kind: pluginParam
+param: 12
+title: Band {n} volume step size
+summary: How long each step of band {n}'s volume lane lasts.
+keywords: [volume, step size, lane]
+tags: [plugins, effects]
+status: draft
+---
+Auto fits 16 steps into the length.
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}VolumeSwing
+kind: pluginParam
+param: 13
+title: Band {n} volume swing
+summary: Delays every other step of band {n}'s volume lane.
+keywords: [volume, swing]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}VolumeDepth
+kind: pluginParam
+param: 14
+title: Band {n} volume depth
+summary: How far band {n}'s volume lane moves the level.
+keywords: [volume, depth]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}VolumeCurve
+kind: pluginParam
+param: 15
+title: Band {n} volume curve
+summary: Hard steps at 0; otherwise glides between band {n}'s volume steps.
+keywords: [volume, curve, glide]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}CutoffSteps
+kind: pluginParam
+param: 16
+title: Band {n} cutoff steps
+summary: How many steps band {n}'s cutoff lane has, 1 to 64.
+keywords: [cutoff, steps, lane]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}CutoffStepSize
+kind: pluginParam
+param: 17
+title: Band {n} cutoff step size
+summary: How long each step of band {n}'s cutoff lane lasts.
+keywords: [cutoff, step size, lane]
+tags: [plugins, effects]
+status: draft
+---
+Auto fits 16 steps into the length.
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}CutoffSwing
+kind: pluginParam
+param: 18
+title: Band {n} cutoff swing
+summary: Delays every other step of band {n}'s cutoff lane.
+keywords: [cutoff, swing]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}CutoffDepth
+kind: pluginParam
+param: 19
+title: Band {n} cutoff depth
+summary: How far band {n}'s cutoff lane moves the cutoff.
+keywords: [cutoff, depth]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}CutoffCurve
+kind: pluginParam
+param: 20
+title: Band {n} cutoff curve
+summary: Hard steps at 0; otherwise glides between band {n}'s cutoff steps.
+keywords: [cutoff, curve, glide]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}PanSteps
+kind: pluginParam
+param: 21
+title: Band {n} pan steps
+summary: How many steps band {n}'s pan lane has, 1 to 64.
+keywords: [pan, steps, lane]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}PanStepSize
+kind: pluginParam
+param: 22
+title: Band {n} pan step size
+summary: How long each step of band {n}'s pan lane lasts.
+keywords: [pan, step size, lane]
+tags: [plugins, effects]
+status: draft
+---
+Auto fits 16 steps into the length.
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}PanSwing
+kind: pluginParam
+param: 23
+title: Band {n} pan swing
+summary: Delays every other step of band {n}'s pan lane.
+keywords: [pan, swing]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}PanDepth
+kind: pluginParam
+param: 24
+title: Band {n} pan depth
+summary: How far band {n}'s pan lane moves the pan.
+keywords: [pan, depth]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}PanCurve
+kind: pluginParam
+param: 25
+title: Band {n} pan curve
+summary: Hard steps at 0; otherwise glides between band {n}'s pan steps.
+keywords: [pan, curve, glide]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}Solo
+kind: pluginParam
+param: 26
+title: Band {n} solo
+summary: While any band is soloed, only soloed bands are heard.
+keywords: [band, solo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}Mute
+kind: pluginParam
+param: 27
+title: Band {n} mute
+summary: Silences band {n}.
+keywords: [band, mute]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/band{n}Gain
+kind: pluginParam
+param: 28
+title: Band {n} gain
+summary: Boosts or cuts band {n}, -24 to +12 dB.
+keywords: [band, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/lfo1Sync
+kind: pluginParam
+param: 83
+title: LFO 1 sync
+summary: Times LFO 1 in note lengths instead of Hz.
+keywords: [lfo, sync]
+tags: [plugins, effects]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.terrace]/params/lfo1Rate
+kind: pluginParam
+param: 84
+title: LFO 1 rate
+summary: How long one cycle of LFO 1 lasts when synced.
+keywords: [lfo, rate]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/lfo1Speed
+kind: pluginParam
+param: 85
+title: LFO 1 speed
+summary: How fast LFO 1 runs when not synced, up to 40 Hz.
+keywords: [lfo, speed]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/lfo1Shape
+kind: pluginParam
+param: 86
+title: LFO 1 shape
+summary: LFO 1's wave: sine, triangle, saws, square, random steps or drift.
+keywords: [lfo, shape]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/lfo1Phase
+kind: pluginParam
+param: 87
+title: LFO 1 phase
+summary: Where in its cycle LFO 1 starts.
+keywords: [lfo, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/lfo1Amount
+kind: pluginParam
+param: 88
+title: LFO 1 amount
+summary: Scales LFO 1's output.
+keywords: [lfo, amount]
+tags: [plugins, effects]
+status: draft
+---
+It only acts through a route.
+
+--- topic
+id: plugin[gl.terrace]/params/lfo1Restart
+kind: pluginParam
+param: 89
+title: LFO 1 restart
+summary: Whether LFO 1 runs freely or restarts with the pattern.
+keywords: [lfo, restart]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/lfo2Sync
+kind: pluginParam
+param: 90
+title: LFO 2 sync
+summary: Times LFO 2 in note lengths instead of Hz.
+keywords: [lfo, sync]
+tags: [plugins, effects]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.terrace]/params/lfo2Rate
+kind: pluginParam
+param: 91
+title: LFO 2 rate
+summary: How long one cycle of LFO 2 lasts when synced.
+keywords: [lfo, rate]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/lfo2Speed
+kind: pluginParam
+param: 92
+title: LFO 2 speed
+summary: How fast LFO 2 runs when not synced, up to 40 Hz.
+keywords: [lfo, speed]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/lfo2Shape
+kind: pluginParam
+param: 93
+title: LFO 2 shape
+summary: LFO 2's wave: sine, triangle, saws, square, random steps or drift.
+keywords: [lfo, shape]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/lfo2Phase
+kind: pluginParam
+param: 94
+title: LFO 2 phase
+summary: Where in its cycle LFO 2 starts.
+keywords: [lfo, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/lfo2Amount
+kind: pluginParam
+param: 95
+title: LFO 2 amount
+summary: Scales LFO 2's output.
+keywords: [lfo, amount]
+tags: [plugins, effects]
+status: draft
+---
+It only acts through a route.
+
+--- topic
+id: plugin[gl.terrace]/params/lfo2Restart
+kind: pluginParam
+param: 96
+title: LFO 2 restart
+summary: Whether LFO 2 runs freely or restarts with the pattern.
+keywords: [lfo, restart]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/followerSource
+kind: pluginParam
+param: 97
+title: Follower source
+summary: What the envelope follower listens to: the input or one band.
+keywords: [follower, source]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/followerAttack
+kind: pluginParam
+param: 98
+title: Follower attack
+summary: How fast the follower rises.
+keywords: [follower, attack]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/followerRelease
+kind: pluginParam
+param: 99
+title: Follower release
+summary: How fast the follower falls.
+keywords: [follower, release]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/followerGain
+kind: pluginParam
+param: 100
+title: Follower gain
+summary: Boosts or cuts what the follower hears.
+keywords: [follower, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/followerAmount
+kind: pluginParam
+param: 101
+title: Follower amount
+summary: Scales the follower's output.
+keywords: [follower, amount]
+tags: [plugins, effects]
+status: draft
+---
+It only acts through a route.
+
+--- topic
+id: plugin[gl.terrace]/params/sidechainInput
+kind: pluginParam
+param: 102
+title: Sidechain input
+summary: Which track feeds the sidechain.
+keywords: [sidechain, input]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/sidechainListensTo
+kind: pluginParam
+param: 103
+title: Sidechain listens to
+summary: Whether the sidechain follows the level, the notes or both.
+keywords: [sidechain, notes]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/sidechainThreshold
+kind: pluginParam
+param: 104
+title: Sidechain threshold
+summary: The level at which the sidechain starts to act.
+keywords: [sidechain, threshold]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/sidechainRelease
+kind: pluginParam
+param: 105
+title: Sidechain release
+summary: How fast the sidechain falls back.
+keywords: [sidechain, release]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/sidechainAmount
+kind: pluginParam
+param: 106
+title: Sidechain amount
+summary: Scales the sidechain's output.
+keywords: [sidechain, amount]
+tags: [plugins, effects]
+status: draft
+---
+It only acts through a route.
+
+--- topic
+id: plugin[gl.terrace]/params/notesRestartTheLanes
+kind: pluginParam
+param: 107
+title: Notes restart the lanes
+summary: Restarts the step lanes at each note.
+keywords: [notes, restart]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/noteSource
+kind: pluginParam
+param: 108
+title: Note source
+summary: Where notes come from: MIDI out ports, a channel or MIDI input.
+keywords: [notes, source]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/notePort
+kind: pluginParam
+param: 109
+title: Note port
+summary: The MIDI out port notes come from, or any.
+keywords: [notes, port]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/notesPickPatterns
+kind: pluginParam
+param: 110
+title: Notes pick patterns
+summary: Lets eight notes in a row choose patterns 1 to 8.
+keywords: [notes, pattern]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/patternNotesFrom
+kind: pluginParam
+param: 111
+title: Pattern notes from
+summary: The note that picks pattern 1.
+keywords: [notes, pattern]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/route{n}Source
+kind: pluginParam
+param: 112
+title: Route {n} source
+summary: What route {n} follows: an LFO, the follower or the sidechain.
+keywords: [route, source]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.terrace]/params/route{n}Target
+kind: pluginParam
+param: 113
+title: Route {n} target
+summary: What route {n} moves: a band setting, a split, the mix or the output.
+keywords: [route, target]
+tags: [plugins, effects]
+status: draft
+---
+Band settings are depth, step size, swing, gain, cutoff and pan.
+
+--- topic
+id: plugin[gl.terrace]/params/route{n}Amount
+kind: pluginParam
+param: 114
+title: Route {n} amount
+summary: How far route {n} moves its target, up or down.
+keywords: [route, amount]
+tags: [plugins, effects]
+status: draft
+---

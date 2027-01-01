@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <vector>
 #include "Yin.h"  // Ring, kPi
+#include "../../core/ClampSafe.h"
 
 namespace gl::pitch {
 
@@ -84,14 +85,14 @@ class PsolaShifter {
     inL_.at(w_) = xl, inR_.at(w_) = xr;
     ratio_.at(w_) = static_cast<float>(std::clamp(ratio, 0.25, 4.0));
     g_.at(w_) = static_cast<float>(std::clamp(g, 0.5, 2.0));
-    lead_ = std::clamp(lead, 0.0, static_cast<double>(L_) - hmax_);
+    lead_ = gl::clampSafe(lead, 0.0, static_cast<double>(L_) - hmax_);
     const float m = 0.5f * (xl + xr);
     ana_.at(w_) = m;
     l1_ += (m - l1_) * lpc_;
     l2_ += (l1_ - l2_) * lpc_;
     lp_.at(w_) = static_cast<float>(l2_);
     ++w_;
-    place(std::clamp(T, 32.0, tmax_), voiced);
+    place(gl::clampSafe(T, 32.0, tmax_), voiced);
     const int64_t o = w_ - 1 - L_;  // the input sample L_ before this one
     if (syn_ < static_cast<double>(o) - 2 * hmax_) syn_ = static_cast<double>(o);
     while (count_ > 0 && syn_ <= static_cast<double>(o) + hmax_ + 1) {

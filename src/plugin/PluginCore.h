@@ -31,6 +31,9 @@
 #include "../core/Params.h"
 #include "../core/PluginInfo.h"
 #include "../core/PluginSuite.h"
+#ifdef GRIDLINE_SINGLE
+#include "SingleIdentity.h"  // K-484: GRIDLINE_SUITE is ::gl::plugin::singleSuite()
+#endif
 
 namespace gl {
 class App;
@@ -52,7 +55,9 @@ inline constexpr int kExtraOutputs = 15;
 enum class MidiMode { Selected = 0, PerChannel = 1 };
 
 struct Event {
-  enum Kind : uint8_t { Midi, Macro } kind = Midi;
+  // Choke, LetGo (K-567 b): the notes of key midi[1] (above 127: every key) on MIDI channel midi[2] (above 15: all)
+  // cut, or let go as by their note-offs.
+  enum Kind : uint8_t { Midi, Macro, Choke, LetGo } kind = Midi;
   int offset = 0;  // frame in the block
   uint8_t midi[3] = {0, 0, 0};
   int macro = 0;    // Macro: host parameter index (macro, or the plugin's parameter)
@@ -125,6 +130,7 @@ class Instance {
   bool active() const { return active_; }
   double sampleRate() const { return sampleRate_; }
   void setOffline(bool on);
+  void awaitSounds(double seconds);
   // Housekeeping: program rebuilds after edits, macro links, MIDI routing,
   // latency changes. Called by timers, the editor and other main-thread calls.
   void idle();

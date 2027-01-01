@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <vector>
 #include "../../engine/pitch/Kernel.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spectral::blk {
 
@@ -89,7 +90,7 @@ struct Bq {
     a1 = na1 / na0;
     a2 = na2 / na0;
   }
-  static double w0(double sr, double hz) { return 2.0 * kPi * std::clamp(hz, 5.0, sr * 0.495) / sr; }
+  static double w0(double sr, double hz) { return 2.0 * kPi * gl::clampSafe(hz, 5.0, sr * 0.495) / sr; }
   void lowpass(double sr, double hz, double q) {
     double w = w0(sr, hz), c = std::cos(w), al = std::sin(w) / (2 * q);
     norm((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + al, -2 * c, 1 - al);
@@ -557,7 +558,7 @@ class PsolaCh {
     src_.at(w_) = x;
     ana_.at(w_) = a;
     ++w_;
-    marks(voiced ? std::clamp(T, 16.0, static_cast<double>(tmax_ - 2)) : 128.0, voiced);
+    marks(voiced ? gl::clampSafe(T, 16.0, static_cast<double>(tmax_ - 2)) : 128.0, voiced);
     const int64_t c = w_ - lat_;
     const double ahead = static_cast<double>(c + tmax_ + 2);
     for (int k = 0; k < nv && k < kVoices; ++k) {

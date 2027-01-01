@@ -10,6 +10,8 @@
 //             articulator / shaping curve editor, the image layer, the effects, advanced
 // Every control is the parameter's own (drag, double-click reset, right-click menu, undo, sync).
 // Drawn data (curves, images) goes through setPluginState as one undo step (merged while dragging).
+#include "../../app/LayoutAudit.h"
+#include "app/GsfLive.h"
 #include <array>
 #include <cstdlib>
 #include <filesystem>
@@ -26,6 +28,7 @@
 #include "../spacefx/hb2_row.h"
 #include "models_dusk.h"
 #include "models.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::models {
 
@@ -403,7 +406,7 @@ bool timbreThumb(App& a, const dusk::Canvas& cv, const char* id, const Curve& c,
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
   if (ImGui::IsItemHovered()) {
     cv.dl->AddRect(p0, p1, col, cv.d(4.0f), 0, 1.0f);
-    a.setHint(std::string(label) + " table: the first 24 harmonics   (click to edit it on the Curves page)");
+    a.setHint(keycaps::fill(i18n::N_("%s table: the first 24 harmonics   (click to edit it on the Curves page)"), {std::string(label)}));
   }
   return clicked;
 }
@@ -430,13 +433,18 @@ void curvesPage(App& a, const PluginTarget& t, const PluginState& st, PatchData&
   const auto& C = cv.c;
   ImGui::PushID("curves");
   const int total = kArts + kShapes;
+  audit::nextJoined();  // K-544: < [target] > is one stepper control
   if (dusk::button(cv, "##tgtPrev", x, y, 22, 22, "<", false, "Previous articulator or shaping curve")) u.target = (u.target + total - 1) % total, u.sel = -1;
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Previous curve"));  // K-475 A8c (it reads "<")
   const bool isShape = u.target >= kArts;
   const char* tname = isShape ? kShapeNames[u.target - kArts] : kArtNames[u.target];
+  const int drawn = u.target;
   {  // Target picker: a field that opens the list of articulators and shaping curves.
     const ImVec2 p0 = cv.p(x + 26, y), p1 = cv.p(x + 246, y + 22);
     ImGui::SetCursorScreenPos(p0);
+    audit::nextJoined();
     if (ImGui::InvisibleButton("##tgtPick", ImVec2(p1.x - p0.x, p1.y - p0.y))) ImGui::OpenPopup("##tgtMenu");
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::ComboBox, i18n::tr("Curve"), tname);  // K-475 A8c: the curve being edited as its value
     const bool hov = ImGui::IsItemHovered();
     cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(C.fieldBg, C.raisedTop, 0.25f) : C.fieldBg, cv.d(3.5f));
     cv.dl->AddRect(p0, p1, hov ? C.onBorder : C.fieldBorder, cv.d(3.5f), 0, 1.0f);
@@ -466,7 +474,10 @@ void curvesPage(App& a, const PluginTarget& t, const PluginState& st, PatchData&
     }
   }
   if (dusk::button(cv, "##tgtNext", x + 250, y, 22, 22, ">", false, "Next articulator or shaping curve")) u.target = (u.target + 1) % total, u.sel = -1;
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Next curve"));  // K-475 A8c (it reads ">")
 
+  const int picked = u.target;  // K-587: the frame is drawn for one target throughout: a curve picked above shows from the next frame (it changed lists half way)
+  u.target = drawn;
   PartData& P = d.part[static_cast<size_t>(u.part)];
   Curve* c = nullptr;
   float neutral = 0.5f;
@@ -493,12 +504,20 @@ void curvesPage(App& a, const PluginTarget& t, const PluginState& st, PatchData&
       c->enabled = !on;
       commit(a, t, st, d, "Toggle articulator", 0x7000 + u.target);
     }
-    bx += 82;
+    if (a11ytree::collecting()) {  // K-475 A8c: a toggle (it reads Enabled / Disabled)
+      a11ytree::node(a11y::Role::Toggle, i18n::tr("Curve on"));
+      if (on) a11ytree::states(a11y::state::Pressed);
+    }
+    bx += 84;  // K-544: a group gap between the two buttons
     const bool canSus = u.curve == 0 && u.sel >= 0 && u.sel < static_cast<int>(c->pts.size());
     if (dusk::button(cv, "##susPt", bx, y, 92, 22, canSus && c->sustain == u.sel ? "Sustain on" : "Set sustain", canSus && c->sustain == u.sel,
                      canSus ? "Make the selected point the sustain point" : "Select a point of the envelope first", 10.0f, canSus)) {
       c->sustain = c->sustain == u.sel ? -1 : u.sel;
       commit(a, t, st, d, "Sustain point", 0x7100 + u.target);
+    }
+    if (a11ytree::collecting()) {  // K-475 A8c: a toggle on the selected point (unavailable with no point selected)
+      a11ytree::node(a11y::Role::Toggle, i18n::tr("Sustain point"));
+      a11ytree::states(static_cast<uint16_t>((canSus && c->sustain == u.sel ? a11y::state::Pressed : 0) | (canSus ? 0 : a11y::state::Disabled)));
     }
   }
   if (dusk::button(cv, "##curveReset", x + w - 58, y, 58, 22, "Reset", false, "Put this curve back to its default")) {
@@ -507,6 +526,7 @@ void curvesPage(App& a, const PluginTarget& t, const PluginState& st, PatchData&
     u.sel = -1;
     commit(a, t, st, d, "Reset curve", 0x7200 + u.target);
   }
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Reset curve"));  // K-475 A8c
   // Graph.
   const float gy = y + 28, gh = h - 28 - (isShape ? 0 : 28);
   auto [g0, g1] = dusk::well(cv, x, gy, w, gh);
@@ -530,10 +550,14 @@ void curvesPage(App& a, const PluginTarget& t, const PluginState& st, PatchData&
     if (envOrLfo) c->enabled = true;
     commit(a, t, st, d, "Edit curve", 1 + u.target * 16 + u.curve);
   }
+  // K-475 A8c: the curve and its points (pointer edits; named here: models_dusk.h is no extracted source)
+  if (a11ytree::collecting())
+    a11ytree::nodeFor(ImGui::GetID("##hmcurve"), a11y::Role::Image, i18n::tr("Curve"), i18n::plural(static_cast<long>(c->pts.size()), "%d point", "%d points"));
   if (!isShape) {
     int kind = u.curve;
     if (dusk::pageTabs(cv, "##curveKind", kKinds, 11, &kind, partCol, x, y + h - 22, true, w, kKindHints)) u.curve = kind, u.sel = -1;
   }
+  if (picked != drawn) u.target = picked, u.sel = -1;
   ImGui::PopID();
 }
 
@@ -586,11 +610,11 @@ void imagePage(App& a, const PluginTarget& t, const PluginState& st, PatchData& 
   if (dusk::button(cv, "##loadAudio", bx, y, 96, 22, "Load audio", false, "Resynthesize an audio file into this part's image layer"))
     menus::fileDialog(a, "Resynthesize audio", false, {".wav", ".flac", ".ogg", ".mp3", ".wv"}, "",
                       [&a, tc, p](const std::string& path) { resynthesize(a, tc, path, p); });
-  if (dusk::button(cv, "##urlAudio", bx + 100, y, 84, 22, "From URL", false, "Import from URL: a web link's audio, resynthesized into this part's image")) {
+  if (dusk::button(cv, "##urlAudio", bx + 104, y, 80, 22, "From URL", false, "Import from URL: a web link's audio, resynthesized into this part's image")) {
     const std::string label = std::string(pluginDisplayName("gl.harmor")) + (p == 0 ? " (Part A)" : " (Part B)");
     urlimportui::openFor(a, urlimportui::Target{label, [tc, p](App& app, const std::string& path, const std::string&) { resynthesize(app, tc, path, p); }, false});
   }
-  if (dusk::button(cv, "##loadPic", bx + 188, y, 96, 22, "Load picture", false, "Use a picture as this part's image layer"))
+  if (dusk::button(cv, "##loadPic", bx + 192, y, 96, 22, "Load picture", false, "Use a picture as this part's image layer"))
     menus::fileDialog(a, "Load picture", false, {".bmp", ".ppm", ".pgm", ".tga"}, "", [&a, tc, p](const std::string& path) {
       const PluginState* s0 = tc.state(a.doc.song());
       if (!s0) return;
@@ -604,7 +628,7 @@ void imagePage(App& a, const PluginTarget& t, const PluginState& st, PatchData& 
       setPluginState(a, tc, ns, "Load picture");
     });
   const bool hasImg = !im.gain.empty() || !im.source.empty();
-  if (dusk::button(cv, "##clearImg", bx + 288, y, 54, 22, "Clear", false, "Remove this part's image layer", 10.0f, hasImg)) {
+  if (dusk::button(cv, "##clearImg", bx + 296, y, 46, 22, "Clear", false, "Remove this part's image layer", 10.0f, hasImg)) {
     im = ImageData{};
     commit(a, t, st, d, "Clear image", 0x7300);
   }
@@ -621,8 +645,8 @@ void imagePage(App& a, const PluginTarget& t, const PluginState& st, PatchData& 
   dx::knobCompact(a, t, cv, P(PfImgFormant), kx + cw, y + 82, 24, "Formant", cw, cS, false, false, [](double v) { return fmtF(v, "%+.1f st"); });
   dx::knobCompact(a, t, cv, P(PfImgFormantMix), kx + cw * 2, y + 82, 24, "Form mix", cw, cS, false, false, dx::fmtPct01);
   dx::knobCompact(a, t, cv, P(PfImgGainMix), kx + cw * 3, y + 82, 24, "Mix", cw, cO, false, false, dx::fmtPct01);
-  dx::comboFieldCompact(a, t, cv, P(PfImgLoop), bx, y + h - 22, 168, 22, "Playback", cO, 9.6f);
-  dx::comboFieldCompact(a, t, cv, P(PfImgFreqMode), bx + 174, y + h - 22, 168, 22, "Freq mode", cS, 9.6f);
+  dx::comboFieldCompact(a, t, cv, P(PfImgLoop), bx, y + h - 22, 167, 22, "Playback", cO, 9.6f);  // K-544: group gap
+  dx::comboFieldCompact(a, t, cv, P(PfImgFreqMode), bx + 175, y + h - 22, 167, 22, "Freq mode", cS, 9.6f);
   ImGui::PopID();
 }
 
@@ -661,35 +685,35 @@ void effectsPage(App& a, const PluginTarget& t, const PluginState& st, const dus
   sx += 148;
   sub(sx, 160, "DELAY", C.hot);
   {
-    const float cw = 72;
+    const float cw = 70;  // K-544: two columns a group gap apart
     const bool on = pi(st, FxDlOn, 0) != 0;
     dx::toggleTone(a, t, cv, FxDlOn, sx + 6, r0, cw, rh, "On", true, C.hot, 9.6f);
-    dx::comboFieldCompact(a, t, cv, FxDlMode, sx + 82, r0, cw, rh, nullptr, C.hot, 9.6f);
+    dx::comboFieldCompact(a, t, cv, FxDlMode, sx + 84, r0, cw, rh, nullptr, C.hot, 9.6f);
     dx::valueBarCompact(a, t, cv, FxDlFeedback, sx + 6, r0 + step, cw, rh, "Fdbk", C.hot, 9.4f, dx::fmtPct01, 0, !on);
-    dx::valueBarCompact(a, t, cv, FxDlTime, sx + 82, r0 + step, cw, rh, "Time", C.hot, 9.4f, [](double v) { return fmtF(v, "%.2f bt"); }, 0, !on);
+    dx::valueBarCompact(a, t, cv, FxDlTime, sx + 84, r0 + step, cw, rh, "Time", C.hot, 9.4f, [](double v) { return fmtF(v, "%.2f bt"); }, 0, !on);
     dx::valueBarCompact(a, t, cv, FxDlOffset, sx + 6, r0 + step * 2, cw, rh, "Offset", C.hot, 9.4f, f2, 0, !on);
-    dx::valueBarCompact(a, t, cv, FxDlVol, sx + 82, r0 + step * 2, cw, rh, "Level", C.hot, 9.4f, f2, 0, !on);
+    dx::valueBarCompact(a, t, cv, FxDlVol, sx + 84, r0 + step * 2, cw, rh, "Level", C.hot, 9.4f, f2, 0, !on);
     dx::valueBarCompact(a, t, cv, FxDlPan, sx + 6, r0 + step * 3, cw, rh, "Pan", C.hot, 9.4f, dx::fmtPanShort, 0, !on);
-    dx::toggleTone(a, t, cv, FxDlDamp, sx + 82, r0 + step * 3, cw, rh, "Damping", true, C.hot, 9.4f);
+    dx::toggleTone(a, t, cv, FxDlDamp, sx + 84, r0 + step * 3, cw, rh, "Damping", false, C.hot, 9.4f);
     dx::valueBarCompact(a, t, cv, FxDlLowCut, sx + 6, r0 + step * 4, cw, rh, "Low", C.hot, 9.4f, fHz, 0, !on);
-    dx::valueBarCompact(a, t, cv, FxDlHighCut, sx + 82, r0 + step * 4, cw, rh, "High", C.hot, 9.4f, fHz, 0, !on);
+    dx::valueBarCompact(a, t, cv, FxDlHighCut, sx + 84, r0 + step * 4, cw, rh, "High", C.hot, 9.4f, fHz, 0, !on);
   }
   // Reverb.
   sx += 164;
   sub(sx, 160, "REVERB", C.led);
   {
-    const float cw = 72;
+    const float cw = 70;  // K-544: two columns a group gap apart
     const bool on = pi(st, FxRvOn, 0) != 0;
     dx::toggleTone(a, t, cv, FxRvOn, sx + 6, r0, cw, rh, "On", true, C.led, 9.6f);
-    dx::valueBarCompact(a, t, cv, FxRvColor, sx + 82, r0, cw, rh, "Colour", C.led, 9.4f, f1, 0, !on);
+    dx::valueBarCompact(a, t, cv, FxRvColor, sx + 84, r0, cw, rh, "Colour", C.led, 9.4f, f1, 0, !on);
     dx::valueBarCompact(a, t, cv, FxRvLowCut, sx + 6, r0 + step, cw, rh, "Low", C.led, 9.4f, fHz, 0, !on);
-    dx::valueBarCompact(a, t, cv, FxRvHighCut, sx + 82, r0 + step, cw, rh, "High", C.led, 9.4f, fHz, 0, !on);
+    dx::valueBarCompact(a, t, cv, FxRvHighCut, sx + 84, r0 + step, cw, rh, "High", C.led, 9.4f, fHz, 0, !on);
     dx::valueBarCompact(a, t, cv, FxRvPredelay, sx + 6, r0 + step * 2, cw, rh, "Pre", C.led, 9.4f, fSec, 0, !on);
-    dx::valueBarCompact(a, t, cv, FxRvRoom, sx + 82, r0 + step * 2, cw, rh, "Room", C.led, 9.4f, dx::fmtPct01, 0, !on);
+    dx::valueBarCompact(a, t, cv, FxRvRoom, sx + 84, r0 + step * 2, cw, rh, "Room", C.led, 9.4f, dx::fmtPct01, 0, !on);
     dx::valueBarCompact(a, t, cv, FxRvDiffusion, sx + 6, r0 + step * 3, cw, rh, "Diffuse", C.led, 9.4f, dx::fmtPct01, 0, !on);
-    dx::valueBarCompact(a, t, cv, FxRvDecay, sx + 82, r0 + step * 3, cw, rh, "Decay", C.led, 9.4f, [](double v) { return fmtF(v, "%.1f s"); }, 0, !on);
+    dx::valueBarCompact(a, t, cv, FxRvDecay, sx + 84, r0 + step * 3, cw, rh, "Decay", C.led, 9.4f, [](double v) { return fmtF(v, "%.1f s"); }, 0, !on);
     dx::valueBarCompact(a, t, cv, FxRvDamp, sx + 6, r0 + step * 4, cw, rh, "Damp", C.led, 9.4f, fHz, 0, !on);
-    dx::valueBarCompact(a, t, cv, FxRvMix, sx + 82, r0 + step * 4, cw, rh, "Mix", C.led, 9.4f, f2, 0, !on);
+    dx::valueBarCompact(a, t, cv, FxRvMix, sx + 84, r0 + step * 4, cw, rh, "Mix", C.led, 9.4f, f2, 0, !on);
   }
   // Compressor.
   sx += 164;
@@ -744,9 +768,13 @@ void partControls(App& a, const PluginTarget& t, const dusk::Canvas& cv, const P
   for (int k = 0; k < 2; ++k) {
     const float bx = x0 + k * 152.0f;
     ImGui::PushID(k);
-    if (dusk::button(cv, "##partSel", bx, 13, 86, 26, k == 0 ? "Edit part A" : "Edit part B", u.part == k,
-                     k == 0 ? "Show part A's controls" : "Show part B's controls", 10.0f))
+    // K-544: the part button 82 px, a group gap (8 px) before its On | Off pair
+    const bool partSelHit = dusk::button(cv, "##partSel", bx, 13, 82, 26, k == 0 ? "Edit part A" : "Edit part B", u.part == k,  k == 0 ? "Show part A's controls" : "Show part B's controls", 10.0f); gsf::live::item(("part[#option:" + std::to_string(k) + "]").c_str()); if (partSelHit)
       u.part = k, u.sel = -1;
+    if (a11ytree::collecting()) {  // K-475 A8c: which part's controls show
+      a11ytree::node(a11y::Role::Radio, i18n::tr(k == 0 ? "Edit part A" : "Edit part B"));
+      if (u.part == k) a11ytree::states(a11y::state::Checked);
+    }
     dx::toggleTone(a, t, cv, pf(k, PfEnabled), bx + 90, 13, 54, 26, "On", true, k == 0 ? C.hot : C.mod, 9.8f);
     ImGui::PopID();
   }
@@ -841,8 +869,10 @@ void drawHarmor(App& a, const PluginTarget& t, float width) {
   }
   if (timbreThumb(a, cv, "##t1", d.part[static_cast<size_t>(p)].shapes[ShTimbre1], 452, 74, 100, 44, "Timbre 1", partCol))
     u.page = 0, u.target = kArts + ShTimbre1, u.sel = -1;
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Timbre 1"));  // K-475 A8c: opens it on the Curves page
   if (timbreThumb(a, cv, "##t2", d.part[static_cast<size_t>(p)].shapes[ShTimbre2], 452, 124, 100, 44, "Timbre 2", C.mod))
     u.page = 0, u.target = kArts + ShTimbre2, u.sel = -1;
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Timbre 2"));  // K-475 A8c
   dx::comboFieldCompact(a, t, cv, P(PfBlend), 452, 176, 100, 22, "Blend", partCol, 9.6f);
 
   dusk::card(cv, 568, 52, 262, 154);
@@ -868,6 +898,7 @@ void drawHarmor(App& a, const PluginTarget& t, float width) {
     ImGui::PopFont();
     ImGui::SetCursorScreenPos(i0);
     if (ImGui::InvisibleButton("##imgOpen", ImVec2(i1.x - i0.x, i1.y - i0.y))) u.page = 1;
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Image layer"));  // K-475 A8c: opens the Image page
     if (ImGui::IsItemHovered()) a.setHint("Image layer   (click to open the Image page: load audio or a picture)");
     ImGui::PushID("imgTop");
     dx::valueBarCompact(a, t, cv, P(PfImgGainMix), 576, 176, 246, 22, "Image mix", C.mod, 9.6f, dx::fmtPct01);
@@ -892,7 +923,14 @@ void drawHarmor(App& a, const PluginTarget& t, float width) {
     dusk::dashedLine(cv.dl, ImVec2(c.x, x0.y + 3), ImVec2(c.x, x1.y - 3), theme::withAlpha(violet, 0.6f), cv.d(3.0f), cv.d(3.0f));
     dusk::dashedLine(cv.dl, ImVec2(x0.x + 3, c.y), ImVec2(x1.x - 3, c.y), theme::withAlpha(violet, 0.6f), cv.d(3.0f), cv.d(3.0f));
     dusk::glowDot(cv.dl, c, cv.d(4.0f), violet, C.dark);
-    dusk::graphDrag(a, t, "##xyDrag", x0, x1, GmModX, GmModY, "Mod X / Y: drag to move both");
+    {  // K-538: the drag travels the dot's own span (inset 6 px), so the dot keeps pace with the pointer
+      const ImVec2 i0(x0.x + cv.d(6.0f), x0.y + cv.d(6.0f)), i1(x1.x - cv.d(6.0f), x1.y - cv.d(6.0f));
+      dusk::graphDrag(a, t, "##xyDrag", i0, i1, GmModX, GmModY, "Mod X / Y: drag to move both");
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Modulation X / Y"), right);  // K-475 A8c: the pad (X and Y are knobs too)
+      pui::DevPoints dp;
+      dp.x0 = i0.x, dp.y0 = i0.y, dp.x1 = i1.x, dp.y1 = i1.y, dp.pts.assign(1, {mx, my, 0.0}), dp.at.assign(1, c), dp.drag = ImGui::IsItemActive() ? 0 : -1;
+      pui::devPointsSet("harmor.xy", dp);
+    }
     dx::vFader(a, t, cv, GmModZ, 988, 76, 62, "Z", 30, violet, true, dx::fmtPct01);
     dx::valueBarCompact(a, t, cv, GmPartMix, 846, 176, 158, 22, "Part A / B", violet, 9.6f, [](double v) {
       return fmtF(std::round((1 - v) * 100), "%.0f") + " / " + fmtF(std::round(v * 100), "%.0f");
@@ -918,9 +956,10 @@ void drawHarmor(App& a, const PluginTarget& t, float width) {
     for (int i = 0; i < 8; ++i) dx::vFader(a, t, cv, fad[i], 16 + fw * (i + 0.5f), 300, 66, kFad[i], fw, fc[i], true, f1);
     dx::comboFieldCompact(a, t, cv, P(PfSubMode), 16, 400, 110, 20, "Sub", C.mod, 9.6f);
     dx::comboFieldCompact(a, t, cv, P(PfClipMode), 132, 400, 112, 20, "Clip", C.led, 9.6f);
-    dx::toggleTone(a, t, cv, P(PfVelAttTime), 16, 428, 74, 20, "Vel attack", true, partCol, 9.2f);
-    dx::toggleTone(a, t, cv, P(PfVelAttLen), 93, 428, 74, 20, "Vel scale", true, partCol, 9.2f);
-    dx::toggleTone(a, t, cv, P(PfVelRelLen), 170, 428, 74, 20, "Vel release", true, partCol, 9.2f);
+    // K-542: three short independent switches as worded switch faces (their names were cut beside pairs), a group gap apart
+    dx::toggleTone(a, t, cv, P(PfVelAttTime), 16, 428, 70, 20, "Vel attack", false, partCol, 9.2f);
+    dx::toggleTone(a, t, cv, P(PfVelAttLen), 94, 428, 70, 20, "Vel scale", false, partCol, 9.2f);
+    dx::toggleTone(a, t, cv, P(PfVelRelLen), 172, 428, 72, 20, "Vel release", false, partCol, 9.2f);
   }
   // Blur, tremolo, prism and harmonizer.
   dusk::card(cv, 258, 214, 228, 244);
@@ -945,7 +984,7 @@ void drawHarmor(App& a, const PluginTarget& t, float width) {
     dx::knobCompact(a, t, cv, P(PfHzMix), x0, 364, 24, "Mix", cw, C.led, false, false, dx::fmtPct01);
     dx::knobCompact(a, t, cv, P(PfHzWidth), x0 + cw, 364, 24, "Width", cw, C.led, false, false, dx::fmtPct01);
     dx::knobCompact(a, t, cv, P(PfHzStrength), x0 + cw * 2, 364, 24, "Str", cw, C.led, false, false, dx::fmtPct01);
-    dx::toggleTone(a, t, cv, P(PfPrismMul), 396, 368, 82, 20, "Prism mult", true, C.hot, 9.2f);
+    dx::toggleTone(a, t, cv, P(PfPrismMul), 396, 368, 82, 20, "Prism mult", false, C.hot, 9.2f);  // K-542: a worded switch face (cut beside a pair)
     dx::valueBarCompact(a, t, cv, P(PfHzShift), 266, 414, 104, 18, "Shift", C.led, 9.2f, fInt);
     dx::valueBarCompact(a, t, cv, P(PfHzShiftStep), 374, 414, 104, 18, "Shift step", C.led, 9.2f, fInt);
     dx::valueBarCompact(a, t, cv, P(PfHzGap), 266, 436, 104, 18, "Gap", C.led, 9.2f, fInt);
@@ -969,9 +1008,10 @@ void drawHarmor(App& a, const PluginTarget& t, float width) {
     dx::knobCompact(a, t, cv, P(PfVibHz), x0 + cw * 2, 288, 24, "Vib spd", cw, C.mod, false, false,
                     [](double v) { return fmtF(v, "%.1fHz"); });
     dx::knobCompact(a, t, cv, P(PfPortaTime), x0 + cw * 3, 288, 24, "Glide", cw, C.hot, false, false, fSec);
-    dx::valueBarCompact(a, t, cv, P(PfPortaLimit), 500, 344, 88, 20, "Limit", C.hot, 9.2f, fCt);
-    dx::toggleTone(a, t, cv, P(PfPortaLog), 592, 344, 46, 20, "Curved", false, C.hot, 9.2f);
-    dx::toggleTone(a, t, cv, P(PfPortaVar), 642, 344, 46, 20, "Variable", false, C.hot, 9.2f);
+    // K-544: the limit field, then the two independent switch faces, a group gap apart
+    dx::valueBarCompact(a, t, cv, P(PfPortaLimit), 500, 344, 84, 20, "Limit", C.hot, 9.2f, fCt);
+    dx::toggleTone(a, t, cv, P(PfPortaLog), 592, 344, 44, 20, "Curved", false, C.hot, 9.2f);
+    dx::toggleTone(a, t, cv, P(PfPortaVar), 644, 344, 44, 20, "Variable", false, C.hot, 9.2f);
     dusk::caption(cv, 500, 372, 188, "UNISON");
     dx::valueBarCompact(a, t, cv, P(PfUniOrder), 500, 388, 96, 20, "Unison", C.mod, 9.4f, fInt);
     dx::comboFieldCompact(a, t, cv, P(PfUniType), 500, 412, 96, 20, nullptr, C.mod, 9.6f);
@@ -992,7 +1032,7 @@ void drawHarmor(App& a, const PluginTarget& t, float width) {
     const int f = u.filter;
     auto F = [&](int field) { return flt(p, f, field); };
     ImGui::PushID(100 + f);
-    dx::comboFieldCompact(a, t, cv, F(PfF1Type), 780, 236, 112, 22, nullptr, C.led, 9.6f);
+    dx::comboFieldCompact(a, t, cv, F(PfF1Type), 782, 236, 110, 22, nullptr, C.led, 9.6f);  // K-544: a group gap after the F1 | F2 tabs
     dx::comboFieldCompact(a, t, cv, F(PfF1ResType), 896, 236, 108, 22, nullptr, rose, 9.6f);
     const float cw = 58.8f, x0 = 710.0f + cw * 0.5f;
     dx::knobCompact(a, t, cv, F(PfF1Cut), x0, 264, 26, "Freq", cw, C.led, true, false, dx::fmtPct01);
@@ -1003,13 +1043,14 @@ void drawHarmor(App& a, const PluginTarget& t, float width) {
     dx::valueBarCompact(a, t, cv, F(PfF1Key), 710, 322, 96, 20, "Key", C.led, 9.4f, f2);
     dx::valueBarCompact(a, t, cv, F(PfF1ResOfs), 810, 322, 96, 20, "R offset", rose, 9.4f, fCt);
     dx::valueBarCompact(a, t, cv, F(PfF1Osc), 910, 322, 94, 20, "Self-osc", rose, 9.4f, dx::fmtPct01);
-    dx::toggleTone(a, t, cv, F(PfF1Adapt), 710, 346, 96, 20, "Adapt env", true, C.led, 9.2f);
-    dx::toggleTone(a, t, cv, F(PfF1ResAdapt), 810, 346, 96, 20, "Adapt reso", true, rose, 9.2f);
+    dx::toggleTone(a, t, cv, F(PfF1Adapt), 710, 346, 94, 20, "Adapt env", false, C.led, 9.2f);  // K-544: a group gap apart; K-542: both worded ("Adapt reso" has no room for a pair)
+    dx::toggleTone(a, t, cv, F(PfF1ResAdapt), 812, 346, 94, 20, "Adapt reso", true, rose, 9.2f);
     ImGui::PopID();
     dx::valueBarCompact(a, t, cv, P(PfFMix), 910, 346, 94, 20, "F1 / F2", C.led, 9.4f, dx::fmtBipPct);
     static const char* kSc[3] = {"Oct", "Hz", "Wide"};
-    dx::comboFieldCompact(a, t, cv, P(PfPhType), 710, 374, 108, 20, nullptr, violet, 9.6f);
-    dx::segSwitchTone(a, t, cv, P(PfPhScale), 822, 374, 108, 20, kSc, 3, violet, 9.4f);
+    // K-544: box | 8 | switch | 8 | field
+    dx::comboFieldCompact(a, t, cv, P(PfPhType), 710, 374, 104, 20, nullptr, violet, 9.6f);
+    dx::segSwitchTone(a, t, cv, P(PfPhScale), 822, 374, 104, 20, kSc, 3, violet, 9.4f);
     dx::valueBarCompact(a, t, cv, FxEqMix, 934, 374, 70, 20, "EQ", C.hot, 9.4f, dx::fmtPct01);
     const float pw = 49.0f, px0 = 710.0f + pw * 0.5f;
     dx::knobCompact(a, t, cv, P(PfPluck), px0, 400, 22, "Pluck", pw, C.hot, false, false, dx::fmtPct01);
@@ -1030,17 +1071,19 @@ void drawHarmor(App& a, const PluginTarget& t, float width) {
     std::snprintf(right, sizeof right, "%s", kMono[std::clamp(pi(st, GmMono, 0), 0, 3)]);
     dusk::caption(cv, 16, 473, 284, "GLOBAL · STRUM · OUTPUT", right, C.hot);
     ImGui::PushID("global");
-    dx::toggleTone(a, t, cv, GmLegato, 16, 490, 62, 20, "Legato", true, C.hot, 9.2f);
-    dx::toggleTone(a, t, cv, GmPorta, 82, 490, 58, 20, "Glide", true, C.hot, 9.2f);
-    dx::toggleTone(a, t, cv, GmVelPorta, 144, 490, 68, 20, "Vel glide", true, C.hot, 9.2f);
+    // K-542: three short independent switches as worded switch faces (cut beside pairs), a group gap apart
+    dx::toggleTone(a, t, cv, GmLegato, 16, 490, 60, 20, "Legato", false, C.hot, 9.2f);
+    dx::toggleTone(a, t, cv, GmPorta, 84, 490, 60, 20, "Glide", false, C.hot, 9.2f);
+    dx::toggleTone(a, t, cv, GmVelPorta, 152, 490, 60, 20, "Vel glide", false, C.hot, 9.2f);
     const float cw = 65.3f, x0 = 16.0f + cw * 0.5f;
     dx::knobCompact(a, t, cv, GmLegatoLimit, x0, 516, 24, "Limit", cw, C.hot, false, false, fCt);
     dx::knobCompact(a, t, cv, GmStrumTime, x0 + cw, 516, 24, "Strum", cw, C.mod, false, false, dx::fmtPct01);
     dx::knobCompact(a, t, cv, GmStrumTension, x0 + cw * 2, 516, 24, "Tension", cw, C.mod, false, false, f2);
-    dx::comboFieldCompact(a, t, cv, GmStrumMode, 16, 572, 96, 20, "Strum", C.mod, 9.4f);
-    dx::comboFieldCompact(a, t, cv, GmMono, 116, 572, 96, 20, "Mono", C.hot, 9.4f);
-    dx::toggleTone(a, t, cv, GmVelVol, 16, 596, 96, 20, "Vel volume", true, C.led, 9.2f);
-    dx::valueBarCompact(a, t, cv, GmLfoAmt, 116, 596, 96, 20, "LFO", violet, 9.4f, dx::fmtBipPct);
+    // K-544: two columns a group gap apart (a switch beside a field needs it)
+    dx::comboFieldCompact(a, t, cv, GmStrumMode, 16, 572, 94, 20, "Strum", C.mod, 9.4f);
+    dx::comboFieldCompact(a, t, cv, GmMono, 118, 572, 94, 20, "Mono", C.hot, 9.4f);
+    dx::toggleTone(a, t, cv, GmVelVol, 16, 596, 94, 20, "Vel volume", false, C.led, 9.2f);  // K-542: a worded switch face
+    dx::valueBarCompact(a, t, cv, GmLfoAmt, 118, 596, 94, 20, "LFO", violet, 9.4f, dx::fmtBipPct);
     dx::valueBarCompact(a, t, cv, GmVoices, 16, 620, 196, 20, "Voices", C.hot, 9.4f, fInt);
     dx::vFader(a, t, cv, GmVolume, 232, 490, 112, "Main", 28, C.hot, true, f2);
     dx::vFader(a, t, cv, GmPostVolume, 260, 490, 112, "Post", 28, C.led, true, f2);

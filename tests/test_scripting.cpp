@@ -16,6 +16,7 @@
 #include "core/Document.h"
 #include "core/I18n.h"
 #include "core/Log.h"
+#include "core/NoteSpelling.h"
 #include "core/NoteTools.h"
 #include "core/Params.h"
 #include "core/PianoRollScript.h"
@@ -828,6 +829,79 @@ void testPreviewBudget() {
     expect(s.poll(2.0) == Run::Full, "scheduler: discrete change runs in full");
   }
 }
+// ---------------------------------------------- K-687: every field of a note ----
+// A note with every field away from its default. The structured bindings name each member: with a new field in Note (or
+// in its vibrato) this does not compile. Give the field a value here and carry it through pushNote / readNote.
+Note fullNote() {
+  Note n;
+  auto& [start, length, pitch, velocity, pan, fine, release, modX, modY, color, slide, porta, muted, group, program, frac, endFrac, bend, pressure, timbre, vib,
+         step, tracker, writtenAs, word] = n;
+  start = 101, length = 53, pitch = 61, velocity = 87, pan = -21, fine = 330, release = 12, modX = 200, modY = 31, color = 7;
+  slide = porta = muted = step = true;
+  group = 5, program = 0, frac = 0.3f, endFrac = -0.7f;
+  bend = {BendPoint(0, -1.25f, 2, 0.4f), BendPoint(30.5f, 7.1f, 1, -0.3f)};
+  pressure = {BendPoint(1, 0.3f, 1, 0.2f)};
+  timbre = {BendPoint(2, -0.2f, 1, -0.6f)};
+  auto& [depth, rate, sync, delay, fadeIn, fadeOut, fadeInCurve, fadeOutCurve, shape, phase, rateEnd, centre] = vib;
+  depth = 37.5f, rate = 0.75f, sync = true, delay = 0.1f, fadeIn = 0.6f, fadeOut = 0.2f, fadeInCurve = -0.4f, fadeOutCurve = 0.9f, shape = 3;
+  phase = 0.35f, rateEnd = 1.5f, centre = 0.8f;
+  tracker = {0, 1, 0, 255, 128, 10};
+  writtenAs = spelling::parse("Db"), word = {"ri", "R IH1", true};
+  const Note d;
+  const NoteVibrato v;
+  expect(start != d.start && length != d.length && pitch != d.pitch && velocity != d.velocity && pan != d.pan && fine != d.fine && release != d.release &&
+             modX != d.modX && modY != d.modY && color != d.color && slide != d.slide && porta != d.porta && muted != d.muted && group != d.group &&
+             program != d.program && frac != d.frac && endFrac != d.endFrac && !bend.empty() && !pressure.empty() && !timbre.empty() && step != d.step &&
+             !tracker.empty() && spelling::counts(n) && word.goesOn && !word.sounds.empty() && !word.text.empty() && depth != v.depth && rate != v.rate && sync != v.sync && delay != v.delay && fadeIn != v.fadeIn && fadeOut != v.fadeOut &&
+             fadeInCurve != v.fadeInCurve && fadeOutCurve != v.fadeOutCurve && shape != v.shape && phase != v.phase && rateEnd != v.rateEnd && centre != v.centre,
+         "note fields: every one of the test note is away from its default");
+  return n;
+}
+
+PianoRollResult runOn(const Note& n, const std::string& code) {
+  PianoRollContext ctx;
+  ctx.notes = {n};
+  return runSource("function apply(score, p) " + code + " end", ctx);
+}
+
+void testNoteFields() {
+  const Note full = fullNote();
+  auto one = [](const PianoRollResult& r) { return r.ok && r.notes.size() == 1 ? r.notes[0] : Note(-1, 1, 0, 0); };
+  expect(one(runOn(full, "local a = 1")) == full, "note fields: a note the script never touches comes back equal");
+  {
+    Note want = full;
+    want.velocity = 44;
+    expect(one(runOn(full, "for _, n in score:notes() do n.velocity = 44 end")) == want, "note fields: a script that sets the velocity changes nothing else");
+  }
+  expect(one(runOn(full, "local n = score:get(1); score:remove(1); score:add(n)")) == full, "note fields: a copied note takes everything along");
+  expect(one(runOn(full, "score:clear(true); score:add{time = 101, length = 53, pitch = 61, velocity = 87}")) == Note(101, 53, 61, 87),
+         "note fields: a new note has the defaults");
+  // Sub-tick timing belongs to the time (the end's to the length) it was recorded at.
+  auto timing = [&](const std::string& code, Tick start, Tick length, float frac, float endFrac, const char* what) {
+    Note want = full;
+    want.start = start, want.length = length, want.frac = frac, want.endFrac = endFrac;
+    expect(one(runOn(full, "local n = score:get(1); " + code)) == want, what);
+  };
+  timing("n.time = 96", 96, 53, 0, -0.7f, "sub-tick: a moved note starts exactly on its new time, its end part stays");
+  timing("n.length = 48", 101, 48, 0.3f, 0, "sub-tick: a new length is exact, the start keeps its part");
+  timing("n.time = 96; n.length = 48", 96, 48, 0, 0, "sub-tick: a quantized note is exact at both ends");
+  timing("n.time = 96; n.time = 101", 101, 53, 0.3f, -0.7f, "sub-tick: moved and put back, it is unchanged");
+  timing("score:remove(1); n = score:newNote(n); n.time = 96; score:add(n)", 96, 53, 0, -0.7f, "sub-tick: a moved copy starts exactly on its new time");
+  timing("n.time = 96; n.frac = 0.5; n.length = 48; n.endFrac = 0.25", 96, 48, 0.5f, 0.25f, "sub-tick: a part the script sets counts");
+  // Out of range and wrong values.
+  {
+    const Note n = one(runOn(Note(0, 24, 60, 100),
+                             "local n = score:get(1); n.program = 900; n.group = -4; n.frac = 7; n.endFrac = -7; n.vib = {depth = 1e9, rate = 0/0, centre = 4, shape = 99}"));
+    expect(n.program == 127 && n.group == 0 && n.frac > 0.99f && n.frac < 1.0f && n.endFrac < -0.99f && n.endFrac > -1.0f, "note fields: values out of range are clamped");
+    expect(n.vib.depth == 1200.0f && n.vib.rate == NoteVibrato{}.rate && n.vib.centre == 1.0f && n.vib.shape == 0, "note fields: a vibrato out of range is clamped");
+  }
+  expect(contains(runOn(Note(), "score:get(1).program = 'x'").error, "program"), "note fields: a program that is no number is an error");
+  expect(contains(runOn(Note(), "score:get(1).frac = {}").error, "frac"), "note fields: a sub-tick part that is no number is an error");
+  Note bare = full;
+  bare.vib = NoteVibrato{};
+  bare.tracker.clear();
+  expect(one(runOn(full, "local n = score:get(1); n.vib = nil; n.tracker = nil")) == bare, "note fields: nil takes the vibrato and the tracker cells off, nothing else");
+}
 }  // namespace
 
 int main() {
@@ -835,6 +909,7 @@ int main() {
   testLimits();
   testPreviewBudget();
   testNoteApi();
+  testNoteFields();
   testForms();
   testShippedPianoRollScripts();
   testControllerScripts();

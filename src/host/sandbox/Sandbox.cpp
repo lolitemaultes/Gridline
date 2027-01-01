@@ -1,8 +1,13 @@
 #include "Sandbox.h"
+#include "../../core/RealtimeThread.h"
 #include "../../core/ThreadJoin.h"
 #include "../../core/ThreadName.h"
+#include "../../engine/Denormals.h"
+#include "../../engine/WaitClock.h"
+#include "../EditorSize.h"
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <deque>
 #include <functional>
 #include <chrono>
@@ -10,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -18,14 +24,22 @@
 #include <vector>
 #if defined(_WIN32)
 #include <windows.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
 #else
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <sys/event.h>
 #endif
+#endif
+#include "../Dylib.h"
 #include "../PluginPrefs.h"
 #include "../PluginScan.h"
 #include "../ui/NativeView.h"
@@ -38,6 +52,16 @@
 namespace gl::host {
 
 namespace {
+// The CPU time the calling thread has had (no allocation, no lock). Windows counts it in clock ticks of about 15 ms,
+// too coarse here: 0, so all of a wake-up counts as waiting there.
+int64_t threadRanNs() noexcept {
+#if defined(_WIN32)
+  return 0;
+#else
+  timespec t{};
+  return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0 ? static_cast<int64_t>(t.tv_sec) * 1000000000 + t.tv_nsec : 0;
+#endif
+}
 
 // ---------------------------------------------------------------- shared memory
 
@@ -50,6 +74,52 @@ using shm::kShmMagic;
 using shm::kShmVersion;
 using ParamChange = shm::ShmParamChange;
 using Shm = shm::ShmBlock;
+std::atomic<bool> gTestWaitForAnswers{false};  // sandboxTestWaitForAnswers
+std::atomic<bool> gTestSpinAlways{false};      // sandboxTestSpinAlways
+std::atomic<uint64_t> gLooks{0};               // sandboxTestLooks
+
+// K-830: how late a poll() time-out may end here, in ms; 0 where it ends on time. NetBSD's and OpenBSD's kernels end every
+// time-out on a 10 ms tick (their kqueue timers too), so a wait of 4 ms takes up to 21. Measured there only, once, when the
+// first plugin process is made (never on the audio thread): the least late of up to five waits decides, so a busy computer
+// is not taken for a slow tick. Elsewhere nothing is measured (tests: sandboxTestMeasureWaits).
+std::atomic<bool> gTestMeasureWaits{false};
+std::atomic<int> gTestProcessors{0};  // sandboxTestProcessors
+int coarseWaitMs() {
+#if defined(_WIN32)
+  return 0;  // (waitDone has a precise timer)
+#else
+#if !defined(__NetBSD__) && !defined(__OpenBSD__)
+  if (!gTestMeasureWaits.load(std::memory_order_relaxed)) return 0;
+#endif
+  static const int late = [] {
+    double most = 0;
+    for (int k = 0; k < 5; ++k) {
+      const auto t0 = std::chrono::steady_clock::now();
+      ::poll(nullptr, 0, 1);
+      const double over = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() - 1.0;
+      if (over < 3.0) return 0;
+      most = std::max(most, over);
+    }
+    return static_cast<int>(most) + 3;
+  }();
+  return late;
+#endif
+}
+void relaxCpu() {
+#if defined(__x86_64__) || defined(__i386__)
+  __builtin_ia32_pause();
+#elif defined(__aarch64__)
+  __asm__ __volatile__("yield");
+#endif
+}
+int processorCount() {
+  const int n = gTestProcessors.load(std::memory_order_relaxed);
+  return n > 0 ? n : std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+}
+// Threads that look for a late plugin's answer now instead of sleeping (see collect): never one for every processor, the
+// plugins' processes need one.
+std::atomic<int> gWatching{0};
+std::atomic<uint64_t> gWatched{0};  // sandboxTestWatched: blocks watched for
 #if !defined(_WIN32)
 constexpr int kRpcFd = 3, kWakeFd = 4;  // descriptors in the child
 constexpr int kDoneFd = 5;  // K-277: the child's "block done" byte (the parent sleeps on it instead of spinning)
@@ -66,7 +136,7 @@ enum Op : uint8_t {
   OpGetValues,
   OpSetValue,
   OpParamText,
-  OpIdle,
+  OpIdle,         // u8: the typing keyboard is on (K-558)
   OpSelectProgram,
   OpOpenEditor,
   OpCloseEditor,
@@ -81,6 +151,9 @@ enum Op : uint8_t {
   OpEditorConstrain,
   OpEditorSetSize,
   OpEditorHostKey,
+  OpSetRealtime,  // K-473 S3: run the audio thread with real-time scheduling (u8 on); appended, so older numbers stay
+  OpSetValues,    // K-546 (protocol 5): u32 count, then count x (u32 id, f64 normalized value); one answer (u8 1)
+  OpRestTail,     // K-546 (protocol 5): Backend::restTail of the plugin (i32)
 };
 
 // K-31: Linux. A window of one process can hold a window of another, so the sandboxed interface attaches
@@ -148,6 +221,14 @@ struct Chan {
 
 #if defined(_WIN32)
 HANDLE handleOf(std::intptr_t h) { return reinterpret_cast<HANDLE>(h); }
+
+// K-770 (UI thread): the system's clock steps of 1 ms, asked for and given back in pairs; false when Windows says no.
+bool fineClock(bool on) {
+  using Fn = UINT(WINAPI*)(UINT);
+  static const HMODULE winmm = LoadLibraryExW(L"winmm.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  void* f = winmm ? dl::sym(reinterpret_cast<void*>(winmm), on ? "timeBeginPeriod" : "timeEndPeriod") : nullptr;
+  return f && toFunction<Fn>(f)(1) == 0;
+}
 
 bool writeAll(const Chan& c, const char* p, size_t n) {
   while (n > 0) {
@@ -267,11 +348,14 @@ struct ShmMap {
 #if defined(_WIN32)
   HANDLE mapping = nullptr;
 #endif
-  bool create(const std::string& name, size_t size, std::string* err) {
+  // `taken`: there is a block of this name already.
+  bool create(const std::string& name, size_t size, bool& taken, std::string* err) {
+    taken = false;
 #if defined(_WIN32)
     std::wstring w(name.begin(), name.end());  // ASCII
     mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, static_cast<DWORD>(size), w.c_str());
     if (!mapping || GetLastError() == ERROR_ALREADY_EXISTS) {
+      taken = mapping != nullptr;
       if (mapping) CloseHandle(mapping);
       mapping = nullptr;
       if (err) *err = "cannot create shared memory";
@@ -286,6 +370,7 @@ struct ShmMap {
 #else
     int fd = ::shm_open(name.c_str(), O_RDWR | O_CREAT | O_EXCL, 0600);
     if (fd < 0) {
+      taken = errno == EEXIST;
       if (err) *err = "cannot create shared memory";
       return false;
     }
@@ -347,7 +432,7 @@ struct ShmMap {
 struct Desc {
   std::string format;
   std::vector<ParamInfo> params;
-  bool eventInput = false, tuning = false, tuningFromKey = false, pitchBend = true, editor = false, eventOutput = false, bypass = false,
+  bool eventInput = false, tuning = false, choke = false, tuningFromKey = false, pitchBend = true, editor = false, eventOutput = false, bypass = false,
        notePan = false, noteVolume = false;
   int mainIn = 0, mainOut = 0, sc = 0;
   std::vector<std::string> auxNames;
@@ -373,6 +458,7 @@ void putDesc(Wr& w, Backend& b) {
   }
   w.u8(b.hasEventInput());
   w.u8(b.supportsTuning());
+  w.u8(b.takesChoke());  // K-567
   w.u8(b.tuningRelativeToKey());
   w.u8(b.supportsPitchBend());
   w.u8(b.hasEditor());
@@ -413,6 +499,7 @@ bool getDesc(Rd& r, Desc& d) {
   }
   d.eventInput = r.u8();
   d.tuning = r.u8();
+  d.choke = r.u8();
   d.tuningFromKey = r.u8();
   d.pitchBend = r.u8();
   d.editor = r.u8();
@@ -478,6 +565,9 @@ class SandboxBackend final : public Backend {
     w.str(name);
     std::string reply;
     if (!s->call(w.b, reply, 60000)) {
+      // K-546: the process may be on its way out with its reason (a helper of another protocol version
+      // exits at once): wait a moment for it, so that reason is the one given, not "stopped responding".
+      for (int k = 0; k < 100 && !s->exited_.load(); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(10));
       if (err) *err = "the sandbox process did not start the plugin (" + s->crashReason() + ")";
       return nullptr;
     }
@@ -497,14 +587,22 @@ class SandboxBackend final : public Backend {
 
   ~SandboxBackend() override {
     if (editor_) editor_->b_ = nullptr;
+    dropPendingValues();  // K-546: on purpose (see dropPendingValues): the process goes with this instance
     closeChan(rpc_);
     closeChan(wake_);
     closeChan(done_);
+#if defined(_WIN32)
+    if (waitTimer_ != -1) CloseHandle(handleOf(waitTimer_));
+    if (fineClock_) fineClock(false);
+#elif defined(__APPLE__)
+    if (waitQueue_ != -1) ::close(waitQueue_);
+#endif
     // The child exits on EOF; give it a moment, then make sure.
     for (int i = 0; i < 100 && !exited_.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     if (!exited_.load()) proc_.kill();
     gl::threads::safeJoin(watcher_);
     runAnswered();
+    if (!unlinked_ && !shmName_.empty()) ShmMap::unlinkName(shmName_);  // K-703: its process never answered
     if (shm_) {
       shm_->~Shm();
       map_.close(sizeof(Shm));
@@ -524,6 +622,7 @@ class SandboxBackend final : public Backend {
     return k >= 0 && static_cast<size_t>(k) < desc_.auxNames.size() ? desc_.auxNames[static_cast<size_t>(k)] : Backend::auxOutputName(k);
   }
   bool supportsTuning() const override { return desc_.tuning; }
+  bool takesChoke() const override { return desc_.choke; }
   bool tuningRelativeToKey() const override { return desc_.tuningFromKey; }
   bool supportsPitchBend() const override { return desc_.pitchBend; }
   bool hasEventOutput() const override { return desc_.eventOutput; }
@@ -583,16 +682,30 @@ class SandboxBackend final : public Backend {
 
   // ---- UI thread ----
   bool prepare(double sr, int maxBlock) override {
+    tailAsked_ = false;  // K-546 (restTail: asked again once after this)
     Wr w;
     w.u8(OpPrepare);
     w.f64(sr);
     w.i32(std::min(maxBlock, kBlock));
-    return descCall(w, 30000);
+    if (!descCall(w, 30000)) return false;
+    // K-546: room for a frame in which every parameter changes, so the queue does not grow while it plays.
+    pendingValues_.reserve(desc_.params.size());
+    if (pendingValues_.empty()) pendingSlot_.assign(desc_.params.size(), -1);
+    // K-473 S3: the plugin's audio thread gets the same scheduling as Gridline's own audio threads
+    // (core/RealtimeThread.h) while it plays in real time. Asked over the pipe, not shared memory, so the
+    // block layout (and the 32-bit bridge's ABI) stays as it was.
+    Wr rt;
+    rt.u8(OpSetRealtime);
+    rt.u8(offline_.load(std::memory_order_relaxed) ? 0 : 1);
+    std::string reply;
+    if (call(rt.b, reply, 10000) && !reply.empty() && reply[0]) stRealtime_.store(!offline_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return true;
   }
   double sampleRate() const override { return desc_.sampleRate; }
   int maxBlock() const override { return desc_.maxBlock; }
   bool active() const override { return desc_.active && !crashed_.load(); }
   void restart(int32_t flags) override {
+    tailAsked_ = false;  // K-546
     Wr w;
     w.u8(OpRestart);
     w.i32(flags);
@@ -622,19 +735,80 @@ class SandboxBackend final : public Backend {
   }
   double paramNormalized(uint32_t id) const override {
     auto* self = const_cast<SandboxBackend*>(this);
-    if (self->values_.empty()) self->fetchValues();
+    // K-476 report: the values the plugin has. Parameter changes the engine sends with its blocks reach the
+    // plugin's process with the audio, not through here, so once a block that carried some has been
+    // answered (paramsApplied_), the cached values are fetched again.
+    const uint32_t applied = paramsApplied_.load(std::memory_order_acquire);
+    if (self->values_.empty() || applied != valuesAt_) {
+      self->fetchValues();
+      self->valuesAt_ = applied;
+    }
     int i = paramIndex(id);
     return i >= 0 && static_cast<size_t>(i) < values_.size() ? values_[static_cast<size_t>(i)] : 0.0;
   }
+  // K-546: the values wait for the end of the UI frame (flushParamValues), or for the next call that is not
+  // one of them: one message for all of them instead of a waited-for call each (an automated parameter
+  // cost a round trip per frame each). A later value for the same id replaces the waiting one.
   void setParamNormalized(uint32_t id, double v) override {
-    int i = paramIndex(id);
+    const int i = paramIndex(id);
     if (i >= 0 && static_cast<size_t>(i) < values_.size()) values_[static_cast<size_t>(i)] = v;
+    if (pendingSlot_.size() != desc_.params.size()) {  // (sized in prepare; a changed parameter list: again)
+      pendingSlot_.assign(desc_.params.size(), -1);
+      for (size_t k = 0; k < pendingValues_.size(); ++k)
+        if (const int j = paramIndex(pendingValues_[k].first); j >= 0 && static_cast<size_t>(j) < pendingSlot_.size())
+          pendingSlot_[static_cast<size_t>(j)] = static_cast<int32_t>(k);
+    }
+    if (i >= 0 && static_cast<size_t>(i) < pendingSlot_.size()) {  // a later value for the same id replaces the waiting one
+      int32_t& slot = pendingSlot_[static_cast<size_t>(i)];
+      if (slot >= 0) {
+        pendingValues_[static_cast<size_t>(slot)].second = v;
+        return;
+      }
+      slot = static_cast<int32_t>(pendingValues_.size());
+    }
+    pendingValues_.emplace_back(id, v);  // (an id the list does not know goes as it is, in its order)
+  }
+  // Values waiting are dropped, on purpose, when the process is gone or going (crashed, or this instance
+  // closes): never written to a dead process. Nothing is lost: Gridline's own state holds them and gives
+  // them to the plugin again when it is created again, and whatever reads the plugin's state first (a
+  // save, a preset, getState) goes through call(), which sends them first.
+  void dropPendingValues() {
+    for (const auto& pv : pendingValues_)
+      if (const int j = paramIndex(pv.first); j >= 0 && static_cast<size_t>(j) < pendingSlot_.size()) pendingSlot_[static_cast<size_t>(j)] = -1;
+    pendingValues_.clear();
+  }
+  void flushParamValues() override {
+    if (pendingValues_.empty() || flushing_) return;
+    if (crashed_.load() || !rpc_.valid()) {
+      dropPendingValues();
+      return;
+    }
+    flushing_ = true;
     Wr w;
-    w.u8(OpSetValue);
-    w.u32(id);
-    w.f64(v);
+    w.u8(OpSetValues);
+    w.u32(static_cast<uint32_t>(pendingValues_.size()));
+    for (const auto& [id, v] : pendingValues_) {
+      w.u32(id);
+      w.f64(v);
+    }
+    dropPendingValues();  // (sent: the message holds them)
     std::string reply;
     call(w.b, reply, 5000);
+    flushing_ = false;
+  }
+  // K-546: the plugin's tail as its format tells it, asked in its process once after it is prepared or
+  // restarted (the UI asks every few frames: an idle plugin must cost no calls).
+  int restTail() override {
+    if (tailAsked_) return tailCached_;
+    Wr w;
+    w.u8(OpRestTail);
+    std::string reply;
+    if (!call(w.b, reply, 2000)) return -1;
+    Rd r(reply);
+    const int t = r.i32();
+    tailCached_ = r.ok ? t : -1;
+    tailAsked_ = r.ok;
+    return tailCached_;
   }
   std::string paramText(uint32_t id, double n) const override {
     auto* self = const_cast<SandboxBackend*>(this);
@@ -720,19 +894,29 @@ class SandboxBackend final : public Backend {
     const uint32_t sent = stSent_.load(std::memory_order_relaxed);
     const auto now = std::chrono::steady_clock::now();
     if (!editor_ && !editorOpen_ && !idleDue_.load(std::memory_order_relaxed) && sent == idleSeq_ && now - idleAt_ < kIdleQuiet) return;
+    // K-546: with no interface open, a plugin that keeps playing (blocks run) is polled at most 10 times a
+    // second, not every frame: what it reports by itself (values its processor changed, a restart, a
+    // latency) waits at most that long. The first block after a pause is still polled at once, and a call
+    // made meanwhile still makes the next frame poll (idleDue_).
+    if (!editor_ && !editorOpen_ && !idleDue_.load(std::memory_order_relaxed) && sent != idleSeq_ && now - blockPollAt_ < kIdleNoEditor) return;
+    if (sent != idleSeq_) blockPollAt_ = now;  // (the first block after a pause is polled at once, as before)
     // 0.7.9 E3: when an open external sandbox window reports idle via the shared-memory flag
     // (neither focused nor under the mouse pointer) and no audio/RPC activity occurred, pace down
     // the RPC poll so an idle open sandbox window lets the host rest; the instant the child sets
     // editorInUse = Active (2), the very next frame resumes full-rate polling with zero wake delay.
-    if (editorOpen_ && !embedsEditors() && shm_ && shm_->editorInUse.load(std::memory_order_acquire) == kSandboxInUseIdle &&
+    const bool typing = typingKeysOn();  // K-558: a switch reaches an open interface's process at once
+    if (editorOpen_ && typing == sentTyping_ && !embedsEditors() && shm_ && shm_->editorInUse.load(std::memory_order_acquire) == kSandboxInUseIdle &&
         !idleDue_.load(std::memory_order_relaxed) && sent == idleSeq_ && now - idleAt_ < kIdleEditorQuiet)
       return;
+    sentTyping_ = typing;
+    flushParamValues();  // K-546: the plugin has the values set before the poll (it reports back from them)
     idleSeq_ = sent;
     idleAt_ = now;
     idleDue_.store(false, std::memory_order_relaxed);
     stIdle_.fetch_add(1, std::memory_order_relaxed);
     Wr w;
     w.u8(OpIdle);
+    w.u8(typing);
     stCalls_.fetch_add(1, std::memory_order_relaxed);
     if (!sendMsg(rpc_, w.b)) {
       if (!crashed_.load()) hang();
@@ -790,6 +974,16 @@ class SandboxBackend final : public Backend {
     std::lock_guard<std::mutex> g(reasonLock_);
     return reason_;
   }
+  bool sandboxStats(SandboxStats& out) const override {
+    out.blocks = stSent_.load(std::memory_order_relaxed);
+    out.missed = stMissed_.load(std::memory_order_relaxed);
+    out.worstWaitUs = stWorstUs_.load(std::memory_order_relaxed);
+    out.budgetUs = stBudgetUs_.load(std::memory_order_relaxed);
+    out.realtimeAsked = stRealtime_.load(std::memory_order_relaxed);
+    out.calls = stCalls_.load(std::memory_order_relaxed);
+    out.idles = stIdle_.load(std::memory_order_relaxed);
+    return true;
+  }
   std::string diagnostics() const override {
     char b[400];
     std::snprintf(b, sizeof b, "sandbox: calls %u, idle polls %u, blocks sent %u, answered %u, budget missed %u, in flight %d, last wait %.2f ms of %.2f ms (%s), crashed %d",
@@ -814,6 +1008,7 @@ class SandboxBackend final : public Backend {
   // a later frame: a refusal then closes its window, as one that closes itself.
   bool openAsync(const std::string& req, uint8_t op) {
     if (crashed_.load() || !rpc_.valid()) return false;
+    flushParamValues();  // K-546: values set before it reach the plugin before it (its interface opens with them)
     if (!awaited_.empty()) takeAnswers(0);  // (busy: it goes behind what is awaited; the order is kept)
     stCalls_.fetch_add(1, std::memory_order_relaxed);
     if (!sendMsg(rpc_, req)) {
@@ -902,6 +1097,7 @@ class SandboxBackend final : public Backend {
     }
     // Busy: the window goes now; the plugin's process closes its interface once it gets to it.
     if (crashed_.load() || !rpc_.valid()) return;
+    flushParamValues();  // K-546: values first, in their order
     if (!sendMsg(rpc_, w.b)) {
       if (!crashed_.load()) hang();
       return;
@@ -929,6 +1125,7 @@ class SandboxBackend final : public Backend {
     return true;
   }
   std::vector<KeyEvent> keys_;
+  bool sentTyping_ = false;  // the typing keyboard's state the plugin's process has
   RemoteEditor* editor_ = nullptr;
   bool hasFrame_ = false;
   int frame_[4] = {0, 0, 0, 0};
@@ -967,25 +1164,50 @@ class SandboxBackend final : public Backend {
     nParams_ = 0;
     nEvents_ = 0;
   }
+  // K-474 M9: process() is a submit() and its collect(); the engine may submit a block early (a sandboxed
+  // instrument at the start of the graph) and collect it when the channel's task runs.
   bool process(int n, const Transport& t) override {
+    submit(n, t);
+    return collect();
+  }
+  bool canSubmitEarly() const override { return true; }
+  void engineBlock(int frames) override {
+    engineFrames_ = frames;
+    engineStart_ = {};
+  }
+  void submit(int n, const Transport& t) override {
+    subDone_ = true, subOk_ = false;  // (an answer known at once: nothing sent)
     silentOut_ = true;
     midiCount_ = midiRead_ = 0;
     if (crashed_.load() || !shm_ || n <= 0 || n > kBlock) {
       clearInput();
-      return false;
+      return;
     }
-    const auto start = std::chrono::steady_clock::now();
-    // Budget: a few block lengths (the child runs the plugin in real time). Offline (export)
-    // nothing waits for the sound card: every block is waited for, however slow the machine.
-    const double budget = offline_.load(std::memory_order_relaxed) ? 30.0 : std::max(0.004, 4.0 * n / std::max(8000.0, t.sampleRate));
+    subStart_ = std::chrono::steady_clock::now();
+    // Budget (K-473 S3): in real time, at most 0.8 of the block's own length, so a plugin that comes
+    // back late is silent for that block instead of making the whole mix miss the sound card. (The old
+    // budget, max(4 ms, 4 blocks), stays the upper bound.) Offline (export) nothing waits for the sound
+    // card: every block is waited for, however slow the machine. (K-474 M9: from the submit, so a block
+    // submitted early has the same budget, counted from when the plugin got it.)
+    const double blockSeconds = static_cast<double>(n) / std::max(8000.0, t.sampleRate);
+    subBudget_ = offline_.load(std::memory_order_relaxed) ? 30.0 : std::min(std::max(0.004, 4.0 * blockSeconds), 0.8 * blockSeconds);
+    // K-474 M9: a piece of an engine block (split at a note) shares the whole block's budget with the
+    // other pieces: what is left of 0.8 of the engine block since its first piece.
+    if (!offline_.load(std::memory_order_relaxed) && engineFrames_ > n) {
+      if (engineStart_ == std::chrono::steady_clock::time_point{}) engineStart_ = subStart_;
+      const double whole = 0.8 * static_cast<double>(engineFrames_) / std::max(8000.0, t.sampleRate);
+      const double left = whole - std::chrono::duration<double>(subStart_ - engineStart_).count();
+      subBudget_ = std::max(subBudget_, left);
+    }
     if (inflight_) {  // the previous block came back late
       if (shm_->done.load(std::memory_order_acquire) != seq_) {
         lateSeconds_ += static_cast<double>(n) / std::max(8000.0, t.sampleRate);
         if (lateSeconds_ > 3.0) hang();
-        return false;
+        return;
       }
       inflight_ = false;
       stInflight_.store(false, std::memory_order_relaxed);
+      if (subParams_) paramsApplied_.fetch_add(1, std::memory_order_release);  // (the late block's changes are in)
     }
     lateSeconds_ = 0;
     shm_->frames = static_cast<int32_t>(n);
@@ -994,12 +1216,17 @@ class SandboxBackend final : public Backend {
     std::memcpy(shm_->params, params_.get(), sizeof(ParamChange) * static_cast<size_t>(nParams_));
     shm_->nEvents = static_cast<int32_t>(nEvents_);
     for (int i = 0; i < nEvents_; ++i) shm_->events[i] = shm::toShm(events_[i]);
+    subParams_ = nParams_ > 0;
     nParams_ = nEvents_ = 0;
     drainDone();
     const uint32_t seq = ++seq_;
     stSent_.store(seq, std::memory_order_relaxed);
-    stBudgetUs_.store(static_cast<uint32_t>(budget * 1e6), std::memory_order_relaxed);
+    stBudgetUs_.store(static_cast<uint32_t>(subBudget_ * 1e6), std::memory_order_relaxed);
     shm_->request.store(seq, std::memory_order_release);
+    // K-474 M9: the wake-up can hand this core to the plugin's process, which is then done before the call is back:
+    // the time this thread did not run in it is waiting too, not work (WaitClock.h).
+    const auto wake0 = std::chrono::steady_clock::now();
+    const int64_t ran0 = threadRanNs();
     const char byte = 1;
 #if defined(_WIN32)
     DWORD wr = 0;
@@ -1008,23 +1235,83 @@ class SandboxBackend final : public Backend {
     auto wr = ::write(static_cast<int>(wake_.w), &byte, 1);  // non-blocking
 #endif
     (void)wr;
+    const int64_t ran = threadRanNs() - ran0;
+    const int64_t took = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - wake0).count();
+    if (took > ran) waits::add(static_cast<uint64_t>(took - ran));
+    subSeq_ = seq;
+    subDone_ = false;
+  }
+  bool collect() override {
+    if (subDone_) return subOk_;
+    subDone_ = true;
+    const uint32_t seq = subSeq_;
+    const auto start = subStart_;
+    const double budget = subBudget_;
+    // K-474 M9: from here on the thread waits for the plugin's process: waiting, not working
+    // (engine/WaitClock.h; the graph takes it out of the task's work for its parallel gate).
+    struct WaitTally {
+      std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+      ~WaitTally() { waits::add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count())); }
+    } tally;
+    // K-546: spinning pays only when the answer usually comes within the spin; a plugin process that
+    // takes longer (most do: a wake-up through the pipe alone takes tens of microseconds) is waited for
+    // asleep from the start. Before, every block spun the whole 50 us first: about 60 us of the audio
+    // thread's time per sandboxed plugin per block, whatever the plugin did.
+    const bool spinFirst = answerAvgUs_ < kSpinFirstUs || gTestSpinAlways.load(std::memory_order_relaxed);
+    // K-830: where time-outs end on a slow tick (coarseMs_), a sleep towards the budget ends 10 to 20 ms late and holds the
+    // whole mix up, not only the late plugin. An answer ends the sleep at once, so a plugin that keeps time costs nothing
+    // more; one that missed a budget is not slept for past the last safe moment for the next kWatchFor: this thread looks
+    // until the budget ends. (Only while another processor is left for the plugin.)
+    struct Watch {
+      bool on = false;
+      ~Watch() {
+        if (on) gWatching.fetch_sub(1, std::memory_order_relaxed);
+      }
+    } watch;
+    if (coarseMs_ > 0 && start < watchUntil_ && !offline_.load(std::memory_order_relaxed)) {
+      watch.on = true;
+      if (gWatching.fetch_add(1, std::memory_order_relaxed) + 1 >= processors_)
+        watch.on = false, gWatching.fetch_sub(1, std::memory_order_relaxed);
+      else
+        gWatched.fetch_add(1, std::memory_order_relaxed);
+    }
     for (uint32_t spin = 0;; ++spin) {
       if (shm_->done.load(std::memory_order_acquire) == seq) {
-        stWaitUs_.store(static_cast<uint32_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count()),
-                        std::memory_order_relaxed);
+        const auto waitUs = static_cast<uint32_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
+        // (how long answers take, from the hand-over: a running average, a late block counted as the budget)
+        answerAvgUs_ += 0.125 * (static_cast<double>(waitUs) - answerAvgUs_);
+        stWaitUs_.store(waitUs, std::memory_order_relaxed);
+        if (!offline_.load(std::memory_order_relaxed) && waitUs > stWorstUs_.load(std::memory_order_relaxed)) stWorstUs_.store(waitUs, std::memory_order_relaxed);
         stInflight_.store(false, std::memory_order_relaxed);
+        if (subParams_) paramsApplied_.fetch_add(1, std::memory_order_release);  // (the cached values are behind)
+        gLooks.fetch_add(spin + 1, std::memory_order_relaxed);
         silentOut_ = !shm_->ok;
         midiCount_ = std::clamp(static_cast<int>(shm_->nMidiOut), 0, static_cast<int>(kMaxMidiOut));
         for (int i = 0; i < midiCount_; ++i) midiBuf_[i] = shm::fromShm(shm_->midiOut[i]);
         return shm_->ok != 0;
       }
       if (crashed_.load()) return false;
-      if ((spin & 63) == 63) {
+      if ((spin & 63) == 63 || !spinFirst) {
         const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        // (tests only, sandboxTestWaitForAnswers: a block past its budget is waited for up to 30 s instead of
+        // dropped; one relaxed load, on this path alone)
+        if (waited > budget && waited < 30.0 && gTestWaitForAnswers.load(std::memory_order_relaxed)) {
+#if defined(_WIN32)
+          if (done_.r != -1) WaitForSingleObject(handleOf(done_.r), 1);
+#else
+          pollfd pf{static_cast<int>(done_.r), POLLIN, 0};
+          if (done_.r != -1) ::poll(&pf, 1, 1);
+          drainDone();
+#endif
+          continue;
+        }
         if (waited > budget) {
+          answerAvgUs_ += 0.125 * (budget * 1e6 - answerAvgUs_);
           inflight_ = true;  // keep waiting next block; output silence now
+          if (coarseMs_ > 0) watchUntil_ = start + kWatchFor;
           stWaitUs_.store(static_cast<uint32_t>(budget * 1e6), std::memory_order_relaxed);
           stMissed_.fetch_add(1, std::memory_order_relaxed);
+          if (static_cast<uint32_t>(budget * 1e6) > stWorstUs_.load(std::memory_order_relaxed)) stWorstUs_.store(static_cast<uint32_t>(budget * 1e6), std::memory_order_relaxed);
           stInflight_.store(true, std::memory_order_relaxed);
           return false;
         }
@@ -1032,18 +1319,22 @@ class SandboxBackend final : public Backend {
         // or the budget instead of spinning for the whole time the plugin computes: that doubled a
         // sandboxed plugin's cost. (Whole milliseconds only: with less than one left it goes on
         // spinning to the budget.)
-        const int leftMs = static_cast<int>((budget - waited) * 1000.0);
-        if (waited > kSpinSeconds && leftMs >= 1 && done_.r != -1) {
+        const int leftMs = static_cast<int>((budget - waited) * 1000.0) - (watch.on ? coarseMs_ : 0);
+        if ((waited > kSpinSeconds || !spinFirst) && leftMs >= 1 && done_.r != -1) {
 #if defined(_WIN32)
-          WaitForSingleObject(handleOf(done_.r), static_cast<DWORD>(leftMs));
+          waitDone(leftMs);
 #else
-          pollfd pf{static_cast<int>(done_.r), POLLIN, 0};
-          ::poll(&pf, 1, leftMs);
+          waitDone(leftMs);
           drainDone();
 #endif
           continue;
         }
-        std::this_thread::yield();
+        // (K-830: watched for, without yielding: with the plugin's process on this very processor a yield hands it over for
+        // as long as the plugin computes, 20 ms were measured. The system moves the process to a free one.)
+        if (watch.on)
+          for (int k = 0; k < 16; ++k) relaxCpu();
+        else
+          std::this_thread::yield();
       }
     }
   }
@@ -1054,6 +1345,66 @@ class SandboxBackend final : public Backend {
   // K-277: how long the audio thread spins for the child's answer before it sleeps on the pipe
   // (Windows: on the "done" event).
   static constexpr double kSpinSeconds = 50e-6;
+  // K-546 (UI thread): values waiting for the end of the frame (setParamNormalized / flushParamValues).
+  std::vector<std::pair<uint32_t, double>> pendingValues_;
+  std::vector<int32_t> pendingSlot_;  // per parameter index: its place in pendingValues_, -1 when none waits
+  bool flushing_ = false;
+  bool tailAsked_ = false;  // K-546: restTail's answer since the last prepare / restart
+  int tailCached_ = -1;
+  static constexpr auto kIdleNoEditor = std::chrono::milliseconds(100);
+  std::chrono::steady_clock::time_point blockPollAt_{};  // K-546: the last poll a block made due
+  // K-546 (audio thread): the running average of how long the plugin process takes to answer a block,
+  // from the hand-over (collect spins first only while it is below kSpinFirstUs).
+  double answerAvgUs_ = 0;
+  // ... spinning first pays only for answers well inside the spin: a sleep and wake-up costs a few
+  // microseconds of CPU, a spin to a 40 us answer costs all 40.
+  static constexpr double kSpinFirstUs = 10;
+#if defined(_WIN32)
+  // K-770 (audio thread): asleep until the child's "done" event, at most `ms`. A wait with a time-out of its own ends on
+  // Windows' clock step, up to 15.6 ms later: a plugin that was late then held up the whole mix, not only itself. The
+  // precise timer (made with the connection) ends it on time. Without one (Windows before 10 1803) the connection asked
+  // for clock steps of 1 ms, and the wait ends at most one of them later: no spinning either way.
+  void waitDone(int ms) {
+    if (waitTimer_ != -1) {
+      LARGE_INTEGER due;
+      due.QuadPart = -10000LL * ms;  // (relative, in 100 ns)
+      if (SetWaitableTimer(handleOf(waitTimer_), &due, 0, nullptr, nullptr, FALSE)) {
+        const HANDLE both[2] = {handleOf(done_.r), handleOf(waitTimer_)};
+        WaitForMultipleObjects(2, both, FALSE, INFINITE);
+        return;
+      }
+    }
+    WaitForSingleObject(handleOf(done_.r), static_cast<DWORD>(ms));
+  }
+#else
+  // (audio thread) Asleep until the child's "done" byte, at most `ms`.
+  void waitDone(int ms) {
+#if defined(__APPLE__)
+    // macOS may end a time-out late to join it with others (timer coalescing), poll()'s too; how late depends on the
+    // thread, and the audio thread here is not always a real-time one. A timer marked critical is kept on time, so the
+    // queue waits for that one and the byte. (Taken away when the byte came first, or it would end the next wait early.)
+    if (waitQueue_ != -1) {
+      struct kevent set, got[2];
+      EV_SET(&set, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_CRITICAL, ms, nullptr);
+      const int n = ::kevent(waitQueue_, &set, 1, got, 2, nullptr);
+      if (n > 0 && (got[0].flags & EV_ERROR) == 0) {
+        if (n == 1 && got[0].filter == EVFILT_READ) {
+          EV_SET(&set, 1, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
+          ::kevent(waitQueue_, &set, 1, nullptr, 0, nullptr);
+        }
+        return;
+      }
+    }
+#endif
+    pollfd pf{static_cast<int>(done_.r), POLLIN, 0};
+    ::poll(&pf, 1, ms);
+  }
+#endif
+  // K-830: see collect. The first miss in kWatchFor still ends on the tick.
+  static constexpr auto kWatchFor = std::chrono::seconds(30);
+  const int coarseMs_ = coarseWaitMs();
+  const int processors_ = processorCount();
+  std::chrono::steady_clock::time_point watchUntil_{};
   // K-277 (audio thread): the "done" bytes waiting (non-blocking reads); Windows: the event reset.
   void drainDone() {
 #if defined(_WIN32)
@@ -1069,7 +1420,7 @@ class SandboxBackend final : public Backend {
   bool spawn(const std::string& exe, std::string* err, bool blockNetwork) {
     static std::atomic<int> serial{0};
 #if defined(_WIN32)
-    shmName_ = "Local\\glsb." + std::to_string(platform::processId()) + "." + std::to_string(serial++);
+    const std::string name = "Local\\glsb." + std::to_string(platform::processId()) + ".";
 #else
     // Writing to a dead child's pipe / socket must fail with EPIPE, not kill us.
     static const bool sigpipeIgnored = [] {
@@ -1077,12 +1428,28 @@ class SandboxBackend final : public Backend {
       return true;
     }();
     (void)sigpipeIgnored;
-    shmName_ = "/glsb." + std::to_string(platform::processId()) + "." + std::to_string(serial++);
+    const std::string name = "/glsb." + std::to_string(platform::processId()) + ".";
+#if defined(__linux__)
+    static const size_t swept = sandboxSweepBlocks("/dev/shm");  // K-703: once a run, before the first block
+    (void)swept;
 #endif
-    if (!map_.create(shmName_, sizeof(Shm), err)) return false;
+#endif
+    // K-703: a name can be taken: by what a killed Gridline with this process number left (an own block never has it).
+    bool taken = true;
+    for (int tries = 0; taken && tries < 1000; ++tries) {
+      const std::string next = name + std::to_string(serial++);
+      if (map_.create(next, sizeof(Shm), taken, err)) {
+        shmName_ = next;  // (only what this instance made is ever removed)
+        break;
+      }
+    }
+    if (!map_.mem) return false;
     shm_ = new (map_.mem) Shm;
     shm_->magic = kShmMagic;
-    shm_->version = kShmVersion;
+    // (tests: GRIDLINE_SANDBOX_TEST_PROTOCOL=<n> writes another protocol version, as a Gridline of another
+    // version would: the helper must refuse it with a clear reason)
+    const char* testProto = std::getenv("GRIDLINE_SANDBOX_TEST_PROTOCOL");
+    shm_->version = testProto && *testProto ? static_cast<uint32_t>(std::atoi(testProto)) : kShmVersion;
     shm_->request.store(0);
     shm_->done.store(0);
     shm_->editorInUse.store(kSandboxInUseUnknown);
@@ -1103,6 +1470,10 @@ class SandboxBackend final : public Backend {
       if (err) *err = "cannot create the sandbox channels";
       return false;
     }
+    if (HANDLE t = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS))
+      waitTimer_ = reinterpret_cast<std::intptr_t>(t);
+    else
+      fineClock_ = fineClock(true);
     DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;  // the audio thread's wake-up never blocks
     SetNamedPipeHandleState(wakeW, &mode, nullptr, nullptr);
     rpc_ = Chan{reinterpret_cast<std::intptr_t>(fromChildR), reinterpret_cast<std::intptr_t>(toChildW)};
@@ -1135,6 +1506,14 @@ class SandboxBackend final : public Backend {
     rpc_ = Chan{sv[0], sv[0]};
     wake_ = Chan{-1, pp[1]};
     done_ = Chan{dp[0], -1};
+#if defined(__APPLE__)
+    if (const int q = ::kqueue(); q >= 0) {  // see waitDone; without it poll() waits, as elsewhere
+      struct kevent byte;
+      EV_SET(&byte, static_cast<uintptr_t>(dp[0]), EVFILT_READ, EV_ADD, 0, 0, nullptr);
+      if (::kevent(q, &byte, 1, nullptr, 0, nullptr) == 0) waitQueue_ = q;
+      else ::close(q);
+    }
+#endif
     childRpc = Chan{sv[1], sv[1]};
     childWake = Chan{pp[0], -1};
     childDone = Chan{-1, dp[1]};
@@ -1161,10 +1540,16 @@ class SandboxBackend final : public Backend {
     watcher_ = std::thread([this]() { gl::threads::setName("gl-sandbox-wait");
       proc_.wait();
       proc_.killTree();  // K-154: helpers the plugin left running
-      exited_.store(true);
       const platform::ExitStatus& st = proc_.status();
-      std::string why = st.crashed ? "the plugin " + st.describe() : "the sandbox process exited (code " + std::to_string(st.code) + ")";
+      std::string why = st.crashed ? "the plugin " + st.describe()
+                        : st.code == 5 ? "the sandbox helper is from another version of Gridline (its message protocol differs; reinstall Gridline)"  // K-546
+                                       : "the sandbox process exited (code " + std::to_string(st.code) + ")";
+      if (!st.crashed && st.code == 5) {  // (that is the reason, whatever the waiting side noticed first)
+        std::lock_guard<std::mutex> g(reasonLock_);
+        reason_ = why;
+      }
       markCrashed(why);
+      exited_.store(true);  // (after its reason: whoever waits for it reads that reason)
     });
     return true;
   }
@@ -1172,6 +1557,7 @@ class SandboxBackend final : public Backend {
   // One request/response on the socket (UI thread).
   bool call(const std::string& req, std::string& reply, int timeoutMs) {
     if (crashed_.load() || !rpc_.valid()) return false;
+    if (!flushing_ && !pendingValues_.empty()) flushParamValues();  // K-546: values first, in their order
     // Answers to requests sent without waiting come first. Waited for only until the plugin counts as
     // not responding: then the call fails at once (as for a crashed plugin) and the UI thread goes on.
     if (!awaited_.empty()) {
@@ -1181,7 +1567,11 @@ class SandboxBackend final : public Backend {
         return false;
       }
     }
-    if (req.empty() || static_cast<uint8_t>(req[0]) != OpIdle) idleDue_.store(true, std::memory_order_relaxed);  // K-142: what it answers to may leave host events
+    // K-142: what it answers to may leave host events: the next frame polls. (K-546: not for a frame's
+    // values (OpSetValues): what they make the plugin report comes with the next regular poll, 10 a second
+    // while it plays with no interface open; otherwise every automated frame polled again.)
+    if (req.empty() || (static_cast<uint8_t>(req[0]) != OpIdle && static_cast<uint8_t>(req[0]) != OpSetValues))
+      idleDue_.store(true, std::memory_order_relaxed);
     stCalls_.fetch_add(1, std::memory_order_relaxed);
     if (!sendMsg(rpc_, req) || !recvMsg(rpc_, reply, timeoutMs)) {
       if (!crashed_.load()) hang();
@@ -1327,10 +1717,26 @@ class SandboxBackend final : public Backend {
   Shm* shm_ = nullptr;
   ShmMap map_;
   Chan rpc_, wake_, done_;  // (done_: the child's "done" pipe, Windows: its "done" event, K-277)
+#if defined(_WIN32)
+  std::intptr_t waitTimer_ = -1;  // K-770: ends waitDone on time (-1: this Windows has none ...
+  bool fineClock_ = false;        // ... and was asked for clock steps of 1 ms instead)
+#elif defined(__APPLE__)
+  int waitQueue_ = -1;  // ends waitDone on time: a kqueue with the "done" pipe and a timer (-1: poll() waits)
+#endif
   platform::Process proc_;
   std::thread watcher_;
   std::atomic<bool> exited_{false}, crashed_{false};
   std::atomic<bool> offline_{false};  // rendering offline: no real-time budget
+  // K-474 M9: the block submitted and not collected yet (audio thread).
+  bool subDone_ = true, subOk_ = false;
+  uint32_t subSeq_ = 0;
+  double subBudget_ = 0;
+  std::chrono::steady_clock::time_point subStart_{};
+  bool subParams_ = false;                   // K-476 report: the block in flight carries parameter changes
+  std::atomic<uint32_t> paramsApplied_{0};   // blocks with parameter changes the plugin has answered
+  uint32_t valuesAt_ = 0;                    // ... when values_ was fetched (UI thread)
+  int engineFrames_ = 0;  // K-474 M9: the engine block the next calls are pieces of (engineBlock)
+  std::chrono::steady_clock::time_point engineStart_{};
   mutable std::mutex reasonLock_;
   std::string reason_;
   std::vector<double> values_;  // cached parameter values (UI)
@@ -1353,6 +1759,8 @@ class SandboxBackend final : public Backend {
   uint32_t seq_ = 0;
   // audio thread -> diagnostics() (relaxed: counters for messages only)
   std::atomic<uint32_t> stSent_{0}, stMissed_{0}, stWaitUs_{0}, stBudgetUs_{0};
+  std::atomic<uint32_t> stWorstUs_{0};      // K-473 S3: the longest real-time wait
+  std::atomic<bool> stRealtime_{false};     // K-473 S3: its audio thread was asked to run in real time
   std::atomic<bool> stInflight_{false};
   std::unique_ptr<ParamChange[]> params_;
   int nParams_ = 0;
@@ -1405,6 +1813,7 @@ struct Child {
   int idles = 0;  // idle calls since the editor opened
   bool embedded = false;  // the interface is inside a window of Gridline's (embedsEditors)
   int askedW = 0, askedH = 0;  // size the embedded interface asked for, for the next idle reply
+  std::atomic<int> wantRealtime{0};  // K-473 S3: 1 = the audio thread takes real-time scheduling at its next wake
 
   void run() {
     std::lock_guard<std::mutex> g(lock);
@@ -1510,6 +1919,20 @@ struct Child {
         w.u8(1);
         break;
       }
+      case OpSetValues: {  // K-546
+        const uint32_t n = r.u32();
+        for (uint32_t i = 0; i < n && r.ok; ++i) {
+          const uint32_t id = r.u32();
+          const double v = r.f64();
+          if (r.ok && backend) backend->setParamNormalized(id, v);
+        }
+        w.u8(1);
+        break;
+      }
+      case OpRestTail: {  // K-546
+        w.i32(backend ? backend->restTail() : -1);
+        break;
+      }
       case OpParamText: {
         uint32_t id = r.u32();
         double v = r.f64();
@@ -1517,10 +1940,11 @@ struct Child {
         break;
       }
       case OpIdle: {
+        setTypingKeysOn(r.u8() != 0);  // K-558: the keys its window copies for Gridline's typing keyboard
         if (backend) backend->idle();
         if (editor) editor->idle();
         // Dev check (J-66): GRIDLINE_SANDBOX_DEV_KEYS types Space into the interface once.
-        if (editor && ++idles == 40 && std::getenv("GRIDLINE_SANDBOX_DEV_KEYS")) sandboxDevKeys();
+        if (editor && ++idles % 40 == 0 && (idles == 40 || embedded) && std::getenv("GRIDLINE_SANDBOX_DEV_KEYS")) sandboxDevKeys();
         if (editor) sandboxDevStats(idles);
         w.u8(editor && (embedded || sandboxWindowOpen()));
         {
@@ -1577,7 +2001,8 @@ struct Child {
           if (editor && editor->size(ew, eh)) {
             void* parent = sandboxOpenWindow(title + "  \xC2\xB7  Gridline sandbox", ew, eh, editor->canResize(), px, py);
             editor->requestResize = [](int nw, int nh) {
-              sandboxResizeWindow(nw, nh);
+              if (!editorSizeAllowed(nw, nh)) return false;  // K-506: no size, or a huge one, never reaches the window
+              sandboxResizeWindow(editorSizeLimited(nw), editorSizeLimited(nh));
               return true;
             };
             ok = parent && editor->attach(parent);
@@ -1596,6 +2021,11 @@ struct Child {
         const bool off = r.u8();
         std::lock_guard<std::mutex> g(lock);
         w.u8(backend && backend->setOffline(off));
+        break;
+      }
+      case OpSetRealtime: {
+        wantRealtime.store(r.u8() ? 1 : 0, std::memory_order_relaxed);
+        w.u8(1);
         break;
       }
       case OpSetBypass: {
@@ -1647,8 +2077,9 @@ struct Child {
         if (editor && embedded) {
           native::installX11SafetyHandlers();
           editor->requestResize = [this](int nw, int nh) {
-            askedW = nw;
-            askedH = nh;
+            if (!editorSizeAllowed(nw, nh)) return false;  // K-506 (the host's window limits it too)
+            askedW = editorSizeLimited(nw);
+            askedH = editorSizeLimited(nh);
             return true;
           };
           if (scale > 0) editor->setContentScale(scale);
@@ -1727,6 +2158,35 @@ std::string bridge32UnavailableError(const std::string& bridgePath, bool isMacOs
          "\"). Install or build Gridline with 32-bit bridge support.";
 }
 
+size_t sandboxSweepBlocks(const std::string& dir) {
+#if defined(__linux__)
+  size_t removed = 0;
+  std::error_code ec;
+  const std::string own = std::to_string(platform::processId());
+  for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (name.compare(0, 5, "glsb.") != 0) continue;
+    const size_t dot = name.find('.', 5);
+    if (dot == std::string::npos) continue;
+    const std::string pid = name.substr(5, dot - 5), serial = name.substr(dot + 1);
+    const auto number = [](const std::string& t) { return !t.empty() && t.size() < 10 && t.find_first_not_of("0123456789") == std::string::npos; };
+    if (!number(pid) || !number(serial) || pid[0] == '0') continue;
+    struct stat st {};
+    if (::lstat(it->path().c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid()) continue;
+    // A minute old: a block is open in both processes by then and its name is no longer needed. (A process of another
+    // container that shares this folder counts as gone here.)
+    if (std::time(nullptr) - st.st_mtime < 60) continue;
+    // Its process is gone, or it had the number this one has now (this one has made no block yet). Not allowed to ask: it runs.
+    if (pid != own && !(::kill(static_cast<pid_t>(std::atoi(pid.c_str())), 0) != 0 && errno == ESRCH)) continue;
+    if (::unlink(it->path().c_str()) == 0) ++removed;
+  }
+  return removed;
+#else
+  (void)dir;
+  return 0;
+#endif
+}
+
 std::unique_ptr<Backend> createSandboxBackend(const std::string& exe, const std::string& format, const std::string& entry,
                                               const std::string& uid, std::string* err, const std::string& name, bool blockNetwork) {
   if (exe.empty()) {
@@ -1763,18 +2223,26 @@ int sandboxChildMain(const std::string& arg) {
 #endif
   ShmMap map;
   if (!map.open(shmName, sizeof(Shm))) return 4;
+  // Another protocol version: refused before anything is made (K-546: nothing left behind, so the exit code
+  // the host reads stays 5 also under a leak checker).
+  if (const Shm* shm = static_cast<const Shm*>(map.mem); shm->magic != kShmMagic || shm->version != kShmVersion) return 5;
   auto* child = new Child;  // never destroyed: the process leaves with _exit
   child->shm = static_cast<Shm*>(map.mem);
-  if (child->shm->magic != kShmMagic || child->shm->version != kShmVersion) return 5;
   sandboxSetInUseFlag(&child->shm->editorInUse);  // 0.7.9 E3: publish live window in-use state lock-free
 #if !defined(_WIN32)
   const int doneFd = ::fcntl(kDoneFd, F_GETFD) != -1 ? kDoneFd : -1;  // K-277
 #else
   const std::intptr_t doneFd = doneEv;  // Windows: the "done" event
 #endif
+  (void)gl::threads::realtimeAllowed();  // reads the environment here, not on the audio thread
   std::thread audio([child, wake, doneFd]() { gl::threads::setName("gl-sandbox-aud");
+    // K-546: the same float mode as Gridline's own DSP threads (FTZ + DAZ). Without it a plugin's decaying
+    // tails (reverbs, filters) ran into denormal numbers here and cost 2-3x what the same plugin costs
+    // inside Gridline.
+    gl::flushDenormals();
     char buf[64];
     uint32_t last = 0;
+    bool realtimeTried = false;  // K-473 S3: real-time scheduling is asked for once (it is not given back)
     for (;;) {
 #if defined(_WIN32)
       DWORD got = 0;
@@ -1784,6 +2252,10 @@ int sandboxChildMain(const std::string& arg) {
       if (got < 0 && errno == EINTR) continue;
       if (got <= 0) platform::exitNow(0);  // parent gone
 #endif
+      if (!realtimeTried && child->wantRealtime.load(std::memory_order_relaxed) == 1) {
+        realtimeTried = true;
+        (void)gl::threads::makeRealtime(0);
+      }
       const uint32_t seq = child->shm->request.load(std::memory_order_acquire);
       if (seq == last) continue;
       last = seq;
@@ -1849,8 +2321,24 @@ bool sandboxWaitEvents(int fd, double seconds) {
   return ::poll(&pf, 1, static_cast<int>(seconds * 1000.0)) > 0;
 #endif
 }
-bool sandboxPopKey(KeyEvent&) { return false; }
-void sandboxDevKeys() {}
+namespace {
+std::deque<KeyEvent> gDevKeys;
+}
+bool sandboxPopKey(KeyEvent& e) {
+  if (gDevKeys.empty()) return false;
+  e = gDevKeys.front();
+  gDevKeys.pop_front();
+  return true;
+}
+// Tests: Z pressed in the interface, which keeps every key: Gridline gets it by the macOS rule (KeyForward.h, MacKeys).
+void sandboxDevKeys() {
+  static MacKeys keys;
+  KeyEvent k;
+  k.code = 6;
+  if (keys.arriving(k.code, 0, false, typingKeysOn())) gDevKeys.push_back(k);
+  k.down = false;
+  if (keys.up(k.code)) gDevKeys.push_back(k);
+}
 void sandboxDevStats(int) {}
 void* sandboxOpenWindow(const std::string&, int, int, bool, int, int) { return nullptr; }
 bool sandboxWindowFrame(int&, int&, int&, int&) { return false; }
@@ -1864,5 +2352,13 @@ void* offscreenEditorParent(int, int) { return nullptr; }
 void closeOffscreenEditorParent() {}
 void pumpOffscreenEvents(double) {}
 #endif
+
+void sandboxTestSpinAlways(bool on) { gTestSpinAlways.store(on, std::memory_order_relaxed); }
+uint64_t sandboxTestLooks() { return gLooks.load(std::memory_order_relaxed); }
+uint64_t sandboxTestWatched() { return gWatched.load(std::memory_order_relaxed); }
+int sandboxCoarseWaitMs() { return coarseWaitMs(); }
+void sandboxTestMeasureWaits() { gTestMeasureWaits.store(true, std::memory_order_relaxed); }
+void sandboxTestProcessors(int n) { gTestProcessors.store(n, std::memory_order_relaxed); }
+void sandboxTestWaitForAnswers(bool on) { gTestWaitForAnswers.store(on, std::memory_order_relaxed); }
 
 }  // namespace gl::host

@@ -1,0 +1,68 @@
+--- topic
+id: plugin[gl.minisieve]
+kind: window
+title: Sieve
+summary: A filter with seven types and slopes from 12 to 48 dB per octave.
+keywords: [filter, eq, shelf, cutoff]
+tags: [plugins, effects]
+status: draft
+---
+Type picks low-pass, high-pass, band-pass, notch, peak, or a low or high shelf. Gain only acts on the peak and shelf types, which ignore Slope.
+
+--- topic
+id: plugin[gl.minisieve]/params/type
+kind: pluginParam
+param: 0
+title: Type
+summary: The filter type: low-pass, high-pass, band-pass, notch, peak, or a low or high shelf.
+keywords: [filter, type]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minisieve]/params/cutoff
+kind: pluginParam
+param: 1
+title: Cutoff
+summary: The filter's frequency.
+keywords: [cutoff, frequency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minisieve]/params/q
+kind: pluginParam
+param: 2
+title: Filter Q
+summary: How narrow or resonant the filter is.
+keywords: [q, resonance, width]
+tags: [plugins, effects]
+status: draft
+---
+With a steeper slope, only the first stage uses it.
+
+--- topic
+id: plugin[gl.minisieve]/params/gain
+kind: pluginParam
+param: 3
+title: Gain
+summary: Boosts or cuts the peak or shelf, up to 24 dB.
+keywords: [gain, boost, cut]
+tags: [plugins, effects]
+status: draft
+---
+Only the peak and shelf types use it.
+
+--- topic
+id: plugin[gl.minisieve]/params/slope
+kind: pluginParam
+param: 4
+title: Slope
+summary: How steep the filter is: 12 to 48 dB per octave.
+keywords: [slope, steepness]
+tags: [plugins, effects]
+status: draft
+---
+Peak and shelf types ignore it. On band-pass and notch, steeper narrows or widens the band rather than following the dB figure.

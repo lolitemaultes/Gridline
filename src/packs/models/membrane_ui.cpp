@@ -3,6 +3,7 @@
 #include <cmath>
 #include "drums.h"
 #include "drums_voice.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::models::b21 {
 
@@ -135,8 +136,31 @@ void drawMembraneModel(App& a, const PluginTarget& t, const Canvas& cv, const Pl
     static const char* rep[4] = {"Off", "2x", "3x", "4x"};
     const int cur = lg::choiceOf(a, t, P(MdRetrig), 4, false);
     ImGui::PushID(P(MdRetrig) + 104729);
-    const float bh = 30, gap = (ky(2) + kKnob + 14 - (ky(0) + 14) - 4 * bh) / 3.0f;
-    for (int i = 0; i < 4; ++i) lg::segment(a, t, cv, P(MdRetrig), i, 4, cur, rx, ky(0) + 14 + (bh + gap) * i, rw, bh, rep[i], false, midCol, "repeat");
+    // K-544 (design owner 12-17): one of four is one segmented control: a vertical track, the four cells joined inside it
+    const float ty0 = ky(0) + 14, ty1 = ky(2) + kKnob + 14;
+    const ImVec2 ta = cv.p(rx, ty0), tb = cv.p(rx + rw, ty1);
+    dusk::segTrack(cv, ta, tb);
+    const ParamId rpid = t.pid(P(MdRetrig));
+    const auto rdesc = describeParam(a.doc.song(), rpid);
+    const float ch = (tb.y - ta.y) / 4.0f;
+    for (int i = 0; i < 4; ++i) {
+      ImGui::PushID(i);
+      const ImVec2 c0(ta.x, ta.y + ch * static_cast<float>(i)), c1(tb.x, ta.y + ch * static_cast<float>(i + 1));
+      ImGui::SetCursorScreenPos(c0);
+      const bool hit = ImGui::InvisibleButton("##rep", ImVec2(std::max(1.0f, c1.x - c0.x), std::max(1.0f, c1.y - c0.y)));
+      pui::nameParamItem(rpid, i);
+      if (i == 0) pui::devItemHere(rpid);
+      if (rdesc) pui::paramMenuItem(a, rpid, *rdesc);
+      const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+      if (hit && i != cur) a.doc.setParam(rpid, static_cast<double>(i), false);
+      if (hov && rdesc) a.setHint(rdesc->name + ": " + i18n::tr(rep[i]));
+      const ImVec2 f0(c0.x + cv.d(2.0f), c0.y + (i == 0 ? cv.d(2.0f) : cv.d(1.0f))), f1(c1.x - cv.d(2.0f), c1.y - (i == 3 ? cv.d(2.0f) : cv.d(1.0f)));
+      const theme::FaceLook l = ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), i == cur, hov, held, false, midCol, "membrane::repeat");
+      ImGui::PushFont(i == cur ? app().fontBold : nullptr, cv.font(lg::kFBody));
+      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(lg::kFBody), f0, f1, l.text, i18n::tr(rep[i]));
+      ImGui::PopFont();
+      ImGui::PopID();
+    }
     ImGui::PopID();
   }
   // High.
@@ -167,9 +191,9 @@ void drawMembraneModel(App& a, const PluginTarget& t, const Canvas& cv, const Pl
       const std::string vs = ref ? pctText(v) : fmt("+%.0f%%", v * 100.0);
       lg::knob(a, t, cv, amt, col(x0, 2) + 2, ry, 28, vs.c_str(), c, velCol, [](double) { return std::string(); });
       if (ImGui::IsItemHovered())
-        a.setHint(fmt("Velocity %d amount: ", r + 1) + vs + "  \xC2\xB7  " +
-                  (ref ? "the target reaches this value at full velocity" : "added to the target at full velocity") +
-                  "   (drag · double-click to reset · right-click for menu)");
+        a.setHint(keycaps::fill(ref ? i18n::N_("Velocity %s amount: %s  \xC2\xB7  the target reaches this value at full velocity   (drag · double-click to reset · right-click for menu)")
+                                     : i18n::N_("Velocity %s amount: %s  \xC2\xB7  added to the target at full velocity   (drag · double-click to reset · right-click for menu)"),
+                                 {std::to_string(r + 1), vs}));
     }
   }
   ImGui::PopID();

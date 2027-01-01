@@ -141,7 +141,7 @@ bool drawField(App& a, int page) {
   }
   if (S.active) moveKeys(S);
   if (S.active && cmdpalette::available() && keys::pressedOverText("view.commandPalette")) cmdpalette::open(a);
-  if (S.query[0] && (S.active || ended) && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) {
+  if (S.query[0] && (S.active || ended) && keys::enterPressed()) {
     if (S.hits.empty()) S.focus = true;
     else openHit(a, S, S.sel);
   }
@@ -185,15 +185,16 @@ void drawResults(App& a) {
     if (!ImGui::IsItemVisible()) continue;
     if (hov && (moved.x != 0 || moved.y != 0)) S.sel = i;
     if (i == S.sel) {
-      dl->AddRectFilled(r0, r1, P.surface700, theme::kRadiusLg);
+      dl->AddRectFilled(r0, r1, P.surface700, theme::radiusLg());
       dl->AddRectFilled(ImVec2(r0.x, r0.y + 7), ImVec2(r0.x + 2, r1.y - 7), P.accent, 1.0f);
     } else if (hov) {
-      dl->AddRectFilled(r0, r1, P.surface800, theme::kRadiusLg);
+      dl->AddRectFilled(r0, r1, P.surface800, theme::radiusLg());
     }
     const float ty = std::round((r0.y + r1.y - fs) * 0.5f) - 1;
     const float pageW = ImGui::CalcTextSize(e.path.c_str()).x;
     dl->AddText(ImVec2(std::round(r1.x - kRowPad - pageW), ty), P.textDim, e.path.c_str());
-    cmdpalette::drawMatched(dl, ImVec2(r0.x + kRowPad, ty), std::max(40.0f, w - 2 * kRowPad - pageW - theme::kS4), e.label, hit.hits, P.text, P.hot);
+    cmdpalette::drawMatched(dl, ImVec2(r0.x + kRowPad, ty), std::max(40.0f, w - 2 * kRowPad - pageW - theme::kS4), e.label,
+                            cmdpal::shownHits(e.label, hit.hits), P.text, theme::readableOn(P.accent, i == S.sel ? P.surface700 : hov ? P.surface800 : theme::popupBg(P)));
   }
   ImGui::EndChild();
   ImGui::PopStyleVar();

@@ -1,0 +1,70 @@
+--- topic
+id: plugin[gl.fastlp]
+kind: window
+title: Quick Lowpass
+summary: A light resonant low-pass filter with only cutoff and resonance.
+keywords: [lowpass, filter, resonance]
+tags: [plugins, effects]
+status: draft
+---
+There are two engines, Legacy and Reference, and each has its own cutoff and resonance.
+
+--- topic
+id: plugin[gl.fastlp]/params/cutoff
+kind: pluginParam
+param: 0
+title: Cutoff
+summary: Where the low-pass starts to cut.
+keywords: [cutoff, low-pass]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.fastlp]/params/resonance
+kind: pluginParam
+param: 1
+title: Resonance
+summary: How sharply the filter rings at the cutoff.
+keywords: [resonance]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.fastlp]/params/engine
+kind: pluginParam
+param: 2
+title: Engine
+summary: Legacy or Reference engine.
+keywords: [engine, reference, legacy]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.fastlp]/params/cutoff[#param:3]
+kind: pluginParam
+param: 3
+title: Cutoff
+summary: Where the low-pass starts to cut.
+keywords: [cutoff, low-pass]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.fastlp]/params/resonance[#param:4]
+kind: pluginParam
+param: 4
+title: Resonance
+summary: How sharply the filter rings at the cutoff.
+keywords: [resonance]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.

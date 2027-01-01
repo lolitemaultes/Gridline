@@ -250,6 +250,10 @@ void setSpecRange(App& a, int db);
 void setSpecResolution(App& a, int r);
 // Clipboard shared by every editor.
 Audio& clipboard();
+// K-321d: copies frames `r` of `c` with their trail; a paste passes clipboardTrail() (null when the
+// clipboard was set otherwise) in its EditMap::paste.
+void copyToClipboard(const Content& c, Range r);
+std::shared_ptr<const receipt::OriginV2> clipboardTrail();
 
 // Transport.
 void play(App& a, Session& s);
@@ -341,7 +345,7 @@ struct Metrics;
 }
 // The nine menu words from tl, cells cellW x h, perRow to a row (edison_form_ui.cpp); `textCol`:
 // the words' colour at rest (0: the skin's).
-void drawMenus(App& a, Session& s, ImVec2 tl, float cellW, float h, const sty::Metrics& M, int perRow = 9, ImU32 textCol = 0);
+float drawMenus(App& a, Session& s, ImVec2 tl, float cellW, float h, const sty::Metrics& M, int perRow = 9, ImU32 textCol = 0);
 // The waveform editor in [p0, p1]: ruler, lanes, overview, auto-scroll strip and (`bottomBar`) the
 // bar of view switches, snap, time, zoom and level read-outs (the stage form draws those itself).
 void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& M, bool bottomBar = true);

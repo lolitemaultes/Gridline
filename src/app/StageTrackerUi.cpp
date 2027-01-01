@@ -19,6 +19,8 @@
 #include "../core/StageMap.h"
 #include "../core/StageRoomOps.h"
 #include "../core/TrackerGrid.h"
+#include "../engine/Binaural.h"
+#include "../engine/Spatial.h"
 #include "App.h"
 #include "MixerMeters.h"
 #include "PixelGrid.h"
@@ -26,10 +28,13 @@
 #include "StageViewInternal.h"
 #include "Theme.h"
 #include "TrackerLook.h"
+#include "TrackerRow.h"
 #include "TrackerPages.h"
 #include "TrackerView.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "icons/IconTexture.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::stageui::detail {
 
@@ -41,6 +46,9 @@ using trackerview::monoFont;
 namespace sp = trackerview::space;
 
 namespace {
+// K-673: the arrows of the help pictures, long and thin here (assets/icons/ui)
+constexpr const char* kLeftGlyph = "move-left-long";
+constexpr const char* kRightGlyph = "move-right-long";
 
 float fsz() { return ImGui::GetFontSize(); }
 float rowH() { return std::round(fsz() + 6); }
@@ -134,10 +142,10 @@ void nameField(App& a, ImVec2 p0, ImVec2 p1, const std::string& num, ImU32 colou
   const float fs = fsz();
   ImFont* mono = monoFont(a);
   bevelBox(dl, p0, p1, true);
-  if (selected) dl->AddRectFilled(ImVec2(p0.x + 1, p0.y + 1), ImVec2(p1.x - 1, p1.y - 1), theme::withAlpha(P.surface600, 0.9f));
+  if (selected) dl->AddRectFilled(ImVec2(p0.x + 1, p0.y + 1), ImVec2(p1.x - 1, p1.y - 1), trackerview::rowSelected(P, 0.9f));
   if (colour) dl->AddRectFilled(ImVec2(p0.x + 2, p0.y + 3), ImVec2(p0.x + 5, p1.y - 3), colour);
   const float ty = std::round(p0.y + (p1.y - p0.y - fs) * 0.5f);
-  dl->AddText(mono, fs, ImVec2(p0.x + 9, ty), selected ? P.hot : P.textDim, num.c_str());
+  dl->AddText(mono, fs, ImVec2(p0.x + 9, ty), selected ? trackerview::valueInk() : P.textDim, num.c_str());
   const float nx = p0.x + 9 + mono->CalcTextSizeA(fs, FLT_MAX, 0, (num + " ").c_str()).x;
   theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(nx, ty), p1.x - nx - 4, dim ? P.textFaint : selected ? P.text : P.textDim, name.c_str());
 }
@@ -175,7 +183,7 @@ void boxWho(App& a, ImVec2 p0, ImVec2 p1, const std::vector<const Tok*>& sel) {
   bevelBox(dl, p0, p1);
   const float x0 = p0.x + sp::kPad, x1 = p1.x - sp::kPad;
   float y = p0.y + sp::kPad;
-  boxTitle(a, ImVec2(x0, std::round(y + (rh - 1 - fs) * 0.5f)), sel.empty() ? "Room" : sel.size() == 1 ? "Track" : "Tracks");
+  boxTitle(a, ImVec2(x0, std::round(y + (rh - 1 - fs) * 0.5f)), sel.empty() ? "Room" : sel.size() == 1 ? "Track" : "Tracks");  // count-ok: a title, no number shown
   y += rh + sp::kGap;
   const float bw = std::floor((x1 - x0 - 2 * sp::kGap) / 3.0f);
   auto three = [&](float yy) {
@@ -208,7 +216,7 @@ void boxWho(App& a, ImVec2 p0, ImVec2 p1, const std::vector<const Tok*>& sel) {
     int fx = 0;
     for (const auto& sl : m.slots) fx += sl.plugin.type.empty() ? 0 : 1;
     char b[96];
-    std::snprintf(b, sizeof b, fx == 1 ? i18n::tr("Insert %s \xC2\xB7 1 effect") : i18n::tr("Insert %s \xC2\xB7 %d effects"), trk::hex2(static_cast<int>(t.index)).c_str(), fx);
+    std::snprintf(b, sizeof b, "%s", i18n::pluralf(fx, "Insert %s \xC2\xB7 %d effect", "Insert %s \xC2\xB7 %d effects", trk::hex2(static_cast<int>(t.index)).c_str(), fx).c_str());
     theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(x0 + 2, std::round(y + (rh - 1 - fs) * 0.5f)), x1 - x0 - 2, P.textDim, b);
   } else {
     std::string names;
@@ -242,7 +250,8 @@ void boxPlace(App& a, ImVec2 p0, ImVec2 p1, const std::vector<const Tok*>& sel) 
   float y = p0.y + sp::kPad;
   boxTitle(a, ImVec2(x0, std::round(y + (rh - 1 - fs) * 0.5f)), sel.empty() ? "Space" : "Place");
   y += rh + sp::kGap;
-  const float labelW = trackerview::labelColumn(a, {"Left / right", "Distance", "Width", "Focus", "Space size", "Depth", "Room width"});
+  const bool round = s.surround.on();  // K-480: Around and Spread in place of Left / right
+  const float labelW = trackerview::labelColumn(a, {"Left / right", "Around", "Distance", "Spread", "Width", "Focus", "Space size", "Depth", "Room width"});
   const float valueW = std::round(std::min(w * 0.36f, monoFont(a)->CalcTextSizeA(fs, FLT_MAX, 0, "Very wide").x + 12));
   const bool heard = shownStage(a).hasRoom();
   char b[48];
@@ -282,12 +291,25 @@ void boxPlace(App& a, ImVec2 p0, ImVec2 p1, const std::vector<const Tok*>& sel) 
     const Tok& t = *sel.front();
     const ObjectId id = t.id;
     const bool dragged = view().dragId == id;
-    const double pan = dragged ? view().dragPan : t.pan, depth = dragged ? view().dragDepth : t.depth;
-    paramRow(a, "##tppan", "Left / right", mixerParam(id, MixerParam::Pan), true, panShort(pan), ImVec2(x0, y), w, labelW, valueW, "Left and right on the stage (its pan)");
+    const double pan = dragged ? view().dragPan : t.pan, depth = dragged && !round ? view().dragDepth : t.depth;
+    view().panelLead = round ? std::string(i18n::tr("Around")) + ": " + i18n::tr(st::aroundShort(t.az).c_str())
+                             : std::string(i18n::tr("Left / right")) + ": " + panShort(pan);
+    if (round) {
+      paramRow(a, "##tpaz", "Around", mixerParam(id, MixerParam::Azimuth), true, i18n::tr(st::aroundShort(t.az).c_str()), ImVec2(x0, y), w, labelW, valueW,
+               "Where it is round you: C in front, R to the right, B behind");
+    } else {
+      paramRow(a, "##tppan", "Left / right", mixerParam(id, MixerParam::Pan), true, panShort(pan), ImVec2(x0, y), w, labelW, valueW, "Left and right on the stage (its pan)");
+    }
     y += rh + sp::kGap;
     paramRow(a, "##tpdist", "Distance", mixerParam(id, MixerParam::Depth), false, i18n::tr(st::distanceWord(depth)), ImVec2(x0, y), w, labelW, valueW,
              heard ? "Near or far: further back is quieter, duller and has more of the room" : "Near or far (kept, not heard: pick a space)");
     y += rh + sp::kGap;
+    if (round) {
+      std::snprintf(b, sizeof b, "%.0f%%", s.mixer[t.index].spread * 100.0);
+      paramRow(a, "##tpspread", "Spread", mixerParam(id, MixerParam::Spread), false, b, ImVec2(x0, y), w, labelW, valueW,
+               "How far round you it reaches: a point, or a wide arc");
+      y += rh + sp::kGap;
+    }
     std::snprintf(b, sizeof b, "%.0f%%", st::widthPercent(t.sep));
     paramRow(a, "##tpsep", "Width", mixerParam(id, MixerParam::StereoSep), true, b, ImVec2(x0, y), w, labelW, valueW, "Its stereo width (the diamond under it)");
     y += rh + sp::kGap;
@@ -297,14 +319,30 @@ void boxPlace(App& a, ImVec2 p0, ImVec2 p1, const std::vector<const Tok*>& sel) 
   }
   // Several: each arrow moves every one from where it is (the keys' steps).
   auto word = [&](double Tok::*f, auto fn) { return same(sel, f) ? fn(sel.front()->*f) : std::string(i18n::tr("Mixed")); };
-  int d = stepRow(a, "##tspan", "Left / right", word(&Tok::pan, [](double v) { return panShort(v); }), ImVec2(x0, y), w, labelW,
-                  "Moves them all left or right, keeping their spacing");
-  if (d) nudgeParam(a, ids, static_cast<int>(MixerParam::Pan), 0.05 * d, -1.0, 1.0, "move on stage");
+  int d = 0;
+  if (round) {
+    d = stepRow(a, "##tsaz", "Around", word(&Tok::az, [](double v) { return std::string(i18n::tr(st::aroundShort(v).c_str())); }), ImVec2(x0, y), w, labelW,
+                "Turns them all round you, keeping their spacing");
+    if (d) nudgeTurn(a, ids, 5.0 * d);
+  } else {
+    d = stepRow(a, "##tspan", "Left / right", word(&Tok::pan, [](double v) { return panShort(v); }), ImVec2(x0, y), w, labelW,
+                "Moves them all left or right, keeping their spacing");
+    if (d) nudgeParam(a, ids, static_cast<int>(MixerParam::Pan), 0.05 * d, -1.0, 1.0, "move on stage");
+  }
   y += rh + sp::kGap;
   d = stepRow(a, "##tsdist", "Distance", word(&Tok::depth, [](double v) { return std::string(i18n::tr(st::distanceWord(v))); }), ImVec2(x0, y), w, labelW,
               "Moves them all nearer or further, each from its place");
   if (d) nudgeParam(a, ids, static_cast<int>(MixerParam::Depth), 0.25 * d, 0.0, 1.0, "move on stage");
   y += rh + sp::kGap;
+  if (round) {
+    bool one = true;
+    for (const Tok* t : sel) one = one && std::fabs(s.mixer[t->index].spread - s.mixer[sel.front()->index].spread) < 1e-4;
+    std::snprintf(b, sizeof b, "%.0f%%", s.mixer[sel.front()->index].spread * 100.0);
+    d = stepRow(a, "##tsspread", "Spread", one ? std::string(b) : std::string(i18n::tr("Mixed")), ImVec2(x0, y), w, labelW,
+                "Narrower or wider round you, each from its own spread");
+    if (d) nudgeParam(a, ids, static_cast<int>(MixerParam::Spread), 0.1 * d, 0.0, 1.0, "spread on stage");
+    y += rh + sp::kGap;
+  }
   d = stepRow(a, "##tssep", "Width", word(&Tok::sep, [](double v) { return std::string(i18n::tr(st::widthWord(v))); }), ImVec2(x0, y), w, labelW,
               "Narrower or wider, each from its own width");
   if (d) nudgeParam(a, ids, static_cast<int>(MixerParam::StereoSep), 0.05 * d, -1.0, 1.0, "width on stage");
@@ -391,8 +429,9 @@ void boxPreview(App& a, ImVec2 p0, ImVec2 p1, bool column) {
   const char* title = pv.kind == PreviewKind::Spread ? "Spread out" : pv.kind == PreviewKind::Sound ? "Arrange by sound" : st::preset(pv.preset).name;
   boxTitle(a, ImVec2(x0, std::round(y + (rh - 1 - fs) * 0.5f)), title);
   char b[160];
-  if (pv.kind == PreviewKind::Sound) std::snprintf(b, sizeof b, i18n::tr("%zu placed, %d not sure"), pv.ids.size() - static_cast<size_t>(pv.unsure), pv.unsure);
-  else std::snprintf(b, sizeof b, i18n::tr("%zu tracks"), pv.ids.size());
+  if (pv.kind == PreviewKind::Sound)
+      std::snprintf(b, sizeof b, "%s", i18n::pluralf(static_cast<long>(pv.ids.size()) - pv.unsure, "%zu placed, %d not sure", "%zu placed, %d not sure", pv.ids.size() - static_cast<size_t>(pv.unsure), pv.unsure).c_str());
+  else std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(pv.ids.size()), "%d track", "%d tracks").c_str());
   const float tw = (a.fontBold ? a.fontBold : a.fontRegular)->CalcTextSizeA(fs, FLT_MAX, 0, i18n::tr(title)).x;
   theme::textEllipsis(dl, monoFont(a), fs, ImVec2(x0 + tw + 12, std::round(y + (rh - 1 - fs) * 0.5f)), std::max(1.0f, x1 - x0 - tw - 12), trackerview::valueInk(), b);
   y += rh + sp::kGap;
@@ -463,7 +502,7 @@ void trackerFloor(App& a, ImDrawList* dl) {
     dl->PathStroke(edgeLit, 0, 1.0f);
   }
   // The distance rows (where a track's foot stands at each of the five distances).
-  static const char* kD[] = {i18n::N_("Front"), i18n::N_("Near"), i18n::N_("Middle"), i18n::N_("Far"), i18n::N_("Back")};
+  static const char* kD[] = {i18n::N_("Front"), i18n::N_("Near"), i18n::N_("Middle"), i18n::N_("Far"), C_("depth", "Back")};
   const float fs = std::round(fsz() * 0.85f);
   ImFont* mono = monoFont(a);
   for (int k = 0; k < 5; ++k) {
@@ -495,14 +534,17 @@ void trackerFloor(App& a, ImDrawList* dl) {
   }
 }
 
-// The listener: a square head facing the stage, its two cups, in the hard pixel style.
+// The listener: a square head and its two cups, in the hard pixel style (K-480 Q8: no beak).
 void trackerListener(ImDrawList* dl) {
-  const auto& P = pal();
   const st::Geo& g = view().g;
+  trackerListenerAt(dl, ImVec2(g.cx, g.listenerY), g.scale);
+}
+
+void trackerListenerAt(ImDrawList* dl, ImVec2 at, float s) {
+  const auto& P = pal();
   const trackerview::Aliased hard(dl);
-  const float s = g.scale, r = std::round(11.0f * s);
-  const ImVec2 c(std::round(g.cx), std::round(g.listenerY));
-  dl->AddTriangleFilled(ImVec2(c.x, c.y - r - 6 * s), ImVec2(c.x - 5 * s, c.y - r), ImVec2(c.x + 5 * s, c.y - r), P.accent);
+  const float r = std::round(11.0f * s);
+  const ImVec2 c(std::round(at.x), std::round(at.y));
   dl->AddRectFilled(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), P.accent);
   trackerBevel(dl, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r));
   const float cw = std::round(5 * s), ch = std::round(14 * s);
@@ -511,6 +553,71 @@ void trackerListener(ImDrawList* dl) {
     dl->AddRectFilled(ImVec2(x, c.y - ch * 0.5f), ImVec2(x + cw, c.y + ch * 0.5f), P.surface600);
     trackerBevel(dl, ImVec2(x, c.y - ch * 0.5f), ImVec2(x + cw, c.y + ch * 0.5f));
   }
+}
+
+// K-480: the round stage in the Tracker look: the disc a step lighter than the well, its rim lit above and
+// shaded below, the five distances as dotted rings, a tick every 30 degrees on the rim with C / R90 / B / L90
+// in the monospaced face, and the speakers as small squares when surround is heard on speakers.
+void trackerRoundFloor(App& a, ImDrawList* dl, const st::RoundGeo& g) {
+  const auto& P = pal();
+  const View& v = view();
+  const trackerview::Aliased hard(dl);
+  const float s = g.scale;
+  const ImVec2 c(std::round(g.cx), std::round(g.cy));
+  const bool open = !shownStage(a).hasRoom();
+  const ImU32 edgeLit = theme::mix(P.surface700, P.text, 0.30f), edgeDim = theme::mix(P.surface700, P.text, 0.12f);
+  // With a space, the room's walls: a square round the circle, its floor between the well and the stage,
+  // lit above and shaded below (as much room as the well leaves, up to 10 px at 100 %).
+  const float gap = std::max(0.0f, std::min({10.0f * s, g.cy - g.radius - v.body0.y - 6.0f, g.cx - g.radius - v.body0.x - 6.0f,
+                                             v.body1.x - g.cx - g.radius - 6.0f}));
+  const float wall = std::round(g.radius + gap);
+  if (!open) {
+    dl->AddRectFilled(ImVec2(c.x - wall, c.y - wall), ImVec2(c.x + wall, c.y + wall), theme::mix(v.bg, v.stage, 0.55f));
+    trackerBevel(dl, ImVec2(c.x - wall, c.y - wall), ImVec2(c.x + wall, c.y + wall));
+  }
+  dl->AddCircleFilled(c, g.radius, open ? theme::mix(v.stage, v.bg, 0.5f) : v.stage, 96);
+  constexpr float kPi = 3.14159265358979323846f;
+  dl->PathArcTo(c, g.radius, kPi, 2 * kPi, 48);  // the upper half (screen angles: pi..2pi is above the centre)
+  dl->PathStroke(edgeLit, 0, 1.0f);
+  dl->PathArcTo(c, g.radius, 0, kPi, 48);
+  dl->PathStroke(open ? edgeDim : edgeLit, 0, 1.0f);
+  // The distance rings, dotted (2 px dashes every 6 px round each).
+  for (int k = 0; k < 5; ++k) {
+    const float r = g.rOf(k / 4.0);
+    const int n = std::max(12, static_cast<int>(2 * kPi * r / 6.0f));
+    for (int i = 0; i < n; ++i) {
+      const float t = 2 * kPi * static_cast<float>(i) / static_cast<float>(n);
+      const ImVec2 q(std::round(c.x + r * std::cos(t)), std::round(c.y + r * std::sin(t)));
+      dl->AddRectFilled(q, ImVec2(q.x + 2, q.y + 1), theme::withAlpha(P.text, 0.10f));
+    }
+  }
+  // Ticks every 30 degrees on the rim; the four marks inside it.
+  const float fs = std::round(fsz() * 0.85f);
+  ImFont* mono = monoFont(a);
+  for (int d = 0; d < 360; d += 30) {
+    const float ar = static_cast<float>(d) * kPi / 180.0f, sx = std::sin(ar), cy = -std::cos(ar);
+    const float r0 = g.radius - (d % 90 == 0 ? 7.0f : 4.0f) * s;
+    dl->AddLine(ImVec2(c.x + r0 * sx, c.y + r0 * cy), ImVec2(c.x + g.radius * sx, c.y + g.radius * cy), d % 90 == 0 ? edgeLit : edgeDim);
+  }
+  for (int d : {0, 90, 180, 270}) {
+    const std::string t = st::aroundShort(d == 270 ? -90.0 : static_cast<double>(d));
+    const ImVec2 ts = mono->CalcTextSizeA(fs, FLT_MAX, 0, t.c_str());
+    const float ar = static_cast<float>(d) * kPi / 180.0f, r = g.radius - 9.0f * s - (d % 180 == 0 ? ts.y : ts.x) * 0.5f - 2.0f;
+    const ImVec2 at(c.x + r * std::sin(ar) - ts.x * 0.5f, c.y - r * std::cos(ar) - ts.y * 0.5f);
+    dl->AddText(mono, fs, ImVec2(std::round(at.x), std::round(at.y)), d == 0 ? P.textDim : P.textFaint, t.c_str());
+  }
+  if (spatial::listenOnFromName(a.settings.getString("audio.listenOn")) == spatial::ListenOn::Speakers) {
+    const spatial::Layout lay = song(a).surround.layout == SurroundLayout::S71 ? spatial::Layout::S71 : spatial::Layout::S51;
+    const float h = std::round(3.0f * s);
+    for (int ch = 0; ch < spatial::channels(lay); ++ch) {
+      double deg = 0;
+      if (ch == spatial::kLfe || !spatial::speakerAngle(lay, ch, deg)) continue;
+      const float ar = static_cast<float>(deg) * kPi / 180.0f;
+      const ImVec2 q(std::round(c.x + (g.radius + 5.0f * s) * std::sin(ar)), std::round(c.y - (g.radius + 5.0f * s) * std::cos(ar)));
+      dl->AddRectFilled(ImVec2(q.x - h, q.y - h), ImVec2(q.x + h, q.y + h), P.textFaint);
+    }
+  }
+  if (v.roomOpen) dl->AddRect(ImVec2(c.x - wall - 3 * s, c.y - wall - 3 * s), ImVec2(c.x + wall + 3 * s, c.y + wall + 3 * s), P.hot);
 }
 
 // ---- the console column: Arrange, the selection's boxes, the groups
@@ -557,7 +664,7 @@ void foldedBox(App& a, ImVec2 p0, ImVec2 p1, const char* title, const std::strin
   monoRight(a, dl, x0 + tw + sp::kGroup * 2, x1, ty, trackerview::valueInk(), summary);
 }
 
-const char* whoTitle(const std::vector<const Tok*>& sel) { return sel.empty() ? "Room" : sel.size() == 1 ? "Track" : "Tracks"; }
+const char* whoTitle(const std::vector<const Tok*>& sel) { return sel.empty() ? "Room" : sel.size() == 1 ? "Track" : "Tracks"; }  // count-ok: a title, no number shown
 
 std::string summaryOf(App& a, int box, const std::vector<const Tok*>& sel) {
   const char* space = i18n::tr(mixops::roomTypeName(shownStage(a).roomType));
@@ -573,7 +680,8 @@ std::string summaryOf(App& a, int box, const std::vector<const Tok*>& sel) {
     case kPlace:
       if (sel.empty()) return space;
       if (sel.size() == 1) {
-        std::snprintf(b, sizeof b, "%s %s %.0f%%", panShort(sel.front()->pan).c_str(), i18n::tr(st::distanceWord(sel.front()->depth)),
+        const std::string where = song(a).surround.on() ? std::string(i18n::tr(st::aroundShort(sel.front()->az).c_str())) : panShort(sel.front()->pan);
+        std::snprintf(b, sizeof b, "%s %s %.0f%%", where.c_str(), i18n::tr(st::distanceWord(sel.front()->depth)),
                       st::widthPercent(sel.front()->sep));
         return b;
       }
@@ -655,11 +763,11 @@ void boxGroups(App& a, ImVec2 p0, ImVec2 p1) {
   const bool bar = n > fit && fit >= 2;
   const float sbw = bar ? std::round(fs + 2) : 0.0f;
   bevelBox(dl, w0, ImVec2(w1.x - sbw, w1.y), true);
-  gGroupScroll = std::clamp(gGroupScroll, 0.0, static_cast<double>(std::max(0, n - fit)));
+  gGroupScroll = gl::clampSafe(gGroupScroll, 0.0, static_cast<double>(std::max(0, n - fit)));
   if (bar) {
     trackerview::vScrollBar(a, "##tgscroll", ImVec2(w1.x - sbw, w0.y), w1, &gGroupScroll, fit, n, 1, "Scroll the groups");
     if (ImGui::IsMouseHoveringRect(w0, w1) && ImGui::GetIO().MouseWheel != 0)
-      gGroupScroll = std::clamp(gGroupScroll - ImGui::GetIO().MouseWheel, 0.0, static_cast<double>(n - fit));
+      gGroupScroll = gl::clampSafe(gGroupScroll - ImGui::GetIO().MouseWheel, 0.0, static_cast<double>(n - fit));
   }
   const float r1 = w1.x - sbw - 1;
   dl->PushClipRect(ImVec2(w0.x + 1, w0.y + 1), ImVec2(r1, w1.y - 1), true);
@@ -710,7 +818,8 @@ void trackerSide(App& a) {
   if (p1.x <= p0.x) return;
   const std::vector<const Tok*> sel = chosen(a);
   const bool preview = v.preview.active();
-  const float full[kBoxes] = {boxHeight(4), boxHeight(3), boxHeight(4), boxHeight(3)};
+  // K-480: the round stage's Place box has a row more (Around and Spread in place of Left / right).
+  const float full[kBoxes] = {boxHeight(4), boxHeight(3), boxHeight(song(a).surround.on() && !sel.empty() ? 5 : 4), boxHeight(3)};
   const float groupsMin = sp::kPad * 2 + rowH() + sp::kGap + kGroupRowsWanted * groupRowH() + 4;
   bool fold[kBoxes];
   char user[kBoxes];
@@ -896,7 +1005,7 @@ void trackerRoomPopover(App& a) {
   groove(dl, p.x, p.x + W, y);
   y += sp::kGroup;
   // The space's level and how far back the stage feels.
-  const float labelW = trackerview::labelColumn(a, {"Amount", "Back"});
+  const float labelW = trackerview::labelColumn(a, {"Amount", C_("depth", "Back")});
   const float valueW = std::round(monoFont(a)->CalcTextSizeA(fs, FLT_MAX, 0, "-24.0 dB").x + 12);
   if (room) {
     paramRow(a, "##troomamt", "Amount", mixerParam(room->id, MixerParam::Volume), false, dbShort(room->volume), ImVec2(p.x, y), W, labelW, valueW,
@@ -906,7 +1015,7 @@ void trackerRoomPopover(App& a) {
     readout(a, dl, ImVec2(p.x + labelW, y), ImVec2(p.x + W, y + rh - 1), i18n::tr("No space"), true);
   }
   y += rh + sp::kGap;
-  dl->AddText(a.fontRegular, fs, ImVec2(p.x, std::round(y + (rh - 1 - fs) * 0.5f)), room ? P.textDim : P.textFaint, i18n::tr("Back"));
+  dl->AddText(a.fontRegular, fs, ImVec2(p.x, std::round(y + (rh - 1 - fs) * 0.5f)), room ? P.textDim : P.textFaint, i18n::tr(C_("depth", "Back")));
   static const char* strengths[] = {i18n::N_("Gentle"), i18n::N_("Natural"), i18n::N_("Strong")};
   static const char* hints[] = {"The back of the stage is 6 dB quieter", "The back of the stage is 9 dB quieter and duller",
                                 "The back of the stage is 12 dB quieter and much duller"};
@@ -948,6 +1057,7 @@ void trackerFirstRun(App& a) {
   const ImVec2 at(std::round(g.cx - W * 0.5f), std::round(g.backY + std::min(110.0f, std::max(10.0f, (g.frontY - g.backY) * 0.2f))));
   ImGui::SetCursorScreenPos(at);
   v.cardOpen = true;
+  v.cardItems.clear();
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
   if (ImGui::BeginChild("##stagecard", ImVec2(W, H), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground)) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -973,9 +1083,8 @@ void trackerFirstRun(App& a) {
       if (k == 0) {
         dl->AddRectFilled(ImVec2(cx - t * 0.5f, my - t * 0.5f), ImVec2(cx + t * 0.5f, my + t * 0.5f), tile);
         for (float sx : {-1.0f, 1.0f}) {
-          const float ax = cx + sx * (t * 0.5f + 6), bx = cx + sx * (w * 0.36f);
-          dl->AddLine(ImVec2(ax, my), ImVec2(bx, my), ar);
-          dl->AddTriangleFilled(ImVec2(bx + sx * 3, my), ImVec2(bx - sx * 3, my - 4), ImVec2(bx - sx * 3, my + 4), ar);
+          const float ax = t * 0.5f + 6, bx = w * 0.36f + 3;
+          icons::drawTrue(dl, sx < 0 ? kLeftGlyph : kRightGlyph, ImVec2(cx + sx * (ax + bx) * 0.5f, my), (bx - ax) * 1.2f, ar);  // (its ink: 20 of 24)
         }
       } else if (k == 1) {
         dl->AddRectFilled(ImVec2(cx - w * 0.2f - t * 0.5f, my), ImVec2(cx - w * 0.2f + t * 0.5f, my + t), tile);
@@ -985,10 +1094,11 @@ void trackerFirstRun(App& a) {
         const ImVec2 g0(cx - w * 0.28f, my - t * 0.5f), g1(g0.x + t, g0.y + t);
         for (float x = g0.x; x < g1.x; x += 3) dl->AddRectFilled(ImVec2(x, g0.y), ImVec2(x + 1, g0.y + 1), ar), dl->AddRectFilled(ImVec2(x, g1.y - 1), ImVec2(x + 1, g1.y), ar);
         for (float yy = g0.y; yy < g1.y; yy += 3) dl->AddRectFilled(ImVec2(g0.x, yy), ImVec2(g0.x + 1, yy + 1), ar), dl->AddRectFilled(ImVec2(g1.x - 1, yy), ImVec2(g1.x, yy + 1), ar);
-        dl->AddLine(ImVec2(g1.x + 4, my), ImVec2(cx + w * 0.1f, my), ar);
-        dl->AddTriangleFilled(ImVec2(cx + w * 0.1f + 4, my), ImVec2(cx + w * 0.1f - 2, my - 4), ImVec2(cx + w * 0.1f - 2, my + 4), ar);
+        const float ax = g1.x + 3, bx = cx + w * 0.14f - 3;
+        icons::drawTrue(dl, kRightGlyph, ImVec2((ax + bx) * 0.5f, my), (bx - ax) * 1.2f, ar);
         dl->AddRectFilled(ImVec2(cx + w * 0.14f, my - t * 0.5f), ImVec2(cx + w * 0.14f + t, my + t * 0.5f), tile);
       }
+      v.cardItems.push_back(partRow("picture", mn, mx, true));
       const char* cap = i18n::tr(caps[k]);
       const float tw = a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, cap).x;
       theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(std::round(mn.x + std::max(0.0f, (cw - tw) * 0.5f)), mx.y + 4), cw, P.textDim, cap);

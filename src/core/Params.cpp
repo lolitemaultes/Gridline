@@ -1,6 +1,9 @@
 #include "Params.h"
+#include <algorithm>
 #include <atomic>
+#include "I18n.h"
 #include "Lfo.h"
+#include "SurroundOps.h"
 
 namespace gl {
 
@@ -45,6 +48,17 @@ bool resolve(Song& s, ParamId id, Target& t) {
     return false;
   }
   if (Channel* c = s.channel(id.owner)) {
+    if (isChannelCc(id.index)) {
+      const int cc = static_cast<int>(id.index - kChannelCcBase);
+      for (ChannelCc& x : c->midiCc)
+        if (x.cc == cc) {
+          t.f = &x.value;
+          t.desc = lin("", "", 0, 127, 0);
+          t.desc.name = midiCcName(cc);
+          return true;
+        }
+      return false;
+    }
     if (id.index >= kNoteFxBase) {
       uint32_t fx = (id.index - kNoteFxBase) / kNoteFxStride, k = (id.index - kNoteFxBase) % kNoteFxStride;
       if (fx >= c->noteFx.size()) return false;
@@ -147,6 +161,10 @@ bool resolve(Song& s, ParamId id, Target& t) {
       case MixerParam::Mute: t.b = &m->muted; t.desc = tog("Mute"); return true;
       case MixerParam::Depth: t.f = &m->depth; t.desc = lin("Distance", "%", 0.0, 1.0, 0.0); return true;
       case MixerParam::Focus: t.f = &m->focus; t.desc = lin("Focus", "", -1.0, 1.0, 0.0); return true;
+      // K-480 surround (the automation of Azimuth takes the shorter way round: core/Automation.cpp)
+      case MixerParam::Azimuth: t.f = &m->az; t.desc = lin("Azimuth", "deg", -180.0, 180.0, 0.0); return true;
+      case MixerParam::Spread: t.f = &m->spread; t.desc = lin("Spread", "%", 0.0, 1.0, surround::kSpreadStereo); return true;
+      case MixerParam::SubSend: t.f = &m->sub; t.desc = lin("Sub send", "%", 0.0, 1.0, 0.0); return true;
       default: return false;
     }
   }
@@ -171,6 +189,22 @@ bool resolve(Song& s, ParamId id, Target& t) {
         if (l->kind != LfoKind::Chaos) return false;
         t.f = &l->character;
         t.desc = lin("Character", "%", 0, 1, 0.5);
+        return true;
+      case lfo::LfoParam::Attack:  // K-476 M2: an Envelope's (fine control of short times)
+      case lfo::LfoParam::Decay:
+      case lfo::LfoParam::Release: {
+        if (l->kind != LfoKind::Envelope) return false;
+        const auto k = static_cast<lfo::LfoParam>(id.index);
+        t.f = k == lfo::LfoParam::Attack ? &l->attackMs : k == lfo::LfoParam::Decay ? &l->decayMs : &l->releaseMs;
+        t.desc = lin(k == lfo::LfoParam::Attack ? "Attack" : k == lfo::LfoParam::Decay ? "Decay" : "Release", "ms", 0, 10000,
+                     k == lfo::LfoParam::Attack ? 5 : k == lfo::LfoParam::Decay ? 300 : 400);
+        t.desc.scale = ParamScale::Curve501;  // (log-like from 0 ms)
+        return true;
+      }
+      case lfo::LfoParam::Sustain:
+        if (l->kind != LfoKind::Envelope) return false;
+        t.f = &l->sustain;
+        t.desc = lin("Sustain", "%", 0, 1, 0.6);
         return true;
       default: return false;
     }
@@ -214,16 +248,72 @@ bool setParam(Song& song, ParamId id, double value) {
   return true;
 }
 
+const char* midiCcRefusal(int cc) {
+  if (cc == 64) return i18n::N_("CC 64 is the channel's Sustain pedal");
+  if (cc < 1 || cc > 119) return i18n::N_("Choose a number from 1 to 119");
+  if (cc >= 33 && cc <= 63) return i18n::N_("CC 33 to 63 only refine CC 1 to 31");
+  if (cc == 6 || cc == 32 || (cc >= 96 && cc <= 101)) return i18n::N_("MIDI uses this number for settings of its own");
+  return "";
+}
+
+bool channelCcAllowed(int cc) { return !*midiCcRefusal(cc); }
+
+std::string midiCcName(int cc) {
+  switch (cc) {
+    case 1: return i18n::N_("Modulation (CC 1)");
+    case 2: return i18n::N_("Breath (CC 2)");
+    case 4: return i18n::N_("Foot pedal (CC 4)");
+    case 5: return i18n::N_("Portamento time (CC 5)");
+    case 7: return i18n::N_("MIDI volume (CC 7)");
+    case 10: return i18n::N_("MIDI pan (CC 10)");
+    case 11: return i18n::N_("Expression (CC 11)");
+    case 66: return i18n::N_("Sostenuto (CC 66)");
+    case 67: return i18n::N_("Soft pedal (CC 67)");
+    case 71: return i18n::N_("Resonance (CC 71)");
+    case 72: return i18n::N_("Release time (CC 72)");
+    case 73: return i18n::N_("Attack time (CC 73)");
+    case 74: return i18n::N_("Brightness (CC 74)");
+    case 91: return i18n::N_("Reverb send (CC 91)");
+    case 93: return i18n::N_("Chorus send (CC 93)");
+    default: return "CC " + std::to_string(cc);
+  }
+}
+
+ChannelCc* ensureChannelCc(Channel& c, int cc, float value) {
+  if (!channelCcAllowed(cc)) return nullptr;
+  auto it = std::lower_bound(c.midiCc.begin(), c.midiCc.end(), cc, [](const ChannelCc& x, int n) { return x.cc < n; });
+  if (it != c.midiCc.end() && it->cc == cc) return &*it;
+  if (value < 0) value = static_cast<float>(channelCcRest(cc));
+  return &*c.midiCc.insert(it, ChannelCc{static_cast<uint8_t>(cc), std::min(value, 127.0f)});
+}
+
+bool dropUnusedChannelCc(Song& song, ParamId id) {
+  Channel* c = isChannelCc(id.index) ? song.channel(id.owner) : nullptr;
+  if (!c) return false;
+  auto on = [id](const auto& x) { return x.owner == id.owner && x.index == id.index; };
+  auto any = [&](const auto& v) { return std::any_of(v.begin(), v.end(), on); };
+  for (const ChannelAutoLane& l : c->automationLanes)
+    if (l.index == id.index) return false;
+  if (any(song.rackAutoLanes) || any(song.automations) || any(song.links) || any(song.modLinks)) return false;
+  for (const Pattern& p : song.patterns)
+    if (any(p.automation)) return false;
+  const int cc = static_cast<int>(id.index - kChannelCcBase);
+  const auto it = std::find_if(c->midiCc.begin(), c->midiCc.end(), [cc](const ChannelCc& x) { return x.cc == cc; });
+  if (it == c->midiCc.end()) return false;
+  c->midiCc.erase(it);
+  return true;
+}
+
 std::string paramDisplayName(const Song& song, ParamId id) {
   auto d = describeParam(song, id);
   if (!d) return "?";
   if (id.owner == kSongId && id.index >= kLayerMacroBase) return "Pads › " + d->name;  // K-100: the crossfader, a performance macro
   if (id.owner == kSongId) return d->name;
   if (const Channel* c = song.channel(id.owner)) {
-    if (id.index >= kNoteFxBase) {
+    if (id.index >= kNoteFxBase && !isChannelCc(id.index)) {
       uint32_t fx = (id.index - kNoteFxBase) / kNoteFxStride;
       const PluginInfo* p = fx < c->noteFx.size() ? findPlugin(c->noteFx[fx].type) : nullptr;
-      return c->name + " › " + (p ? p->name : std::string("Note FX")) + " › " + d->name;
+      return c->name + " › " + (p ? p->name : std::string("Note effect")) + " › " + d->name;
     }
     return c->name + " › " + d->name;
   }
@@ -232,7 +322,7 @@ std::string paramDisplayName(const Song& song, ParamId id) {
     std::string n = mixerTrackName(song, static_cast<size_t>(mi));
     if (id.index >= kSlotBase) {
       uint32_t slot = (id.index - kSlotBase) / kSlotStride;
-      const PluginInfo* p = findPlugin(song.mixer[static_cast<size_t>(mi)].slots[slot].plugin.type);
+      const PluginInfo* p = slot < song.mixer[static_cast<size_t>(mi)].slots.size() ? findPlugin(song.mixer[static_cast<size_t>(mi)].slots[slot].plugin.type) : nullptr;
       n += " › " + (p ? p->name : std::string("Slot ") + std::to_string(slot + 1));
     }
     // R09-07: a send's automation names its bus ("Keys › Send to Bus 1"), as the slot and the menu do.
@@ -242,6 +332,17 @@ std::string paramDisplayName(const Song& song, ParamId id) {
   }
   if (song.lfo(id.owner)) return lfo::label(song, id.owner) + " › " + d->name;  // K-247
   return d->name;
+}
+
+std::string paramShownName(const Song& song, ParamId id) {
+  const std::string n = paramDisplayName(song, id), sep = " \xE2\x80\xBA ";
+  const size_t at = n.rfind(sep), from = at == std::string::npos ? 0 : at + sep.size();
+  std::string own = i18n::trParam(n.substr(from));
+  if (song.mixerIndex(id.owner) >= 0 && id.index >= kSendBase && id.index < kSlotBase && id.index - kSendBase < song.mixer.size()) {
+    own = i18n::tr("Send to %s");  // (a send: its bus keeps its name)
+    if (const size_t p = own.find("%s"); p != std::string::npos) own.replace(p, 2, busName(song, id.index - kSendBase));
+  }
+  return n.substr(0, from) + own;
 }
 
 namespace {
@@ -275,17 +376,21 @@ std::vector<ParamId> listParams(const Song& song) {
   }
   for (const auto& c : song.channels) {
     for (uint32_t i = 0; i < static_cast<uint32_t>(ChannelParam::Count); ++i) out.push_back({c.id, i});
+    for (const ChannelCc& x : c.midiCc) out.push_back(channelCcParam(c.id, x.cc));
     for (int k = 0; k < kLayerMacros; ++k)  // K-169: a layer's macros; K-245: another channel's assigned ones
       if (c.isLayer() || macroAssigned(song, c.id, k)) out.push_back(layerMacroParam(c.id, k));
     if (const PluginInfo* p = findPlugin(c.plugin.type))
-      for (size_t k = 0; k < p->params.size(); ++k) out.push_back(channelPluginParam(c.id, static_cast<int>(k)));
+      for (size_t k = 0; k < p->params.size(); ++k)
+        if (!p->params[k].hidden) out.push_back(channelPluginParam(c.id, static_cast<int>(k)));
     for (size_t fx = 0; fx < c.noteFx.size(); ++fx)
       if (const PluginInfo* p = findPlugin(c.noteFx[fx].type))
         for (size_t k = 0; k < p->params.size(); ++k)
-          out.push_back(noteFxParam(c.id, static_cast<int>(fx), static_cast<int>(k)));
+          if (!p->params[k].hidden) out.push_back(noteFxParam(c.id, static_cast<int>(fx), static_cast<int>(k)));
   }
   for (const auto& m : song.mixer) {
-    for (uint32_t i = 0; i < static_cast<uint32_t>(MixerParam::Count); ++i) out.push_back({m.id, i});
+    // K-480: the surround parameters are offered on the inserts of a surround project only.
+    const bool surr = song.surround.on() && m.id != song.masterId();
+    for (uint32_t i = 0; i < static_cast<uint32_t>(surr ? MixerParam::Count : MixerParam::Azimuth); ++i) out.push_back({m.id, i});
     for (int k = 0; k < kLayerMacros; ++k)  // K-245: the track's assigned macros
       if (macroAssigned(song, m.id, k)) out.push_back(layerMacroParam(m.id, k));
     for (const auto& sd : m.sends)
@@ -296,12 +401,12 @@ std::vector<ParamId> listParams(const Song& song) {
       out.push_back(slotMixParam(m.id, static_cast<int>(s)));
       out.push_back(slotEnableParam(m.id, static_cast<int>(s)));
       for (size_t k = 0; k < p->params.size(); ++k)
-        out.push_back(slotParam(m.id, static_cast<int>(s), static_cast<int>(k)));
+        if (!p->params[k].hidden) out.push_back(slotParam(m.id, static_cast<int>(s), static_cast<int>(k)));
     }
   }
   for (const auto& l : song.lfos)  // K-247: the board's LFOs (0.7.8: Character is Chaos's alone)
     for (uint32_t i = 0; i < static_cast<uint32_t>(lfo::LfoParam::Count); ++i)
-      if (i != static_cast<uint32_t>(lfo::LfoParam::Character) || l.kind == LfoKind::Chaos) out.push_back({l.id, i});
+      if (lfo::isLfoParam(song, {l.id, i})) out.push_back({l.id, i});  // (K-476 M2: an envelope's settings)
   return out;
 }
 

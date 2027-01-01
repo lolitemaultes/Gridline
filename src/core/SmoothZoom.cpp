@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "SmoothSnap.h"
+#include "ClampSafe.h"
 
 namespace gl::smoothzoom {
 
@@ -104,7 +105,7 @@ RowAnchor rowAnchorAt(const float* top, int n, double base, double y, double px)
   }
   // The last row whose top is at or above y (empty folded rows are skipped).
   const float* it = std::upper_bound(top, top + n + 1, static_cast<float>(std::max(0.0, y)));
-  const int r = std::clamp(static_cast<int>(it - top) - 1, 0, n - 1);
+  const int r = gl::clampSafe(static_cast<int>(it - top) - 1, 0, n - 1);
   const double h = static_cast<double>(top[r + 1]) - top[r];
   a.row = r;
   a.frac = h > 0 ? std::clamp((y - top[r]) / h, 0.0, 1.0) : 0.0;

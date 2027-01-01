@@ -1,0 +1,78 @@
+--- topic
+id: plugin[gl.minivolley]
+kind: window
+title: Volley
+summary: A dual delay with separate left and right times and cross feedback.
+keywords: [delay, dual delay, ping-pong, stereo]
+tags: [plugins, effects]
+status: draft
+---
+Time sets the left echo up to 2 seconds, and Ratio sets the right echo as a multiple of it. Cross feeds each side into the other up to full ping-pong, and at its top setting Feedback never dies away.
+
+--- topic
+id: plugin[gl.minivolley]/params/time
+kind: pluginParam
+param: 0
+title: Time
+summary: The left echo time, up to 2 seconds.
+keywords: [delay, time]
+tags: [plugins, effects]
+status: draft
+---
+Changing it bends the pitch of the echoes.
+
+--- topic
+id: plugin[gl.minivolley]/params/ratio
+kind: pluginParam
+param: 1
+title: Ratio
+summary: The right echo time as a multiple of the left.
+keywords: [ratio, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minivolley]/params/feedback
+kind: pluginParam
+param: 2
+title: Feedback
+summary: How many echoes repeat; at the top they never die away.
+keywords: [feedback]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minivolley]/params/cross
+kind: pluginParam
+param: 3
+title: Cross
+summary: How much each side feeds the other; at the top it is full ping-pong.
+keywords: [cross, ping-pong]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minivolley]/params/tone
+kind: pluginParam
+param: 4
+title: Tone
+summary: Darkens the echoes below the middle, thins them above.
+keywords: [tone, tilt]
+tags: [plugins, effects]
+status: draft
+---
+It builds up with each repeat.
+
+--- topic
+id: plugin[gl.minivolley]/params/mix
+kind: pluginParam
+param: 5
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

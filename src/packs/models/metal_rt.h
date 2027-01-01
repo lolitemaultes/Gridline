@@ -21,6 +21,7 @@ struct AlloyArtPrep {
   hm::Curve env, lfo;
   double envLen = 0, lfoLen = 1, susX = -1, loopX = -1;
   bool envTempo = false, lfoTempo = false, lfoGlobal = false;
+  bool stockEnv = false;  // K-535: the envelope is the untouched default shape
   float lfoPhase = 0;
   std::array<hm::Curve, AmCount> maps;
   std::array<bool, AmCount> mapFlat{};
@@ -36,6 +37,8 @@ std::shared_ptr<const AuxData> buildSpectraMorphAux(const PluginState& s);
 
 std::unique_ptr<Generator> makeAlloy();
 std::unique_ptr<Generator> makeSpectraMorph();
+// K-538: the phase (cycles, 0..1) of SpectraMorph's morph motion as the engine last played it; false: not one.
+bool spectraMorphPhase(const Generator* g, float& cycles);
 std::unique_ptr<Generator> makeGrainScan();
 std::unique_ptr<Generator> makeSplineScratch();
 

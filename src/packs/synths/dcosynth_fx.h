@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <vector>
 #include "../../engine/Dsp.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths::dcofx {
 
@@ -36,7 +37,7 @@ inline float readFrac(const std::vector<float>& b, int w, double delay) {
 // One-pole low / high pass helper.
 struct OnePole {
   double a = 1, z = 0;
-  void set(double sr, double hz) { a = 1.0 - std::exp(-dsp::kTwoPi * std::clamp(hz, 5.0, sr * 0.49) / sr); }
+  void set(double sr, double hz) { a = 1.0 - std::exp(-dsp::kTwoPi * gl::clampSafe(hz, 5.0, sr * 0.49) / sr); }
   double lp(double x) { return z += a * (x - z); }
   double hp(double x) { return x - lp(x); }
 };
@@ -228,7 +229,7 @@ struct Plate {
     sr = s;
     static const double base[kLines] = {0.0297, 0.0371, 0.0411, 0.0437, 0.0533, 0.0617, 0.0713, 0.0797};
     for (int k = 0; k < kLines; ++k)
-      len[static_cast<size_t>(k)] = std::clamp(static_cast<int>(base[k] * (0.4 + 1.6 * size) * sr), 16,
+      len[static_cast<size_t>(k)] = gl::clampSafe(static_cast<int>(base[k] * (0.4 + 1.6 * size) * sr), 16,
                                                static_cast<int>(line[static_cast<size_t>(k)].size()) - 1);
     lcL.set(sr, lowCut);
     lcR.set(sr, lowCut);
@@ -239,7 +240,7 @@ struct Plate {
   void process(float* L, float* R, int n) {
     if (!on) return;
     const int pl = static_cast<int>(pre.size());
-    const int pd = std::clamp(static_cast<int>(predelay * sr), 0, pl - 2);
+    const int pd = gl::clampSafe(static_cast<int>(predelay * sr), 0, pl - 2);
     for (int i = 0; i < n; ++i) {
       const double inMono = 0.5 * (L[i] + R[i]);
       const double delayed = pre[static_cast<size_t>((prePos - pd + pl) % pl)];
@@ -323,7 +324,7 @@ struct Ensemble {
         drift[k] += 0.0005 * (driftT[k] - drift[k]);
         const double p = ph + phase * k / lines;
         const double m = std::sin(dsp::kTwoPi * p) * depth + drift[k] * move;
-        const double d = std::clamp((delayMs + 4.0 * m) * 0.001 * sr, 2.0, static_cast<double>(len - 4));
+        const double d = gl::clampSafe((delayMs + 4.0 * m) * 0.001 * sr, 2.0, static_cast<double>(len - 4));
         (k & 1 ? wr : wl) += readFrac(k & 1 ? br : bl, w, d);
       }
       wl = hpL.hp(lpL.lp(wl * 2.0 / lines));

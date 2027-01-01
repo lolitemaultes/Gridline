@@ -49,6 +49,12 @@ struct ExportSettings {
   std::string groupsFolder = "Track groups";
   // K-406: which arrangement to export (-1 = current, >= 0 = arrangement index, -2 = all arrangements).
   int arrangement = -1;
+  // K-475: off (the command line), a file that is there already is replaced. On (the app), it is kept: the new files of that
+  // name take the next free number ("Song 2.wav" and "Song 2.flac"), but for the paths in `mayReplace`, which the user was
+  // asked about. Looked up when a file is about to be written, so one that appeared meanwhile is kept too.
+  bool keepExisting = false;
+  std::vector<std::string> mayReplace;
+  std::function<bool(const std::string&)> onDisk;  // tests: another kind of disk (empty: this one)
 };
 
 struct ExportOutcome {
@@ -65,6 +71,14 @@ struct ExportOutcome {
 ExportOutcome runExport(const Song& song, const ExportSettings& s,
                         const std::function<void(double, const std::string&)>& progress = {},
                         const std::atomic<bool>* cancel = nullptr);
+
+// K-475: the files runExport writes with these settings, in its order, if the disk stays as it is.
+std::vector<std::string> plannedExportFiles(const Song& song, const ExportSettings& s);
+// One export of several parts (arrangements, marker areas): `files`, written by the parts before, count as there and are
+// never replaced.
+void afterThese(ExportSettings& s, const std::vector<std::string>& files);
+// Something is at this path (as the disk sees it: "song.wav" is "Song.wav" on macOS and Windows).
+bool exportFileExists(const ExportSettings& s, const std::string& path);
 
 // MIDI for an export scope (song / pattern / range).
 MidiFileData exportScopeMidi(const Song& song, const RenderJob& job);

@@ -1,0 +1,21 @@
+--- topic
+id: settings/score/pageView
+kind: setting
+title: Page view of the Score
+summary: The Score shows its music in rows down the page instead of in one long line.
+keywords: [score, page, rows, notation]
+tags: [settings]
+status: draft
+---
+Set with the page button in the Score's toolbar, or with Page view in its menu.
+
+--- topic
+id: settings/score/allChannels
+kind: setting
+title: All channels in the Score
+summary: The Score shows every channel with notes in the pattern, one under the other.
+keywords: [score, channels, parts, notation]
+tags: [settings]
+status: draft
+---
+Set with All channels in the Score's menu. Click a channel's staff to edit that channel.

@@ -24,7 +24,8 @@ UtilityFx* liveFx(App& a, const PluginTarget& t);
 // Magnitude spectrum of the ring (dB re a full-scale sine) per FFT bin.
 // channel: 0 = mid, 1 = left, 2 = right. end = 0 reads the newest frames.
 struct SpectrumAnalyzer {
-  void analyse(const StereoRing* ring, int fftSize, bool window, int channel, uint64_t end, std::vector<float>& outDb);
+  // False when those frames are not held (outDb is then silence).
+  bool analyse(const StereoRing* ring, int fftSize, bool window, int channel, uint64_t end, std::vector<float>& outDb);
 
  private:
   Fft fft_;

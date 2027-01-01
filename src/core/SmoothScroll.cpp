@@ -1,5 +1,6 @@
 // Gridline — smooth scrolling with elastic edges (J-67). See SmoothScroll.h.
 #include "SmoothScroll.h"
+#include "ClampSafe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -73,10 +74,10 @@ void Axis::scroll(double delta, bool notch, double lo, double hi, const Params& 
   }
   if (delta != 0) {
     const double t = target_ + delta;
-    const double c = std::clamp(t, lo, hi);
-    const double moved = c - std::clamp(target_, lo, hi);
+    const double c = gl::clampSafe(t, lo, hi);
+    const double moved = c - gl::clampSafe(target_, lo, hi);
     target_ = c;
-    if (!ease) value_ = std::clamp(value_ + moved, lo, hi);
+    if (!ease) value_ = gl::clampSafe(value_ + moved, lo, hi);
     if (p.elastic) stretch_ += t - c;
     if (!ease) over_ = rubber(stretch_, p);
   }
@@ -89,8 +90,8 @@ double Axis::update(double dt, double lo, double hi, const Params& p) {
   if (!hasOut_) reset(lo);
   // The range may have changed (content resized): the in-range part is
   // always inside it (no animation of a shrinking view, as before).
-  target_ = std::clamp(target_, lo, hi);
-  value_ = std::clamp(value_, lo, hi);
+  target_ = gl::clampSafe(target_, lo, hi);
+  value_ = gl::clampSafe(value_, lo, hi);
   if (easing_) value_ = approach(value_, target_, dt, p.tau);
   else value_ = target_;
   if (std::fabs(value_ - target_) <= p.eps) value_ = target_;

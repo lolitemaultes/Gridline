@@ -6,12 +6,15 @@
 #include <map>
 #include <set>
 #include "../core/Automation.h"
+#include "../core/ClipLock.h"
 #include "../core/I18n.h"
 #include "../core/PluginInfo.h"
 #include "../core/PluginParams.h"
+#include "../core/StepNotes.h"
 #include "../packs/edison/edison.h"
 #include "Chop.h"
 #include "ClipOps.h"
+#include "ProvenanceRender.h"
 #include "ClipRender.h"
 #include "Export.h"
 #include "Freeze.h"
@@ -19,6 +22,7 @@
 #include "Sample.h"
 #include "SampledInstrument.h"
 #include "Slicing.h"
+#include "../core/ClampSafe.h"
 
 namespace fs = std::filesystem;
 
@@ -26,7 +30,7 @@ namespace gl::srcrender {
 
 namespace ed = packs::edison;
 
-Through defaultThrough(Kind k) { return k == Kind::Pattern || k == Kind::Clip ? Through::Mixer : Through::ChannelFx; }
+Through defaultThrough(Kind k) { return k == Kind::Pattern || k == Kind::Clip || spansSong(k) ? Through::Mixer : Through::ChannelFx; }
 
 Options defaultOptions(const Source& s) {
   Options o;
@@ -50,9 +54,53 @@ bool hasSound(const Pattern& p, ObjectId ch) {
   return false;
 }
 
-// The channels a source plays (Pattern: every channel with steps or notes in it).
+// K-547 a2: the mixer tracks whose sound reaches `track` (itself and what sends into it, at any depth).
+std::set<ObjectId> feeding(const Song& s, ObjectId track) {
+  std::set<ObjectId> in{track};
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const auto& m : s.mixer)
+      if (!in.count(m.id))
+        for (const auto& sd : m.sends)
+          if (!sd.sidechain && in.count(sd.to)) {
+            in.insert(m.id);
+            grew = true;
+            break;
+          }
+  }
+  return in;
+}
+
+// The channels the song's clips play: pattern clips' channels with sound, audio clips' channels.
+// `onTrack` >= 0: the clips of that playlist track only.
+std::vector<ObjectId> clipChannels(const Song& s, int onTrack) {
+  std::set<ObjectId> used;
+  for (const auto& c : s.playlist) {
+    if (onTrack >= 0 && c.track != onTrack) continue;
+    if (c.kind == ClipKind::Audio) used.insert(c.source);
+    if (c.kind == ClipKind::Pattern)
+      if (const Pattern* p = s.pattern(c.pattern))
+        for (const auto& ch : s.channels)
+          if (hasSound(*p, ch.id)) used.insert(ch.id);
+  }
+  std::vector<ObjectId> out;
+  for (const auto& ch : s.channels)
+    if (used.count(ch.id)) out.push_back(ch.id);  // (rack order)
+  return out;
+}
+
+// The channels a source plays (Pattern: every channel with steps or notes in it; MixerTrack: the
+// song's playing channels whose sound reaches the track; PlaylistTrack: the channels of its clips).
 std::vector<ObjectId> sourceChannels(const Song& s, const Source& src) {
   if (src.kind == Kind::Channel || src.kind == Kind::Notes) return src.channels;
+  if (src.kind == Kind::PlaylistTrack) return clipChannels(s, src.track);
+  if (src.kind == Kind::MixerTrack) {
+    const std::set<ObjectId> in = feeding(s, src.mixer);
+    std::vector<ObjectId> out;
+    for (ObjectId id : clipChannels(s, -1))
+      if (const Channel* c = s.channel(id); c && in.count(c->mixerTrack)) out.push_back(id);
+    return out;
+  }
   const Pattern* p = nullptr;
   if (src.kind == Kind::Pattern) p = s.pattern(src.pattern);
   if (src.kind == Kind::Clip)
@@ -72,11 +120,10 @@ std::vector<Note> selectedNotes(const Song& s, const Source& src) {
   std::vector<Note> out;
   const Pattern* p = s.pattern(src.pattern);
   if (!p || src.channels.empty()) return out;
-  auto it = p->notes.find(src.channels[0]);
-  if (it == p->notes.end()) return out;
+  const std::vector<Note> list = stepnotes::view(s, *p, src.channels[0]);
   std::set<int> seen;
   for (int i : src.notes)
-    if (i >= 0 && i < static_cast<int>(it->second.size()) && seen.insert(i).second) out.push_back(it->second[static_cast<size_t>(i)]);
+    if (i >= 0 && i < static_cast<int>(list.size()) && seen.insert(i).second) out.push_back(list[static_cast<size_t>(i)]);
   std::stable_sort(out.begin(), out.end(), [](const Note& a, const Note& b) { return a.start != b.start ? a.start < b.start : a.pitch < b.pitch; });
   return out;
 }
@@ -117,6 +164,32 @@ void soloChannels(Song& x, const std::set<ObjectId>& keep, bool bypass, bool dry
   }
 }
 
+// K-547 a2: the song's span (its arrangement, as an export of the whole song renders it).
+bool songSpan(const Song& s, Tick& a, Tick& b) {
+  RenderJob j;
+  j.scope = RenderScope::Song;
+  j.arrangementOnly = true;
+  return renderScopeTicks(prepareRenderSong(s, j), j, a, b) && b > a;
+}
+
+// The span of a playlist track's notes and audio clips (automation left out): first start to last end.
+bool trackSpan(const Song& s, int track, Tick& a, Tick& b) {
+  a = -1, b = -1;
+  for (const auto& c : s.playlist) {
+    if (c.track != track || c.kind == ClipKind::Automation) continue;
+    const Tick len = s.clipLength(c);
+    if (len <= 0) continue;
+    a = a < 0 ? c.start : std::min(a, c.start);
+    b = std::max(b, c.start + len);
+  }
+  return track >= 0 && a >= 0 && b > a;
+}
+
+// A song-wide source's span (MixerTrack: the song; PlaylistTrack: its clips).
+bool spanOf(const Song& s, const Source& src, Tick& a, Tick& b) {
+  return src.kind == Kind::PlaylistTrack ? trackSpan(s, src.track, a, b) : songSpan(s, a, b);
+}
+
 }  // namespace
 
 bool renderable(const Song& s, const Source& src, std::string* why) {
@@ -153,6 +226,18 @@ bool renderable(const Song& s, const Source& src, std::string* why) {
       if (src.channels.empty() || !s.channel(src.channels[0])) return no(i18n::N_("No channel to render"));
       if (selectedNotes(s, src).empty()) return no(i18n::N_("No notes selected"));
       return true;
+    case Kind::MixerTrack: {
+      const MixerTrack* m = s.mixerTrack(src.mixer);
+      if (!m || src.mixer == s.masterId()) return no(i18n::N_("No mixer track to render"));
+      Tick a = 0, b = 0;
+      if (!songSpan(s, a, b)) return no(i18n::N_("The song is empty"));
+      return true;
+    }
+    case Kind::PlaylistTrack: {
+      Tick a = 0, b = 0;
+      if (!trackSpan(s, src.track, a, b)) return no(i18n::N_("The playlist track has no clips"));
+      return true;
+    }
     default:
       return no(i18n::N_("Nothing to render"));
   }
@@ -162,6 +247,16 @@ Song sourceSong(const Song& s, const Source& src, Through through) {
   const std::vector<ObjectId> chans = sourceChannels(s, src);
   const bool single = (src.kind == Kind::Channel || src.kind == Kind::Notes) && chans.size() == 1;
   Song x;
+  if (src.kind == Kind::MixerTrack) {  // K-547 a2: the stem (its sources and effects to a neutral master)
+    x = stemSong(s, src.mixer, false);
+    if (MixerTrack* m = x.mixerTrack(src.mixer)) m->muted = false;
+    return x;
+  }
+  if (src.kind == Kind::PlaylistTrack) {  // its clips alone, through the mixer as it is, the master neutral
+    x = stemSong(playlistTracksSong(s, {src.track}), s.masterId(), false);
+    if (src.track >= 0 && static_cast<size_t>(src.track) < x.tracks.size()) x.tracks[static_cast<size_t>(src.track)].muted = false;
+    return x;
+  }
   if (src.kind == Kind::Clip) {
     x = clipAloneSong(s, src.clip);  // K-250: the clip alone over its span, the master neutral
     if (through != Through::Mixer) soloChannels(x, withLayers(x, chans), true, through == Through::Dry);
@@ -237,6 +332,12 @@ RenderJob sourceJob(const Song& s, const Source& src, const Options& o) {
       j.scope = RenderScope::Range;
       j.start = 0;
       j.end = notesSpan(selectedNotes(s, src));
+      j.arrangementOnly = true;
+      break;
+    case Kind::MixerTrack:
+    case Kind::PlaylistTrack:
+      j.scope = RenderScope::Range;
+      spanOf(s, src, j.start, j.end);
       j.arrangementOnly = true;
       break;
     default:
@@ -324,6 +425,11 @@ Tick sourceSpan(const Song& s, const Source& src) {
       return 0;
     case Kind::Notes:
       return notesSpan(selectedNotes(s, src));
+    case Kind::MixerTrack:
+    case Kind::PlaylistTrack: {
+      Tick a = 0, b = 0;
+      return spanOf(s, src, a, b) ? b - a : 0;
+    }
     default:
       if (const Pattern* p = s.pattern(src.pattern)) return s.patternContentLength(*p);
       return 0;
@@ -331,6 +437,10 @@ Tick sourceSpan(const Song& s, const Source& src) {
 }
 
 Tick sourceSongStart(const Song& s, const Source& src) {
+  if (spansSong(src.kind)) {
+    Tick a = 0, b = 0;
+    return spanOf(s, src, a, b) ? a : 0;
+  }
   if (src.kind == Kind::Clip) {
     const Clip* c = s.clip(src.clip);
     return c ? c->start : 0;
@@ -352,6 +462,25 @@ int sourceHitCount(const Song& s, const Source& src) {
   return static_cast<int>(grid.size());
 }
 
+namespace {
+
+// K-547: installed instruments of `x` that this render cannot hear and that do nothing else for it give way to
+// an empty one, so they are not loaded a second time beside the song's own (their notes and note effects stay).
+void unloadUnheard(Song& x, const std::set<ObjectId>& may) {
+  if (may.empty()) return;
+  std::set<ObjectId> used;  // links from or to them, automation of them
+  for (const auto& l : x.modLinks) used.insert(l.sourceOwner), used.insert(l.owner);
+  for (const auto& a : x.automations) used.insert(a.owner);
+  for (auto& c : x.channels) {
+    if (!c.muted || !may.count(c.id) || used.count(c.id) || !isHostedType(c.plugin.type) || channelMidiOutPort(c) >= 0) continue;
+    c.plugin = defaultPluginState("gl.sampler");  // (no sample, no sound: as a freeze leaves the others out)
+    c.plugin.data.clear();
+    c.plugin.ins.clear();
+  }
+}
+
+}  // namespace
+
 Output render(const Song& s, const Source& src, const Options& o) {
   Output out;
   out.sampleRate = o.sampleRate;
@@ -363,9 +492,13 @@ Output render(const Song& s, const Source& src, const Options& o) {
     return out;
   }
   const std::vector<ObjectId> chans = sourceChannels(s, src);
-  const Song x = sourceSong(s, src, o.through);
-  const RenderJob job = sourceJob(s, src, o);
+  Song x = sourceSong(s, src, o.through);
+  unloadUnheard(x, o.unloadSilent);
+  RenderJob job = sourceJob(s, src, o);
+  const prov::Recorder rec(x);  // K-321 c
+  job.tapPass = rec.pass();
   RenderResult r = renderAudio(x, job);
+  job.tapPass = nullptr;
   if (!r.error.empty()) {
     out.error = r.error;
     return out;
@@ -373,8 +506,8 @@ Output render(const Song& s, const Source& src, const Options& o) {
   out.cancelled = r.cancelled;
   out.audio = std::move(r.audio);
   out.bodyFrames = r.bodyFrames;
-  out.songTicks = src.kind == Kind::Clip;
-  out.start = src.kind == Kind::Clip ? job.start : 0;
+  out.songTicks = src.kind == Kind::Clip || spansSong(src.kind);
+  out.start = out.songTicks ? job.start : 0;
   out.oneShot = isOneShot(src) || o.oneShotTrim;
   if (src.kind == Kind::Notes) {
     const std::vector<Note> ns = selectedNotes(s, src);
@@ -386,7 +519,7 @@ Output render(const Song& s, const Source& src, const Options& o) {
   {
     TempoMap map;
     map.build(s);
-    out.tempo = src.kind == Kind::Clip ? map.bpmAt(static_cast<double>(job.start)) : s.tempo;
+    out.tempo = out.songTicks ? map.bpmAt(static_cast<double>(job.start)) : s.tempo;
   }
   out.keepsStrip = chans.size() == 1 && (src.kind == Kind::Channel || src.kind == Kind::Notes) && o.through != Through::Mixer;
   out.stripOf = chans.size() == 1 ? chans[0] : kNoId;
@@ -411,7 +544,12 @@ Output render(const Song& s, const Source& src, const Options& o) {
       for (Hit& h : *v) h.frame = std::max<int64_t>(0, h.frame - out.trimmedFrom);
       v->erase(std::unique(v->begin(), v->end(), [](const Hit& a, const Hit& b) { return a.frame == b.frame; }), v->end());
     }
-    out.bodyFrames = std::clamp<int64_t>(out.bodyFrames - out.trimmedFrom, 0, static_cast<int64_t>(out.audio.frames));
+    out.bodyFrames = gl::clampSafe<int64_t>(out.bodyFrames - out.trimmedFrom, 0, static_cast<int64_t>(out.audio.frames));
+  }
+  if (!out.cancelled) {
+    const double rate = std::max(1, out.sampleRate);
+    out.origin = rec.origin(static_cast<double>(out.audio.frames) / rate, job.tail == TailMode::Wrap ? static_cast<double>(r.bodyFrames) / rate : 0.0,
+                            "render", static_cast<double>(out.trimmedFrom) / rate);
   }
   return out;
 }
@@ -444,6 +582,12 @@ std::string sourceName(const Song& s, const Source& src) {
       const std::vector<Note> ns = selectedNotes(s, src);
       return cn + " one-shot " + sampled::noteLabel(ns.empty() ? 60 : ns.front().pitch);
     }
+    case Kind::MixerTrack: {
+      const int i = s.mixerIndex(src.mixer);
+      return i < 0 ? std::string("Mixer track") : mixerTrackName(s, static_cast<size_t>(i));
+    }
+    case Kind::PlaylistTrack:
+      return playlistTrackName(s, static_cast<size_t>(std::max(0, src.track)));
     default:
       return "Render";
   }
@@ -466,7 +610,7 @@ const char* destName(Dest d) {
 const char* sliceAtName(SliceAt a) {
   switch (a) {
     case SliceAt::Hits: return i18n::N_("Each step hit");
-    case SliceAt::Notes: return i18n::N_("Notes");
+    case SliceAt::Notes: return C_("musical notes", "Notes");
     case SliceAt::Beats: return i18n::N_("Beats");
     case SliceAt::Transients: return i18n::N_("Transients");
     default: return "";
@@ -548,11 +692,13 @@ std::string writeRender(const Output& out, const std::string& dir, std::string* 
   if (fs::exists(fs::u8path(path), ec)) {  // the same render made before (undo, redo, again)
     loopfile::Info li;
     if (!loopfile::read(path, li) || li.loop == out.oneShot) {  // tagged the other way: the tag changes, the audio stays
-      if (!writeWavFile(path, out.audio, out.sampleRate, 32, renderMeta(out), err)) return std::string();
+      if (!writeWavFile(path, out.audio, out.sampleRate, 32, renderMeta(out), err)) return std::string();  // origin: prov
     }
+    prov::write(path, out.origin);  // K-321 c
     return path;
   }
-  if (!writeWavFile(path, out.audio, out.sampleRate, 32, renderMeta(out), err)) return std::string();
+  if (!writeWavFile(path, out.audio, out.sampleRate, 32, renderMeta(out), err)) return std::string();  // origin: prov
+  prov::write(path, out.origin);  // K-321 c
   return path;
 }
 
@@ -576,7 +722,7 @@ bool expectsLoop(const Song& s, const Source& src, const Options& o) {
   if (isOneShot(src) || o.oneShotTrim || o.tail == TailMode::Leave) return false;
   const Tick bar = std::max<Tick>(1, s.barTicks());
   const Tick span = sourceSpan(s, src) * std::clamp(o.loops, 1, 64);
-  const Tick start = src.kind == Kind::Clip ? sourceSongStart(s, src) : 0;
+  const Tick start = src.kind == Kind::Clip || spansSong(src.kind) ? sourceSongStart(s, src) : 0;
   return span > 0 && span % bar == 0 && start % bar == 0;
 }
 
@@ -584,7 +730,7 @@ namespace {
 
 int freeTrackAt(const Song& s, int from, Tick a, Tick b) {
   for (int t = std::max(0, from); t < kMaxPlaylistTracks; ++t) {
-    bool used = false;
+    bool used = cliplock::locked(s, t);  // K-581
     for (const auto& c : s.playlist) used = used || (c.track == t && c.start < b && c.start + s.clipLength(c) > a);
     if (!used) return t;
   }
@@ -634,6 +780,7 @@ void muteSource(Song& s, const Source& src) {
         if (Channel* c = s.channel(id)) c->muted = true;
       break;
     case Kind::Notes:
+      if (!src.channels.empty()) stepnotes::bake(s, src.pattern, src.channels[0]);  // K-560: a rack step cannot be muted by itself
       if (Pattern* p = s.pattern(src.pattern); p && !src.channels.empty())
         if (auto it = p->notes.find(src.channels[0]); it != p->notes.end())
           for (int i : src.notes)
@@ -645,6 +792,12 @@ void muteSource(Song& s, const Source& src) {
       break;
     case Kind::Clip:
       if (Clip* c = s.clip(src.clip)) c->muted = true;
+      break;
+    case Kind::MixerTrack:
+      if (MixerTrack* m = s.mixerTrack(src.mixer)) m->muted = true;
+      break;
+    case Kind::PlaylistTrack:
+      if (src.track >= 0 && static_cast<size_t>(src.track) < s.tracks.size()) s.tracks[static_cast<size_t>(src.track)].muted = true;
       break;
     default:
       break;
@@ -722,6 +875,7 @@ Placed placeReplace(Song& s, const Source& src, const Output& out, const std::st
   if (src.kind == Kind::Notes) {
     const std::vector<Note> ns = selectedNotes(s, src);
     at = ns.empty() ? 0 : ns.front().start;
+    stepnotes::bake(s, src.pattern, src.channels[0]);
     if (auto it = p->notes.find(src.channels[0]); it != p->notes.end()) {
       std::set<int> drop(src.notes.begin(), src.notes.end());
       std::vector<Note> keep;
@@ -811,13 +965,21 @@ Placed place(Song& s, const Source& src, const Output& out, const std::string& p
     r.error = i18n::N_("Nothing rendered");
     return r;
   }
+  prov::remember(s, path, out.origin);  // K-321 c: the project keeps the render's trail (same edit)
   switch (o.dest) {
     case Dest::AudioClip: {
       const Tick at = sourceSongStart(s, src);
       const Tick len = audioTicks(s, out, at, static_cast<int64_t>(out.audio.frames));
       const Clip* sc = src.kind == Kind::Clip ? s.clip(src.clip) : nullptr;
-      const int from = sc ? sc->track + 1 : 0;
+      const int from = sc ? sc->track + 1 : src.kind == Kind::PlaylistTrack ? src.track + 1 : 0;
       r.channel = addChannel(s, "gl.sampler", out.name + " (rendered)", path, out, {});
+      if (src.kind == Kind::MixerTrack)  // K-547 a2: the stem plays where the track sent it (its own effects are in it)
+        if (const MixerTrack* m = s.mixerTrack(src.mixer))
+          for (const auto& sd : m->sends)
+            if (!sd.sidechain && s.mixerTrack(sd.to)) {
+              s.channel(r.channel)->mixerTrack = sd.to;
+              break;
+            }
       Clip c = audioClipOf(s, r.channel, freeTrackAt(s, from, at, at + len), at, len);
       s.playlist.push_back(c);
       r.clip = c.id;
@@ -856,6 +1018,67 @@ Placed place(Song& s, const Source& src, const Output& out, const std::string& p
   }
   if (o.muteSource && r.error.empty()) muteSource(s, src);
   return r;
+}
+
+// ---- K-547: one render each ----
+
+std::vector<ObjectId> playedChannels(const Song& s, const Source& src) { return sourceChannels(s, src); }
+
+std::vector<Source> eachRow(const Source& rows) {
+  if (rows.kind != Kind::Channel || rows.channels.size() <= 1) return {rows};
+  std::vector<Source> out;
+  out.reserve(rows.channels.size());
+  for (ObjectId ch : rows.channels) out.push_back(channelSource(rows.pattern, ch));
+  return out;
+}
+
+std::vector<Source> eachMixerTrack(const Song& s, const std::vector<ObjectId>& tracks) {
+  std::vector<Source> out;
+  for (ObjectId t : tracks)
+    if (t != s.masterId() && s.mixerTrack(t)) out.push_back(mixerTrackSource(t));
+  return out;
+}
+
+std::vector<Source> eachPlaylistTrack(const Song& s, const std::vector<int>& tracks) {
+  std::vector<Source> out;
+  for (int t : tracks) {
+    Tick a = 0, b = 0;
+    if (trackSpan(s, t, a, b)) out.push_back(playlistTrackSource(t));
+  }
+  return out;
+}
+
+std::vector<Rendered> renderEach(const Song& s, const std::vector<Source>& srcs, const Options& o, const std::string& dir, std::string* err,
+                                 bool* cancelled) {
+  std::vector<Rendered> out;
+  if (cancelled) *cancelled = false;
+  const double n = static_cast<double>(std::max<size_t>(1, srcs.size()));
+  for (size_t i = 0; i < srcs.size(); ++i) {
+    Options oi = o;
+    if (o.progress) oi.progress = [&o, i, n](double p) { o.progress((static_cast<double>(i) + p) / n); };
+    Rendered r;
+    r.src = srcs[i];
+    r.out = render(s, srcs[i], oi);
+    if (r.out.cancelled || (o.cancel && o.cancel->load())) {
+      if (cancelled) *cancelled = true;
+      return {};
+    }
+    if (!r.out.error.empty()) {
+      if (err) *err = r.out.name + ": " + r.out.error;
+      return {};
+    }
+    r.path = writeRender(r.out, dir, err);
+    if (r.path.empty()) return {};
+    out.push_back(std::move(r));
+  }
+  return out;
+}
+
+std::vector<Placed> placeEach(Song& s, const std::vector<Rendered>& rs, const PlaceOptions& o) {
+  std::vector<Placed> out;
+  out.reserve(rs.size());
+  for (const Rendered& r : rs) out.push_back(place(s, r.src, r.out, r.path, o));
+  return out;
 }
 
 }  // namespace gl::srcrender

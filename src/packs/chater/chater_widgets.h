@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "../../app/A11yTree.h"
 #include "../../app/DuskGridUi.h"
 #include "../../app/PluginSkin.h"
 #include "../../app/PluginUI.h"
@@ -28,10 +29,6 @@ struct Look {
   ImU32 win, top, tape, panel, panel2, line, cell, cellLine, card, menu, side, knob, knobInk, ink, onBg, onInk;
   ImU32 text, text2, text3, wave, accent, accentInk, accentBg, led, white;
   ImU32 tile[8];
-  ImU32 ev[6];          // break colours: Repeat, Reverse, Tape, Scrub, Jump, Skip
-  ImU32 g[5];           // glitter lanes
-  ImU32 b[10];          // blocks
-  ImU32 l[5];           // motion
 };
 const Look& look();
 
@@ -62,6 +59,8 @@ struct Ui {
   char saveName[64] = {};
   double openedAt = 0;
   int devFrames = 0;
+  int marks = 0;                             // places that show a macro's own colour, in this frame (tests)
+  int tight = 0;                             // captions cut short, and preset names nearer than 8 to their card's edge, in this frame (tests)
   int lastFrame = -100;                     // the frame the editor was last drawn (a gap: the window opened again)
   float foHist[120] = {};                   // follower history for the Motion page
   int foAt = 0;
@@ -108,7 +107,9 @@ void textC(Ctx& c, ImFont* f, float size, float cx, float y, ImU32 col, const ch
 // ---- the family's surfaces (form units)
 dusk::Canvas canvas(Ctx& c);                 // the dusk canvas over the editor's form
 ImU32 tone(const Look& L, int macro);        // a macro's colour as an accent (deepened on Light)
-ImU32 pink(const Look& L);                   // Chater's own accent, as an accent
+ImU32 pink(const Look& L);                   // Chater's accent: its family's (K-598), deepened on Light
+ImU32 onLit(const Look& L);                  // words on a face filled with it
+void macroBox(Ctx& c, int i, float x, float y, float w, float h);  // K-598: this box shows macro i in its own colour
 // A raised face, or lit in `tone` (a tinted face, its border and a bar along the bottom).
 void face(Ctx& c, float x, float y, float w, float h, bool on, bool hov, ImU32 tone, float r = 3);
 // A recessed display well.
@@ -126,6 +127,9 @@ enum KnobKind { KnobTile = 0, KnobArc };
 bool knob(Ctx& c, int param, float cx, float cy, float r, ImU32 col, int kind, const char* label = nullptr, bool valueText = true);
 // A clickable box; returns true when clicked (hover state through *hov).
 bool hit(Ctx& c, const char* id, float x, float y, float w, float h, bool* hov = nullptr);
+// K-475: names the item hit() just drew for screen readers (shown text); a parameter's own name.
+void a11yName(Ctx& c, a11y::Role role, const std::string& name, const std::string& value = {}, uint16_t states = 0);
+std::string paramName(int k);
 // A dark button with text (top bar style); `on` = filled white.
 bool button(Ctx& c, const char* id, float x, float y, float w, float h, const char* label, bool on, float fontSize = 12);
 // Segmented choice for a choice parameter (labels override; mono). Width 0: fit the labels.

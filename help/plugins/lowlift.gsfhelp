@@ -1,0 +1,318 @@
+--- topic
+id: plugin[gl.lowlift]
+kind: window
+title: Sub Focus
+summary: Splits off the lows and adds harmonics so bass sounds fuller.
+keywords: [bass, harmonics, sub, enhancer]
+tags: [plugins, effects]
+status: draft
+---
+Crossover sets where the lows are split off, and Harmonics and the pre-shaping boost set how much is added. A diffuser smears the lows for a wider bass, and a bass boost can lift them first. There are two engines, each with its own controls.
+
+--- topic
+id: plugin[gl.lowlift]/params/crossover
+kind: pluginParam
+param: 0
+title: Crossover
+summary: Where the lows are split off for shaping.
+keywords: [crossover, split]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/lowGain
+kind: pluginParam
+param: 1
+title: Low gain
+summary: The level of the shaped lows.
+keywords: [low, gain]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/harmonics
+kind: pluginParam
+param: 2
+title: Harmonics
+summary: How many harmonics are added to the lows.
+keywords: [harmonics, saturation]
+tags: [plugins, effects]
+status: draft
+---
+At 0 none are added. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/highGain
+kind: pluginParam
+param: 3
+title: High gain
+summary: The level of the highs.
+keywords: [high, gain]
+tags: [plugins, effects]
+status: draft
+---
+With multiband off it does nothing. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/lowCut
+kind: pluginParam
+param: 4
+title: Low cut
+summary: Cuts rumble below this frequency before anything else.
+keywords: [low cut, rumble]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/mix
+kind: pluginParam
+param: 5
+title: Mix
+summary: How much of the processed sound is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.lowlift]/params/preShapingBoost
+kind: pluginParam
+param: 6
+title: Pre-shaping boost
+summary: Drives the lows harder into the harmonics.
+keywords: [boost, drive]
+tags: [plugins, effects]
+status: draft
+---
+It also raises the lows. With harmonics at 0 it does nothing. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/harmonicSlope
+kind: pluginParam
+param: 7
+title: Harmonic slope
+summary: Darkens the added harmonics; at 0 they are left bright.
+keywords: [harmonics, slope, tone]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/invertHarmonics
+kind: pluginParam
+param: 8
+title: Invert harmonics
+summary: Flips the polarity of the shaped lows.
+keywords: [invert, polarity]
+tags: [plugins, effects]
+status: draft
+---
+In Legacy only the added harmonics flip; in Reference the whole low band does.
+
+--- topic
+id: plugin[gl.lowlift]/params/diffuser
+kind: pluginParam
+param: 9
+title: Diffuser
+summary: How much the lows are smeared in time for a wider, softer bass.
+keywords: [diffuser, smear]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.lowlift]/params/diffuserCoef
+kind: pluginParam
+param: 10
+title: Diffuser coef
+summary: Moves the diffuser's frequencies up or down.
+keywords: [diffuser, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/lowBand
+kind: pluginParam
+param: 11
+title: Low band
+summary: Turns the low band on.
+keywords: [low band, on]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.lowlift]/params/highBand
+kind: pluginParam
+param: 12
+title: High band
+summary: Turns the high band on.
+keywords: [high band, on]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.lowlift]/params/multiband
+kind: pluginParam
+param: 13
+title: Multiband
+summary: Splits the sound into bands so each part is shaped on its own.
+keywords: [multiband, split]
+tags: [plugins, effects]
+status: draft
+---
+In Legacy it splits lows from highs; off, the whole sound is treated as lows. In Reference it shapes the lows in three parts.
+
+--- topic
+id: plugin[gl.lowlift]/params/bassBoost
+kind: pluginParam
+param: 14
+title: Bass boost
+summary: Boosts the lows by up to 18 dB before the split.
+keywords: [bass, boost, shelf]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/boostFreq
+kind: pluginParam
+param: 15
+title: Boost freq
+summary: Where the bass boost acts.
+keywords: [bass, boost, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/engine
+kind: pluginParam
+param: 16
+title: Engine
+summary: Legacy or Reference: each engine uses its own set of controls.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.lowlift]/params/enabled
+kind: pluginParam
+param: 17
+title: Enabled
+summary: Turns the effect on; off, the dry sound passes, still delayed to match.
+keywords: [enabled, on, bypass]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/lookAhead
+kind: pluginParam
+param: 18
+title: Look-ahead
+summary: Delays the sound 10 ms so the shaping reacts in time.
+keywords: [look-ahead, latency]
+tags: [plugins, effects]
+status: draft
+---
+Gridline makes up for the delay. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/lowBandGain
+kind: pluginParam
+param: 19
+title: Low band gain
+summary: The level of the shaped lows; at the bottom it is off.
+keywords: [low, gain]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/harmonicsSlope
+kind: pluginParam
+param: 20
+title: Harmonics slope
+summary: How strong the added harmonics are against the original bass.
+keywords: [harmonics, slope]
+tags: [plugins, effects]
+status: draft
+---
+Near −5 dB the original bass note cancels out; above that it is flipped. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/preShapingBoost[#param:21]
+kind: pluginParam
+param: 21
+title: Pre-shaping boost
+summary: Drives the lows harder into the shaper.
+keywords: [boost, drive]
+tags: [plugins, effects]
+status: draft
+---
+It also raises the lows. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/highBandGain
+kind: pluginParam
+param: 22
+title: High band gain
+summary: The level of the highs; at the bottom they are off.
+keywords: [high, gain]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/crossover[#param:23]
+kind: pluginParam
+param: 23
+title: Crossover
+summary: Where the lows are split off for shaping.
+keywords: [crossover, split]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/lowCut[#param:24]
+kind: pluginParam
+param: 24
+title: Low cut
+summary: Cuts rumble below this frequency from the processed sound.
+keywords: [low cut, rumble]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.lowlift]/params/diffuserCoefficient
+kind: pluginParam
+param: 25
+title: Diffuser coefficient
+summary: Changes the diffuser's character.
+keywords: [diffuser, coefficient]
+tags: [plugins, effects]
+status: draft
+---
+At 0 the diffuser is a plain delay, which combs when mixed in. Only the Reference engine uses it.

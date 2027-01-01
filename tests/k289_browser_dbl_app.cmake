@@ -1,6 +1,5 @@
 # Gridline - K-289: a double-click on a folder in the browser, in the real app (hidden, isolated config
-# and HOME, SDL's dummy audio driver, a folder of samples added to the browser), in the Studio,
-# Clips and Smooth layouts:
+# and HOME, SDL's dummy audio driver, a folder of samples added to the browser), in Studio:
 #   1. a double-click on a closed folder opens it (the second click does not fold it back) and
 #      selects no file;
 #   2. a single click opens a folder, a click on a file in it selects the file, a click on the open
@@ -70,16 +69,9 @@ function(tree_at frame path)
   endif()
 endfunction()
 
-foreach(layout studio live logic)
+foreach(layout studio)
   set(pane "")
-  if(layout STREQUAL "logic" OR layout STREQUAL "live")
-    set(pane --pane browser)  # Smooth starts with its browser closed; Clips' is a drawer (c080-clips-c)
-  endif()
-  if(layout STREQUAL "studio")
-    set(pick "8 browser tab 3")   # Studio: the Sounds tab
-  else()
-    set(pick "8 browser cat folders")  # Clips, Smooth: the Folders category
-  endif()
+  set(pick "8 browser tab 3")   # Studio: the Sounds tab
   run(geo_${layout} ${layout} "6 browser rows on\n${pick}\n14 browser rows\n" ${pane})
   row_at(folder "${L}/sub")
   run(dbl_${layout} ${layout} "6 browser rows on\n${pick}\n12 move ${folder}\n14 down 0\n15 up 0\n16 down 0\n17 up 0\n22 browser tree\n24 browser rows\n" ${pane})

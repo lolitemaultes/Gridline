@@ -8,6 +8,7 @@
 #include "../packs/edison/edison.h"
 #include "ClipSource.h"
 #include "TimeStretch.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -112,8 +113,8 @@ std::vector<double> onsetsOf(const Ctx& x, double lo, double hi, double sensitiv
   const Sample& smp = *x.src.sample;
   const double fa = x.rev ? x.last - hi : lo, fb = x.rev ? x.last - lo : hi;
   ed::Audio au = ed::fromSample(smp);
-  const auto r0 = std::clamp<int64_t>(static_cast<int64_t>(std::llround(std::max(0.0, fa) * smp.sampleRate)), 0, au.frames());
-  const auto r1 = std::clamp<int64_t>(static_cast<int64_t>(std::llround(fb * smp.sampleRate)), r0, au.frames());
+  const auto r0 = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(std::max(0.0, fa) * smp.sampleRate)), 0, au.frames());
+  const auto r1 = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(fb * smp.sampleRate)), r0, au.frames());
   std::vector<double> out;
   if (r1 - r0 < 2) return out;
   for (int64_t f : ed::detectOnsets(au, {r0, r1}, sensitivity)) {
@@ -248,7 +249,7 @@ bool slideWarpMarker(const Song& song, Clip& clip, const TempoMap& map, uint32_t
     hi = std::min(hi, n.s - dw * kWarpMinSpeed * (1 + slack));
   }
   if (!(lo <= hi)) return false;
-  x.m[static_cast<size_t>(i)].s = std::clamp(x.sourceAt(tick), lo, hi);
+  x.m[static_cast<size_t>(i)].s = gl::clampSafe(x.sourceAt(tick), lo, hi);
   return store(*c, x);
 }
 
@@ -321,7 +322,7 @@ std::vector<groove::Onset> clipGrooveOnsets(const Song& song, const Clip& c, con
     o.tick = x.tickOf(warpTimeAt(p, s) - w0);
     if (!std::isfinite(o.tick)) continue;
     const double fileSec = x.rev ? x.last - s : s;
-    const size_t f0 = static_cast<size_t>(std::clamp(fileSec * smp.sampleRate, 0.0, static_cast<double>(frames)));
+    const size_t f0 = static_cast<size_t>(gl::clampSafe(fileSec * smp.sampleRate, 0.0, static_cast<double>(frames)));
     const size_t a = x.rev ? (f0 > span ? f0 - span : 0) : f0, b = x.rev ? f0 : std::min(frames, f0 + span);
     float peak = 0;
     for (size_t i = a; i < b; ++i) peak = std::max({peak, std::fabs(smp.left[i]), std::fabs(smp.right[i])});

@@ -1,0 +1,38 @@
+# Gridline - K-475 A7: the screen-reader bridge (AccessKit), a static library linked into the Gridline app
+# only (CMake option GRIDLINE_A11Y; never into a plugin). Built with `cargo build --release --locked`
+# (cmake/GridlineA11y.cmake); licences checked by tools/a11y_licences.py.
+[package]
+name = "gl_a11y_bridge"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+resolver = "3"  # the lock keeps to crates that build with rust-version (cargo 1.84 or newer)
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+path = "src/lib.rs"
+
+[dependencies]
+accesskit = "=0.25.2"
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+accesskit_unix = "=0.24.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+accesskit_windows = "=0.35.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+accesskit_macos = "=0.27.3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
+
+[profile.dev]
+panic = "abort"
+

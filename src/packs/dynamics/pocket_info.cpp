@@ -121,11 +121,17 @@ void appendPocketInfo(std::vector<PluginInfo>& v) {
     pocketModuleDefaults(s == 0 ? 18 : 0, def);
     for (int i = 0; i < kPkParams; ++i)
       p.params[static_cast<size_t>(pkParam(s, PkP0 + i))] =
-          ParamDesc{sl + (i == 0 ? std::string("on") : "control " + std::to_string(i)), "%", 0, 1, def[i], i == 0 ? ParamKind::Toggle : ParamKind::Continuous,
-                    ParamScale::Linear, {}};
-    p.params[static_cast<size_t>(pkParam(s, PkPost))] = ParamDesc{sl + "post gain", "%", 0, 1, 0.5, ParamKind::Continuous, ParamScale::Linear, {}};
+          ParamDesc{sl + (i == 0 ? std::string("on") : "control " + std::to_string(i)), i == 0 ? "" : "%", 0, 1, def[i],
+                    i == 0 ? ParamKind::Toggle : ParamKind::Continuous, ParamScale::Linear, {}};
+    // K-538: shown as what they do (stored 0..1 as before): the post gain is 40 x v - 20 dB (pocket_dsp.cpp), the wet
+    // balance a pan of the wet signal (0 left, 0.5 centred, 1 right).
+    ParamDesc post{sl + "post gain", "dB", 0, 1, 0.5, ParamKind::Continuous, ParamScale::Linear, {}};
+    post.dispScale = 40.0, post.dispOffset = -0.5;
+    p.params[static_cast<size_t>(pkParam(s, PkPost))] = post;
     p.params[static_cast<size_t>(pkParam(s, PkMix))] = ParamDesc{sl + "mix", "%", 0, 1, 1, ParamKind::Continuous, ParamScale::Linear, {}};
-    p.params[static_cast<size_t>(pkParam(s, PkPan))] = ParamDesc{sl + "wet balance", "%", 0, 1, 0.5, ParamKind::Continuous, ParamScale::Linear, {}};
+    ParamDesc bal{sl + "wet balance", "pan", 0, 1, 0.5, ParamKind::Continuous, ParamScale::Linear, {}};
+    bal.dispScale = 2.0, bal.dispOffset = -0.5;
+    p.params[static_cast<size_t>(pkParam(s, PkPan))] = bal;
   }
   auto slot = [](int s, int type) {
     std::vector<std::pair<int, float>> v;
@@ -145,12 +151,55 @@ void appendPocketInfo(std::vector<PluginInfo>& v) {
   };
   p.presets = {
       {"Tape echo", {}},
-      {"Chorus into hall", join(slot(0, 11), slot(1, 35))},
-      {"Beat duck", slot(0, 29)},
-      {"Warm drive + limiter", join(tweak(slot(0, 6), pkParam(0, PkP0 + 1), 0.45f), slot(1, 28))},
+      {"Chorus into hall", tweak(join(slot(0, 11), slot(1, 35)), pkParam(1, PkPost), 0.3875f)},
+      {"Beat duck", tweak(slot(0, 29), pkParam(0, PkPost), 0.57f)},
+      {"Warm drive + limiter", join(tweak(tweak(slot(0, 6), pkParam(0, PkP0 + 1), 0.45f), pkParam(0, PkPost), 0.2f), tweak(slot(1, 28), pkParam(1, PkPost), 0.325f))},
       {"Wobbly tape", join(slot(0, 43), slot(1, 18))},
-      {"Filter sweep", tweak(slot(0, 9), pkParam(0, PkP0 + 1), 0.45f)},
+      {"Filter sweep", tweak(tweak(slot(0, 9), pkParam(0, PkP0 + 1), 0.45f), pkParam(0, PkPost), 0.75f)},
   };
+  // K-481: chains of up to four modules; controls are numbered from 1 as in the editor.
+  struct Mod {
+    int type;
+    std::vector<std::pair<int, float>> ctl;
+    float post, mix;
+  };
+  auto add = [&p, &slot](const char* name, const std::vector<Mod>& ms) {
+    std::vector<std::pair<int, float>> v;
+    for (size_t s = 0; s < ms.size(); ++s) {
+      const int k = static_cast<int>(s);
+      for (const auto& e : slot(k, ms[s].type)) v.push_back(e);
+      for (const auto& c : ms[s].ctl) v.push_back({pkParam(k, PkP0 + c.first), c.second});
+      if (ms[s].post != 0.5f) v.push_back({pkParam(k, PkPost), ms[s].post});
+      if (ms[s].mix != 1) v.push_back({pkParam(k, PkMix), ms[s].mix});
+    }
+    p.presets.push_back({name, v});
+  };
+  add("Vocal chain", {{8, {{1, 0.4f}, {2, 0.4f}, {3, 0.45f}, {4, 0.5f}}, 0.5f, 1.0f}, {7, {{1, 0.42f}, {5, 0.55f}, {6, 0.58f}, {8, 0.6f}}, 0.5f, 1.0f}, {35, {{3, 0.35f}, {4, 0.05f}, {7, 0.85f}, {9, 0.3f}}, 0.2453f, 1.0f}});
+  add("Drum bus glue", {{8, {{1, 0.36f}, {2, 0.3f}, {3, 0.75f}, {4, 0.4f}}, 0.5f, 1.0f}, {6, {{1, 0.12f}}, 0.5f, 1.0f}, {28, {}, 0.1857f, 1.0f}});
+  add("Master polish", {{7, {{1, 0.56f}, {2, 0.53f}, {4, 0.47f}, {7, 0.54f}, {8, 0.57f}}, 0.5f, 1.0f}, {36, {}, 0.5f, 1.0f}, {44, {{2, 0.35f}, {3, 1.0f}}, 0.5f, 1.0f}, {28, {}, 0.5f, 1.0f}});
+  add("Lo-fi radio", {{4, {{1, 0.45f}, {2, 0.42f}}, 0.5f, 1.0f}, {4, {{1, 0.3f}, {2, 0.62f}, {3, 0.2f}}, 0.5f, 1.0f}, {6, {{2, 0.45f}}, 0.221f, 1.0f}});
+  add("Dub echo", {{18, {{1, 0.72f}, {2, 0.72f}, {4, 0.45f}}, 0.5f, 1.0f}, {9, {{1, 0.58f}, {2, 0.2f}}, 0.5f, 1.0f}, {35, {{3, 0.3f}, {9, 0.3f}}, 0.5645f, 1.0f}});
+  add("Ping-pong eighths", {{16, {{1, 0.5f}, {2, 0.45f}, {3, 0.35f}, {5, 1.0f}}, 0.5f, 1.0f}});
+  add("Tremolo pulse", {{46, {{2, 0.3f}, {4, 0.3f}, {7, 1.0f}}, 0.5825f, 1.0f}});
+  add("Gated stutter", {{46, {{2, 0.45f}, {4, 0.0f}, {7, 1.0f}, {8, 0.0f}, {9, 0.1f}}, 0.573f, 1.0f}});
+  add("Auto pan eighths", {{4, {{1, 0.88f}, {2, 0.5f}, {4, 0.4f}, {5, 0.9f}}, 0.6028f, 1.0f}});
+  add("Wide stereo", {{34, {{3, 0.72f}, {2, 0.5f}}, 0.5f, 1.0f}, {44, {{1, 0.5f}, {2, 0.3f}}, 0.4502f, 1.0f}});
+  add("Mono bass tidy", {{44, {{2, 0.4f}, {3, 1.0f}}, 0.5f, 1.0f}, {3, {{1, 0.45f}, {5, 0.52f}}, 0.5288f, 1.0f}});
+  add("Big room hall", {{35, {{3, 0.85f}, {4, 0.4f}, {7, 0.7f}, {9, 0.7f}}, 0.4f, 1.0f}});
+  add("Small room", {{35, {{3, 0.2f}, {4, 0.02f}, {8, 0.9f}, {9, 0.3f}}, 0.4785f, 1.0f}});
+  add("Shimmer wash", {{11, {{1, 0.3f}, {2, 0.8f}}, 0.5f, 1.0f}, {13, {{3, 0.25f}, {7, 0.5f}, {10, 0.5f}}, 0.5f, 1.0f}, {35, {{3, 0.9f}, {4, 0.55f}, {9, 0.75f}}, 0.367f, 1.0f}});
+  add("Jet flange", {{13, {{3, 0.3f}, {5, 1.0f}, {7, 0.88f}}, 0.5142f, 1.0f}});
+  add("Slow phase", {{14, {{2, 0.5f}, {5, 0.5f}, {6, 0.0f}, {7, 0.2f}}, 0.4923f, 1.0f}});
+  add("Metal comb", {{40, {{2, 0.5f}, {3, 0.9f}, {4, 0.6f}}, 0.3678f, 1.0f}});
+  add("Fuzz box", {{6, {{1, 0.85f}, {5, 0.4f}}, 0.5f, 1.0f}, {9, {{1, 0.65f}}, 0.5f, 1.0f}, {28, {}, 0.105f, 1.0f}});
+  add("Bit crush", {{6, {{2, 0.7f}, {3, 0.8f}}, 0.2908f, 1.0f}});
+  add("Tape warble", {{43, {{3, 0.6f}, {6, 0.35f}}, 0.5f, 1.0f}, {6, {{1, 0.15f}}, 0.5f, 1.0f}, {4, {{1, 0.3f}, {2, 0.7f}}, 0.29f, 1.0f}});
+  add("Telephone", {{4, {{1, 0.45f}, {2, 0.5f}}, 0.5f, 1.0f}, {4, {{1, 0.3f}, {2, 0.62f}, {3, 0.3f}}, 0.5f, 1.0f}, {6, {{1, 0.4f}}, 0.1192f, 1.0f}});
+  add("Tight gate", {{27, {{1, 0.35f}, {8, 0.1f}}, 0.5f, 1.0f}, {8, {{1, 0.4f}, {2, 0.35f}}, 0.5f, 1.0f}, {28, {}, 0.3367f, 1.0f}});
+  add("Drum punch", {{8, {{1, 0.35f}, {2, 0.6f}, {3, 0.8f}, {4, 0.35f}}, 0.5f, 1.0f}, {3, {{1, 0.56f}, {9, 0.55f}}, 0.5f, 1.0f}, {28, {}, 0.233f, 1.0f}});
+  add("Parallel crush", {{6, {{1, 0.8f}}, 0.5f, 0.4f}, {8, {{1, 0.4f}, {2, 0.4f}}, 0.5f, 1.0f}, {28, {}, 0.0973f, 1.0f}});
+  add("Resonant sweep", {{9, {{1, 0.5f}, {2, 0.8f}}, 0.5f, 1.0f}, {14, {{2, 0.6f}, {3, 0.4f}}, 0.46f, 1.0f}});
+  add("Air and sheen", {{7, {{1, 0.55f}, {7, 0.6f}, {8, 0.65f}}, 0.5f, 1.0f}, {8, {{1, 0.45f}, {2, 0.2f}}, 0.3992f, 1.0f}});
   p.editorWidth = 800;
   p.ownTitleBand = true;
   v.push_back(p);

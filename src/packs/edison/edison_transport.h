@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include "edison.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison::transport {
 
@@ -27,8 +28,8 @@ inline PlayRange playRange(int64_t frames, Range sel, bool hasLoopPoints, int64_
   r.loop = loopOn;
   const int64_t n = std::max<int64_t>(0, frames);
   const int64_t cur = cursor >= 0 && cursor < n ? cursor : 0;
-  sel.a = std::clamp<int64_t>(sel.a, 0, n);
-  sel.b = std::clamp<int64_t>(sel.b, 0, n);
+  sel.a = gl::clampSafe<int64_t>(sel.a, 0, n);
+  sel.b = gl::clampSafe<int64_t>(sel.b, 0, n);
   if (!sel.empty()) {
     r.from = sel.a, r.to = sel.b, r.start = sel.a;
   } else if (loopOn && hasLoopPoints && loopEnd > loopStart && loopStart < n) {
@@ -100,9 +101,9 @@ struct ScrubFollow {
   void step(double target, double dt, int64_t frames, double rate) {
     dt = std::clamp(dt, 0.0, 0.1);
     const double maxV = 4.0 * rate;
-    const double want = std::clamp((target - pos) / 0.04, -maxV, maxV);
+    const double want = gl::clampSafe((target - pos) / 0.04, -maxV, maxV);
     vel += (want - vel) * std::min(1.0, dt / 0.03);
-    pos = std::clamp(pos + vel * dt, 0.0, static_cast<double>(std::max<int64_t>(1, frames) - 1));
+    pos = gl::clampSafe(pos + vel * dt, 0.0, static_cast<double>(std::max<int64_t>(1, frames) - 1));
     if ((pos <= 0 && vel < 0) || (pos >= static_cast<double>(frames - 1) && vel > 0)) vel = 0;
   }
   // Slower than this the scrub is silent (the pointer rests).

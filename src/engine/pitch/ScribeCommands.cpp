@@ -9,6 +9,10 @@
 #include "../../core/ClipRate.h"
 #include "../../core/Document.h"
 #include "../../core/Song.h"
+#include "../Sample.h"
+#include "CurveRender.h"
+#include "PolyAnalysis.h"
+#include "ScribeEngine.h"
 #include "ScribeLink.h"
 #include "ScribeOps.h"
 
@@ -85,7 +89,29 @@ bool pick(const Model& m, const Json* notes, std::vector<std::string>& out, std:
   return true;
 }
 
-Json notesJson(const Model& m) {
+Json numJ(double v) { return Json::makeNumber(std::round(v * 1000.0) / 1000.0); }
+Json boolJ(bool b) {
+  Json j;
+  j.type = Json::Type::Bool;
+  j.boolean = b;
+  return j;
+}
+
+// K-470 K6: what the analysis knows about a note (its voice in chords and parts, how sure it is, a doubled part).
+void addAnalysisFields(Json& o, const NoteEdit& n, const MelodicAnalysis* ana) {
+  if (!ana) return;
+  const Note* an = analysisNote(*ana, n);
+  if (!an) return;
+  o.object["confidence"] = numJ(an->confidence);
+  if (ana->mode == 1) {
+    o.object["voice"] = Json::makeNumber(an->voice);
+    o.object["doubled"] = boolJ(an->doubled);
+  }
+  static const char* doubts[] = {"", "breathy", "two pitches", "short", "unsteady"};
+  if (an->doubt > 0 && an->doubt < 5) o.object["doubt"] = Json::makeString(doubts[an->doubt]);
+}
+
+Json notesJson(const Model& m, const MelodicAnalysis* ana) {
   const double sr = m.src.sampleRate > 0 ? m.src.sampleRate : 48000.0;
   Json arr = Json::makeArray();
   for (size_t i = 0; i < m.notes.size(); ++i) {
@@ -108,6 +134,7 @@ Json notesJson(const Model& m) {
     o.object["vibrato"] = num(n.vib);
     o.object["level"] = num(n.gainDb);
     o.object["formant"] = num(n.formant);
+    addAnalysisFields(o, n, ana);
     arr.array.push_back(std::move(o));
   }
   return arr;
@@ -120,24 +147,121 @@ Result run(Document& d, const Json& a) {
   // the owner: a linked clip or a Scribe channel
   ObjectId clipId = kNoId, chanId = kNoId;
   Model m;
+  std::string owner, sourcePath;  // K-470 K6: the link's owner and its sound (the analysis, the hint, an engine update)
   if (const Json* c = a.find("clip"); c && c->is(Json::Type::Number)) {
     clipId = jsonInt<ObjectId>(c->number);
     const Clip* k = s.clip(clipId);
     if (!k || k->kind != ClipKind::Audio) return failed("no audio clip with id " + std::to_string(clipId) + " (get_playlist lists them)");
     if (k->scribe.empty()) return failed("the clip's notes are not open: use its menu's Note edits > Edit notes first");
     if (!link::clipModel(k->scribe, m)) return failed("the clip's note edits do not parse");
+    owner = link::clipOwner(clipId);
+    if (const Channel* src = s.channel(k->source)) sourcePath = src->plugin.data;
   } else if (const Json* ch = a.find("channel"); ch && ch->is(Json::Type::Number)) {
     const long long n = std::isfinite(ch->number) ? std::llround(ch->number) : 0;
     if (n < 1 || n > static_cast<long long>(s.channels.size())) return failed("no channel " + std::to_string(n));
     const Channel& c = s.channels[static_cast<size_t>(n - 1)];
     if (c.plugin.type != "gl.scribe") return failed("channel " + std::to_string(n) + " is not a Scribe instrument");
     chanId = c.id;
+    owner = link::pluginOwner(c.plugin.data, c.id);
+    sourcePath = c.plugin.data;
     Json j;
     if (!c.plugin.model.empty() && (!jsonParse(c.plugin.model, j) || !fromJson(j, m))) return failed("the channel's notes do not parse");
   } else {
     return failed("give a clip (its id) or a channel (its number)");
   }
   const std::string op = lower(a.text("op", "list"));
+  link::Service& svc = link::Service::get();
+  const std::shared_ptr<const MelodicAnalysis> ana = owner.empty() ? nullptr : svc.analysis(owner);
+  auto write = [&](const Model& x, const std::string& label) {
+    if (clipId != kNoId) {
+      link::ClipLink l;
+      link::parseClipLink(s.clip(clipId)->scribe, l);
+      const std::string text = link::clipLinkText(l, x);
+      d.editClip(clipId, label, [&](Clip& c) { c.scribe = text; });
+    } else {
+      const std::string text = jsonCompact(toJson(x));
+      d.editChannel(chanId, label, [&](Channel& c) { c.plugin.model = text; });
+    }
+  };
+  auto engineJson = [&](Json& o, const Model& x) {
+    o.object["mode"] = Json::makeString(x.ana.mode == "polyphonic" ? "chords" : "melody");
+    o.object["analyser"] = Json::makeNumber(x.ana.version);
+    o.object["renderer"] = Json::makeNumber(rendererFor(x));
+    o.object["engine_outdated"] = boolJ(engineOutdated(x));
+  };
+  // K-470 K6: Analyse as (melody or chords and parts), the note engine update, the state of the work
+  if (op == "analyse" || op == "analyze") {
+    const std::string mode = lower(a.text("mode"));
+    if (mode != "melody" && mode != "chords") return failed("mode is melody or chords");
+    Model x = m;
+    const bool changed = link::ops::setAnalyseMode(x, mode == "chords");
+    if (changed) write(x, mode == "chords" ? "scribe: analyse as chords and parts" : "scribe: analyse as melody");
+    Result r;
+    r.ok = true;
+    r.data = Json::makeObject();
+    engineJson(r.data, x);
+    r.data.object["changed"] = Json::makeNumber(changed ? 1 : 0);
+    r.summary = changed ? "analysing the sound again as " + std::string(mode == "chords" ? "chords and parts" : "a melody") + " (scribe_status shows how far)"
+                        : "already analysed as " + std::string(mode == "chords" ? "chords and parts" : "a melody");
+    return r;
+  }
+  if (op == "update_engine") {
+    if (m.notes.empty()) return failed("no notes yet: Scribe is still finding them (try again in a moment)");
+    if (!engineOutdated(m)) return failed("this Scribe already uses the newest note engine");
+    if (!svc.engineUpdatePending(owner)) {  // not started yet: start it
+      const SamplePtr src = sourcePath.empty() ? nullptr : sampleCache().request(sourcePath);
+      if (!src || !svc.startEngineUpdate(owner, src, m)) return failed("the sound is not loaded yet (try again in a moment)");
+    }
+    EngineUpdate up;
+    std::string e;
+    const int st = svc.pollEngineUpdate(owner, &up, &e);
+    Result r;
+    r.ok = true;
+    r.data = Json::makeObject();
+    if (st == 1) {  // finished: one undo step
+      write(up.model, "scribe: update the note engine");
+      engineJson(r.data, up.model);
+      r.data.object["state"] = Json::makeString("done");
+      Json lost = Json::makeArray();
+      for (const std::string& id : up.unmapped) lost.array.push_back(Json::makeString(id));
+      r.data.object["unmapped"] = lost;
+      r.data.object["mapped"] = Json::makeNumber(up.mapped);
+      r.summary = up.unmapped.empty() ? "the note engine is updated; every edit was carried over"
+                                      : "the note engine is updated; " + std::to_string(up.unmapped.size()) + " edited notes found no note (undo brings them back)";
+      return r;
+    }
+    if (st < 0) return failed("the note engine could not be updated: " + e);
+    engineJson(r.data, m);
+    r.data.object["state"] = Json::makeString("analysing");
+    r.summary = "updating the note engine: call scribe_update_engine again to apply it when it is done (scribe_status shows how far)";
+    return r;
+  }
+  if (op == "status") {
+    const link::Status st = owner.empty() ? link::Status{} : svc.status(owner);
+    Result r;
+    r.ok = true;
+    r.data = Json::makeObject();
+    r.data.object["phase"] = Json::makeString(link::phaseName(st.phase));
+    r.data.object["percent"] = Json::makeNumber(std::round(std::clamp(st.progress, 0.f, 1.f) * 100.0));
+    r.data.object["notes"] = Json::makeNumber(static_cast<double>(m.notes.size()));
+    r.data.object["edited"] = boolJ(st.edited);
+    r.data.object["take_ready"] = boolJ(st.takeReady);
+    if (!st.error.empty()) r.data.object["error"] = Json::makeString(st.error);
+    engineJson(r.data, m);
+    const SamplePtr src = sourcePath.empty() ? nullptr : sampleCache().request(sourcePath);
+    const link::Service::ChordHint h = svc.chordHint(owner, src, m);
+    if (h.applies) {
+      Json hint = Json::makeObject();
+      hint.object["ready"] = boolJ(h.ready);
+      hint.object["sounds_like_chords"] = boolJ(h.show);
+      hint.object["share"] = numJ(h.share);
+      r.data.object["chords_hint"] = hint;
+    }
+    r.summary = std::string(link::phaseName(st.phase)) + (st.phase == link::Phase::Analysing || st.phase == link::Phase::Rendering
+                                                               ? " " + std::to_string(static_cast<int>(std::lround(std::clamp(st.progress, 0.f, 1.f) * 100.0))) + " %"
+                                                               : std::string());
+    return r;
+  }
   if (m.notes.empty() && op != "list") return failed("no notes yet: Scribe is still finding them (try again in a moment)");
   std::vector<std::string> ids;
   std::string err;
@@ -265,20 +389,13 @@ Result run(Document& d, const Json& a) {
   if (changed > 0) {
     normalize(x);
     if (!link::modelFits(x)) return failed("too many edits to keep (over 2 MB)");
-    if (clipId != kNoId) {
-      link::ClipLink l;
-      link::parseClipLink(s.clip(clipId)->scribe, l);
-      const std::string text = link::clipLinkText(l, x);
-      d.editClip(clipId, label, [&](Clip& c) { c.scribe = text; });
-    } else {
-      const std::string text = jsonCompact(toJson(x));
-      d.editChannel(chanId, label, [&](Channel& c) { c.plugin.model = text; });
-    }
+    write(x, label);
   }
   Result r;
   r.ok = true;
   r.data = Json::makeObject();
-  r.data.object["notes"] = notesJson(x);
+  r.data.object["notes"] = notesJson(x, ana.get());
+  engineJson(r.data, x);
   r.data.object["changed"] = Json::makeNumber(changed);
   r.data.object["key"] = Json::makeNumber(x.g.key);
   const int si = ed::scaleIndex(x.g.mask);

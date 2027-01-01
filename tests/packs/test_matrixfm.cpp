@@ -170,8 +170,9 @@ std::vector<uint8_t> sytrusState(const SyState& S) {
       for (int i = 0; i < 8; ++i) w.u8(0);
     } else if (u < kOps + kFilters) {
       for (int i = 0; i < 12; ++i) w.i32(0);
+      // Built, then moved in: assigning a list into an empty vector trips a false GCC 13 -Wnonnull here.
       SyCurve ws;
-      ws.pts = {{0, 0, 0}, {1, 1, 0}};
+      ws.pts = std::vector<std::array<double, 3>>{{0, 0, 0}, {1, 1, 0}};
       w.curve(3, ws, true);
       w.u8(0);
     }
@@ -185,7 +186,7 @@ std::vector<uint8_t> sytrusState(const SyState& S) {
       const double neutral = artBipolar(u, a) ? 0.5 : 1.0;
       for (int m = 0; m < kMaps; ++m) {
         SyCurve mc;
-        mc.pts = {{0, neutral, 0}, {1, neutral, 0}};
+        mc.pts = std::vector<std::array<double, 3>>{{0, neutral, 0}, {1, neutral, 0}};
         w.curve(3, mc, true);
       }
     }
@@ -235,7 +236,8 @@ int main() {
   expect(info != nullptr, "catalogue entry");
   if (!info) return finish();
   expect(static_cast<int>(info->params.size()) == kParamCountAll, "parameter count");
-  expect(info->presets.size() >= 2 && info->presets.size() <= 6, "2-6 factory presets");
+  constexpr size_t kMatrixFmPresets = 48;  // K-481 batch 6 (target 48): the count changes only with its bank batch
+  expect(info->presets.size() == kMatrixFmPresets, "48 factory presets (K-481 batch 6)");
   bool named = true;
   for (const auto& p : info->params) named = named && !p.name.empty() && p.name != "Reserved";
   expect(named, "every parameter is named");

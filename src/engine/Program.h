@@ -13,11 +13,13 @@
 #include <tuple>
 #include <unordered_map>
 #include <vector>
+#include "../core/Lfo.h"
 #include "../core/Automation.h"
 #include "../core/Expr.h"
 #include "../core/Groove.h"
 #include "../core/LayerPick.h"
 #include "../core/Meter.h"
+#include "../core/MidiSync.h"
 #include "../core/Fades.h"
 #include "../core/NoteBend.h"
 #include "../core/NoteVibrato.h"
@@ -30,10 +32,13 @@
 #include "NoteFx.h"
 #include "Pdc.h"
 #include "Sample.h"
+#include "SampleTap.h"
 #include "Scope.h"
+#include "Spatial.h"
 #include "StripEq.h"
 #include "TimeStretch.h"
 #include "ExternalClips.h"
+#include "VideoSound.h"
 
 namespace gl::packs::edison {
 class CaptureRing;  // recording capture (packs/edison/edison.h)
@@ -62,6 +67,7 @@ struct NoteEv {
   NoteVibrato vib;
   // K-76: the note's tracker cells (null = none); props.tracker points into them.
   std::shared_ptr<const std::vector<uint8_t>> tracker;
+  std::shared_ptr<const singing::SungNote> sung;  // K-603: the same for props.sung
   // grid-1118: the playlist track of the arrangement clip it came from (song events only; -1: none). A
   // track whose clip grid clip overrides the arrangement skips it (AudioEngine::setSessionOverArrangement).
   int16_t track = -1;
@@ -215,6 +221,13 @@ struct ChannelRuntime {
   static constexpr int kPedalHeld = 128;
   uint32_t pedalHeld[kPedalHeld] = {};
   int pedalHeldCount = 0;
+  // GitHub #109: the controllers last sent from the channel's MIDI controller parameters (-1: none yet).
+  std::array<int16_t, 128> ccSent = [] {
+    std::array<int16_t, 128> a{};
+    a.fill(-1);
+    return a;
+  }();
+  bool ccUsed = false;  // one of them was sent
   std::atomic<float> level{0};  // recent output peak, for the UI
   // J-186: the last block's output peak after the strip gains (overwritten every block, so any
   // number of UI readers; the channel rack's play light follows it).
@@ -233,6 +246,13 @@ struct ChannelRuntime {
   // identity of the chain last run (a rebuilt chain releases held notes).
   NoteBuffer inbox;
   uintptr_t chainSig = 0;
+  // K-630: notes the chain plays on other channels now (Colour Router): released when the chain changes.
+  struct Routed {
+    uint32_t channel = 0, note = 0;
+  };
+  static constexpr int kRouted = 64;
+  Routed routed[kRouted] = {};
+  int routedCount = 0;
   // Note dispatch state (slides / porta): pitch of the last started note,
   // and (K-5) of the last started note of each colour group (slides).
   float lastPitch = -1;
@@ -343,6 +363,8 @@ struct LfoRuntime {
   uint64_t notes = 0;
   // Set by a note of the channel an Each note LFO follows (or by a test): the next block restarts it.
   std::atomic<uint32_t> restartPending{0};
+  // K-476 M2 (audio thread): an Envelope's stage machine.
+  lfo::EnvState env;
 };
 // K-247: the smoothing state of one LFO link (kept by LFO id and target).
 struct LfoLinkRuntime {
@@ -350,9 +372,34 @@ struct LfoLinkRuntime {
   bool started = false;
 };
 
+// K-480 S6a: how a slot on a bed track (the Master or a surround bus, surround on) takes the bed.
+//   Linked: Effect::processBed over every channel (one detector, the LFE left out of it);
+//   Pairs: the effect on L/R and copies of it (EffectRuntime::bedCopy) on C and the LFE (each dual mono)
+//          and on each surround pair;
+//   Front: only L/R (sends, returns, side inputs, controllers: their routing is stereo);
+//   Bypassed: an installed plugin is stereo-only: left out in surround (the strip says so).
+enum class BedFx : uint8_t { None, Linked, Pairs, Front, Bypassed };
+
+// K-480 S6a: a BedFx::Bypassed slot's delay on the bed: every bed channel held back by the latency the
+// slot reports (the delay compensation counts it), so the bed stays aligned with the Master's other
+// inputs. Made by the builder (UI thread); the audio thread only reads and writes the samples.
+struct BedDelay {
+  int len = 0;             // samples (the slot's ProgSlot::latency)
+  int pos = 0;             // (audio thread) the ring's write position
+  std::vector<float> buf;  // len samples per channel, kMaxBed channels (Spatial.h)
+};
+
 struct EffectRuntime {
   std::string type;
   std::unique_ptr<Effect> fx;
+  // K-480 S6a: BedFx::Pairs copies (C, LFE, Ls/Rs, Lb/Rb), made by the builder (UI thread) the first time
+  // the effect sits on a bed, kept for the runtime's life (never replaced while a Program may run them).
+  static constexpr int kBedCopies = 4;
+  std::unique_ptr<Effect> bedCopy[kBedCopies];
+  // K-480 S6a (UI thread only): the BedDelay the last build gave this slot, handed to the next build while
+  // the latency is unchanged, so a rebuild keeps the samples in flight. The audio thread reads
+  // ProgSlot::bedDelay, never this.
+  std::shared_ptr<BedDelay> bedDelayKeep;
   int64_t quiet = 0;  // K-64 (audio thread): frames in a row of exact silence in and out
   // GitHub #66 (audio thread): a hosted effect (ProgSlot::hostedRest) fed exact silence: frames in
   // a row its output stayed inaudible (AudioEngine::kRestFaint); resting: left out until sound
@@ -365,7 +412,11 @@ struct EffectRuntime {
   // GitHub #66 (UI thread writes): its plugin's own editor is in use (open, and under the pointer
   // or holding the keyboard, or Gridline cannot tell).
   EditorFlag editorOpen;
-  bool warmed = false;  // UI thread: the builder ran warmUp on it (never read by the audio thread)
+  bool warmed = false;  // the builder ran warmUp on it (UI thread; K-471 P7: or a loader warm thread before Ready); never read by the audio thread
+  // K-471 P7: the sample rate a preload warmed it up at, until the first build that takes it (0 then, and
+  // for every other runtime). That build warms it up again when its own rate differs: nothing else
+  // holds the runtime yet, and its first block would allocate on the audio thread.
+  double preloadRate = 0;
   std::atomic<float> meter{0};
   std::atomic<float> input{-120};
   std::atomic<float> bands[4] = {};
@@ -388,6 +439,9 @@ struct MixerRuntime {
   bool primed = false;
   std::atomic<float> peakL{0}, peakR{0};  // max |x| since the UI last read it
   std::atomic<float> rmsL{0}, rmsR{0};    // max block RMS since the UI last read it (RMS meters)
+  // K-480 S5: a bed track (the Master, a surround bus): max |x| of each bed channel since the UI last read
+  // it, in the layout's order (engine/Spatial.h; 8 = spatial::kMaxBed). Metering only.
+  std::atomic<float> bedPeak[8]{};
   ScopeTap tap;  // post-fader output
   StripEqState eq;  // strip EQ filter memory (audio thread)
   depth::ShelfState depthShelf;  // Stage distance air shelf and focus bell (audio thread, DepthStage.h)
@@ -518,6 +572,8 @@ struct ProgAudioClip {
   // the frame it applies to next: switches between the two crossfade.
   mutable double rtMix = 0;
   mutable int64_t rtMixAt = -(int64_t{1} << 62);
+  // K-321: its Track Receipt slot (renderAudioClips; the thread that renders the clip's channel).
+  mutable tap::SlotCache tapSlot;
 };
 
 // Adds a channel's audio clips to L/R for block samples [from, from + len),
@@ -547,6 +603,9 @@ struct ProgChannel {
   // the track's render): frame k plays at song sample k, in song mode, instead of an instrument.
   SamplePtr frozen;
   double frozenDelay = 0;  // frames (engine rate) the render plays late: the frozen effects' latency, compensated
+  // K-94: on the channel the builder adds for the video: its sound, and the song sample its first picture is on.
+  std::shared_ptr<VideoSoundPlayer> video;
+  int64_t videoStart = 0;
   // K-87: the instrument is unloaded (frozen, covered by a frozen track, hibernating): notes played
   // by hand are held until a build loads it; `asleep` (hibernating): the song's notes are held too.
   bool unloaded = false, asleep = false;
@@ -586,6 +645,7 @@ struct ProgChannel {
   mutable bool liveMoved = false;
   bool controller = false;     // instrument has control outputs
   bool stripLinked = false;    // a link drives volume, pan or mute
+  int latency = 0;             // K-471 P2: the instrument's latency the build compensated (compileGraph)
   mutable float modVolume = 0.78f, modPan = 0;  // (audio thread)
   mutable GainSteps steps;     // K-317: strip gains per control block of a stepped block (audio thread)
   mutable bool modMuted = false;
@@ -618,6 +678,15 @@ struct ProgChannel {
   // moves it, and its value now (audio thread).
   bool sustain = false, sustainMoves = false;
   mutable bool sustainLive = false;
+  // GitHub #109: the channel's MIDI controllers (Channel::midiCc).
+  struct Cc {
+    uint8_t cc = 0;
+    float base = 0;
+    mutable float live = 0;
+    bool moves = false;          // automation or a link moves it (one that nothing moves is not sent)
+    int from = -1, fromCc = -1;  // a layer's controller, for the channels it plays: that channel, and its entry
+  };
+  std::vector<Cc> cc;  // (every entry of the channel, then those of the layers above it)
 };
 
 
@@ -635,6 +704,8 @@ struct ProgInput {
 
 struct ProgSlot {
   std::shared_ptr<EffectRuntime> rt;
+  BedFx bedMode = BedFx::None;  // K-480 S6a: on a bed track with surround on (else None)
+  std::shared_ptr<BedDelay> bedDelay;  // K-480 S6a: BedFx::Bypassed with latency: the bed's delay
   PluginState plugin;
   ChannelAux aux;  // pack effects (see packs::prepareAux)
   mutable bool enabled = true;  // (audio thread when linked)
@@ -651,6 +722,10 @@ struct ProgSlot {
   // GitHub #66: a built-in effect that rests by the same rule (restsWhenStopped(); hostedRest is
   // set too). A hosted one asks its plugin (Effect::restsWhenFaint).
   bool builtinRest = false;
+  // K-546: a hosted plugin that may also rest while the transport plays, by the K-64 rule on exact
+  // silence (its side input silent too) over Effect::restFramesNow (its reported tail and a hold).
+  // Not a send, return, controller or bus (as restFrames).
+  bool playRest = false;
   int sendTo = -1;           // send effects: destination mixer index
   int busSend = -1;          // audio bus written by a bus send
   int busRecv = -1;          // audio bus read by a bus return
@@ -678,6 +753,34 @@ struct ProgRoom {
 inline float roomPan(float pan, float w) { return w == 1.0f ? pan : std::clamp(pan * w, -1.0f, 1.0f); }
 inline float roomSep(float sep, float w) { return w == 1.0f ? sep : std::clamp((1.0f + sep) * w - 1.0f, -1.0f, 1.0f); }
 
+// K-480: one send of a placed track into a bed: its panner and the place it was last aimed at
+// (audio thread only; the panner is configured there too, so a build never touches it).
+struct BedSend {
+  spatial::Panner pan;
+  float az = 0, spread = 0, sub = 0;
+  spatial::Layout layout = spatial::Layout::Stereo;
+  spatial::Centre centre = spatial::Centre::All;
+  double sampleRate = 0, lfeHz = 0;
+  bool primed = false;  // targets set once (the first block takes them at once)
+};
+
+// K-480: a track's surround audio state, made by the builder (UI thread) and kept from build to build
+// by track id: a placed track's panners (one per send into a bed), a bed track's bed (the Master with a
+// surround layout, or a surround bus) and scratch for the sends it pulls. Fixed size: nothing grows.
+struct SurroundState {
+  static constexpr int kSends = 4;  // a placed track's sends into beds (more: it stays stereo)
+  BedSend send[kSends];
+  float bed[spatial::kMaxBed][kEngineMaxBlock] = {};
+  float tmpL[kEngineMaxBlock] = {}, tmpR[kEngineMaxBlock] = {};
+  // K-480 S6a (a bed track): the dry bed of a slot mixed in part; the strip EQ on C/LFE and the surround
+  // pairs (MixerRuntime::eq has L/R).
+  float dry[spatial::kMaxBed][kEngineMaxBlock] = {};
+  StripEqState eqBed[3];
+  float gain = 0;  // a bed track's fader on its bed (ramped)
+  int64_t stamp = -1;  // the engine block whose bed this holds (a bed left out of a block is not read)
+  bool gainPrimed = false;
+};
+
 struct ProgMixer {
   size_t room = 0;      // K-224: Program::rooms index
   float roomW = 1.0f;   // K-224: the room's width (1: as the track says)
@@ -690,6 +793,12 @@ struct ProgMixer {
   mutable StripEqSettings eq;  // strip EQ (MixerTrack::eqGain/eqFreq/eqQ); linked bands change it (audio thread)
   mutable float depth = 0;     // Stage distance (MixerTrack::depth); a link changes it (audio thread)
   mutable float focus = 0;     // Stage focus (MixerTrack::focus); a link changes it (audio thread)
+  // K-480: surround. `placed`: panned into its destinations' beds at `az` (degrees, 0 front, + right)
+  // with `spread` and the Sub send `sub` (links change them on the audio thread); `bed`: a bed track (the
+  // Master of a surround layout, or a surround bus). Both false with no layout: the stereo path, as ever.
+  bool placed = false, bed = false;
+  mutable float az = 0, spread = 0, sub = 0;
+  std::shared_ptr<SurroundState> surr;
   mutable float macroLive[kLayerMacros] = {};  // K-245: the track's macro knobs (automation and links move them)
   uint8_t xfSide = 0;  // K-100: the crossfader side of the clip grid track playing into it (0 none, 1 A, 2 B)
   // K-142 (0.7.8 follow-up): the indices of `slots` that hold an effect (a runtime): the rest are
@@ -747,6 +856,7 @@ struct ProgLink {
     MixDepth,                      // Stage distance (MixerTrack::depth)
     MixFocus,                      // Stage focus (MixerTrack::focus)
     ChanSustain,                   // the channel's sustain pedal (ChannelParam::Sustain)
+    ChanCc,                        // a MIDI controller of the channel (param = index into ProgChannel::cc)
     ChanTranspose,                 // K-411: per-channel semitone transpose (ChannelParam::Transpose)
     MixMacro,                      // K-245: a mixer track's macro (param = the macro)
     LfoSetting,                    // K-247: a board LFO's own setting (fx = the LFO, param = lfo::LfoParam)
@@ -755,7 +865,10 @@ struct ProgLink {
     SongMasterPitch,               // 0.7.9: master pitch (SongParam::MasterPitch, semitones)
     SongGrooveAccent,              // 0.7.9: groove accent depth (SongParam::GrooveAccent, 0..1)
     SongXfade,                     // K-100: the Pads view's crossfader (0..1)
-    SongMacro                      // K-100: a performance macro (param = the macro)
+    SongMacro,                     // K-100: a performance macro (param = the macro)
+    MixAzimuth,                    // K-480: a placed track's direction (MixerParam::Azimuth, degrees)
+    MixSpread,                     // K-480: its spread (MixerParam::Spread, 0..1)
+    MixSubSend                     // K-480: its Sub send (MixerParam::SubSend, 0..1)
   };
   // source: a channel instrument (srcChannel) or a mixer slot (srcMixer, srcSlot); K-169: a
   // channel's macro (srcChannel = the channel, srcMacro = the macro); K-245: a mixer track's macro
@@ -802,8 +915,12 @@ struct ProgLfo {
   int quantise = 0;
   uint32_t roll = 0;
   // Its own settings (lfo::LfoParam order: depth, offset, phase, smooth, rate Hz, rate note,
-  // character), live: links and automation write them (applyLinkValue, LfoSetting).
-  mutable float live[7] = {1, 0, 0, 0, 1, 5, 0.5f};
+  // character; K-476 M2: attack, decay, sustain, release), live: links and automation write them
+  // (applyLinkValue, LfoSetting).
+  mutable float live[lfo::kLfoLiveParams] = {1, 0, 0, 0, 1, 5, 0.5f, 5, 300, 0.6f, 400};
+  // K-476 M2: an Envelope's switches (its times are live[7..10]).
+  bool legato = false;
+  float velAmount = 0;
   mutable float value = 0;  // this control block's output
   std::shared_ptr<LfoRuntime> rt;
 };
@@ -913,6 +1030,11 @@ struct ProgGraph {
   std::vector<std::vector<int>> dependents;  // tasks unblocked when a task completes
   std::vector<int> serial;                   // single-thread order (channels by index, then mixer order)
   std::vector<uint8_t> mainOnly;             // per task: must run on the audio thread (worker 0)
+  // K-474 I-5 (critical path first): the tasks without predecessors in the order the ready queue starts
+  // with, heaviest remaining path first; `dependents` lists are in the same order. Only the order work
+  // is handed out in follows it: what each task computes and the order inputs are summed do not.
+  std::vector<int> seedOrder;
+  std::vector<double> priority;  // per task: its longest weighted path to the output (0: absent)
   // Audio-thread scratch for task handout, sized here (UI thread).
   std::unique_ptr<std::atomic<int>[]> pending, ready;
 };
@@ -938,8 +1060,13 @@ struct MetronomeBeat {
 MetronomeBeat metronomeBeat(const Program* p, const ProgPattern* pat, bool song, Tick first);
 
 struct Program {
+  // K-471 P2: this Program's number among every Program built in the process (later builds have higher
+  // ones); parameter patches (AudioEngine::patchProgram) name the Program they are for by it.
+  uint64_t serial = 0;
   double tempo = 140;
   int ppq = kDefaultPpq;
+  std::vector<uint32_t> trackKeys;  // K-94: a key per playlist track that goes with it when tracks are inserted, deleted or moved
+  MtcSong mtc;  // K-94: the song's own timecode, for MIDI timecode out
   Tick barTicks = 384;   // the song's meter at the start (song time later follows `meter`)
   Tick beatTicks = 96;
   // K-179: the song's meter changes (built on the UI thread; the audio thread only searches it).
@@ -950,6 +1077,8 @@ struct Program {
   // to (the last song loop marker before songLoopEnd; < 0 = the song start).
   std::vector<ProgMarkerEvent> markerEvents;
   double songLoopStart = -1;
+  // K-477 H1: the song's chords and keys (ops::harmonyTimeline; empty: none), read by ProcessContext::harmony.
+  std::vector<HarmonySpan> harmony;
   std::vector<ProgChannel> channels;
   // MIDI Out delivery order: MIDI Out channels with listeners and the channels they feed, each
   // after every MIDI Out channel that feeds it (Program channel indices).
@@ -995,12 +1124,18 @@ struct Program {
   // K-224: the Stage rooms (Song::stage, Song::stageRooms), never empty; ProgMixer::room indexes it.
   std::vector<ProgRoom> rooms = std::vector<ProgRoom>(1);
   const ProgRoom& roomOf(const ProgMixer& m) const { return rooms[m.room < rooms.size() ? m.room : 0]; }
+  // K-480: the surround layout (Song::surround; Stereo: off, the engine as before), its centre rule and
+  // the Sub send's low-pass.
+  spatial::Layout layout = spatial::Layout::Stereo;
+  spatial::Centre centre = spatial::Centre::All;
+  double lfeHz = 120;
   bool hasNoteFx = false;       // some channel has note processors
   // Arrangement: automation clips, tempo map (song mode), constant map (pattern mode).
   std::vector<ProgAutoLane> autos;
   TempoMap tempoMap, flatMap;
   // Links and automation are evaluated on a fixed control-block grid.
   // (0.7.8: lfoOps, not lfos: a Chaos or Random source that moves nothing is not run, see compileLfoPass)
+  bool movesCc = false;  // automation or a link moves a channel's MIDI controller
   bool controlGrid() const { return !links.empty() || !autos.empty() || hasPatternAutos || hasMacros || hasHostBank || !lfoOps.empty(); }
   // PH-09: host macros (index = macro) and whether any is linked.
   std::vector<ProgMacro> macros;
@@ -1058,8 +1193,12 @@ struct Program {
 // K-59: the builder's first-block warm-up (setWarmUp) for a new built-in instrument or effect
 // a host of plugins keeps inside (Junction), on the preparing thread before any audio thread
 // sees it. Installed plugins are never run here; types that need no warm-up are left alone.
+// (K-471 P7: an effect the loader preloads is warmed up by preload(), so the swap's build does none.)
 void warmUpBuiltin(Generator& g, const std::string& type, const PluginState& state, const ChannelAux& aux, double sampleRate);
 void warmUpBuiltin(Effect& fx, const std::string& type, const PluginState& state, const ChannelAux& aux, double sampleRate);
+// K-471 P7: one deferred warm-up (any thread; the job's runtime is shared with nothing else meanwhile).
+// Marks the runtime warmed.
+void runWarmJob(std::shared_ptr<EffectRuntime>& rt, const PluginState& state, const ChannelAux& aux, double sampleRate);
 // K-142 (0.7.8, tests): the engine's resting rules for a built-in effect: K-64, seconds of exact
 // silence in and out before realtime playback leaves it out (0: never by that rule); GitHub #66,
 // whether it rests by the faint rule as the engine's own (without asking Effect::restsWhenFaint).
@@ -1077,12 +1216,34 @@ class ProgramBuilder {
   // Plugin delay compensation (Options): delays earlier paths so every input
   // of a mixing point arrives aligned. Off: latencies are reported only.
   void setPdc(bool on) { pdc_ = on; }
+  // K-474 I-5: the measured cost of channels and mixer tracks (any unit, e.g. a smoothed share of one
+  // core), by id, for the order parallel blocks hand their tasks out in (critical path first). Absent
+  // ids weigh as the lightest measured one; with none at all, every task weighs 1 (the path length).
+  // It changes the order work is handed out in, never the sound.
+  void setTaskWeights(std::map<ObjectId, double> w) { taskWeights_ = std::move(w); }
+  // Whether `now` differs from the weights last handed over enough to hand them over again: another
+  // set of ids, or any weight moved by more than `rel` of its old value (UI thread; keeps a smoothed,
+  // always-moving measure from being copied into the builder every frame).
+  static bool taskWeightsDiffer(const std::map<ObjectId, double>& sent, const std::map<ObjectId, double>& now, double rel = 0.05) {
+    if (sent.size() != now.size()) return true;
+    for (auto a = sent.begin(), b = now.begin(); a != sent.end(); ++a, ++b) {
+      if (a->first != b->first) return true;
+      const double d = a->second - b->second;
+      if ((d < 0 ? -d : d) > rel * (a->second > 0 ? a->second : 0)) return true;
+    }
+    return false;
+  }
   bool pdc() const { return pdc_; }
   // J-30: builds never wait for sample decoding (SampleCache::NonBlocking):
   // samples not decoded yet are queued and left out (silence) until a later
   // build; the caller rebuilds when SampleCache::generation() changes. Off by
   // default (offline renders and tools need every sample).
   void setAsyncSamples(bool on) { asyncSamples_ = on; }
+  // K-94: the video's own sound plays (straight into the Master), and Song mode goes on to the video's end. Off by
+  // default: a render leaves it out unless it was asked for (RenderJob::videoSound).
+  // `live`: playing never waits for the disk (a render does).
+  void setVideoSound(bool on, bool live = false) { videoSound_ = on, videoLive_ = live; }
+  std::shared_ptr<VideoSoundPlayer> videoSound() const { return video_; }  // of the last build; null: none plays
   // Instruments and effects that size their buffers in their first block get
   // that block here, on the builder's thread, before the audio thread sees
   // them. Off only in the test that proves it does not change the sound.
@@ -1111,11 +1272,39 @@ class ProgramBuilder {
   // since that build; false when it cannot (that Program is gone, a clip it
   // plays is missing): build instead.
   bool patchClipLevels(const Song& song);
+  // K-471 P2: a run of plain parameter value edits (Document::paramsOnlySince) written into the
+  // Program this builder built last, instead of a build: each write is a float of that Program and its
+  // new value, the same value a build of `song` would give it, which the audio thread stores at the
+  // start of a block (AudioEngine::patchProgram). `song` is the edited song (the song the last build
+  // played, plus these edits). False when a build is needed instead: a parameter that does more than
+  // set its own value (routing, latency, rest time, prepared data, MIDI ports, an automated or linked
+  // parameter), frozen or sleeping units, a missing object, or that Program is gone.
+  struct ParamWrite {
+    float* at = nullptr;
+    float value = 0;
+    int wakeChannel = -1;  // a channel whose resting instrument this write wakes (-1: none)
+  };
+  bool patchParams(const Song& song, const std::vector<ParamId>& ids, std::vector<ParamWrite>& out);
+  // The Program this builder built last (null when it is gone).
+  std::shared_ptr<const Program> lastProgram() const { return last_.lock(); }
+  uint64_t paramPatches() const { return paramPatches_; }
+  // The next build does not compare effect states with the Program built last (the audio thread may
+  // still be storing parameter patches into it: AudioEngine::programPatchesPending); its effects are
+  // matched by their slot ids and places only.
+  void ignorePreviousStatesOnce() { ignorePrevStates_ = true; }
   // J-196: counters (tests): builds, level patches, clip voices made / kept.
   uint64_t builds() const { return builds_; }
   uint64_t patches() const { return patches_; }
   uint64_t voicesMade() const { return voicesMade_; }
   uint64_t voicesReused() const { return voicesReused_; }
+  // K-471 P7: effects a build warmed up itself (a first block on the builder's thread; for an open the
+  // loader's preload does it, a slice at a time, so the swap's build does none).
+  uint64_t buildFxWarmUps() const { return buildFxWarmUps_; }
+  // K-471 P7 (tests): effects preload() warmed up itself (on the calling thread), not deferred.
+  uint64_t preloadFxWarmUps() const { return preloadFxWarmUps_; }
+  // K-471 P7 (tests): effects whose prepared data preload() made (only those it warms up need it there;
+  // the build prepares every effect's own).
+  uint64_t preloadFxAux() const { return preloadFxAux_; }
   // PH-09: parameters the host macros drive (index = macro, owner kNoId = not
   // linked); compiled into Program::macros by the next build.
   void setHostMacros(const std::vector<ParamId>& targets) { macroTargets_ = targets; }
@@ -1181,6 +1370,23 @@ class ProgramBuilder {
   // Creates the runtime of one item and restores its state (prepareHost), as build() would.
   // False when the plugin could not be created (unknown or unavailable type).
   bool preload(const Song& song, const PreloadItem& item);
+  // K-471 P7: an effect's first-block warm-up (a built-in type that allocates there), taken out of
+  // preload() to run on another thread (the loader's warm threads: runWarmJob). The runtime is not
+  // shared with anything yet; it reaches an audio thread only through adoptPreloaded() and a build, which
+  // the loader allows only after every job has finished (an acquire of the finished count).
+  struct WarmJob {
+    std::shared_ptr<EffectRuntime> rt;
+    PluginState state;
+    ChannelAux aux;
+    double sampleRate = 0;
+  };
+  // On: preload() queues the warm-ups of the listed built-in effects (takeWarmJobs) instead of running them.
+  void setDeferPreloadWarmUps(bool on) { deferWarm_ = on; }
+  std::vector<WarmJob> takeWarmJobs() {
+    std::vector<WarmJob> out;
+    out.swap(warmJobs_);
+    return out;
+  }
   // Takes over the runtimes `from` prepared (replacing ours with the same id); `from` is left empty.
   void adoptPreloaded(ProgramBuilder&& from);
 
@@ -1193,6 +1399,7 @@ class ProgramBuilder {
   std::map<ObjectId, std::shared_ptr<MixerRuntime>> mixers_;
   std::map<ObjectId, std::shared_ptr<depth::RoomTap>> roomTaps_;  // the Stage room sends' delay lines
   std::map<ObjectId, std::shared_ptr<depth::RoomEarly>> roomEarly_;
+  std::map<ObjectId, std::shared_ptr<SurroundState>> surr_;  // K-480: the tracks' surround state
   std::map<std::pair<ObjectId, int>, std::shared_ptr<EffectRuntime>> effects_;
   std::unordered_map<uint64_t, std::shared_ptr<EffectRuntime>> effectByUid_;  // 0.7.8: the same runtimes by EffectSlot::uid
   std::map<std::pair<ObjectId, int>, std::shared_ptr<NoteFxRuntime>> noteFx_;
@@ -1200,16 +1407,27 @@ class ProgramBuilder {
   std::map<ObjectId, std::shared_ptr<LfoRuntime>> lfos_;    // K-247: by LFO id
   std::map<std::pair<ObjectId, uint64_t>, std::shared_ptr<LfoLinkRuntime>> lfoLinks_;  // K-247: by (LFO, target)
   std::map<ObjectId, SamplePtr> frozenChannels_, frozenMixers_;  // K-87
+  void addVideoSound(const Song& song, Program& prog, std::map<ObjectId, std::shared_ptr<ChannelRuntime>>& chans);  // K-94
   std::set<ObjectId> unloadedChannels_, asleepChannels_;          // K-87
   double sampleRate_ = 44100.0;
   uint64_t originEpoch_ = 0;  // grid2-1118 (setOriginEpoch)
+  std::vector<uint64_t> trackTrace_;  // K-94: the tracks of the last build (core/TrackOrder.h) and their keys
+  std::vector<uint32_t> trackKeys_;
+  int trackArrangement_ = 0;
+  uint64_t trackEpoch_ = 0;
+  void keepTrackKeys(const Song& song);
   bool pdc_ = true;
   bool asyncSamples_ = false;
   bool warmUp_ = true;
+  bool videoSound_ = false, videoLive_ = false;                  // K-94
+  std::shared_ptr<VideoSoundPlayer> video_;  // kept from build to build while it is the same copy
+  bool deferWarm_ = false;  // K-471 P7 (setDeferPreloadWarmUps)
+  std::vector<WarmJob> warmJobs_;
   double armedSeconds_ = 0;  // K-123 (0.7.7)
   bool deferRenders_ = false, deferred_ = false, voicesPending_ = false;
   std::weak_ptr<const Program> last_;
-  uint64_t builds_ = 0, patches_ = 0, voicesMade_ = 0, voicesReused_ = 0;
+  uint64_t builds_ = 0, patches_ = 0, voicesMade_ = 0, voicesReused_ = 0, paramPatches_ = 0, buildFxWarmUps_ = 0, preloadFxWarmUps_ = 0, preloadFxAux_ = 0;
+  bool ignorePrevStates_ = false;
   // J-196: the realtime stretch voice of each audio clip (id, live area) and
   // how it plays, kept from build to build (`same`: the same sound; `inPlace`:
   // also at the same place in it, else a new `gen` restarts the stream).
@@ -1241,6 +1459,7 @@ class ProgramBuilder {
     std::shared_ptr<PdcDelay> line, old;
   };
   std::map<EdgeKey, EdgeLine> lines_;
+  std::map<ObjectId, double> taskWeights_;  // K-474 I-5
   bool built_ = false;
   // Hosted plugins whose live latency the last build used.
   struct LiveLatency {
@@ -1255,6 +1474,9 @@ class ProgramBuilder {
 // ticks, with the channel's time shift, swing mix and echo applied, plus the
 // notes of layer channels that trigger this channel.
 std::vector<NoteEv> compilePatternChannel(const Song& song, const Pattern& p, ObjectId channel);
+// Tests (K-471): how many channel rows this thread compiled (rows with neither steps nor notes are skipped), plus
+// its searches for layer channels above a row (none in a song without layers).
+uint64_t noteRowsCompiled();
 // The same for one channel's own notes only (no layer parents).
 std::vector<NoteEv> compileChannelNotes(const Song& song, const Pattern& p, const Channel& c);
 // J-138: song swing as a time warp of pattern tick `x` (steps and piano-roll notes alike):

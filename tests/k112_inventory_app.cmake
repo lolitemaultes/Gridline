@@ -1,5 +1,5 @@
-# Gridline - K-112: every window of the homes table opens where its home says, in every layout.
-#   For each layout (Studio, and the development shells of Live, Logic and Tracker) the app runs
+# Gridline - K-112: every window of the homes table opens where its home says, in Studio and Tracker.
+#   For each layout (Studio, and the development shell of Tracker) the app runs
 #   "layout inventory": every row of the homes table is checked. A window is opened in turn (by its
 #   flag or its own command) and checked where it lands (docked in its region, floating, a dialog,
 #   hosted by a part, or in the status line); a plugin editor is opened on a new channel or slot and
@@ -8,7 +8,6 @@
 #   their home means. A layout home a later phase row builds is listed as planned with that row; only
 #   the windows of later rows (and Sync review and Chat, which need a shared session) are skipped. No row may
 #   fail, and every row of every layout is accounted for.
-#   Also at 200% interface size in the Live shell (the regions keep their windows).
 #   cmake -DAPP=<gridline-app> -DDEMO=<song> -DOUT=<dir> -P k112_inventory_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -62,8 +61,4 @@ function(inventory tag layout size scale)
 endfunction()
 
 inventory(studio studio 1440x900 1)
-inventory(live live 1440x900 1)
-inventory(logic logic 1440x900 1)
 inventory(tracker tracker 1440x900 1)
-inventory(live_x2 live 2560x1600 2)
-inventory(logic_small logic 1280x800 1)

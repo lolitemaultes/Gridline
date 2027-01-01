@@ -48,7 +48,10 @@ void HashCache::load() {
   }
 }
 
-std::string HashCache::get(const std::string& path) {
+std::string HashCache::get(const std::string& path) { return find(path, true); }
+std::string HashCache::cached(const std::string& path) { return find(path, false); }
+
+std::string HashCache::find(const std::string& path, bool read) {
   if (std::string h = hashFromName(path); !h.empty()) return h;
   std::error_code ec;
   const fs::path p = safefs::toPath(path);
@@ -63,6 +66,7 @@ std::string HashCache::get(const std::string& path) {
     auto it = entries_.find(path);
     if (it != entries_.end() && it->second.size == size && it->second.mtime == mtime) return it->second.hash;
   }
+  if (!read) return "";
   const std::string h = sha256File(path);
   if (h.empty()) return "";
   std::lock_guard<std::mutex> lock(mutex_);

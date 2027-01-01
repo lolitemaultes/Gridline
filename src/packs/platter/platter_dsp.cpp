@@ -71,6 +71,7 @@
 #include "../../engine/pitch/Kernel.h"
 #include "platter.h"
 #include "platter_mixxx_scratch.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::platter {
 
@@ -372,7 +373,7 @@ class Deck {
     const double last = static_cast<double>(m.grid.beats.size()) - 1.0;
     auto F = [&](double k) {
       double c = 0;
-      if (last >= 2.0 * H) c = std::clamp(k, static_cast<double>(H), last - H) - k;
+      if (last >= 2.0 * H) c = gl::clampSafe(k, static_cast<double>(H), last - H) - k;
       double s = 0;
       for (int j = -H; j <= H; ++j) s += frameAt(m, k + c + j);
       const double mean = s / (2 * H + 1);
@@ -442,7 +443,7 @@ class Deck {
   // ---------------------------------------------------------------- transport actions
   void jump(double target) {
     if (!loaded()) return;
-    target = std::clamp(target, -srcRate() * 2, frames() + srcRate() * 2);
+    target = gl::clampSafe(target, -srcRate() * 2, frames() + srcRate() * 2);
     jumpTo_ = target;
     jumpPending_ = true;  // (the mouse loop counts the record's travel, never its jumps)
   }
@@ -1826,7 +1827,7 @@ class Deck {
         }
         const double t = motor_ && std::fabs(target) >= std::fabs(v0) ? P(DStartTime) : P(DStopTime);
         const double slope = t > 1e-4 ? std::max(unity(), std::fabs(base)) * fLen / (static_cast<double>(t) * sh_->sr) : 1e9;
-        v1 = v0 + std::clamp(target - v0, -slope, slope);
+        v1 = v0 + gl::clampSafe(target - v0, -slope, slope);
         // (stopped, the jog's scrub is the engine's rate itself, as in Mixxx: no brake curve; a
         // record still coasting faster than the scrub brakes down to it first)
         if (!motor_ && (pjFrom_ != 0.0 || pjTo_ != 0.0) && std::fabs(v0) <= std::max(std::fabs(pjFrom_), std::fabs(pjTo_)) * unity() + slope) v1 = target;
@@ -1847,7 +1848,7 @@ class Deck {
     // the read head stays on the record (a little run-out each side)
     const double lim = frames() + srcRate() * 0.5;
     if (x1 > lim || x1 < -srcRate() * 0.5) {
-      x1 = std::clamp(x1, -srcRate() * 0.5, lim);
+      x1 = gl::clampSafe(x1, -srcRate() * 0.5, lim);
       if (!scratching()) v1 = 0, motor_ = motor_ && x1 < lim;
     }
     start = q256(start);
@@ -2608,8 +2609,8 @@ class PlatterGen final : public Generator {
     }
     auto arrival = [&](int64_t ns) {
       double at = c;
-      if (live && ns > 0) at = std::clamp(static_cast<double>(ns) * sh_.sr * 1e-9 + clockOff_, c - 0.05 * sh_.sr, c);
-      lastArrival_ = std::clamp(std::max(at, lastArrival_), c - 0.05 * sh_.sr, c);
+      if (live && ns > 0) at = gl::clampSafe(static_cast<double>(ns) * sh_.sr * 1e-9 + clockOff_, c - 0.05 * sh_.sr, c);
+      lastArrival_ = gl::clampSafe(std::max(at, lastArrival_), c - 0.05 * sh_.sr, c);
       return lastArrival_;
     };
     sh_.transport = ctx.playing;

@@ -900,5 +900,59 @@ int main() {
     expect(old.channels[0].plugin.data == (tmp / "moved" / "x Samples" / "s.wav").lexically_normal().u8string(), "an old absolute name is found beside the moved project");
     fs::remove_all(tmp, ec);
   }
+  // ---- a project from another system: its full paths name no place here, so the files are looked for beside it ----
+  {
+    namespace fs = std::filesystem;
+    const fs::path tmp = fs::temp_directory_path() / ("k106_other_system_" + std::to_string(static_cast<long long>(std::hash<std::string>{}(__FILE__) % 100000)));
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    const auto file = [&](const fs::path& f) {
+      fs::create_directories(f.parent_path(), ec);
+      std::ofstream(f, std::ios::binary) << "RIFF0000WAVE";
+    };
+    file(tmp / "x Samples" / "s.wav");
+    file(tmp / "Drums" / "Kit" / "kick.wav");
+    file(tmp / "Kit" / "kick.wav");
+    file(tmp / "loop.wav");
+    file(tmp / "twice.wav");
+    file(tmp.parent_path() / (tmp.filename().u8string() + "_out.wav"));
+    // What a path of the other system looks like here.
+    const auto theirs = [](std::string rest) {
+#ifdef _WIN32
+      return "/home/me/" + rest;
+#else
+      std::replace(rest.begin(), rest.end(), '/', '\\');
+      return "C:\\Users\\me\\" + rest;
+#endif
+    };
+    const auto open = [&](const std::vector<std::string>& refs) {
+      Song s;
+      int id = 0;
+      for (const std::string& r : refs) {
+        Channel c;
+        c.id = ++id, c.name = "S", c.plugin.type = "gl.sampler", c.plugin.data = r;
+        s.channels.push_back(c);
+      }
+      resolveRelativePaths(s, tmp.u8string());
+      std::vector<std::string> out;
+      for (const Channel& c : s.channels) out.push_back(c.plugin.data);
+      return out;
+    };
+    const auto here = [&](const char* rel) { return (tmp / fs::u8path(rel)).lexically_normal().u8string(); };
+    expect(open({theirs("Music/x Samples/s.wav")})[0] == here("x Samples/s.wav"), "another system: the project's own samples folder is found beside it");
+    expect(open({theirs("Song/Drums/Kit/kick.wav")})[0] == here("Drums/Kit/kick.wav"), "another system: the most folders that fit win");
+    expect(open({theirs("loops/loop.wav")})[0] == here("loop.wav"), "another system: a file lying right beside the project is found by its name");
+    const std::vector<std::string> two = {theirs("a/twice.wav"), theirs("b/twice.wav")};
+    expect(open(two) == two, "another system: one file is never taken for two different ones");
+    const std::vector<std::string> same = open({theirs("a/twice.wav"), theirs("a/twice.wav")});
+    expect(same[0] == here("twice.wav") && same[1] == same[0], "another system: a file used twice is found for both");
+    const std::vector<std::string> none = {theirs("a/gone.wav"), theirs("a/../../" + tmp.filename().u8string() + "_out.wav")};
+    expect(open(none) == none, "another system: a file that is not there, or a path that climbs out, stays as saved");
+#ifndef _WIN32
+    expect(open({"\\\\nas\\music\\x Samples\\s.wav"})[0] == here("x Samples/s.wav"), "another system: a Windows network share");
+#endif
+    fs::remove_all(tmp, ec);
+    fs::remove(tmp.parent_path() / (tmp.filename().u8string() + "_out.wav"), ec);
+  }
   return finish();
 }

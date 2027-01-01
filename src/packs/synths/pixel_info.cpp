@@ -7,10 +7,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include "../../../third_party/stb/gridline_stb_pictures.h"
 #include "../Packs.h"
 #include "pixel.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -78,8 +80,8 @@ void pictureSize(int w, int h, int maxRows, int& outW, int& outH) {
     const double k = std::sqrt(kMaxPixels / (nw * nh));
     nw *= k, nh *= k;
   }
-  outW = std::clamp(static_cast<int>(std::lround(nw)), 1, std::min(w, kMaxColumns));
-  outH = std::clamp(static_cast<int>(std::lround(nh)), 1, std::min(h, maxRows));
+  outW = gl::clampSafe(static_cast<int>(std::lround(nw)), 1, std::min(w, kMaxColumns));
+  outH = gl::clampSafe(static_cast<int>(std::lround(nh)), 1, std::min(h, maxRows));
   while (static_cast<int64_t>(outW) * outH > kMaxPixels) outW > outH ? --outW : --outH;  // rounding up past the budget
 }
 
@@ -232,6 +234,37 @@ std::string defaultPicture() {
   return formatPicture(p);
 }
 
+// K-481: the factory presets' own pictures, drawn here (original, procedural). f(column, row) gives a level 0..1,
+// drawn centred (red = green) at gain × full brightness.
+std::string drawPicture(int w, int h, float gain, const std::function<float(int, int)>& f) {
+  Picture p;
+  p.w = w, p.h = h;
+  p.rgb.assign(static_cast<size_t>(w * h * 3), 0);
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      const float v = std::clamp(f(x, y) * gain, 0.f, 1.f);
+      uint8_t* px = &p.rgb[static_cast<size_t>((y * w + x) * 3)];
+      px[0] = px[1] = static_cast<uint8_t>(std::lround(255.f * v));
+    }
+  return formatPicture(p);
+}
+// Rows on a semitone grid: 25 log rows over 2400 cents, row 12 = the played note, row 12 - n = n semitones up.
+constexpr int kSemiRows = 25;
+inline int semi(int n) { return 12 - n; }
+// Harmonic rows: 16 rows, row 16 - k = harmonic k of the note two octaves down (row 12 = the note).
+constexpr int kHarmRows = 16;
+inline int harm(int k) { return 16 - k; }
+// A small harmonic grid for single-line voices (fewer rows, more level): 8 rows, row 8 - k = harmonic k (row 4 = the
+// note; harmonics 4 : 5 : 6 make a just major triad, 8 the octave).
+constexpr int kH8Rows = 8;
+inline int h8(int k) { return 8 - k; }
+// A deterministic hash in 0..1 for scattered pictures.
+inline float hash01(int x, int y, int seed) {
+  uint32_t h = static_cast<uint32_t>(x) * 73856093u ^ static_cast<uint32_t>(y) * 19349663u ^ static_cast<uint32_t>(seed) * 83492791u;
+  h ^= h >> 13, h *= 0x5bd1e995u, h ^= h >> 15;
+  return static_cast<float>(h & 0xffffu) / 65535.f;
+}
+
 }  // namespace
 
 PluginInfo pixelToneInfo() {
@@ -245,9 +278,90 @@ PluginInfo pixelToneInfo() {
                               lin("Max rows", "", 3, 999, 23)};
   std::vector<PluginInfo::Preset> presets = {
       {"Sweep", {}},
-      {"Slow Harmonics", {{PxScale, 2.f}, {PxLength, 3000.f}, {PxRange, 4800.f}}},
+      {"Slow Harmonics", {{PxScale, 2.f}, {PxLength, 3000.f}, {PxRange, 2400.f}}},
       {"Grain Wash", {{PxGrainy, 1.f}, {PxWiden, 1.f}, {PxLength, 2600.f}}},
   };
+  // K-481 bank (2026-12-15): presets with their own pictures. Semitone-grid presets set the span to 2400 cents and
+  // 25 rows; harmonic ones use the Harmonics scale on 16 rows. The gain in each picture is its level (Pixel Tone
+  // has no volume control), fitted to -13 LUFS on the category phrase.
+  using Pv = std::vector<std::pair<int, float>>;
+  const Pv semiGrid = {{PxRange, 2400.f}, {PxMaxHeight, 25.f}};
+  const Pv harmGrid = {{PxScale, 2.f}, {PxRange, 9600.f}, {PxMaxHeight, 16.f}};
+  const Pv h8Grid = {{PxScale, 2.f}, {PxRange, 9600.f}, {PxMaxHeight, 8.f}};
+  auto add = [&](const char* name, Pv v, const Pv& grid, std::string pic) {
+    v.insert(v.begin(), grid.begin(), grid.end());
+    presets.push_back({name, std::move(v), std::move(pic)});
+  };
+  auto rows = [](std::initializer_list<std::pair<int, float>> rs) {
+    return [rs](int, int y) {
+      for (const auto& [r, l] : rs)
+        if (y == r) return l;
+      return 0.f;
+    };
+  };
+  auto decay = [](float per, std::function<float(int, int)> f) { return [per, f](int x, int y) { return f(x, y) * std::pow(per, static_cast<float>(x)); }; };
+  // Pad
+  add("Major Glow", {{PxLoop, 1.f}, {PxWiden, 1.f}}, semiGrid, drawPicture(1, kSemiRows, 0.590f, rows({{semi(0), 1.f}, {semi(4), 0.8f}, {semi(7), 0.8f}})));
+  add("Minor Mist", {{PxLoop, 1.f}, {PxWiden, 1.f}}, semiGrid,
+      drawPicture(1, kSemiRows, 0.602f, rows({{semi(0), 1.f}, {semi(3), 0.8f}, {semi(7), 0.8f}, {semi(12), 0.4f}})));
+  add("Sus Air", {{PxLoop, 1.f}, {PxWiden, 1.f}, {PxGrainy, 1.f}, {PxLength, 3200.f}}, semiGrid,
+      drawPicture(1, kSemiRows, 0.805f, rows({{semi(0), 1.f}, {semi(5), 0.7f}, {semi(7), 0.7f}, {semi(12), 0.5f}})));
+  add("Harmonic Tide", {{PxLoop, 1.f}, {PxWiden, 1.f}, {PxLength, 3400.f}}, harmGrid, drawPicture(32, kHarmRows, 0.375f, [](int x, int y) {
+        const int k = 16 - y;
+        if (k < 2 || k > 12) return 0.f;
+        const float c = 4.f + 4.f * std::sin(static_cast<float>(x) * 0.196f);  // the bright harmonic moves up and down
+        return std::exp(-0.5f * (k - c) * (k - c) / 2.f) + (k == 4 ? 0.6f : 0.f);
+      }));
+  // Keys
+  add("Seventh Keys", {}, semiGrid, drawPicture(40, kSemiRows, 0.843f, decay(0.93f, rows({{semi(0), 1.f}, {semi(4), 0.8f}, {semi(7), 0.8f}, {semi(10), 0.6f}}))));
+  add("Octave Organ", {{PxLoop, 1.f}}, semiGrid, drawPicture(1, kSemiRows, 0.685f, rows({{semi(-12), 0.8f}, {semi(0), 1.f}, {semi(12), 0.6f}})));
+  // Pluck
+  add("Pixel Pluck", {}, h8Grid, drawPicture(20, kH8Rows, 1.000f, decay(0.87f, rows({{h8(4), 1.f}, {h8(8), 0.5f}}))));
+  add("Bright Pixel Pluck", {{PxLength, 1600.f}}, h8Grid,
+      drawPicture(18, kH8Rows, 1.000f, decay(0.83f, rows({{h8(4), 1.f}, {h8(6), 0.5f}, {h8(8), 0.7f}}))));
+  // Sequence
+  add("Rising Steps", {{PxLoop, 1.f}, {PxLength, 1800.f}}, h8Grid, drawPicture(16, kH8Rows, 1.000f, [](int x, int y) {
+        static const int seq[4] = {4, 5, 6, 8};
+        return y == h8(seq[(x / 4) % 4]) ? (x % 4 == 3 ? 0.3f : 1.f) : 0.f;
+      }));
+  add("Falling Steps", {{PxLoop, 1.f}, {PxLength, 1800.f}}, h8Grid, drawPicture(16, kH8Rows, 1.000f, [](int x, int y) {
+        static const int seq[4] = {8, 6, 5, 4};
+        return y == h8(seq[(x / 4) % 4]) ? (x % 4 == 3 ? 0.3f : 1.f) : 0.f;
+      }));
+  // Lead
+  add("Pixel Lead", {{PxLoop, 1.f}}, h8Grid, drawPicture(1, kH8Rows, 0.651f, rows({{h8(4), 1.f}, {h8(8), 0.4f}, {h8(6), 0.2f}})));
+  add("Fifth Pixel Lead", {{PxLoop, 1.f}, {PxWiden, 1.f}}, semiGrid, drawPicture(1, kSemiRows, 1.000f, rows({{semi(0), 1.f}, {semi(7), 0.7f}})));
+  // Bass
+  add("Sub Pixels", {{PxLoop, 1.f}}, h8Grid, drawPicture(1, kH8Rows, 0.999f, rows({{h8(2), 1.f}, {h8(4), 0.6f}})));
+  add("Pulse Pixels", {{PxLoop, 1.f}, {PxLength, 1400.f}}, h8Grid, drawPicture(4, kH8Rows, 1.000f, [](int x, int y) {
+        return (y == h8(2) || y == h8(4)) ? (x < 2 ? 1.f : 0.3f) * (y == h8(2) ? 1.f : 0.6f) : 0.f;
+      }));
+  // Bell
+  add("Harmonic Bell", {}, harmGrid, drawPicture(60, kHarmRows, 1.000f, decay(0.95f, rows({{harm(4), 1.f}, {harm(11), 0.6f}, {harm(14), 0.45f}}))));
+  add("Pixel Chime", {}, harmGrid, drawPicture(48, kHarmRows, 1.000f, decay(0.93f, rows({{harm(8), 1.f}, {harm(12), 0.7f}, {harm(15), 0.5f}}))));
+  // Brass & Strings
+  add("Pixel Brass", {{PxLength, 2400.f}}, harmGrid, drawPicture(120, kHarmRows, 0.452f, [](int x, int y) {
+        const int k = 16 - y;
+        if (k < 4 || k > 12) return 0.f;
+        const float open = std::min(1.f, static_cast<float>(x) / 8.f);  // the brightness opens over the first columns
+        return (k == 4 ? 1.f : 0.7f * std::max(0.f, open - 0.1f * (k - 4)));
+      }));
+  add("Pixel Strings", {{PxWiden, 1.f}, {PxLength, 2400.f}}, semiGrid, drawPicture(120, kSemiRows, 0.687f, [](int x, int y) {
+        const float swell = std::min(1.f, static_cast<float>(x) / 14.f);
+        return (y == semi(0) ? 1.f : y == semi(4) || y == semi(7) ? 0.75f : y == semi(12) ? 0.5f : 0.f) * swell;
+      }));
+  // Texture
+  add("Fifth Drone", {{PxLoop, 1.f}, {PxGrainy, 1.f}, {PxWiden, 1.f}}, semiGrid,
+      drawPicture(1, kSemiRows, 0.807f, rows({{semi(-12), 1.f}, {semi(-5), 0.7f}, {semi(0), 0.8f}})));
+  add("Pixel Scatter", {{PxLoop, 1.f}, {PxWiden, 1.f}, {PxLength, 2200.f}}, semiGrid, drawPicture(48, kSemiRows, 0.590f, [](int x, int y) {
+        const float h = hash01(x, y, 7);
+        return h > 0.7f ? (h - 0.7f) * 3.3f : 0.f;
+      }));
+  // FX
+  add("Glitch Burst", {{PxGrainy, 1.f}, {PxLength, 800.f}}, semiGrid, drawPicture(40, kSemiRows, 0.928f, [](int x, int y) {
+        const float h = hash01(x, y, 31);
+        return h > 0.75f ? 1.f - 0.015f * static_cast<float>(x) : 0.f;
+      }));
   PluginInfo p{"gl.pixeltone", "Pixel Tone", "Synth", PluginKind::Generator, std::move(q), false, std::move(presets)};
   p.editorWidth = 636;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)

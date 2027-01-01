@@ -12,6 +12,7 @@
 #include "modulation_dsp.h"
 #include "modulation_ui.h"
 #include "notefx_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation {
 
@@ -37,7 +38,7 @@ void velEditorB(EditTarget& e) {
   if (lo > hi) std::swap(lo, hi);
   auto curve = [&](double x) {
     const double y = ref ? vsRefCurve(x, centre, mul, ofs, ten) : centre + (tensionCurve(x, ten) - centre) * mul + ofs;
-    return std::clamp(y, lo, hi);
+    return gl::clampSafe(y, lo, hi);
   };
   ImGui::PushID(kType);
   dusk::Canvas cv = nfx::begin(e, kH);
@@ -79,8 +80,8 @@ void velEditorB(EditTarget& e) {
       double y0 = hm == 2 ? yv : yv - hum, y1 = hm == 0 ? yv : yv + hum;
       if (ref) y0 = hm == 2 ? yv : yv - hum * yv, y1 = hm == 0 ? yv : yv + hum * (1 - yv);
       mid[i] = ImVec2(PX(x), PY(yv));
-      top[i] = ImVec2(PX(x), PY(std::clamp(y1, lo, hi)));
-      bot[i] = ImVec2(PX(x), PY(std::clamp(y0, lo, hi)));
+      top[i] = ImVec2(PX(x), PY(gl::clampSafe(y1, lo, hi)));
+      bot[i] = ImVec2(PX(x), PY(gl::clampSafe(y0, lo, hi)));
     }
     if (hum > 0)
       for (int i = 0; i + 1 < kN; ++i) cv.dl->AddQuadFilled(top[i], top[i + 1], bot[i + 1], bot[i], theme::withAlpha(hot, 0.12f));
@@ -100,7 +101,7 @@ void velEditorB(EditTarget& e) {
     auto readout = [&]() {
       const ImGuiIO& io = ImGui::GetIO();
       const double x = std::clamp((io.MousePos.x - X0) / std::max(1.0f, X1 - X0), 0.0f, 1.0f);
-      return nfx::fmt(i18n::tr("in %.0f%%"), x * 100.0) + nfx::fmt(i18n::tr(" -> out %.0f%%"), curve(x) * 100.0) + nfx::fmt("  \xC2\xB7  Tension %.2f", e.p(pT)) +
+      return nfx::fmt(i18n::tr("in %.0f%%"), x * 100.0) + nfx::fmt(i18n::tr(" \xE2\x86\x92 out %.0f%%"), curve(x) * 100.0) + nfx::fmt("  \xC2\xB7  Tension %.2f", e.p(pT)) +
              nfx::fmt("  \xC2\xB7  Offset %+.2f", e.p(pO)) + nfx::fmt("  \xC2\xB7  Multiply %.2fx", e.p(pM, 1));
     };
     dusk::graphPad(a, t, "##curve", w0, w1, pT, pO, pM, false, readout, "vel.curve", true);
@@ -111,7 +112,9 @@ void velEditorB(EditTarget& e) {
   y += 214 + nfx::kG;
   {
     nfx::card(cv, "shape", x0, y, W, 172, "Shape");
-    if (lg::button(cv, "##reset", x0 + W - in - 100, y + 6, 100, 22, i18n::tr("Reset"), false, "Put the curve back to straight (the target stays)", hot)) {
+    const bool resetHit = lg::button(cv, "##reset", x0 + W - in - 100, y + 6, 100, 22, i18n::tr("Reset"), false, "Put the curve back to straight (the target stays)", hot);
+    nfx::a11yName(a11y::Role::Button, i18n::tr("Reset curve"));  // K-475 A8c
+    if (resetHit) {
       PluginState st = defaultPluginState(e.st->type);
       st.params[VsTarget] = e.p(VsTarget);
       st.params[VsModel] = e.p(VsModel);
@@ -133,16 +136,16 @@ void velEditorB(EditTarget& e) {
     for (int i = 0; i < (ref ? 5 : 7); ++i) lg::knob(a, t, cv, kp[i], x0 + in + cw * (i + 0.5f), y + 36, 40, kl[i], cw - 2, hot, kf[i]);
     nfx::caption(cv, x0 + in + cw * 4 + 4, y + 122, "Humanize");
     static const char* const kHm[3] = {"Subtract", "Spread", "Add"};
-    lg::seg(a, t, cv, pHm, x0 + in + cw * 4 + 4, y + 138, cw * 3 - 8, 24, kHm, 3, false, hot, false, "humanize", lg::kFValue);
+    lg::seg(a, t, cv, pHm, x0 + in + cw * 4 + 4, y + 138, cw * 3 - 4, 24, kHm, 3, false, hot, false, "humanize", lg::kFValue);
     std::string what;
     if (std::fabs(mul - 1.0) < 1e-3 && std::fabs(ofs) < 1e-3 && std::fabs(ten) < 1e-3) what = i18n::tr("Straight: notes come out as they go in");
-    else if (std::fabs(mul) < 1e-3) what = nfx::fmt(i18n::tr("Multiply 0: every note plays at %.0f%%"), std::clamp(centre + ofs, lo, hi) * 100.0);
+    else if (std::fabs(mul) < 1e-3) what = nfx::fmt(i18n::tr("Multiply 0: every note plays at %.0f%%"), gl::clampSafe(centre + ofs, lo, hi) * 100.0);
     else if (mul < 0) what = nfx::fmt(i18n::tr("Multiply %.2fx: soft and hard swap places"), mul);
     else if (mul < 1) what = nfx::fmt(i18n::tr("Multiply %.2fx: "), mul) + nfx::fmt(i18n::tr("notes pull toward %.0f%%"), centre * 100.0);
     else if (mul > 1) what = nfx::fmt(i18n::tr("Multiply %.2fx: "), mul) + nfx::fmt(i18n::tr("notes push away from %.0f%%"), centre * 100.0);
     else what = nfx::fmt(i18n::tr("Tension %.2f, offset "), ten) + nfx::fmt("%+.2f", ofs);
     cv.dl->PushClipRect(cv.p(x0 + in - 2, y + 138), cv.p(x0 + in + cw * 4 - 4, y + 162), true);
-    lg::text(cv, nullptr, 10.5f, x0 + in, y + 143, cv.c.textDim, what.c_str());
+    nfx::rowText(cv, ImGui::GetFont(), 10.5f, x0 + in, y + 138, 24, cv.c.textDim, what.c_str());
     cv.dl->PopClipRect();
   }
   pui::devItemHere(t.pid(pT), padA, padB);

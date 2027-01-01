@@ -3,7 +3,9 @@
 // Verifies 100% parameter count/range/default parity (11 + 19), editorWidth & normalization safety,
 // DSP stability/silence-in-silence-out/block-size invariance across modes & extremes, Dark + Light
 // zero-literal theme palette safety, and full UI parameter binding coverage.
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -221,6 +223,43 @@ int main() {
     const double s50 = fsref::shiftHz(0.9088073, 1, 0, 120.0, 1);
     expect(std::fabs(s50 - 50.0) < 0.02, "Freq Shifter Law 2 Fine shiftHz(0.9088073) == +50.00 Hz");
     expect(std::fabs(fsref::shiftHz(0.5, 1, 0, 120.0, 1)) < 1e-9, "Freq Shifter center pos 0.5 == 0 Hz");
+  }
+
+  // 4b. The Legacy engine's feedback never grows without end, whatever its settings; at ordinary levels the
+  // guard changes nothing (twice the input is exactly twice the output).
+  {
+    auto legacy = [](int type, float hz, float fb, float shape, double level, int seconds, double& peak) {
+      PluginState st = defaultPluginState("gl.freqshift");
+      st.params[FsModel] = 0, st.params[FsRange] = 0, st.params[FsMix] = 1;
+      st.params[FsType] = static_cast<float>(type), st.params[FsShift] = hz, st.params[FsFeedback] = fb;
+      st.params[FsShapeL] = st.params[FsShapeR] = shape;
+      auto fx = createEffect("gl.freqshift");
+      ProcessContext ctx;
+      ctx.sampleRate = 48000, ctx.tempo = 120;
+      std::vector<float> L(256), R(256), out;
+      long at = 0;
+      peak = 0;
+      for (int b = 0; b < seconds * 48000 / 256; ++b) {
+        for (size_t i = 0; i < 256; ++i, ++at) L[i] = R[i] = static_cast<float>(level * std::sin(2 * 3.14159265358979 * 60 * static_cast<double>(at) / 48000));
+        fx->process(st, ctx, L.data(), R.data(), 256);
+        for (size_t i = 0; i < 256; ++i) peak = std::isfinite(L[i]) && std::isfinite(R[i]) ? std::max({peak, std::fabs(double(L[i])), std::fabs(double(R[i]))}) : 1e99;
+        out.insert(out.end(), L.begin(), L.end());
+      }
+      return out;
+    };
+    double worst = 0, peak = 0;
+    for (int type = 0; type < 3; ++type)
+      for (float hz : {0.0f, 50.0f, 400.0f, -400.0f})
+        for (float fb : {0.7f, 0.95f, -0.95f})
+          for (float shape : {1.0f, 0.5f, 0.0f}) legacy(type, hz, fb, shape, 0.5, 3, peak), worst = std::max(worst, peak);
+    std::printf("Freq Shifter, Legacy, loudest of 108 settings with much feedback: %.3g\n", worst);
+    expect(worst < 32.0, "Freq Shifter Legacy: much feedback stays below +30 dB");
+    bool same = true;
+    for (int type = 0; type < 3; ++type) {
+      const auto one = legacy(type, 50, 0.5f, 1, 0.25, 2, peak), two = legacy(type, 50, 0.5f, 1, 0.5, 2, peak);
+      for (size_t i = 0; i < one.size(); ++i) same = same && two[i] == 2 * one[i];
+    }
+    expect(same, "Freq Shifter Legacy: ordinary feedback passes the guard untouched");
   }
 
   // 5. Editor parameter binding coverage & Dusk Grid zero-literal theme safety check (all 11 gl.geq + 19 gl.freqshift params bound).

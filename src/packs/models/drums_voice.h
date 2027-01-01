@@ -48,8 +48,9 @@ inline const float* membraneRatios() {
                                           5.131f, 5.404f, 5.412f, 5.552f, 5.693f, 5.936f, 6.155f, 6.208f};
   return r;
 }
-// Free bar ratios (stiff, sparse) for the shape morph.
-inline float barRatio(int k) { return static_cast<float>(std::pow((2.0 * k + 1.0) / 3.0, 2.0) * (k == 0 ? 1.0 : 1.0)); }
+// Free bar ratios (stiff, sparse) for the shape morph: ((2k + 3) / 3)^2 = 1, 2.78, 5.44, 9, ... (a free bar's
+// 1, 2.76, 5.40, 8.93). K-535: the series starts at 1, so Shape moves the overtones, never the fundamental.
+inline float barRatio(int k) { return static_cast<float>(std::pow((2.0 * k + 3.0) / 3.0, 2.0)); }
 
 // Curves of the drum model (0..1 control → physical value). Shared with the editor readouts.
 inline double mdFundamental(const float* p) {

@@ -9,6 +9,7 @@
 #include "core/Document.h"
 #include "core/PluginInfo.h"
 #include "core/Project.h"
+#include "core/I18n.h"
 
 using namespace gl;
 using namespace gl::devchain;
@@ -17,7 +18,8 @@ int main() {
   // 1. Height-fit scaling law & clamping
   {
     expect(std::fabs(fitScale(360.0f, 360.0f) - 1.0f) < 0.01f, "fitScale: exact 1:1 height gives 1.0");
-    expect(fitScale(180.0f, 360.0f) > 0.49f && fitScale(180.0f, 360.0f) <= 0.50f, "fitScale: half height scales to ~0.50");
+    expect(fitScale(324.0f, 360.0f) > 0.89f && fitScale(324.0f, 360.0f) <= 0.90f, "fitScale: nine tenths of the height scales to ~0.90");
+    expect(std::fabs(fitScale(180.0f, 360.0f) - 0.75f) < 0.001f, "fitScale: half the height stops at 75 % (K-631: the main knobs, or scrolling)");
     expect(std::fabs(fitScale(40.0f, 500.0f) - kMinScale) < 0.006f, "fitScale: clamps small panels to kMinScale");
     expect(std::fabs(fitScale(1200.0f, 200.0f) - kMaxScale) < 0.006f, "fitScale: clamps tall panels to kMaxScale");
     expect(fitScale(420.0f, 360.0f) > fitScale(260.0f, 360.0f), "fitScale: resizing panel taller grows scale");
@@ -124,6 +126,20 @@ int main() {
     expect(mtLoaded && mtLoaded->slots[0].plugin.type == "gl.patcherfx", "Junction FX preserved in slot 0 after round-trip");
     expect(mtLoaded && mtLoaded->slots[1].plugin.type == "gl.eq", "EQ preserved in slot 1 after round-trip");
     expect(mtLoaded && mtLoaded->slots[2].plugin.type == "gl.reverb", "Reverb preserved in slot 2 after round-trip");
+  }
+
+  // K-631: a device or knob name cut to fit loses whole characters ("Pr\xC3\xA9" -> "Pr"), never half of one
+  {
+    std::string t = "a\xC3\xA9\xE3\x83\x88\xF0\x9F\x8E\xB9";
+    i18n::dropLastChar(t);
+    expect(t == "a\xC3\xA9\xE3\x83\x88", "a 4-byte character goes as a whole");
+    i18n::dropLastChar(t);
+    expect(t == "a\xC3\xA9", "a 3-byte character goes as a whole");
+    i18n::dropLastChar(t);
+    expect(t == "a", "a 2-byte character goes as a whole");
+    i18n::dropLastChar(t);
+    i18n::dropLastChar(t);
+    expect(t.empty(), "a plain letter goes, and an empty name stays empty");
   }
 
   return finish();

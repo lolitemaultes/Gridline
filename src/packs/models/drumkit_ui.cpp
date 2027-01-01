@@ -11,10 +11,13 @@
 // The selected pad and bank are per-person view state (never in the plugin state).
 #include <cmath>
 #include <map>
+#include "../../app/GsfLive.h"
 #include "../../app/KeyLight.h"
 #include "b21_ui.h"
 #include "models.h"
 #include "../spacefx/hb2_row.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::models {
 
@@ -70,14 +73,25 @@ void padTile(App& a, const PluginTarget& t, const Canvas& cv, const PluginState&
   ImGui::PushID(pad);
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##pad", ImVec2(p1.x - p0.x, p1.y - p0.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  gsf::live::item(("pads/pad[#pad:" + std::to_string(pad + 1) + "]").c_str());  // K-482 H1
+  if (a11ytree::collecting()) {  // K-475 A8c: a pad, named by its number; what it sounds like and its key as the value
+    const bool padMuted = pf(st, drumPad(pad, DpMute)) >= 0.5f;
+    std::string v = std::string(i18n::tr(padLabel(st, pad).c_str())) + ", " + noteName(pi(st, DmBaseNote, 60) + pad);
+    if (padMuted) v += std::string(", ") + i18n::tr("muted");
+    a11ytree::node(a11y::Role::Button, std::string(i18n::tr("Pad")) + " " + std::to_string(pad + 1), v);
+    if (pad == sel) a11ytree::states(a11y::state::Selected);
+  }
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
   const int base = pi(st, DmBaseNote, 60);
   const bool muted = pf(st, drumPad(pad, DpMute)) >= 0.5f;
+  // K-535: in "Pad 1 pitched" mode every key plays pad 1 (transposed), so only pad 1's tile plays; the other
+  // tiles select their pad for editing without a sound.
+  const bool plays = pi(st, DmKeyMode, 0) != 1 || pad == 0;
   if (ImGui::IsItemActivated() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
     sel = pad;
-    a.engine.noteOn(t.owner, base + pad, 0.9f);
+    if (plays) a.engine.noteOn(t.owner, base + pad, 0.9f);
   }
-  if (ImGui::IsItemDeactivated()) a.engine.noteOff(t.owner, base + pad);
+  if (plays && ImGui::IsItemDeactivated()) a.engine.noteOff(t.owner, base + pad);
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) a.doc.setParam(t.pid(drumPad(pad, DpMute)), muted ? 0 : 1, false);
   lg::face(cv, p0, p1, pad == sel || act, hov, col);
   if (t.isChannel())
@@ -98,7 +112,9 @@ void padTile(App& a, const PluginTarget& t, const Canvas& cv, const PluginState&
   const float by = y + h - 12;
   cv.dl->AddRectFilled(cv.p(x + 8, by), cv.p(x + w - 8, by + 4), cv.c.fieldBg, cv.d(2.0f));
   cv.dl->AddRectFilled(cv.p(x + 8, by), cv.p(x + 8 + (w - 16) * lv, by + 4), muted ? cv.c.textDim : col, cv.d(2.0f));
-  if (hov) a.setHint("Pad " + std::to_string(pad + 1) + " (" + nl + ", " + name + ")   click: play and edit \xC2\xB7 right-click: mute");
+  if (hov && plays) a.setHint(keycaps::fill(i18n::N_("Pad %s (%s, %s)   click: play and edit \xC2\xB7 right-click: mute"), {std::to_string(pad + 1), nl, name}));
+  else if (hov)
+    a.setHint(keycaps::fill(i18n::N_("Pad %s (%s)   click: edit (keys play pad 1 in Pad 1 pitched mode) \xC2\xB7 right-click: mute"), {std::to_string(pad + 1), name}));
   lg::geo("btn", "pad", x, y, w, h);
   ImGui::PopID();
 }
@@ -145,7 +161,7 @@ void modeView(const Canvas& cv, const PluginState& st, int pad, float x, float y
     const float bx = xOf(hz);
     cv.dl->AddLine(ImVec2(bx, g1.y), ImVec2(bx, g1.y - gain * (g1.y - g0.y)), theme::withAlpha(col, ring), cv.d(2.5f));
     if (bend != 0 && k == 0) {
-      const float xb = xOf(std::clamp(hz * std::pow(2.0, bend / 12.0), lo, hi));
+      const float xb = xOf(gl::clampSafe(hz * std::pow(2.0, bend / 12.0), lo, hi));
       for (float xx = std::min(bx, xb); xx < std::max(bx, xb); xx += cv.d(6.0f)) cv.dl->AddLine(ImVec2(xx, g0.y + 2), ImVec2(xx + cv.d(3.0f), g0.y + 2), col, 1.5f);
       cv.dl->AddCircleFilled(ImVec2(xb, g0.y + 2), cv.d(3.0f), col);
     }
@@ -189,9 +205,11 @@ void drawDrumModel(App& a, const PluginTarget& t, float width) {
       const float px = kPad + pad + colW * (i % 4), py = y + kCapH + (i / 4) * 86;
       ImGui::PushID(p);
       lg::knob(a, t, cv, drumPad(p, DpLevel), px + 18, py + 2, 28, "", 36, padCol, [](double) { return std::string(); });
-      if (ImGui::IsItemHovered()) a.setHint(fmt("Pad %.0f level", p + 1) + "   (drag \xC2\xB7 double-click to reset \xC2\xB7 right-click for menu)");
+      gsf::live::item(("pads/pad[#pad:" + std::to_string(p + 1) + "]/level").c_str());  // GSF: the pad grid's level (the selected pad's knob is params/padNLevel)
+      if (ImGui::IsItemHovered()) a.setHint(keycaps::fill(i18n::N_("Pad %s level   (drag \xC2\xB7 double-click to reset \xC2\xB7 right-click for menu)"), {std::to_string(p + 1)}));
       lg::knob(a, t, cv, drumPad(p, DpPan), px + 18, py + 46, 24, "", 36, padCol, [](double) { return std::string(); });
-      if (ImGui::IsItemHovered()) a.setHint(fmt("Pad %.0f pan", p + 1) + "   (drag \xC2\xB7 double-click to reset \xC2\xB7 right-click for menu)");
+      gsf::live::item(("pads/pad[#pad:" + std::to_string(p + 1) + "]/pan").c_str());  // GSF: the pad grid's pan (the selected pad's knob is params/padNPan)
+      if (ImGui::IsItemHovered()) a.setHint(keycaps::fill(i18n::N_("Pad %s pan   (drag \xC2\xB7 double-click to reset \xC2\xB7 right-click for menu)"), {std::to_string(p + 1)}));
       ImGui::PopID();
       padTile(a, t, cv, st, p, sel, px + 40, py, colW - 48, 78, padCol);
     }
@@ -204,8 +222,12 @@ void drawDrumModel(App& a, const PluginTarget& t, float width) {
     const float sx = xOut + pad, sw = wOut - 2 * pad;
     for (int b = 0; b < 2; ++b) {
       const float bw = (sw - 4) * 0.5f;
-      if (lg::button(cv, b ? "##bank2" : "##bank1", sx + (bw + 4) * b, y + 118, bw, kCtl, b ? "9-16" : "1-8", bank == b, "Shows this bank of pads (view only)", masCol))
-        bank = b;
+      const bool bankHit = lg::button(cv, b ? "##bank2" : "##bank1", sx + (bw + 4) * b, y + 118, bw, kCtl, b ? "9-16" : "1-8", bank == b, "Shows this bank of pads (view only)", masCol);
+      if (a11ytree::collecting()) {  // K-475 A8c: which pads the grid shows
+        a11ytree::node(a11y::Role::Radio, std::string(i18n::tr("Pads")) + " " + (b ? "9-16" : "1-8"));
+        if (bank == b) a11ytree::states(a11y::state::Selected);
+      }
+      if (bankHit) bank = b;
     }
     k401fx::combo(a, t, cv, DmKeyMode, sx, y + 160, sw, kCtl);
     hintOver(a, cv, sx, y + 160, sw, kCtl, "Keys: one pad per key from the base note, or every key plays pad 1 transposed   (click for the list \xC2\xB7 right-click for menu)");

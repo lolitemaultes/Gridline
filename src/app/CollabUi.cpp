@@ -1,9 +1,14 @@
 // Gridline - J-111: collaboration in the app. See CollabUi.h.
+#include "../core/A11y.h"  // K-475 A9
+#include "A11yTree.h"  // K-475 A7: the top bar's collaboration controls named
+#include "RecordSetupUi.h"
+#include "../core/Motion.h"  // K-475 A1
 #include "LayoutPresets.h"
 #include "../core/ThreadName.h"
 #include "LayoutShellUi.h"
 #include "TrackerLook.h"
 #include "TrackerPages.h"
+#include "TrackerRow.h"
 #include "CollabUi.h"
 #include "CollabChatUi.h"
 #include "Keys.h"
@@ -60,11 +65,14 @@
 #include "GridlineVersion.h"
 #include "HostedUi.h"
 #include "PluginUI.h"
+#include "ButtonFace.h"
 #include "Theme.h"
+#include "VersionsUi.h"
 #include "UpdateUi.h"
 #include "Widgets.h"
 #include "RenderSheetUi.h"
 #include "../core/SemanticAnchor.h"
+#include "../core/ClampSafe.h"
 
 namespace fs = std::filesystem;
 
@@ -138,14 +146,7 @@ struct Ui {
   std::shared_ptr<NetTestJob> netTest;
   NetReport lastReport;
   bool haveReport = false;
-  // flashes of remote edits and Chat "View" targets
-  struct FlashMark {
-    double until = 0;
-    uint32_t color = 0;
-    double duration = kFlashSec;
-    int minFrame = 0;
-  };
-  std::map<std::string, FlashMark> flashes;
+  // (flashes of remote edits and Chat "View" targets: flashMarks() below)
   // avatars
   struct Tex {
     GLuint id = 0;
@@ -307,6 +308,19 @@ Ui& U() {
   return u;
 }
 
+// Flashes of remote edits and Chat "View" targets. Kept apart from Ui (K-484): every knob asks for
+// its flash, and a single-plugin file must not link the whole collaboration interface for that.
+struct FlashMark {
+  double until = 0;
+  uint32_t color = 0;
+  double duration = kFlashSec;
+  int minFrame = 0;
+};
+std::map<std::string, FlashMark>& flashMarks() {
+  static std::map<std::string, FlashMark> m;
+  return m;
+}
+
 // K-106: the Tracker's Collaboration page's dev command (CollabUiTracker.inc, at the end of this file).
 void trackerPageDev(App& a, const std::vector<std::string>& args, int frame);
 
@@ -314,6 +328,12 @@ std::string fmt1(const char* f, const std::string& a) {
   char buf[512];
   std::snprintf(buf, sizeof buf, f, a.c_str());
   return buf;
+}
+
+// K-475 A9 (dev): remote edits seen (batches of flashes), for "collab remote-edits".
+int& a11yRemoteEdits() {
+  static int n = 0;
+  return n;
 }
 
 std::string fmt2(const char* f, const std::string& a, const std::string& b) {
@@ -330,7 +350,7 @@ std::string ago(uint64_t ms, uint64_t nowMs) {
   if (s < 60) std::snprintf(b, sizeof b, tr("%d s ago"), static_cast<int>(s));
   else if (s < 3600) std::snprintf(b, sizeof b, tr("%d min ago"), static_cast<int>(s / 60));
   else if (s < 86400) std::snprintf(b, sizeof b, tr("%d h ago"), static_cast<int>(s / 3600));
-  else std::snprintf(b, sizeof b, tr("%d days ago"), static_cast<int>(s / 86400));
+  else std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(s / 86400), "%d day ago", "%d days ago").c_str());
   return b;
 }
 
@@ -386,7 +406,7 @@ void note(const std::string& t, ImU32 col = 0) { dim(t, col ? col : pal().textFa
 float formX(std::initializer_list<const char*> labels, float minX = 96.0f, float maxX = 168.0f) {
   float w = 0;
   for (const char* l : labels) w = std::max(w, ImGui::CalcTextSize(tr(l)).x);
-  return std::clamp(theme::kS2 + w + theme::kS3, minX, maxX);
+  return gl::clampSafe(theme::kS2 + w + theme::kS3, minX, maxX);
 }
 
 // Start of a window's scrolling body (Settings' "##page"): everything under
@@ -447,8 +467,8 @@ bool noticeBar(const char* id, const std::string& text, ImU32 tone, const char* 
   const bool twoRows = button && gNarrow && ImGui::CalcTextSize(text.c_str()).x + bw + 2 * theme::kS3 + 14 + theme::kS2 > w;
   const float h = ImGui::GetFrameHeight() * (twoRows ? 2.0f : 1.0f) + (twoRows ? theme::kS1 : 0.0f) + 2 * theme::kS1;
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), theme::mix(P.surface800, tone, P.dark ? 0.14f : 0.10f), theme::kRadiusLg);
-  dl->AddRect(p, ImVec2(p.x + w, p.y + h), theme::withAlpha(tone, 0.45f), theme::kRadiusLg);
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), theme::mix(P.surface800, tone, P.dark ? 0.14f : 0.10f), theme::radiusLg());
+  dl->AddRect(p, ImVec2(p.x + w, p.y + h), theme::withAlpha(tone, 0.45f), theme::radiusLg());
   ImGui::SetCursorScreenPos(ImVec2(p.x + theme::kS3, p.y + theme::kS1));
   ImGui::AlignTextToFramePadding();
   ui::StatusDot(tone);
@@ -479,6 +499,47 @@ void alignRight(float width) {
   ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x));
 }
 
+// K-534: a button label too wide for `maxW` (a collaborator's long name) on as many lines as it needs, broken at
+// spaces (a word wider than the room at a character): the button grows taller instead of cutting the name.
+std::string wrapLabel(const std::string& text, float maxW) {
+  const float pad = ImGui::GetStyle().FramePadding.x * 2;
+  auto fits = [&](const std::string& t) { return ImGui::CalcTextSize(t.c_str()).x + pad <= maxW; };
+  if (fits(text)) return text;
+  std::vector<std::string> words;
+  size_t i = 0;
+  while (i < text.size()) {
+    const size_t j = std::min(text.find(' ', i), text.size());
+    if (j > i) words.push_back(text.substr(i, j - i));
+    i = j + 1;
+  }
+  std::string out, cur;
+  auto flush = [&] {
+    if (!cur.empty()) out += (out.empty() ? "" : "\n") + cur;
+    cur.clear();
+  };
+  for (const std::string& w : words) {
+    const std::string next = cur.empty() ? w : cur + " " + w;
+    if (fits(next)) {
+      cur = next;
+      continue;
+    }
+    flush();
+    if (fits(w)) {
+      cur = w;
+      continue;
+    }
+    for (size_t k = 0; k < w.size();) {  // a word wider than the room: as many characters a line as fit
+      size_t n = 1;
+      while (k + n < w.size() && (static_cast<unsigned char>(w[k + n]) & 0xC0) == 0x80) ++n;  // (whole UTF-8 characters)
+      if (!cur.empty() && !fits(cur + w.substr(k, n))) flush();
+      cur += w.substr(k, n);
+      k += n;
+    }
+  }
+  flush();
+  return out;
+}
+
 float buttonsWidth(std::initializer_list<const char*> labels) {
   float w = 0;
   for (const char* l : labels) w += ui::TextButtonWidth(l);
@@ -498,7 +559,7 @@ void hairline(float gapAbove = theme::kS1, float gapBelow = theme::kS1) {
 float badge(App& a, ImDrawList* dl, ImVec2 pos, const char* text, ImU32 fg, ImU32 bg) {
   const float fs = theme::kFontLabel, padX = 5.0f, h = 16.0f;
   const ImVec2 ts = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, text);
-  dl->AddRectFilled(pos, ImVec2(pos.x + ts.x + 2 * padX, pos.y + h), bg, theme::kRadius);
+  dl->AddRectFilled(pos, ImVec2(pos.x + ts.x + 2 * padX, pos.y + h), bg, theme::radius());
   dl->AddText(a.fontRegular, fs, ImVec2(pos.x + padX, pos.y + (h - ts.y) * 0.5f), fg, text);
   return ts.x + 2 * padX;
 }
@@ -540,8 +601,8 @@ void safetyDigits(App& a, const std::string& code) {
   float bottom = p.y;
   for (const std::string& g : groups) {
     if (p.x > x0 && p.x + bw > x0 + avail) p = ImVec2(x0, p.y + bh + theme::kS2);
-    dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), P.field, theme::kRadius);
-    dl->AddRect(p, ImVec2(p.x + bw, p.y + bh), P.line, theme::kRadius);
+    dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), P.field, theme::radius());
+    dl->AddRect(p, ImVec2(p.x + bw, p.y + bh), P.line, theme::radius());
     const ImVec2 ts = (a.fontMonoBold ? a.fontMonoBold : a.fontMono)->CalcTextSizeA(theme::kFontLcd, 1e9f, 0, g.c_str());
     dl->AddText(a.fontMonoBold ? a.fontMonoBold : a.fontMono, theme::kFontLcd, ImVec2(p.x + (bw - ts.x) * 0.5f, p.y + (bh - ts.y) * 0.5f), P.text, g.c_str());
     bottom = p.y + bh;
@@ -562,7 +623,7 @@ std::string countdown(int64_t seconds) {
 }
 
 // Animated "..." for work in progress.
-std::string dots() { return std::string(static_cast<size_t>(static_cast<int>(ImGui::GetTime() * 3.0) % 4), '.'); }
+std::string dots() { return std::string(static_cast<size_t>(motion::dots(ImGui::GetTime(), 3.0, 4)), '.'); }  // K-475 A1
 
 // ---- avatars: the picture in a circle, or initials on the collaborator's colour
 ImTextureID avatarTexture(const std::string& jpeg, std::string* hashOut = nullptr) {
@@ -707,7 +768,7 @@ std::string describe(const Song& s, const SideOp& op) {
 // ---- controller lifetime
 Controller& ctlOf(App& a) {
   if (!a.collab) {
-    a.collab = std::make_unique<Controller>((fs::path(a.configDir()) / "collab").string());
+    a.collab.reset(new Controller((fs::path(a.configDir()) / "collab").string()));  // (App::collab has its own deleter: K-484)
     a.collab->net = netSettingsFrom(a.settings);
     a.collab->onNotice = [&a](const std::string& t, bool e) { a.notify(t, e); };
     // k078-collabplug: installed plugins as the plugin host knows them; a collaborator who connects
@@ -725,7 +786,21 @@ Controller& ctlOf(App& a) {
         uint32_t c = 0;
         if (s)
           if (PeerView* pv = s->peer(f.site)) c = pv->profile.color;
-        u.flashes[f.object] = Ui::FlashMark{u.now + kFlashSec, c, kFlashSec, 0};
+        flashMarks()[f.object] = FlashMark{u.now + kFlashSec, c, kFlashSec, 0};
+      }
+      // K-475 A9 (a11y.announceCollab, off by default): "<who> edited the playlist", once per remote edit (a batch of
+      // flashes is one edit)
+      if (!fl.empty()) ++a11yRemoteEdits();
+      if (!fl.empty() && s && a.settings.getBool("a11y.announceCollab")) {
+        std::string who;
+        if (const PeerView* pv = s->peer(fl.front().site); pv && !pv->profile.name.empty()) who = pv->profile.name;
+        if (who.empty())
+          if (const Member* m = s->member(fl.front().site)) who = m->name;
+        const std::string& o = fl.front().object;
+        const char* what = o.rfind("channels/", 0) == 0 ? tr("a channel") : o.rfind("playlist/", 0) == 0 ? tr("the playlist")
+                         : o.rfind("mixer/", 0) == 0    ? tr("a mixer track") : o.rfind("patterns/", 0) == 0 ? tr("a pattern")
+                                                        : tr("the project");
+        a11y::announcer().push(fmt2(tr("%s edited %s"), who.empty() ? std::string(tr("A collaborator")) : who, what), a.now, false, 0.0);
       }
     };
     a.collab->onRenamed = [&a](const std::string&, const std::string& after, SiteId by) {  // J-111f
@@ -906,7 +981,7 @@ void nameCaption(const char* typed, const std::string& clean, const char* ok) {
     ImGui::TextColored(theme::vec(theme::lit(P.danger)), "%s", tr("A project needs a name."));
   } else if (n > kMaxProjectNameChars) {
     char b[96];
-    std::snprintf(b, sizeof b, tr("Names are at most %d characters: the rest is left out."), static_cast<int>(kMaxProjectNameChars));
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(kMaxProjectNameChars), "Names are at most %d character: the rest is left out.", "Names are at most %d characters: the rest is left out.").c_str());
     dim(b, P.hot);
   } else {
     dim(ok, P.textFaint);
@@ -1066,7 +1141,7 @@ void projectTitle(App& a, const std::string& title, float maxW) {
     bool hovered = false, held = false;
     if (ImGui::ButtonBehavior(bb, id, &hovered, &held)) openRename(a, 1);
     if (hovered || held) {
-      dl->AddRect(bb.Min, bb.Max, P.lineStrong, theme::kRadius);
+      dl->AddRect(bb.Min, bb.Max, P.lineStrong, theme::radius());
       ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
       ui::Tooltip("Click to rename the project for everyone");
     }
@@ -1076,7 +1151,7 @@ void projectTitle(App& a, const std::string& title, float maxW) {
   const float lh = ImGui::GetTextLineHeight();
   ImGui::SetCursorScreenPos(ImVec2(p.x - pad.x, p.y - pad.y));
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, pad);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, theme::kRadius);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, theme::radius());
   ImGui::PushStyleColor(ImGuiCol_FrameBg, P.field);
   ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, P.field);
   ImGui::PushStyleColor(ImGuiCol_FrameBgActive, P.field);
@@ -1085,7 +1160,7 @@ void projectTitle(App& a, const std::string& title, float maxW) {
   ImGui::InputText("##projtitle", u.projNameBuf, sizeof u.projNameBuf, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
   const bool active = ImGui::IsItemActive(), gone = ImGui::IsItemDeactivated();
   const bool escape = gone && ::gl::keys::escapePressed();
-  dl->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), active ? P.accent : P.lineStrong, theme::kRadius, 0, active ? 1.5f : 1.0f);
+  dl->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), active ? P.accent : P.lineStrong, theme::radius(), 0, active ? 1.5f : 1.0f);
   ImGui::PopStyleColor(3);
   ImGui::PopStyleVar(2);
   ImGui::PopFont();
@@ -1172,7 +1247,7 @@ MemberStatus memberStatus(Session& s, const Member& m, const PeerView* pv, const
   }
   if (pv && pv->syncTotal > 0) {
     char b[128];
-    std::snprintf(b, sizeof b, tr("Syncing %d changes"), static_cast<int>(pv->syncTotal));
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(pv->syncTotal), "Syncing %d change", "Syncing %d changes").c_str());
     st.text = b;
     st.dot = P.accent;
     st.pulse = true;
@@ -1283,8 +1358,14 @@ void drawMember(App& a, Session& s, Hub* hub, const Member& m, float w) {
   // the row (hover, tooltip, right-click menu) under the actions
   ImGui::SetNextItemAllowOverlap();
   ImGui::InvisibleButton("##m", ImVec2(w, rowH));
+  if (a11ytree::collecting()) {  // K-475 A7: the row reads as the person, their badges and their link in words (it had no name)
+    std::string who = prof.name.empty() ? std::string(tr("(no name)")) : prof.name;
+    if (me) who += std::string(", ") + tr("you");
+    if (m.site == s.admin()) who += std::string(", ") + tr("admin");
+    a11ytree::node(a11y::Role::ListItem, who, st.text);
+  }
   const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem);
-  if (hov) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), theme::withAlpha(P.surface700, 0.6f), theme::kRadius);
+  if (hov) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), theme::withAlpha(P.surface700, 0.6f), theme::radius());
   if (ImGui::IsItemHovered()) {
     std::string tip = std::string(tr("Fingerprint")) + ": " + m.fingerprint();
     if (pv && !pv->profile.email.empty()) tip += "\n" + pv->profile.email;
@@ -1322,7 +1403,7 @@ void drawMember(App& a, Session& s, Hub* hub, const Member& m, float w) {
   // the link: lamp and words
   const float y2 = p.y + 25, lh = theme::kFontCaption;
   ImU32 dot = st.dot;
-  if (st.pulse) dot = theme::withAlpha(dot, 0.55f + 0.45f * static_cast<float>(0.5 + 0.5 * std::sin(ImGui::GetTime() * 4.0)));
+  if (st.pulse) dot = theme::withAlpha(dot, 0.55f + 0.45f * motion::pulse(ImGui::GetTime(), 4.0));  // K-475 A1
   dl->AddCircleFilled(ImVec2(x1 + 3.5f, y2 + lh * 0.5f + 1), 3.5f, dot, 16);
   theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(x1 + 12, y2), textW - 12, st.failed ? theme::lit(P.danger) : P.textDim,
                       st.text.c_str());
@@ -1931,7 +2012,7 @@ void panelStart(App& a) {
   static std::vector<std::pair<std::string, std::string>> plugs;
   if (plugsRev != a.doc.revision()) {  // (worked out again only when the project changes)
     plugsRev = a.doc.revision();
-    plugs = foreignPlugins(songToJson(a.doc.song(), false));
+    plugs = foreignPlugins(a.doc.song());  // K-471 P3: from the song, not its whole text
   }
   if (!plugs.empty()) {  // k078-collabplug: shared, but needed everywhere
     ui::BeginSection(tr("INSTALLED PLUGINS"));
@@ -2005,7 +2086,7 @@ void panelWindow(App& a) {
     int online = 1;
     for (const auto& [site, pv] : s->peers()) online += pv.connected && s->isActive(site) ? 1 : 0;
     char right[64];
-    std::snprintf(right, sizeof right, tr("%d of %d online"), online, static_cast<int>(s->activeMembers().size()));
+    std::snprintf(right, sizeof right, "%s", i18n::pluralf(online, "%d of %d online", "%d of %d online", online, static_cast<int>(s->activeMembers().size())).c_str());
     header(a, s->projectName(),  // J-111i: the name is renamed in place
            s->isAdmin() ? std::string(tr("You are the admin: you resolve conflicting changes.")) : fmt1(tr("Admin: %s"), adm ? adm->name : std::string()),
            right, online > 1 ? P.textDim : P.textFaint, true);
@@ -2020,7 +2101,10 @@ void panelWindow(App& a) {
   if (const size_t open = s->conflicts().openCount(); open > 0) {
     char b[128];
     if (open == 1) std::snprintf(b, sizeof b, "%s", s->isAdmin() ? tr("1 change needs your review") : tr("1 change awaiting the admin's review"));
-    else std::snprintf(b, sizeof b, s->isAdmin() ? tr("%d changes need your review") : tr("%d changes awaiting the admin's review"), static_cast<int>(open));
+    else std::snprintf(b, sizeof b, "%s",
+                       (s->isAdmin() ? i18n::plural(static_cast<long>(open), "%d change needs your review", "%d changes need your review")
+                                     : i18n::plural(static_cast<long>(open), "%d change awaiting the admin's review", "%d changes awaiting the admin's review"))
+                           .c_str());
     if (noticeBar("##review", b, P.hot, s->isAdmin() ? "Review..." : nullptr)) a.showSyncReview = true;
     ImGui::Dummy(ImVec2(0, theme::kS1));
   }
@@ -2141,7 +2225,7 @@ void panelWindow(App& a) {
     if (idleDays >= 30 || std::getenv("GRIDLINE_DEV_ABANDONED")) {
       ImGui::Dummy(ImVec2(0, theme::kS1));
       char b[160];
-      std::snprintf(b, sizeof b, tr("Nobody has synced with you for %d days."), std::max(idleDays, 30));
+      std::snprintf(b, sizeof b, "%s", i18n::plural(std::max(idleDays, 30), "Nobody has synced with you for %d day.", "Nobody has synced with you for %d days.").c_str());
       if (noticeBar("##abandoned", b, P.textDim, "Make it a normal project...", false)) {
         u.leaveDialog = 3;
         u.leaveErr.clear();
@@ -2326,7 +2410,7 @@ void joinWindow(App& a) {
       size_t total = 0, done = 0;
       for (const auto& [site, pv] : s->peers()) total += pv.syncTotal, done += pv.syncDone;
       char b[128];
-      std::snprintf(b, sizeof b, tr("Receiving the project: %d of %d changes"), static_cast<int>(done), static_cast<int>(total));
+      std::snprintf(b, sizeof b, "%s", i18n::pluralf(static_cast<long>(total), "Receiving the project: %d of %d change", "Receiving the project: %d of %d changes", static_cast<int>(done), static_cast<int>(total)).c_str());
       stepRow(b, P.accent, true);  // (finishJoin, every frame, opens the project once it is in)
       // 0.7.8: the bar's row is there from the start (empty until the count is known): what is
       // under it never jumps down when the first changes arrive.
@@ -2404,10 +2488,10 @@ void joinWindow(App& a) {
   ui::EndSection();
   if (u.parsedOk) {
     ui::BeginSection(tr("INVITE"));
-    const float x = formX({"Project", "From", "Fingerprint", "Expires"});
+    const float x = formX({"Project", C_("sender", "From"), "Fingerprint", "Expires"});
     label("Project", x);
     ui::TextFit(u.parsed.projectName.c_str(), ImGui::GetContentRegionAvail().x, P.text, true);
-    label("From", x);
+    label(C_("sender", "From"), x);
     ui::TextFit(u.parsed.inviterName.c_str(), ImGui::GetContentRegionAvail().x, P.text, true);
     label("Fingerprint", x);
     ImGui::PushFont(a.fontMono, theme::kFontNumber);
@@ -2452,12 +2536,12 @@ void joinWindow(App& a) {
   }
   if (!u.joinErr.empty()) statusLine(u.joinErr, P.danger, theme::lit(P.danger));
   ImGui::EndChild();
-  const float jw = std::max(96.0f, ui::TextButtonWidth("Join")), cw = ui::TextButtonWidth("Cancel##joinwin");
+  const float jw = std::max(96.0f, ui::TextButtonWidth(C_("collab session", "Join"))), cw = ui::TextButtonWidth("Cancel##joinwin");
   ui::DialogFooter(cw + theme::kS2 + jw);
   if (ui::TextButton("Cancel##joinwin", false, cw)) a.showJoin = false;
   ImGui::SameLine(0, theme::kS2);
   ImGui::BeginDisabled(!u.parsedOk || expired || !gateOk);
-  if (ui::PrimaryButton("Join", jw)) {
+  if (ui::PrimaryButton(C_("collab session", "Join"), jw)) {
     if (!c.profileReady()) {
       a.settingsTab = 11;
       a.showSettings = true;
@@ -2476,21 +2560,113 @@ void joinWindow(App& a) {
   ImGui::End();
 }
 
-// One side of a conflict: who, when, what they changed; Keep / Preview at the
-// bottom (all columns of a card end on the same line: `lines` rows of changes).
-void conflictColumn(App& a, Session& s, const ConflictTracker& ct, const ConflictObject& c, const ConflictSide& sd, float colW, int lines,
-                    bool newest, uint64_t nowMs) {
+// One side of a conflict, laid out for a column `colW` wide: the person's name (wrapped beside the avatar), the
+// "newest" tag (beside the name, or on its own line when the name leaves no room), when they changed it, the change
+// log and Keep / Preview (on one row, or two when the column is narrow). Nothing is cut off: a narrow column (the
+// Tracker's side pane) wraps its text and grows taller; a wide one keeps the one-line rows.
+struct ColumnGeo {
+  std::string who, when;
+  std::vector<std::string> lines;  // the change log (and "and N more")
+  std::vector<bool> faint;
+  float iw = 0, tagW = 0;
+  // where the name, the time and the tag go (from the column's inner left and top) and how wide they wrap
+  float nameX = 0, nameY = 0, nameWrap = 0, whenX = 0, whenY = 0, whenWrap = 0, tagX = 0, tagY = 0;
+  bool tagBesideName = false;
+  float headH = 0, bodyH = 0, btnH = 0;
+  bool btnTwoRows = false;
+  const char* keepLabel = nullptr;  // "Keep this one", or "Keep" where the column is too narrow for the whole label
+};
+
+// The widest word of a text (a wrapped line cannot be narrower without breaking it).
+float widestWord(ImFont* f, float size, const std::string& text) {
+  float w = 0;
+  size_t i = 0;
+  while (i < text.size()) {
+    const size_t j = std::min(text.find(' ', i), text.size());
+    if (j > i) w = std::max(w, f->CalcTextSizeA(size, 1e9f, 0, text.c_str() + i, text.c_str() + j).x);
+    i = j + 1;
+  }
+  return w;
+}
+
+ColumnGeo columnGeo(App& a, Session& s, const ConflictTracker& ct, const ConflictSide& sd, float colW, bool newest, uint64_t nowMs) {
+  Ui& u = U();
+  ColumnGeo g;
+  const Song& song = a.doc.song();
+  g.iw = colW - 2 * theme::kS2;
+  const PeerView* pv = s.peer(sd.site);
+  const bool approx = pv && pv->clockApprox;
+  g.who = sd.name.empty() ? std::string(tr("(no name)")) : sd.name;
+  if (sd.site == s.site()) g.who += std::string("  (") + tr("you") + ")";
+  g.when = clockTime(Hlc::msOf(sd.lastT), approx) + "  \xC2\xB7  " + ago(Hlc::msOf(sd.lastT), nowMs);
+  if (newest && u.reviewTab == 0) g.tagW = a.fontRegular->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, tr("newest")).x + 10;
+  ImFont* bold = a.fontBold;
+  ImFont* reg = a.fontRegular;
+  const float fb = theme::kFontBody, fc = theme::kFontCaption;
+  const float besideW = std::max(0.0f, g.iw - 34);  // right of the avatar
+  const float whoW = bold->CalcTextSizeA(fb, 1e9f, 0, g.who.c_str()).x;
+  // The name beside the avatar while its words fit there (with the tag after it when it fits too); else under it.
+  g.tagBesideName = g.tagW > 0 && whoW + theme::kS1 + g.tagW <= besideW;
+  const bool nameBeside = widestWord(bold, fb, g.who) <= (g.tagBesideName ? besideW - g.tagW - theme::kS1 : besideW);
+  const float nameLine = bold->CalcTextSizeA(fb, 1e9f, 0, "Ag").y;
+  g.nameX = nameBeside ? 34 : 0;
+  g.nameY = nameBeside ? 0 : 30;
+  g.nameWrap = nameBeside ? (g.tagBesideName ? besideW - g.tagW - theme::kS1 : besideW) : g.iw;
+  const float nameH = std::max(nameLine, bold->CalcTextSizeA(fb, 1e9f, g.nameWrap, g.who.c_str()).y);
+  // The time under the name: beside the avatar too while its words fit there.
+  const bool whenBeside = nameBeside && widestWord(reg, fc, g.when) <= besideW;
+  g.whenX = whenBeside ? 34 : 0;
+  g.whenWrap = whenBeside ? besideW : g.iw;
+  const float underName = nameBeside ? 18 + (nameH - nameLine) : g.nameY + nameH + 2;
+  g.whenY = whenBeside ? underName : std::max(underName, 30.0f);
+  const float whenLine = reg->CalcTextSizeA(fc, 1e9f, 0, "Ag").y;
+  const float whenH = std::max(whenLine, reg->CalcTextSizeA(fc, 1e9f, g.whenWrap, g.when.c_str()).y);
+  float bottom = g.whenY + whenH;
+  const bool tagOwnLine = g.tagW > 0 && !g.tagBesideName;
+  if (tagOwnLine) {  // the tag on its own line, under the time
+    g.tagX = g.whenX, g.tagY = bottom + 2;
+    bottom = g.tagY + 16;
+  }
+  // A card whose name and time sit beside the avatar keeps the wide card's 36 px header (each extra line adds its
+  // height); a stacked one is as tall as its parts.
+  g.headH = whenBeside && !tagOwnLine ? 36 + (nameH - nameLine) + (whenH - whenLine) : std::max(36.0f, std::ceil(bottom + 4));
+  int shown = 0;
+  for (const SideOp* op : sd.ops) {
+    if (++shown > 8) {
+      char b[64];
+      std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(sd.ops.size()) - 8, "and %d more", "and %d more").c_str());
+      g.lines.emplace_back(b);
+      g.faint.push_back(true);
+      break;
+    }
+    g.lines.push_back(describe(song, *op));
+    g.faint.push_back(ct.isResolved(*op));
+  }
+  const float sp = ImGui::GetStyle().ItemSpacing.y;
+  for (const std::string& l : g.lines) g.bodyH += ImGui::CalcTextSize(l.c_str(), nullptr, false, g.iw).y + sp;
+  if (s.isAdmin()) {
+    g.keepLabel = u.reviewTab == 0 ? i18n::N_("Keep this one") : i18n::N_("Restore this one");
+    if (ui::TextButtonWidth(g.keepLabel) > g.iw) g.keepLabel = u.reviewTab == 0 ? i18n::N_("Keep") : i18n::N_("Restore");
+    const float keepW = ui::TextButtonWidth(g.keepLabel);
+    const float prevW = std::max(ui::TextButtonWidth("Preview"), ui::TextButtonWidth("Stop preview"));
+    g.btnTwoRows = keepW + theme::kS2 + prevW > g.iw;
+    g.btnH = ImGui::GetFrameHeight() + theme::kS2 + (g.btnTwoRows ? ImGui::GetFrameHeight() + sp : 0.0f);
+  }
+  return g;
+}
+
+float columnHeight(const ColumnGeo& g, float bodyH) { return theme::kS2 + g.headH + theme::kS1 + bodyH + g.btnH + theme::kS2; }
+
+void conflictColumn(App& a, Session& s, const ConflictObject& c, const ConflictSide& sd, const ColumnGeo& g, float colW, float bodyH, bool newest) {
   Ui& u = U();
   const auto& P = pal();
-  const Song& song = a.doc.song();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float lineH = ImGui::GetTextLineHeightWithSpacing(), headH = 36, pad = theme::kS2;
-  const float bodyH = static_cast<float>(lines) * lineH, btnH = s.isAdmin() ? ImGui::GetFrameHeight() + theme::kS2 : 0.0f;
-  const float colH = pad + headH + theme::kS1 + bodyH + btnH + pad;
+  const float pad = theme::kS2;
+  const float colH = columnHeight(g, bodyH);
   const ImVec2 p = ImGui::GetCursorScreenPos();
   // the column's face first (its contents draw over it)
-  dl->AddRectFilled(p, ImVec2(p.x + colW, p.y + colH), P.dark ? theme::mix(P.surface800, P.surface900, 0.4f) : P.surface800, theme::kRadiusLg);
-  dl->AddRect(p, ImVec2(p.x + colW, p.y + colH), newest && u.reviewTab == 0 ? theme::withAlpha(P.hot, 0.55f) : P.line, theme::kRadiusLg);
+  dl->AddRectFilled(p, ImVec2(p.x + colW, p.y + colH), P.dark ? theme::mix(P.surface800, P.surface900, 0.4f) : P.surface800, theme::radiusLg());
+  dl->AddRect(p, ImVec2(p.x + colW, p.y + colH), newest && u.reviewTab == 0 ? theme::withAlpha(P.hot, 0.55f) : P.line, theme::radiusLg());
   uint32_t color = 0;
   std::string avatar;
   if (const Member* m = s.member(sd.site)) {
@@ -2505,45 +2681,36 @@ void conflictColumn(App& a, Session& s, const ConflictTracker& ct, const Conflic
     color = s.config().profile.color;
     avatar = s.config().profile.avatar;
   }
-  const float ix = p.x + pad, iw = colW - 2 * pad;
+  const float ix = p.x + pad, iw = g.iw;
   drawAvatar(a, dl, ImVec2(ix + 13, p.y + pad + 15), 13, sd.name, color, avatar, -1);
-  const PeerView* pv = s.peer(sd.site);
-  const bool approx = pv && pv->clockApprox;
-  std::string who = sd.name.empty() ? std::string(tr("(no name)")) : sd.name;
-  if (sd.site == s.site()) who += std::string("  (") + tr("you") + ")";
-  float tagW = 0;
   const char* tag = tr("newest");
-  if (newest && u.reviewTab == 0) tagW = a.fontRegular->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, tag).x + 10;
-  theme::textEllipsis(dl, a.fontBold, theme::kFontBody, ImVec2(ix + 34, p.y + pad), iw - 34 - tagW - theme::kS1, P.text, who.c_str());
-  if (tagW > 0) badge(a, dl, ImVec2(ix + iw - tagW, p.y + pad + 1), tag, theme::lit(P.hot), theme::mix(P.surface800, P.hot, P.dark ? 0.22f : 0.16f));
-  const std::string when = clockTime(Hlc::msOf(sd.lastT), approx) + "  \xC2\xB7  " + ago(Hlc::msOf(sd.lastT), nowMs);
-  theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(ix + 34, p.y + pad + 18), iw - 34, P.textDim, when.c_str());
-  dl->AddLine(ImVec2(ix, p.y + pad + headH), ImVec2(ix + iw, p.y + pad + headH), P.line);
-  // that side's change log for the object, oldest first
-  ImGui::SetCursorScreenPos(ImVec2(ix, p.y + pad + headH + theme::kS1));
+  dl->AddText(a.fontBold, theme::kFontBody, ImVec2(ix + g.nameX, p.y + pad + g.nameY), P.text, g.who.c_str(), nullptr, g.nameWrap);
+  const ImU32 tagBg = theme::mix(P.surface800, P.hot, P.dark ? 0.22f : 0.16f);
+  if (g.tagW > 0)
+    badge(a, dl, g.tagBesideName ? ImVec2(ix + iw - g.tagW, p.y + pad + 1) : ImVec2(ix + g.tagX, p.y + pad + g.tagY), tag, theme::lit(P.hot), tagBg);
+  dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(ix + g.whenX, p.y + pad + g.whenY), P.textDim, g.when.c_str(), nullptr, g.whenWrap);
+  dl->AddLine(ImVec2(ix, p.y + pad + g.headH), ImVec2(ix + iw, p.y + pad + g.headH), P.line);
+  // that side's change log for the object, oldest first (wrapped to the column)
+  ImGui::SetCursorScreenPos(ImVec2(ix, p.y + pad + g.headH + theme::kS1));
   ImGui::BeginGroup();
-  int shown = 0;
-  for (const SideOp* op : sd.ops) {
-    if (++shown > 8) {
-      char b[64];
-      std::snprintf(b, sizeof b, tr("and %d more"), static_cast<int>(sd.ops.size()) - 8);
-      ImGui::TextColored(theme::vec(P.textFaint), "%s", b);
-      break;
-    }
-    const std::string line = describe(song, *op);
-    ui::TextFit(line.c_str(), iw, ct.isResolved(*op) ? P.textFaint : P.text);
-  }
+  ImGui::PushTextWrapPos(ix + iw - ImGui::GetWindowPos().x + ImGui::GetScrollX());
+  for (size_t i = 0; i < g.lines.size(); ++i)
+    ImGui::TextColored(theme::vec(g.faint[i] ? P.textFaint : P.text), "%s", g.lines[i].c_str());
+  ImGui::PopTextWrapPos();
   ImGui::EndGroup();
   if (s.isAdmin()) {
-    ImGui::SetCursorScreenPos(ImVec2(ix, p.y + pad + headH + theme::kS1 + bodyH + theme::kS2));
+    ImGui::SetCursorScreenPos(ImVec2(ix, p.y + pad + g.headH + theme::kS1 + bodyH + theme::kS2));
     ImGui::PushID(static_cast<int>(sd.site & 0x7fffffff));
-    if (ui::PrimaryButton(u.reviewTab == 0 ? "Keep this one" : "Restore this one")) {
+    if (ui::PrimaryButton(g.keepLabel)) {
       if (s.previewing()) s.endPreview();
       std::string err;
       if (!s.resolve(c.object, sd.site, &err)) a.notify(err, true);
     }
     const bool songObject = c.object.rfind("song", 0) == 0;  // (the project's name has nothing to hear)
-    if (songObject) ImGui::SameLine(0, theme::kS2);
+    if (songObject) {
+      if (g.btnTwoRows) ImGui::SetCursorScreenPos(ImVec2(ix, ImGui::GetCursorScreenPos().y));
+      else ImGui::SameLine(0, theme::kS2);
+    }
     const bool previewingThis = s.previewing() && u.previewObject == c.object && u.previewSite == sd.site;
     if (songObject && ui::TextButton(previewingThis ? "Stop preview" : "Preview", previewingThis, 0, "Hear and see this side for a moment (not saved, not sent)")) {
       if (previewingThis) {
@@ -2622,9 +2789,10 @@ void reviewWindow(App& a) {
     ImGui::SameLine(0, theme::kS2);
     for (const auto& [site, name] : people) {
       ImGui::PushID(static_cast<int>(site & 0x7fffffff));
-      const std::string l = fmt1(tr("Keep all of %s's"), name);
+      std::string l = fmt1(tr("Keep all of %s's"), name);
       if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(l.c_str()).x + 2 * ImGui::GetStyle().FramePadding.x) ImGui::NewLine();
-      if (ui::TextButton(l.c_str())) {
+      l = wrapLabel(l, ImGui::GetContentRegionAvail().x);  // a long name: the button takes two lines or more
+      if (ui::TextButton((l + "##keepall").c_str())) {
         for (const ConflictObject* c : ct.open()) s->resolve(c->object, site);
       }
       ImGui::PopID();
@@ -2645,6 +2813,7 @@ void reviewWindow(App& a) {
     if (ImGui::GetContentRegionAvail().x < buttonsWidth({"Keep newest", "Keep oldest"})) ImGui::NewLine();
     if (ui::TextButton("Keep newest")) keepBy(true);
     ImGui::SameLine(0, theme::kS2);
+    if (ImGui::GetContentRegionAvail().x < ui::TextButtonWidth("Keep oldest")) ImGui::NewLine();  // (a narrow window: one under the other)
     if (ui::TextButton("Keep oldest")) keepBy(false);
     ImGui::Dummy(ImVec2(0, theme::kS1));
   }
@@ -2662,30 +2831,46 @@ void reviewWindow(App& a) {
     {  // the card's title: what was changed, how many sides
       const std::string title = objectName(song, c->object);
       char right[48];
-      std::snprintf(right, sizeof right, tr("%d versions"), static_cast<int>(sides.size()));
+      std::snprintf(right, sizeof right, "%s", i18n::plural(static_cast<long>(sides.size()), "%d version", "%d versions").c_str());
       const float rw = ImGui::CalcTextSize(right).x;
       ImGui::PushFont(a.fontBold, theme::kFontBody);
-      ui::TextFit(title.c_str(), std::max(40.0f, ImGui::GetContentRegionAvail().x - rw - theme::kS3), P.text);
+      const bool oneLine = ImGui::CalcTextSize(title.c_str()).x + theme::kS3 + rw <= ImGui::GetContentRegionAvail().x;
+      if (oneLine) {
+        ImGui::TextColored(theme::vec(P.text), "%s", title.c_str());
+      } else {  // a narrow card: the title wraps and the count goes under it
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(theme::vec(P.text), "%s", title.c_str());
+        ImGui::PopTextWrapPos();
+      }
       ImGui::PopFont();
-      ImGui::SameLine();
-      alignRight(rw);
+      if (oneLine) {
+        ImGui::SameLine();
+        alignRight(rw);
+      }
       ImGui::TextColored(theme::vec(P.textFaint), "%s", right);
     }
-    // side by side; on a narrow window the columns wrap (at least 200 px each)
+    // side by side; on a narrow window the columns wrap (at least 200 px each). The columns of a row end on
+    // the same line: each one's change log gets the row's tallest.
     size_t newestK = 0;
-    int lines = 1;
-    for (size_t k = 0; k < sides.size(); ++k) {
+    for (size_t k = 0; k < sides.size(); ++k)
       if (sides[k].lastT > sides[newestK].lastT) newestK = k;
-      lines = std::max(lines, static_cast<int>(std::min<size_t>(sides[k].ops.size(), 9)));
-    }
     const float avail = ImGui::GetContentRegionAvail().x, gap = theme::kS3;
     const int perRow = std::max(1, std::min(static_cast<int>(sides.size()), static_cast<int>((avail + gap) / (200.0f + gap))));
     const float colW = (avail - gap * static_cast<float>(perRow - 1)) / static_cast<float>(perRow);
-    for (size_t k = 0; k < sides.size(); ++k) {
-      if (k % static_cast<size_t>(perRow)) ImGui::SameLine(0, gap);
-      ImGui::PushID(static_cast<int>(k));
-      conflictColumn(a, *s, ct, *c, sides[k], colW, lines, k == newestK && sides.size() > 1, nowMs);
-      ImGui::PopID();
+    std::vector<ColumnGeo> geo;
+    for (size_t k = 0; k < sides.size(); ++k) geo.push_back(columnGeo(a, *s, ct, sides[k], colW, k == newestK && sides.size() > 1, nowMs));
+    for (size_t row = 0; row < sides.size(); row += static_cast<size_t>(perRow)) {
+      const size_t end = std::min(sides.size(), row + static_cast<size_t>(perRow));
+      float bodyH = ImGui::GetTextLineHeightWithSpacing();
+      float headH = 0, btnH = 0;
+      for (size_t k = row; k < end; ++k) bodyH = std::max(bodyH, geo[k].bodyH), headH = std::max(headH, geo[k].headH), btnH = std::max(btnH, geo[k].btnH);
+      for (size_t k = row; k < end; ++k) {
+        if (k > row) ImGui::SameLine(0, gap);
+        geo[k].headH = headH, geo[k].btnH = btnH;
+        ImGui::PushID(static_cast<int>(k));
+        conflictColumn(a, *s, *c, sides[k], geo[k], colW, bodyH, k == newestK && sides.size() > 1);
+        ImGui::PopID();
+      }
     }
     ui::EndSection();
     ImGui::PopID();
@@ -2927,6 +3112,7 @@ void leaveDialog(App& a) {
     std::string err;
     bool ok = false;
     u.leaveName = s->projectName();
+    versionsui::beforeLeave(a);  // K-472 V5: what this computer had when the sync stops
     if (kind == 1) ok = c->requestLeave(a.doc, u.leaveMode == 1 ? Controller::LeaveMode::Delete : Controller::LeaveMode::Keep, &err);
     else if (kind == 2) ok = c->requestStopSharing(a.doc, &err);
     else {
@@ -3037,7 +3223,7 @@ void cleanupDialog(App& a) {
     note(tr("Nothing to clean up: every audio file is used by the project, its history, undo or Sync review."), P.textDim);
   } else {
     char b[160];
-    std::snprintf(b, sizeof b, tr("%d files, %s"), static_cast<int>(u.unused.size()), formatBytes(u.unusedBytes).c_str());
+    std::snprintf(b, sizeof b, "%s", i18n::pluralf(static_cast<long>(u.unused.size()), "%d file, %s", "%d files, %s", static_cast<int>(u.unused.size()), formatBytes(u.unusedBytes).c_str()).c_str());
     statusLine(b, P.hot);
     ImGui::PushFont(a.fontMono, theme::kFontLabel);
     int n = 0;
@@ -3158,6 +3344,7 @@ void leaveFinished(App& a) {
     a.projectFormat = SaveFormat::Gridline;
     a.openedFrom.clear();
     a.addRecent(r.file);
+    versionsui::keptAfterLeave(a);  // K-472 V5: it goes on with the shared project's versions
     a.doc.markSaved();
     a.notify(fmt1(tr("%s is a normal project on this computer now. Nothing syncs any more."), name));
   }
@@ -3310,13 +3497,13 @@ bool fileLoading(App& a, const std::string& path, float* progress) {
 
 float flash(App& a, const std::string& object, ImU32* color) {
   if (!active(a)) return 0;
-  Ui& u = U();
-  auto it = u.flashes.find(object);
-  if (it == u.flashes.end()) return 0;
+  auto& flashes = flashMarks();
+  auto it = flashes.find(object);
+  if (it == flashes.end()) return 0;
   const double left = it->second.until - a.now;
   const bool frameKeep = it->second.minFrame > 0 && ImGui::GetFrameCount() <= it->second.minFrame;
   if (left <= 0 && !frameKeep) {
-    u.flashes.erase(it);
+    flashes.erase(it);
     return 0;
   }
   if (color) *color = it->second.color ? colorOf(it->second.color) : pal().hot;
@@ -3327,22 +3514,21 @@ float flash(App& a, const std::string& object, ImU32* color) {
 
 void triggerFlash(App& a, const std::string& object, uint32_t colorRgb, double durationSec) {
   if (!active(a) || object.empty()) return;
-  Ui& u = U();
   const double dur = durationSec > 0 ? durationSec : kFlashSec;
-  u.flashes[object] = Ui::FlashMark{a.now + dur, colorRgb & 0xFFFFFFu, dur, ImGui::GetFrameCount() + 6};
+  flashMarks()[object] = FlashMark{a.now + dur, colorRgb & 0xFFFFFFu, dur, ImGui::GetFrameCount() + 6};
 }
 
 bool hasFlash(const App& a, const std::string& object) {
   if (!active(a)) return false;
-  const Ui& u = U();
+  const auto& flashes = flashMarks();
   const int fc = ImGui::GetFrameCount();
   if (object.empty()) {
-    for (const auto& [k, fm] : u.flashes)
+    for (const auto& [k, fm] : flashes)
       if (fm.until > a.now || (fm.minFrame > 0 && fc <= fm.minFrame)) return true;
     return false;
   }
-  auto it = u.flashes.find(object);
-  return it != u.flashes.end() && (it->second.until > a.now || (it->second.minFrame > 0 && fc <= it->second.minFrame));
+  auto it = flashes.find(object);
+  return it != flashes.end() && (it->second.until > a.now || (it->second.minFrame > 0 && fc <= it->second.minFrame));
 }
 
 uint32_t memberColorRgb(const App& a, uint64_t site) {
@@ -3365,7 +3551,7 @@ void drawLoading(ImDrawList* dl, ImVec2 a0, ImVec2 b0, float progress, bool comp
   if (!compact) {
     dl->AddRectFilled(a0, b0, theme::withAlpha(P.well, 0.55f));
     // moving diagonal stripes
-    const float t = static_cast<float>(std::fmod(ImGui::GetTime() * 18.0, 16.0));
+    const float t = motion::sweep(ImGui::GetTime(), 18.0 / 16.0) * 16.0f;  // K-475 A1: still stripes under reduced motion
     const ImU32 stripe = theme::withAlpha(P.paper, P.dark ? 0.07f : 0.12f);
     for (float x = a0.x - (b0.y - a0.y) - 16 + t; x < b0.x; x += 16)
       dl->AddQuadFilled(ImVec2(x, b0.y), ImVec2(x + 8, b0.y), ImVec2(x + 8 + (b0.y - a0.y), a0.y), ImVec2(x + (b0.y - a0.y), a0.y), stripe);
@@ -3487,7 +3673,7 @@ void frame(App& a, double now) {
       u.follow = 0;
     } else if (pv->presence.playing) {
       const Tick want = static_cast<Tick>(pv->presence.songTick);
-      if (!a.engine.playing()) a.engine.play();
+      if (!a.engine.playing()) recsetupui::markQuiet(a), a.engine.play();  // K-524: a collaborator's start never asks
       if (std::fabs(static_cast<double>(a.engine.position()) - static_cast<double>(want)) > a.doc.song().ppq) a.engine.setPosition(want);
     } else if (a.engine.playing()) {
       a.engine.stop();
@@ -3900,11 +4086,13 @@ bool devCommand(App& a, const std::vector<std::string>& args, int frame, ImVec2*
   } else if (cmd == "leave") {  // collab leave keep|delete
     std::string err;
     u.leaveName = c.session() ? c.session()->projectName() : std::string();
+    versionsui::beforeLeave(a);
     if (!c.requestLeave(a.doc, arg(1) == "delete" ? Controller::LeaveMode::Delete : Controller::LeaveMode::Keep, &err))
       std::printf("collab frame %d: leave refused: %s\n", frame, err.c_str());
   } else if (cmd == "stop-sharing") {  // collab stop-sharing (admin)
     std::string err;
     u.leaveName = c.session() ? c.session()->projectName() : std::string();
+    versionsui::beforeLeave(a);
     if (!c.requestStopSharing(a.doc, &err)) std::printf("collab frame %d: stop sharing refused: %s\n", frame, err.c_str());
   } else if (cmd == "close") {  // collab close: "Close project" of the removed / stopped dialog
     a.newProject();
@@ -3934,6 +4122,13 @@ bool devCommand(App& a, const std::vector<std::string>& args, int frame, ImVec2*
     if (!c.rename(arg(1), &err)) std::printf("collab frame %d: rename failed: %s\n", frame, err.c_str());
   } else if (cmd == "demo-rename") {  // collab demo-rename "<name>": the simulated collaborator renames (--show collab-demo)
     if (u.demo && u.demo->session) u.demo->session->rename(arg(1));
+  } else if (cmd == "demo-note") {  // K-571: collab demo-note <channel name> <tick> <length> <pitch>: the simulated collaborator adds a note
+    if (u.demo && u.demo->session)
+      for (const Channel& ch : u.demo->doc.song().channels)
+        if (ch.name == arg(1)) {
+          u.demo->doc.addNote(a.curPattern, ch.id, Note(std::atoll(arg(2).c_str()), std::max<Tick>(1, std::atoll(arg(3).c_str())), std::atoi(arg(4).c_str()), 100));
+          break;
+        }
   } else if (cmd == "project-info") {  // collab project-info [rename]: the Project info window (its Shared name row, renaming there)
     a.showInfo = true;
     if (arg(1) == "rename") openRename(a, 2);
@@ -3992,6 +4187,9 @@ bool devCommand(App& a, const std::vector<std::string>& args, int frame, ImVec2*
         a.doc.addNote(a.curPattern, ch.id, Note(std::atoll(arg(2).c_str()), std::max<Tick>(1, std::atoll(arg(3).c_str())), std::atoi(arg(4).c_str()), 100));
         break;
       }
+  } else if (cmd == "remote-edits") {  // K-475 A9: collab remote-edits: the remote edits seen so far
+    std::printf("collab remote-edits %d\n", a11yRemoteEdits());
+    std::fflush(stdout);
   } else if (cmd == "edits") {  // K-106: collab edits <file>: collaborators' edit cursors as taken here
     writeFileAtomic(arg(1), editsReport(a));
   } else if (cmd == "targets") {  // K-112: collab targets <file>: each collaborator's target as received, and its name here
@@ -4024,6 +4222,15 @@ bool devCommand(App& a, const std::vector<std::string>& args, int frame, ImVec2*
         }
   } else if (cmd == "report") {  // collab report <file>
     writeFileAtomic(arg(1), devReport(a));
+  } else if (cmd == "follow") {  // collab follow: K-524 checks, "Follow their playhead" on the first other member
+    if (Session* fs = a.collab ? a.collab->session() : nullptr)
+      for (const Member& m : fs->members())
+        if (m.site != fs->site()) {
+          u.follow = m.site;
+          break;
+        }
+    std::printf("collab follow frame %d: %llu\n", frame, static_cast<unsigned long long>(u.follow));
+    std::fflush(stdout);
   } else if (cmd == "cursors") {  // collab cursors <file>: J-111d, collaborators' cursors as shown here (JSON)
     writeFileAtomic(arg(1), cursorReport(a));
   } else if (cmd == "pixel") {  // collab pixel <file>: J-111d, the colour drawn under the first shown cursor
@@ -5092,6 +5299,9 @@ float topBar(App& a, ImDrawList* dl, float rx, float top, float height) {
     ImGui::SetCursorScreenPos(ImVec2(x, top));
     ImGui::PushID(static_cast<int>(m.site & 0x7fffffff));
     if (ImGui::InvisibleButton("##chip", ImVec2(2 * r + 2, height))) a.showCollab = !a.showCollab;
+    if (a11ytree::collecting())  // K-475 A7: the person, for a screen reader (the chip had no name); others: online or not
+      a11ytree::node(a11y::Role::Button, a11y::personName(prof.name, tr("(no name)"), me ? tr("you") : ""),
+                     me ? std::string() : std::string(pv && pv->connected ? tr("online") : tr("offline")));
     if (ImGui::IsItemHovered()) {
       std::string tip = prof.name + (me ? std::string(" (") + tr("you") + ")" : std::string());
       if (!me) {
@@ -5123,6 +5333,8 @@ float topBar(App& a, ImDrawList* dl, float rx, float top, float height) {
     dl->AddText(ImVec2(b0.x + 4, b0.y + 1), theme::contrastText(P.hot), b);
     ImGui::SetCursorScreenPos(b0);
     if (ImGui::InvisibleButton("##revbadge", ImVec2(b1.x - b0.x, b1.y - b0.y))) a.showSyncReview = true;
+    if (a11ytree::collecting())  // K-475 A7: named as its tooltip, the count of changes as its value
+      a11ytree::node(a11y::Role::Button, s->isAdmin() ? tr("Changes made while apart need your review") : tr("Changes awaiting the admin's review"), b);
     if (ImGui::IsItemHovered()) ui::Tooltip(s->isAdmin() ? tr("Changes made while apart need your review") : tr("Changes awaiting the admin's review"));
   }
   // K-86 part 2: collaboration chat toggle button + unread badge (collab projects only).
@@ -5148,14 +5360,15 @@ float topBar(App& a, ImDrawList* dl, float rx, float top, float height) {
       a.showChat = !a.showChat;
       if (a.showChat) a.focusWindow = "Chat";
     }
+    if (a11ytree::collecting()) {  // K-475 A7: a toggle named as it reads, the unread count as its value
+      a11ytree::node(a11y::Role::Toggle, chatLbl, unread > 0 ? std::string(badgeBuf) : std::string());
+      if (a.showChat) a11ytree::states(a11y::state::Pressed);
+    }
     const bool hov = ImGui::IsItemHovered();
-    const ImU32 bg = a.showChat ? theme::mix(P.surface700, P.accent, 0.25f) : hov ? P.surface700 : P.surface800;
-    const ImU32 border = a.showChat ? P.accent : hov ? P.lineStrong : P.line;
-    dl->AddRectFilled(c0, c1, bg, theme::kRadius);
-    dl->AddRect(c0, c1, border, theme::kRadius, 0, 1.0f);
+    const theme::FaceLook look = ui::face::button(dl, c0, c1, theme::radius(), a.showChat, hov, ImGui::IsItemActive(), false, 0, "topBar.chat");  // K-628
     dl->AddText(a.fontRegular, theme::kFontCaption,
                 ImVec2(c0.x + 7.0f, theme::textTop(a.fontRegular, theme::kFontCaption, c0.y, btnH)),
-                a.showChat ? P.text : P.textDim, chatLbl);
+                look.text, chatLbl);
     if (unread > 0) {
       const float bh = 14.0f;
       const ImVec2 b0(c0.x + 7.0f + lblSz.x + 5.0f, std::round(c0.y + (btnH - bh) * 0.5f));
@@ -5212,7 +5425,7 @@ void projectSection(App& a) {
   label("Sharing");
   if (Session* s = session(a)) {
     char b[160];
-    std::snprintf(b, sizeof b, tr("Shared with %d people"), static_cast<int>(s->activeMembers().size()));
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(s->activeMembers().size()), "Shared with %d person", "Shared with %d people").c_str());
     ImGui::AlignTextToFramePadding();
     ui::StatusDot(P.led);
     ImGui::TextUnformatted(b);

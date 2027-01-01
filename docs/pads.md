@@ -2,19 +2,14 @@
 
 **Pads** is the performance view: a clip grid for playing a song live, with a rail beside it that shows
 what plays next and holds the crossfader, eight performance macros and the loop layers of the
-selected clip. It uses the same clip grid as the Clips layout (its look, launch keys, follow actions,
-selection, slot edits and drag and drop), and while it shows, launched clips play over the song.
+selected clip. The grid has its own launch keys, follow actions, selection, slot edits and drag and
+drop, and while it shows, launched clips play over the song.
 
 ## Where it is
 
 - **Studio**: **View > Pads**. It opens as a tab beside the Playlist and the Piano roll. Drag the tab
   out to float it, or back into that area, like any other window; a layout you saved keeps the place
   you gave it. The rail is on the right.
-- **Clips**: the clip grid is Clips' own. **Perform** in the status bar shows the **Perform** rail
-  beside it.
-- **Smooth**: the control bar's view button (the same as Clips' one) switches the main area between
-  the arrangement and the Pads; the **Window** menu names them **Arrangement** and **Pads**, with the
-  one in front checked. Smooth reopens on the one you used last.
 - **Tracker**: the **Pads** page, in the Tracker's own look, with a performer box for what plays next,
   the crossfader, the macros and the layers.
 
@@ -26,6 +21,31 @@ Performance** switch shows one or the other.
 A song with no clip grid shows **No clip grid yet** and **Make a clip grid from this song**: the song's
 parts are copied into the grid as scenes (or, with nothing to copy, an empty grid of four scenes is
 made), in one undo step.
+
+The grid stays in the Pads. The song itself does not change: the Playlist shows the same clips in the
+same places, bar 1 is still the song's first bar, the loop, markers, chords and Project End stay with
+the music, and playing, rendering or exporting the song leaves the grid out. This is the same in every
+layout and for everyone in a collaboration session.
+
+To take a grid away again, use **Remove the clip grid**: in the Pads' **More** menu (the **...** button
+at the right end of the toolbar), on a scene's right-click menu (the Tracker's Pads page), or in the
+Playlist's options menu under **Live area**. It deletes the grid's
+clips and gives the song back exactly as it was before the grid, in one undo step.
+
+Everything that reads song positions counts from the song's start, after the grid: the position
+display, the event list, MIDI and DAWproject exports, MIDI files imported into the song, scripts and
+AI assistants connected through MCP.
+
+In Studio, the Playlist's own live area (**Tools > Prepare the live area**, or a live area from an
+imported project) still shows at the start of the Playlist. **Live area > Show it in the playlist**
+turns that on or off for the song.
+
+### A song changed by Gridline 0.7.9
+
+In 0.7.9, making a grid outside Clips showed the grid's clips at the start of the Playlist and moved the
+song after them. Opened in a newer Gridline, such a song looks and plays as it should in the
+Tracker. In Studio, untick **Live area > Show it in the playlist**, or use **Remove the clip
+grid** to get the song back as it was before the grid.
 
 ## The grid
 

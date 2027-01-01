@@ -20,7 +20,14 @@ class Settings;
 
 namespace gl::theme {
 
-enum class Mode { Dark, Light, System };
+// K-475 A3: HighDark / HighLight are the high-contrast theme's two variants ("high-dark", "high-light").
+enum class Mode { Dark, Light, System, HighDark, HighLight };
+inline bool isHigh(Mode m) { return m == Mode::HighDark || m == Mode::HighLight; }
+// The same theme with its dark and light variants swapped (a high-contrast choice stays high contrast).
+inline Mode flipped(Mode m, bool nowDark) {
+  if (isHigh(m)) return m == Mode::HighDark ? Mode::HighLight : Mode::HighDark;
+  return nowDark ? Mode::Light : Mode::Dark;
+}
 
 Mode modeFromSettings(const Settings& s);
 void modeToSettings(Mode m, Settings& s);  // also keeps ui.darkTheme in step
@@ -40,6 +47,9 @@ uint32_t parseColour(const std::string& text);
 // Unknown = dark (Gridline's default look). Runs a short query: call on start,
 // on changing the setting and when the window regains focus, not per frame.
 bool systemPrefersDark();
+// K-475 A3: the desktop asks for high contrast (Windows contrast themes, macOS Increase contrast, GNOME
+// High contrast; GRIDLINE_HIGH_CONTRAST=0/1 overrides). A short query like systemPrefersDark.
+bool systemPrefersHighContrast();
 // Resolves the mode and applies palette + tweaks and the control style. The desktop is asked once
 // and then only when requerySystem is set (mode chosen, window focused again).
 void applyFromSettings(const Settings& s, bool requerySystem = false);

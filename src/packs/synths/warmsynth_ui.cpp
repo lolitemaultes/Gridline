@@ -17,6 +17,7 @@
 #include "synths_common.h"
 #include "synths_dusk_ui.h"
 #include "hdr_parts.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -154,7 +155,7 @@ void svfDisplay(const dusk::Canvas& cv, const PluginState& st, ImVec2 p0, ImVec2
   const float padX = cv.d(6.0f), padT = cv.d(20.0f), padB = cv.d(15.0f);
   const float plotW = p1.x - p0.x - padX * 2.0f, plotBot = p1.y - padB, plotTop = p0.y + padT;
   const float y0 = plotTop + (plotBot - plotTop) * 0.35f;
-  auto dbY = [&](double db) { return std::clamp(y0 - static_cast<float>(std::clamp(db, -48.0, 24.0)) * ((plotBot - plotTop) * 0.65f / 48.0f), plotTop, plotBot); };
+  auto dbY = [&](double db) { return gl::clampSafe(y0 - static_cast<float>(std::clamp(db, -48.0, 24.0)) * ((plotBot - plotTop) * 0.65f / 48.0f), plotTop, plotBot); };
   static const double kHz[3] = {100.0, 1000.0, 10000.0};
   static const char* kLbl[3] = {"100", "1k", "10k"};
   auto fx = [&](double hz) { return p0.x + padX + static_cast<float>(std::log(hz / 20.0) / std::log(1000.0)) * plotW; };
@@ -340,8 +341,8 @@ void drawWarmSynthEditor(App& a, const PluginTarget& t, float width) {
   // Title band; the two global switches in its right slot.
   if (!hdr) {
     hdr::noteOwnBand(kType);
-    duskx::titleBand(a, cv, kType, 0, 0, kW, 184);
-    duskx::toggleTone(a, t, cv, WmRing, kW - 8 - 184, 8, 88, 24, "Ring 1x2", true, colRing, 10.0f);
+    duskx::titleBand(a, cv, kType, 0, 0, kW, 208);  // K-544: room for "Ring 1x2" whole beside its pair
+    duskx::toggleTone(a, t, cv, WmRing, kW - 8 - 208, 8, 112, 24, "Ring 1x2", true, colRing, 10.0f);
     duskx::toggleTone(a, t, cv, WmChorus, kW - 8 - 88, 8, 88, 24, "Chorus", true, cols[1], 10.0f);
   }
 
@@ -374,10 +375,11 @@ void drawWarmSynthEditor(App& a, const PluginTarget& t, float width) {
     dusk::card(cv, 12, y, 548, 118);
     dusk::cardStripe(cv, 12, y, 548, cols[k]);
     duskx::powerTitleToggle(a, t, cv, WmOsc1On + k, 22, y + 9, 72, 22, name, cols[k]);
-    duskx::glyphSwitch(a, t, cv, WmOsc1Shape + k, 100, y + 9, 200, 22, kShapeGlyphs, 5, cols[k]);
-    duskx::toggleTone(a, t, cv, WmOsc1Oct1 + b, 308, y + 9, 70, 22, "+1 oct", true, cols[k], 9.6f);
-    duskx::toggleTone(a, t, cv, WmOsc1Oct2 + b, 384, y + 9, 70, 22, "+2 oct", true, cols[k], 9.6f);
-    duskx::toggleTone(a, t, cv, WmOsc1Warm + b, 460, y + 9, 90, 22, "Warm", true, cols[k], 9.6f);
+    duskx::glyphSwitch(a, t, cv, WmOsc1Shape + k, 102, y + 9, 198, 22, kShapeGlyphs, 5, cols[k]);  // K-544: 8 px from the title switch
+    // K-542/544: worded switch faces (the octave names were cut beside pairs), a group gap apart
+    duskx::toggleTone(a, t, cv, WmOsc1Oct1 + b, 308, y + 9, 70, 22, "+1 oct", false, cols[k], 9.6f);
+    duskx::toggleTone(a, t, cv, WmOsc1Oct2 + b, 386, y + 9, 70, 22, "+2 oct", false, cols[k], 9.6f);
+    duskx::toggleTone(a, t, cv, WmOsc1Warm + b, 464, y + 9, 86, 22, "Warm", false, cols[k], 9.6f);
     const bool widthUsed = shape == WsPulse || shape == WsSine;
     const auto fmtWidth = [shape](double v) {
       char s[24];
@@ -454,7 +456,6 @@ void drawWarmSynthEditor(App& a, const PluginTarget& t, float width) {
     duskx::knobCompact(a, t, cv, WmLfoRate, x + 610, y + 9, 24, "Rate", 80, colLfo, true, !on, fmtRate);
     duskx::knobCompact(a, t, cv, WmLfoDelay, x + 696, y + 9, 24, "Fade in", 80, colLfo, false, !on, [](double v) { return fmtMs(8.0 * v); });
     duskx::toggleTone(a, t, cv, WmRetrig, x + 760, y + 12, 146, 24, "Retrigger per note", true, colLfo, 9.6f);
-    duskx::tag(cv, x + 766, y + 46, on ? "pitch and filter" : "off", C.textDim);
   }
 
   // ---- audition keyboard (y 648..718)

@@ -87,7 +87,8 @@ std::string linuxPackage(const std::string& osRelease);
 std::string detectLinuxPackage(const std::string& root);
 // The installer / package of `r` for `t` (nullptr: none, offer the release page):
 //   macOS          Gridline-<v>-macos-universal.dmg
-//   Windows        Gridline-<v>-windows-<x64|arm64>-setup.exe
+//   Windows        Gridline-<v>-windows-<x64|arm64>-installer.exe (never "-setup.exe" again: Gridline 0.7.9
+//                  takes that name for itself and cannot install it, K-789)
 //   Linux deb      Gridline-<v>-linux-<amd64|arm64>.deb
 //   Linux rpm      Gridline-<v>-linux-<x86_64|aarch64>.rpm
 //   other Linux    Gridline-<v>-linux-<x86_64|aarch64>.AppImage (also when the release has no package)

@@ -11,7 +11,11 @@
 #include <tuple>
 #include <optional>
 #include "../core/Automation.h"
+#include "../core/ClipLoop.h"
 #include "../core/MarkerAreas.h"
+#include "../core/PluginStandIn.h"
+#include "../core/ReceiptDetail.h"
+#include "../core/TrackModes.h"
 #include "../core/Params.h"
 #include "../core/ReceiptHashes.h"
 #include "../core/ReceiptOrigin.h"
@@ -251,6 +255,43 @@ bool writeRenderOrigin(const Song& song, const std::string& path) {
   return writeOrigin(path, o);
 }
 
+// A static walk of the mixer route: the owner's mixer track, then every send that is not a sidechain, to
+// the master.
+std::vector<const MixerTrack*> routeOf(const Song& s, ObjectId owner) {
+  ObjectId start = kNoId;
+  bool known = false;
+  if (const Clip* c = s.clip(owner)) {
+    if (const MixerTrack* m = trackmodes::linkedMixer(s, c->track); m && trackmodes::modeOf(s, c->track) == TrackMode::Audio) start = m->id, known = true;
+    else if (const Channel* ch = s.channel(c->source)) start = ch->mixerTrack, known = true;
+  } else if (const Channel* ch = s.channel(owner)) {
+    start = ch->mixerTrack, known = true;
+  } else if (const MixerTrack* m = s.mixerTrack(owner)) {
+    start = m->id, known = true;
+  }
+  std::vector<const MixerTrack*> out, todo;
+  if (!known || s.mixer.empty()) return out;
+  std::set<ObjectId> seen;
+  const MixerTrack* first = start == kNoId ? &s.mixer[0] : s.mixerTrack(start);
+  if (!first) first = &s.mixer[0];
+  todo.push_back(first);
+  bool master = false;
+  while (!todo.empty()) {
+    const MixerTrack* t = todo.back();
+    todo.pop_back();
+    if (!seen.insert(t->id).second) continue;
+    master = master || t == &s.mixer[0];
+    out.push_back(t);
+    if (t == &s.mixer[0]) continue;
+    bool any = false;
+    for (const Send& sd : t->sends) {
+      if (sd.sidechain || sd.level <= 0) continue;
+      if (const MixerTrack* d = s.mixerTrack(sd.to)) todo.push_back(d), any = true;
+    }
+    if (!any && !master) todo.push_back(&s.mixer[0]);  // (no output: the engine's default is the master)
+  }
+  return out;
+}
+
 namespace {
 
 std::string channelWhere(const Song& s, const Channel& c) {
@@ -275,6 +316,8 @@ void mergeUses(std::vector<Use>& uses) {
       continue;
     }
     Use& x = out[it->second];
+    mergeDetail(x.detail, x.playSeconds, x.plays, u.detail, u.playSeconds, u.plays);  // K-321g
+    x.playSeconds += u.playSeconds;
     x.plays += u.plays;
     x.ranges.insert(x.ranges.end(), u.ranges.begin(), u.ranges.end());
     x.ranges = unite(x.ranges);
@@ -286,11 +329,93 @@ void mergeUses(std::vector<Use>& uses) {
   }
   uses = std::move(out);
 }
+// K-321g: the effects a sound of `owner` passes on its way to the master (routeOf): each enabled
+// effect slot of a track that is not bypassed, by category (an installed plugin by its name).
+std::vector<std::string> pathEffects(const Song& s, ObjectId owner) {
+  std::vector<std::string> out;
+  for (const MixerTrack* t : routeOf(s, owner)) {
+    if (t->disabled) continue;
+    for (const EffectSlot& sl : t->slots) {
+      if (sl.plugin.type.empty() || !sl.enabled || sl.mix <= 0) continue;
+      std::string c = effectCategory(sl.plugin.type);
+      out.push_back(c.empty() ? pluginName(sl.plugin.type) : c);
+    }
+  }
+  return out;
+}
+// K-321g: what a measured use's reads say about how it is played (ReceiptDetail.h).
+void fillDetail(Use& x, const tap::Use& u) {
+  x.playSeconds = u.outSeconds;
+  Use::Detail& d = x.detail;
+  d.chops = static_cast<int>(std::min<int64_t>(u.jumps, 1 << 30));
+  const double reads = static_cast<double>(u.jumps + u.plays);
+  d.avgRead = reads > 0 ? u.outSeconds / reads : 0.0;
+  if (u.pitched > 0) d.pitched = static_cast<int>(std::min<int64_t>(u.pitched, 1 << 30)), d.semisMin = u.semisMin, d.semisMax = u.semisMax;
+  // Speed (source seconds per song second) from the timed reads; the voices' reported ratio when
+  // none were logged. Reads shorter than 10 ms say little about the speed and are left out.
+  double back = 0, all = 0;
+  for (const tap::Segment& g : u.segments) {
+    const double out = g.outB - g.outA;
+    if (out <= 0) continue;
+    all += out;
+    if (g.srcB < g.srcA) back += out;
+    if (out < 0.01) continue;
+    const double v = std::fabs(g.srcB - g.srcA) / out;
+    d.speedMin = d.speedMax > 0 ? std::min(d.speedMin, v) : v;
+    d.speedMax = std::max(d.speedMax, v);
+  }
+  if (d.speedMax <= 0 && u.ratioMax > 0) d.speedMin = u.ratioMin, d.speedMax = u.ratioMax;
+  d.reversed = all > 0 ? back / all : 0.0;
+}
+
 std::string mixerWhere(const Song& s, const MixerTrack& m, int slot) {
   const int mi = s.mixerIndex(m.id);
   std::string w = "Mixer " + mixerTrackName(s, static_cast<size_t>(std::max(0, mi)));
   if (slot >= 0 && static_cast<size_t>(slot) < m.slots.size()) w += ", slot " + std::to_string(slot + 1) + " (" + pluginName(m.slots[static_cast<size_t>(slot)].plugin.type) + ")";
   return w;
+}
+
+// K-321f: the notes (piano roll and steps) of channel `ch` in content ticks [from, to) of pattern
+// `p`: count and length in ticks (a step lasts one step).
+void notesIn(const Song& s, const Pattern& p, ObjectId ch, Tick from, Tick to, Tick place, const TempoMap& tempo, Use::Hint& h) {
+  if (auto it = p.notes.find(ch); it != p.notes.end())
+    for (const Note& n : it->second) {
+      if (n.start < from || n.start >= to) continue;
+      const Tick a = place + (n.start - from), b = a + std::max<Tick>(1, std::min<Tick>(n.length, to - n.start));
+      ++h.notes;
+      h.noteSeconds += tempo.secondsAt(static_cast<double>(b)) - tempo.secondsAt(static_cast<double>(a));
+    }
+  if (auto st = p.steps.find(ch); st != p.steps.end()) {
+    const Tick step = std::max<Tick>(1, s.patternBarTicks(p) / std::max(1, p.stepsPerBar));
+    for (size_t i = 0; i < st->second.size(); ++i) {
+      const Tick at = static_cast<Tick>(i) * step;
+      if (!st->second[i] || at < from || at >= to) continue;
+      const Tick a = place + (at - from);
+      ++h.notes;
+      h.noteSeconds += tempo.secondsAt(static_cast<double>(a + step)) - tempo.secondsAt(static_cast<double>(a));
+    }
+  }
+}
+
+// K-321f: what channel `ch` plays, as a hint for a use Gridline cannot measure. Song mode: the
+// notes of its pattern clips as placed (loops repeat them); patterns mode: each pattern once.
+Use::Hint noteHint(const Song& s, ObjectId ch, bool songMode, const TempoMap& tempo) {
+  Use::Hint h;
+  if (!songMode) {
+    for (const Pattern& p : s.patterns) notesIn(s, p, ch, 0, s.patternLength(p), 0, tempo, h);
+    return h;
+  }
+  for (const Clip& c : s.playlist) {
+    if (c.kind != ClipKind::Pattern || c.muted) continue;
+    if (c.track >= 0 && static_cast<size_t>(c.track) < s.tracks.size() && s.tracks[static_cast<size_t>(c.track)].muted) continue;
+    const Pattern* p = s.pattern(c.pattern);
+    if (!p) continue;
+    const Tick len = std::max<Tick>(1, s.clipLength(c));
+    const LoopWindow w = clipLoopWindow(s, c);
+    for (const ClipPass& ps : loopPasses(wrapClipOffset(s, c, c.offset), len, w.len, w.from))
+      notesIn(s, *p, ch, ps.content, ps.content + ps.len, c.start + ps.at, tempo, h);
+  }
+  return h;
 }
 
 bool hasNotes(const Pattern& p, ObjectId ch) {
@@ -407,6 +532,7 @@ bool reduceToSampleVoices(Song& song, const std::vector<FileRef>& refs) {
 }  // namespace
 
 Measurement scan(const Song& song, bool decode, HashCache* hashes) {
+  const SampleCache::FoldScope fold(song.surround.foldFiles);  // K-480 Q6: the files as this song plays them
   Measurement m;
   std::set<std::string> seen;
   const std::vector<FileRef> refs = fileRefs(song);
@@ -457,7 +583,19 @@ Measurement scan(const Song& song, bool decode, HashCache* hashes) {
   return m;
 }
 
+bool sameToRead(const Song& a, const Song& b) {
+  Song x = a;
+  x.info = b.info;
+  x.trackReceipt = b.trackReceipt;
+  x.flExportGridline = b.flExportGridline;
+  x.flOrigin = b.flOrigin;
+  x.historyCheckpoints = b.historyCheckpoints;
+  x.nextId = b.nextId;
+  return x == b;
+}
+
 Measurement measure(const Song& song0, const PassOptions& o) {
+  const SampleCache::FoldScope fold(song0.surround.foldFiles);  // K-480 Q6: the files as this song plays them
   Measurement m = scan(song0, true, o.hashes);
   const std::vector<FileRef> refs = fileRefs(song0);
   std::map<std::string, int> fileIndex;
@@ -652,6 +790,8 @@ Measurement measure(const Song& song0, const PassOptions& o) {
     for (const tap::Range& r : u.ranges)
       if (!(r.cue && r.b - r.a < kMinHeard)) x.ranges.push_back(Range{r.a, r.b});
     x.measured = true;
+    fillDetail(x, u);
+    x.detail.effects = pathEffects(song0, u.owner);
     if (timedOk) {
       for (const tap::Segment& g : u.segments) x.timed.push_back(Use::Timed{g.outA + clock0, g.outB + clock0, g.srcA, g.srcB});
       if (u.tick1 >= u.tick0)
@@ -695,11 +835,30 @@ Measurement measure(const Song& song0, const PassOptions& o) {
     Use u;
     u.file = r.path;
     u.owner = r.owner;
+    u.slot = r.slot;
     u.estimated = true;
+    u.source = Use::Source::NotMeasured;  // K-321f
     const FileIn& f = m.files[static_cast<size_t>(fileIndex[r.path])];
     double len = f.seconds;
     if (type == "gl.convolver") len = std::min(len, 60.0);  // impulse responses are read up to 60 s
     if (len > 0) u.ranges.push_back(Range{0, len});
+    // K-321f: hints for what the user may enter: the notes its channel plays, at most that much
+    // of the file at its own speed, and the plugin a stand-in plays for.
+    if (r.channel && r.hosted) {
+      u.hint = noteHint(song0, r.owner, m.mode == "song", tempo);
+      if (u.hint.noteSeconds > 0) u.hint.upperBound = len > 0 ? std::min(len, u.hint.noteSeconds) : u.hint.noteSeconds;
+    }
+    if (r.hosted && r.plugin.size() > 11 && r.plugin.compare(r.plugin.size() - 11, 11, " (stand-in)") == 0) {
+      const PluginState* st = nullptr;
+      if (r.channel) {
+        if (const Channel* c = song0.channel(r.owner))
+          st = r.slot >= 0 && static_cast<size_t>(r.slot) < c->noteFx.size() ? &c->noteFx[static_cast<size_t>(r.slot)] : &c->plugin;
+      } else if (const MixerTrack* t = song0.mixerTrack(r.owner); t && r.slot >= 0 && static_cast<size_t>(r.slot) < t->slots.size()) {
+        st = &t->slots[static_cast<size_t>(r.slot)].plugin;
+      }
+      standin::Original o;
+      if (st && standin::fromText(st->original, o)) u.hint.standIn = !o.name.empty() ? o.name : pluginName(o.type);
+    }
     if (r.channel) {
       const Channel* c = song0.channel(r.owner);
       u.where = (r.hosted ? "Used inside " + r.plugin + " on " : "Read whole by " + r.plugin + " on ") + (c ? "'" + c->name + "'" : std::string("a channel"));
@@ -730,6 +889,8 @@ Measurement measure(const Song& song0, const PassOptions& o) {
     m.uses.push_back(u);
   }
   mergeUses(m.uses);
+  for (Use& u : m.uses)
+    if (u.measured) score(u.detail, u.playSeconds);  // K-321g
   return m;
 }
 

@@ -1,4 +1,5 @@
 // Gridline — J-113 / J-114 / J-116 detachable windows (see Viewports.h, docs/detachable-windows.md).
+#include "A11yTree.h"  // K-475 A8
 #include "Viewports.h"
 #include <algorithm>
 #include <cfloat>
@@ -23,6 +24,7 @@
 #include "Theme.h"
 #include "Widgets.h"
 #include "SysWm.h"
+#include "../core/ClampSafe.h"
 
 // SDL 2.0.22 added this hint; Linux releases build against older system SDL headers (Debian 11 has
 // 2.0.14). The name is only a string, so a newer SDL at run time still honours it.
@@ -41,6 +43,8 @@ struct VRect {
 };
 
 struct State {
+  void (*a11yMade)(ImGuiViewport*, SDL_Window*) = nullptr;  // K-475 A7d (setScreenReaderHooks)
+  void (*a11yGone)(ImGuiViewport*) = nullptr;
   SDL_Window* main = nullptr;
   SDL_GLContext gl = nullptr;
   bool installed = false, hidden = false, virtualMonitors = false, available = false;
@@ -231,6 +235,7 @@ void wCreate(ImGuiViewport* vp) {
   const ImGuiWindow* win = static_cast<ImGuiViewportP*>(vp)->Window;
   if (win && shortLived(win)) ++S.popupWindowsMade;
   if (!win || shortLived(win)) return;
+  if (S.a11yMade) S.a11yMade(vp, w);  // K-475 A7d: a screen-reader adapter, before the window is first shown
   appicon::apply(w);  // K-14: the title bar / switcher icon of a detached window
   // A detached window: decorated by the OS (its title bar moves it, its edges resize it).
   if (win->Flags & ImGuiWindowFlags_AlwaysAutoResize) {
@@ -247,6 +252,7 @@ void wCreate(ImGuiViewport* vp) {
 #endif
 }
 void wDestroy(ImGuiViewport* vp) {
+  if (S.a11yGone) S.a11yGone(vp);  // K-475 A7d: its screen-reader adapter goes first
   S.virt.erase(vp);
   if (const Uint32 id = idOf(vp)) S.ours.erase(id);
   S.destroyWindow(vp);
@@ -428,7 +434,7 @@ place::Rect workArea() {
   // clips-audit: between the bars as the layout draws them (Clips' menu row and control bar are 70 px, Studio's bar 48)
   ImVec2 a0, a1;
   ui::WorkArea(a0, a1);
-  const float top = std::clamp(a0.y, r.Min.y, r.Max.y), bottom = std::clamp(a1.y, top + 1.0f, r.Max.y);
+  const float top = gl::clampSafe(a0.y, r.Min.y, r.Max.y), bottom = gl::clampSafe(a1.y, top + 1.0f, r.Max.y);
   return place::Rect{r.Min.x, top, std::max(1.0f, r.GetWidth()), std::max(1.0f, bottom - top)};
 }
 bool nodeInMain(ImGuiDockNode* n) {
@@ -968,7 +974,8 @@ void floatingButton(ImGuiWindow* w) {
   const ImGuiStyle& st = g.Style;
   const ImRect tb = laidOutTitleBar(w);
   const float sz = g.FontSize;
-  float maxX = tb.Max.x - st.FramePadding.x;
+  // inside the border like the close button (ImGui's Begin insets the title bar by it): a full group gap between the two
+  float maxX = tb.Max.x - w->WindowBorderSize - st.FramePadding.x;
   if (w->HasCloseButton) maxX -= sz + st.ItemInnerSpacing.x;
   const ImVec2 p(maxX - sz, tb.Min.y + st.FramePadding.y);
   const ImRect bb(p, ImVec2(p.x + sz, p.y + sz));
@@ -982,6 +989,7 @@ void floatingButton(ImGuiWindow* w) {
   w->DC.NavLayerCurrent = ImGuiNavLayer_Menu;
   bool hovered = false, held = false, pressed = false;
   if (ImGui::ItemAdd(bb, id)) pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
+  a11ytree::node(a11y::Role::Button, buttonTip(out));  // K-475 A8: the title bar's pop-out button, named as its tooltip
   const bool tip = hovered && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip);
   w->DC.NavLayerCurrent = ImGuiNavLayer_Main;
   g.CurrentItemFlags = backup;
@@ -1019,6 +1027,11 @@ void hookBackend() {
   S.getFocus = pio.Platform_GetWindowFocus, pio.Platform_GetWindowFocus = wGetFocus;
 }
 }  // namespace
+
+void setScreenReaderHooks(void (*made)(ImGuiViewport*, SDL_Window*), void (*gone)(ImGuiViewport*)) {
+  S.a11yMade = made;
+  S.a11yGone = gone;
+}
 
 void backendRestarted(SDL_GLContext gl) {
   S.gl = gl;
@@ -1103,12 +1116,6 @@ bool windowLifted() {
   return w && w->Viewport && !isMain(w->Viewport) && w->Viewport->Window == w;
 }
 
-void togglePopOut(const char* name) {
-  if (!enabled() || !buttonsOn()) return;
-  if (ImGuiWindow* w = ImGui::FindWindowByName(name)) S.toggles.push_back(w->ID);
-}
-bool poppable() { return enabled() && buttonsOn(); }
-
 void setAllowed(bool allowed) {
   if (!S.installed) return;
   ImGuiIO& io = ImGui::GetIO();
@@ -1125,6 +1132,11 @@ void setAllowed(bool allowed) {
       S.disableIn = -1;
     }
   }
+}
+
+void queuePointer(ImVec2 p) {
+  ImGui::GetIO().AddMousePosEvent(p.x * S.scale, p.y * S.scale);  // (main.cpp divides by the interface scale)
+  S.lastEvent = GImGui->InputEventsNextEventId - 1;
 }
 
 void beginFrame(float uiScale, ImVec2 mainLogicalSize) {

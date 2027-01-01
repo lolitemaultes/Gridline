@@ -1,5 +1,6 @@
 // Gridline — audio clip fades and automatic crossfades (J-38). See Fades.h.
 #include "Fades.h"
+#include "ClampSafe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +25,7 @@ EdgeFade makeEdge(bool manual, double stored, uint8_t shape, float tension, Obje
     e.len = overlap;
     e.automatic = true;
   }
-  e.len = std::clamp(e.len, 0.0, std::max(0.0, dur));
+  e.len = gl::clampSafe(e.len, 0.0, std::max(0.0, dur));
   e.shape = shape == static_cast<uint8_t>(FadeShape::Single) ? FadeShape::Single : FadeShape::Smooth;  // FL: anything else plays smooth
   e.tension = std::isfinite(tension) ? tension : 0.0f;
   return e;

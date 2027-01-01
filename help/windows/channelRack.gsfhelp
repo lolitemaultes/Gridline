@@ -1,0 +1,154 @@
+--- topic
+id: channelRack/add
+kind: control
+title: Add channel
+summary: Add an instrument channel
+tags: [channels]
+status: draft
+---
+Opens the add menu: any instrument, an audio file or a URL as a sampler, or a speech channel. A new
+instrument opens its editor straight away.
+
+--- topic
+id: channelRack/addChannel
+kind: control
+title: Add channel
+summary: Add an instrument channel (or drop an instrument / audio file onto the rack)
+tags: [channels]
+status: draft
+---
+Opens the same add menu as the + in the rack's toolbar. You can also drop an instrument or an audio file
+here, or anywhere in the free space under the channels.
+
+--- topic
+id: channelRack/timescroll
+kind: control
+title: Step scroll bar
+summary: Scrolls a long pattern's steps into view.
+statusline: Steps: drag to scroll the pattern (Shift+wheel or a sideways swipe over the steps also scrolls)
+keywords: [scroll, steps, long pattern, scroller]
+tags: [channels]
+status: draft
+---
+Shown below the steps when the pattern is longer than the rack is wide. The lit part is the stretch of steps in
+view, a tick marks each bar and a line follows playback. Drag it, or click beside it to jump there; the mouse wheel
+over it scrolls too.
+
+--- topic
+id: channelRack/barsdn
+kind: control
+title: Shorter pattern
+summary: Shorter pattern
+tags: [channels]
+status: draft
+---
+Takes one bar off the current pattern, down to one bar. Notes and steps past the end are kept, so adding the bar
+back brings them back.
+
+One undo step per click.
+
+--- topic
+id: channelRack/barsup
+kind: control
+title: Longer pattern
+summary: Longer pattern
+tags: [channels]
+status: draft
+---
+Adds one bar to the current pattern, up to 64 bars from here.
+
+One undo step per click.
+
+--- topic
+id: channelRack/group
+kind: control
+title: Display group
+summary: Shows all channels or one group (groups are saved with the project)
+tags: [channels]
+status: draft
+---
+Chooses which channels the rack shows: all of them, the audio clips' channels, or one group. The same list
+makes a group from the selected channels, adds them to a group or takes them out, and renames or deletes the
+group shown.
+
+Groups are saved with the project; which one you are looking at is not.
+
+--- topic
+id: channelRack/row[#channel:*]/mixerTrack
+kind: control
+title: Mixer track number
+summary: Drag up or down, or scroll, to change it; right-click to pick (M = master)
+tags: [channels]
+status: draft
+---
+The mixer track this channel plays through (M is the master). Drag up or down, or use the wheel, to step
+through the tracks; a whole drag is one undo step. When the rack itself scrolls, click the number first, or hold
+Ctrl, to use the wheel on it.
+
+Right-click to pick a track from a list, or to route the channel to a free track named and coloured after it.
+
+--- topic
+id: channelRack/row[#channel:*]/notes
+kind: control
+title: Piano roll notes
+summary: Click to edit these notes in the piano roll
+tags: [channels]
+status: draft
+---
+Shows a small picture of this channel's piano roll notes in the current pattern, where its steps would
+otherwise be. Click to open the piano roll on this channel.
+
+--- topic
+id: channelRack/spb
+kind: control
+title: Steps per bar
+summary: Steps per bar
+tags: [channels]
+status: draft
+---
+How many steps make one bar of this pattern: 12, 16, 24 or 32. A pattern made with another count shows its own.
+
+Changing it is one undo step.
+
+--- topic
+id: channelRack/graph
+kind: control
+title: Graph editor
+summary: Shows or hides the graph editor under the steps.
+statusline: Graph editor ({key}): step velocity, pan, release, fine pitch, mod X / Y, shift and keyboard (note) of the selected channel
+commands: [rack.graphEditor]
+keywords: [graph, velocity, pan, release, pitch, steps]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelRack/menubtn
+kind: control
+title: Channel rack menu
+summary: Opens the channel rack's menu.
+statusline: Channel rack menu: selected channels, sorting, colours
+keywords: [menu, channels, sorting, colours]
+tags: [channels, menus]
+status: draft
+---
+
+--- topic
+id: channelRack/row[#channel:*]/select
+kind: control
+title: Channel select
+summary: Selects channels; the keyboard plays every selected one.
+statusline: Select: click adds or removes this channel · right-click: this one only · Shift+click: a run · the keyboard plays every selected channel
+keywords: [select, channels, keyboard]
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelRack
+kind: window
+title: Channel rack
+summary: The channels of the project and their steps in the current pattern.
+tags: [channels]
+status: draft
+---

@@ -1,0 +1,117 @@
+--- topic
+id: plugin[gl.notescript]
+kind: window
+title: Note Script
+summary: Changes the notes it receives with a short script you write.
+keywords: [script, notes, midi, formula]
+tags: [plugins, controls]
+status: draft
+---
+A note effect. Knobs a to h pass values to the script, which names them and sets their range; d to h only work in scripts that declare knobs. Enabled runs the script; when it is off, notes pass through unchanged.
+
+--- topic
+id: plugin[gl.notescript]/params/a
+kind: pluginParam
+param: 0
+title: Knob a
+summary: Script value a; the script names it and sets its range.
+keywords: [knob, script, variable]
+tags: [plugins, instruments]
+status: draft
+---
+It shows under the name the script gives it.
+
+--- topic
+id: plugin[gl.notescript]/params/b
+kind: pluginParam
+param: 1
+title: Knob b
+summary: Script value b; the script names it and sets its range.
+keywords: [knob, script, variable]
+tags: [plugins, instruments]
+status: draft
+---
+It shows under the name the script gives it.
+
+--- topic
+id: plugin[gl.notescript]/params/c
+kind: pluginParam
+param: 2
+title: Knob c
+summary: Script value c; the script names it and sets its range.
+keywords: [knob, script, variable]
+tags: [plugins, instruments]
+status: draft
+---
+It shows under the name the script gives it.
+
+--- topic
+id: plugin[gl.notescript]/params/d
+kind: pluginParam
+param: 4
+title: Knob d
+summary: Script value d; the script names it and sets its range.
+keywords: [knob, script, variable]
+tags: [plugins, instruments]
+status: draft
+---
+Only scripts that declare knobs can use d to h.
+
+--- topic
+id: plugin[gl.notescript]/params/e
+kind: pluginParam
+param: 5
+title: Knob e
+summary: Script value e; the script names it and sets its range.
+keywords: [knob, script, variable]
+tags: [plugins, instruments]
+status: draft
+---
+Only scripts that declare knobs can use d to h.
+
+--- topic
+id: plugin[gl.notescript]/params/f
+kind: pluginParam
+param: 6
+title: Knob f
+summary: Script value f; the script names it and sets its range.
+keywords: [knob, script, variable]
+tags: [plugins, instruments]
+status: draft
+---
+Only scripts that declare knobs can use d to h.
+
+--- topic
+id: plugin[gl.notescript]/params/g
+kind: pluginParam
+param: 7
+title: Knob g
+summary: Script value g; the script names it and sets its range.
+keywords: [knob, script, variable]
+tags: [plugins, instruments]
+status: draft
+---
+Only scripts that declare knobs can use d to h.
+
+--- topic
+id: plugin[gl.notescript]/params/h
+kind: pluginParam
+param: 8
+title: Knob h
+summary: Script value h; the script names it and sets its range.
+keywords: [knob, script, variable]
+tags: [plugins, instruments]
+status: draft
+---
+Only scripts that declare knobs can use d to h.
+
+--- topic
+id: plugin[gl.notescript]/params/enabled
+kind: pluginParam
+param: 3
+title: Enabled
+summary: Runs the script; off, notes pass unchanged.
+keywords: [enabled, bypass]
+tags: [plugins, instruments]
+status: draft
+---

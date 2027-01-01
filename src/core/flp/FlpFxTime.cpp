@@ -22,6 +22,7 @@
 #include "../../packs/spacefx/sfx_flcurves.h"
 #include "../../packs/spacefx/spacefx.h"
 #include "../DelayCurves.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::fx {
 
@@ -39,7 +40,7 @@ std::vector<double> ints(const Event* st, size_t at, size_t count, double def = 
   return v;
 }
 
-double clampd(double v, double lo, double hi) { return std::clamp(v, lo, hi); }
+double clampd(double v, double lo, double hi) { return gl::clampSafe(v, lo, hi); }
 
 // Presets saved by FL 3 store 12 normalized floats (tags 0..11) and no
 // version word; scaled to the integer ranges of the current state.
@@ -534,7 +535,7 @@ bool reeverb2Fit(std::vector<double>& v) {
   }
   if (v[9] > 64) v[9] = 64;  // separation saturates at fully merged
   for (size_t k = 0; k < 15; ++k) {
-    const double c = std::clamp(v[k], lo[k], hi[k]);
+    const double c = gl::clampSafe(v[k], lo[k], hi[k]);
     if (c != v[k] && !(k == 0 && v[k] < 19 && v[k] >= 0)) exact = false;  // low cut under 19 Hz: inaudible
     v[k] = c;
   }

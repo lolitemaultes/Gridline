@@ -28,6 +28,9 @@ float toolIconBox(float button);
 // device pixels and maps texels 1:1, so the glyph stays crisp.
 void draw(ImDrawList* dl, int svgIndex, ImVec2 c, float logicalPx, ImU32 col);
 void draw(ImDrawList* dl, const char* svgName, ImVec2 c, float logicalPx, ImU32 col);
+// K-626: a symbol on a control's own face (a knob's cap): the file's stroke at its true width, without the 1.5 px rule
+// that keeps free-standing icons readable, and its ink centred on `c` to the nearest device pixel.
+void drawTrue(ImDrawList* dl, const char* svgName, ImVec2 c, float logicalPx, ImU32 col);
 // Draws the embedded SVG `svgIndex` as large as fits its ink (the texels it
 // actually covers, stroke included, as rasterised at this density) inside the
 // logical-px box `inkMin`..`inkMax`, the ink centred on the box. Used where an

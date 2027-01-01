@@ -8,6 +8,7 @@
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../core/Keymap.h"
 #include "../core/Settings.h"
+#include "A11yKeys.h"
 #include "App.h"
 #include "CommandPaletteUi.h"
 #include "Keys.h"
@@ -77,7 +78,7 @@ bool enabled(const App& a) { return a.settings.getBool("studio.zoneKeys"); }
 
 bool keySetTakesTab() {
   const keys::Profile p = keys::keymap().profile();
-  if (p == keys::Profile::Live || p == keys::Profile::Tracker) return true;  // the view swap, the next track
+  if (p == keys::Profile::Tracker) return true;  // the next track
   // A command of the whole window on plain Tab (a view's own Tab, as the Stage's next track, is left to
   // that view: zone keys are off while it has the keys).
   for (const auto& [id, chords] : keys::profileDefaults(p, false)) {
@@ -96,6 +97,7 @@ bool live(App& a) {
   if (io.WantTextInput || GImGui->OpenPopupStack.Size > 0 || ImGui::GetTopMostPopupModal()) return false;
   if (cmdpalette::isOpen() || a.home.visible()) return false;
   if (a.showStage && keys::focusContext() == keys::Context::Stage) return false;  // the Stage keeps its Tab
+  if (a11ykeys::controlFocus()) return false;  // K-475: so does the keyboard focus while it is on
   return true;
 }
 

@@ -18,6 +18,7 @@
 #include "../core/MidiOpen.h"
 #include "../core/MidiSync.h"
 #include "../core/Mpe.h"
+#include "../core/PlayedLog.h"
 #include "../core/Remote.h"
 
 class RtMidiIn;
@@ -36,6 +37,11 @@ struct MidiEvent {
   // K-215: high-resolution MIDI 2.0 UMP normalized value (0..1 or -1..+1 for pitch bend) when from UMP.
   bool hasHighRes = false;
   double highResValue = 0.0;
+  uint32_t playedSeq = PlayedLog::kNoSeq;  // K-479: the seq the driver thread logged it under (App::playedLog)
+  // K-479 P6b: MIDI 2.0 per-note data (no MIDI 1.0 form: status 0): its kind (midi2::HighResMidiEvent::Kind), MIDI
+  // channel, note, controller index and 32-bit value. umpKind 0: not per-note data.
+  uint8_t umpKind = 0, umpChannel = 0, umpNote = 0, umpIndex = 0;
+  uint32_t umpValue = 0;
 };
 
 // A SysEx message from an input (control surfaces read their devices' answers from these).
@@ -202,6 +208,8 @@ class MidiManager {
   // Dev checks (GRIDLINE_TEST_MIDI=fake): a message as if the open input `device` sent it (its
   // driver callback). False when no such input is open.
   bool deviceMessage(const std::string& device, const std::vector<unsigned char>& msg);
+  // K-479 P6b (tests): a UMP packet arriving from an open input, as a MIDI 2.0 driver delivers it.
+  bool deviceUmp(const std::string& device, const midi2::UmpPacket& pkt);
   int heldNotes(const std::string& device) const;  // notes the open input holds down now
   // k078-flkey (GRIDLINE_TEST_MIDI=fake): what sendTo sent to the stand-in output `device`, in
   // order (`clear`: forgotten after reading).
@@ -211,6 +219,15 @@ class MidiManager {
   int openDeviceOutputs();  // sendTo ports open (controller LEDs)
   bool systemPorts() const { return systemPorts_; }
   double lastActivity() const { return lastActivity_.load(); }
+
+  // K-479: the played log the driver threads append every played event to, under the lock they already take
+  // for the interface's queue (mu_). The interface appends and reads it under the same lock (lockPlayed). The
+  // log must outlive this manager.
+  void setPlayedLog(PlayedLog* log) {
+    std::lock_guard<std::mutex> lk(mu_);
+    played_ = log;
+  }
+  std::unique_lock<std::mutex> lockPlayed() { return std::unique_lock<std::mutex>(mu_); }
 
   // RtMidi callback trampoline (driver thread).
   // `syncPort`: the port is the chosen sync input.
@@ -238,6 +255,7 @@ class MidiManager {
   std::vector<MidiEvent> pending_;
   std::vector<RemoteAction> actions_;
   std::vector<SysexEvent> sysex_;  // (under mu_)
+  PlayedLog* played_ = nullptr;    // K-479 (under mu_)
   std::mutex surfMu_;
   std::map<std::string, std::shared_ptr<SurfacePads>> surfaces_;  // (under surfMu_)
   std::atomic_flag engineLock_ = ATOMIC_FLAG_INIT;  // several inputs → one engine queue

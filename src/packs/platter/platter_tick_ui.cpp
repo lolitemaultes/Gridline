@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <unordered_map>
+#include "../../app/ClipLockUi.h"
 #include "../../app/App.h"
 #include "../../app/AutomationEditor.h"
 #include "../../app/DevSignal.h"
@@ -231,6 +232,7 @@ void beginPass(App& a, ObjectId ch, DeckState& d) {
 void endPass(App& a, ObjectId ch, DeckState& d, const Performance& perf) {
   if (d.group && (d.passSong || a.doc.song().pattern(d.passPat))) {
     const PassWritten w = writePass(a.doc, ch, perf, d.passSong ? kNoId : d.passPat, d.hasModel && d.m.songClips);
+    cliplockui::placedElsewhere(a, w.clips, std::vector<int>(w.clips.size(), w.lockedFrom));  // K-581
     const ObjectId pat = d.passSong ? w.pattern : d.passPat;
     closePass(a, d);
     devPass(a, ch, pat, w, perf, d.passSongEnd);

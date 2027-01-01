@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include "FlpGen2.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::gen2 {
 
@@ -63,7 +64,7 @@ inline constexpr int kDrawn = 32;
 double tlog(double x, double lo, double hi) { return lo * std::pow(hi / lo, std::clamp(x, 0.0, 1.0)); }
 double cutoffHz(double x) { return tlog(x, 20.0, 20000.0); }
 double bip(double x) { return std::clamp(x * 2.0 - 1.0, -1.0, 1.0); }
-int idx(double x, int n) { return std::clamp(static_cast<int>(std::lround(x * (n - 1))), 0, n - 1); }
+int idx(double x, int n) { return gl::clampSafe(static_cast<int>(std::lround(x * (n - 1))), 0, n - 1); }
 
 // Floats after an "SSLF" header with the given id (reversed as stored).
 struct TagFloats {

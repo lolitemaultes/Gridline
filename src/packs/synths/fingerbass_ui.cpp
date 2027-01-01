@@ -15,6 +15,7 @@
 #include "../../engine/Dsp.h"
 #include "va.h"
 #include "va_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths::va {
 
@@ -55,7 +56,7 @@ void drawFingerBassEditor(App& a, const PluginTarget& t, float width) {
     eq[0].set(dsp::Biquad::LowShelf, sr, 90.0, 0.7, knobDb(pv(BbBass)));
     eq[1].set(dsp::Biquad::Peak, sr, 700.0, 0.8, knobDb(pv(BbMid)));
     eq[2].set(dsp::Biquad::HighShelf, sr, 2800.0, 0.7, knobDb(pv(BbTreble)));
-    const double aLp = std::exp(-dsp::kTwoPi * std::clamp(5200.0, 1.0, sr * 0.49) / sr);  // dsp::OnePole::setFreq
+    const double aLp = std::exp(-dsp::kTwoPi * gl::clampSafe(5200.0, 1.0, sr * 0.49) / sr);  // dsp::OnePole::setFreq
     const double rDc = std::exp(-dsp::kTwoPi * 20.0 / sr);                               // dsp::DcBlock::setFreq
     auto magDb = [&](double hz) {
       const double w = dsp::kTwoPi * std::min(hz, sr * 0.49) / sr;
@@ -101,8 +102,17 @@ void drawFingerBassEditor(App& a, const PluginTarget& t, float width) {
     static const int kBandP[3] = {BbBass, BbMid, BbTreble};
     static const char* kIds[3] = {"##hbass", "##hmid", "##htreble"};
     static const char* kHints[3] = {"Bass: the low shelf at 90 Hz", "Mid: the peak at 700 Hz", "Treble: the high shelf at 2.8 kHz"};
-    for (int k = 0; k < 3; ++k)
+    for (int k = 0; k < 3; ++k) {
       duskr::pointDrag(a, t, cv, kIds[k], ImVec2(fx(kBandHz[k]), dy(magDb(kBandHz[k]))), kBandP[k], gy1 - gy0, col, kHints[k]);
+      if (a11ytree::collecting()) {  // K-475 A8c: a band's handle, named by its band (the hint's name), its knob's value shown
+        std::string nm = i18n::tr(kHints[k]);
+        if (const size_t c = nm.find(':'); c != std::string::npos) nm.resize(c);
+        const ParamId pid = t.pid(kBandP[k]);
+        const auto d = describeParam(a.doc.song(), pid);
+        const auto v = getParam(a.doc.song(), pid);
+        a11ytree::nodeFor(ImGui::GetID(kIds[k]), a11y::Role::Slider, nm, d && v ? d->format(*v) : std::string());
+      }
+    }
   }
 
   // ---- the three tone knobs (y 204..298), one column each

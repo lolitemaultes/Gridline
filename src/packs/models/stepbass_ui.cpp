@@ -10,14 +10,19 @@
 //   (pitch, gate, slide, accent), edited in the bank text of the state's data as one undo step each, with
 //   the step being played lit.
 // Read-outs follow the engine's laws (stepbass_dsp.cpp, strings_laws.h).
+#include "stepper_ui.h"
+#include "../../app/LayoutAudit.h"
 #include <cstdio>
 #include <sstream>
 #include <string>
 #include <vector>
+#include "../../app/GsfLive.h"
+#include "../../core/KeyCaps.h"
 #include "../spacefx/hb2_row.h"
 #include "b21_ui.h"
 #include "strings.h"
 #include "strings_laws.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::models {
 
@@ -59,15 +64,22 @@ SeqView readSeq(const std::string& data, int seqIndex) {
     if (!(ls >> kind) || kind != "seq" || !(ls >> k >> len >> bpm) || k != seqIndex) continue;
     v.length = std::clamp(len, 1, kSbSteps);
     v.bpm = bpm;
-    for (int i = 0; i < kSbSteps; ++i) {
+    bool bar = false;  // read: a file with fewer steps ends them with it
+    for (int i = 0; i < kSbSteps && !bar; ++i) {
       std::string tok;
-      if (!(ls >> tok) || tok == "|") break;
+      if (!(ls >> tok)) break;
+      if ((bar = tok == "|")) break;
       int nt = 60, g = 1, a = 0, s = 0;
       if (std::sscanf(tok.c_str(), "%d:%d:%d:%d", &nt, &g, &a, &s) == 4) v.note[i] = nt, v.gate[i] = g, v.accent[i] = a, v.slide[i] = s;
     }
     std::string rest;
     std::getline(ls, rest);
-    if (rest.size() > 1) v.name = rest.substr(1);
+    // " | name" after all the steps, " name" after fewer: the bar is no part of the name. It was read as one before 0.8.0,
+    // so each edit saved one more "| " before the name: those go, too
+    if (!bar && rest.rfind(" |", 0) == 0) rest.erase(0, 2);
+    if (!rest.empty()) rest.erase(0, 1);
+    while (rest.rfind("| ", 0) == 0) rest.erase(0, 2);
+    v.name = rest;
   }
   return v;
 }
@@ -214,7 +226,7 @@ void drawStepBass(App& a, const PluginTarget& t, float width) {
     float x0 = next(4, "DELAY", dlyCol);
     toggleCell(a, t, cv, SbDlyOn, X(x0, 0), k0, c, "On", dlyCol, "Delay");
     knob(a, t, cv, SbDlyAmount, X(x0, 1), k0, "Amount", c, dlyCol, pct, "delay level");
-    knob(a, t, cv, SbDlyTime, X(x0, 2), k0, "Time", c, dlyCol,
+    knob(a, t, cv, SbDlyTime, X(x0, 2), k0, C_("duration", "Time"), c, dlyCol,
          [sync](double v) {
            static const char* div[kSbDelayDivs] = {"1/64", "1/32", "1/16T", "1/32D", "1/16", "1/8T", "1/16D", "1/8D"};
            return sync ? std::string(div[std::clamp(static_cast<int>(std::lround(v * (kSbDelayDivs - 1))), 0, kSbDelayDivs - 1)])
@@ -254,8 +266,9 @@ void drawStepBass(App& a, const PluginTarget& t, float width) {
     const float x0 = kPad + pad, cy = y + kCapH;
     bool changed = false;
     float x = x0;
-    lg::toggle(a, t, cv, SbSeqOn, x, cy, 120, kCtl, "Sequencer", seqCol);
-    hintOver(a, cv, x, cy, 120, kCtl, "Sequencer: plays the program's sequence while the song runs   (click to switch \xC2\xB7 right-click for menu)");
+    // (2 px left: the name inside the switch then starts on the card's label column, as Pitch / Gate / Slide / Accent)
+    lg::toggle(a, t, cv, SbSeqOn, x - 2, cy, 120, kCtl, "Sequencer", seqCol);
+    hintOver(a, cv, x - 2, cy, 120, kCtl, "Sequencer: plays the program's sequence while the song runs   (click to switch \xC2\xB7 right-click for menu)");
     x += 120 + 16;
     static const char* tempo[2] = {"Song", "Own"};
     lg::text(cv, nullptr, lg::kFLabel, x, cy + 6, cv.c.textDim, i18n::tr("Tempo"));
@@ -267,17 +280,18 @@ void drawStepBass(App& a, const PluginTarget& t, float width) {
     x += 150 + 16;
     lg::text(cv, nullptr, lg::kFLabel, x, cy + 6, cv.c.textDim, i18n::tr("Steps"));
     x += lg::textW(cv, nullptr, lg::kFLabel, i18n::tr("Steps")) + 8;
-    if (lg::button(cv, "##lenm", x, cy, kCtl, kCtl, "-", false, "One step fewer") && sv.length > 1) --sv.length, changed = true;
-    {
+    {  // K-544 (coordinator review): - steps + is one stepper control, drawn as one
       char nb[8];
       std::snprintf(nb, sizeof nb, "%d", sv.length);
-      lg::field(cv, "##len", x + kCtl + 4, cy, 40, kCtl, nb, false, 0, "Steps the sequence plays (1 to 16)");
+      const int stp = stepper(cv, "##len", x, cy, kCtl, 44, kCtl, nb, "One step fewer", "One step more", "Steps the sequence plays (1 to 16)", "-", "+");
+      gsf::live::item("length");
+      if (stp < 0 && sv.length > 1) --sv.length, changed = true;
+      if (stp > 0 && sv.length < 16) ++sv.length, changed = true;
     }
-    if (lg::button(cv, "##lenp", x + kCtl + 48, cy, kCtl, kCtl, "+", false, "One step more") && sv.length < 16) ++sv.length, changed = true;
     {
       constexpr float kw = 120;
       const float kx = kW - kPad - pad - kw;
-      lg::valueBar(a, t, cv, SbRoot, kx, cy, kw, kCtl, "Key", seqCol, [](double v) { return noteName(static_cast<int>(std::lround(v))); });
+      lg::valueBar(a, t, cv, SbRoot, kx, cy, kw, kCtl, C_("note", "Key"), seqCol, [](double v) { return noteName(static_cast<int>(std::lround(v))); });
     }
     // Step grid: a label column, then 16 columns.
     constexpr float labW = 64, rowH = 26, rowGap = 6;
@@ -299,19 +313,33 @@ void drawStepBass(App& a, const PluginTarget& t, float width) {
       ImGui::PushID(i);
       const bool inLen = i < sv.length;
       const std::string nn = noteName(sv.note[i]);
+      audit::nextGridCell();  // K-544: the step grid's cells are not a button row
       lg::field(cv, "##p", sx, gy, cw, rowH, nn.c_str(), false, inLen ? 0 : cv.c.textDim);
+      const std::string stepPath = "steps/step[#step:" + std::to_string(i + 1) + "]/";  // K-482 H1
+      gsf::live::item((stepPath + "pitch").c_str());
+      if (a11ytree::collecting())  // K-475 A8f: a click raises it by a semitone; its note as the value
+        a11ytree::node(a11y::Role::Button, keycaps::fill(i18n::N_("%s, step %s"), {i18n::tr("Pitch"), std::to_string(i + 1)}), nn);
       if (ImGui::IsItemHovered()) {
         const float wv = ImGui::GetIO().MouseWheel;
         if (wv != 0) sv.note[i] = std::clamp(sv.note[i] + (wv > 0 ? 1 : -1), 0, 127), changed = true;
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) sv.note[i] = std::max(0, sv.note[i] - 1), changed = true;
-        a.setHint(fmt("Step %.0f pitch: ", i + 1) + nn + "   (wheel, or click / right-click to change by a semitone)");
+        a.setHint(keycaps::fill(i18n::N_("Step %s pitch: %s   (wheel, or click / right-click to change by a semitone)"), {std::to_string(i + 1), nn}));
       }
       if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) sv.note[i] = std::min(127, sv.note[i] + 1), changed = true;
       bool* rows[3] = {sv.gate, sv.slide, sv.accent};
       static const char* ids[3] = {"##g", "##s", "##a"};
       static const char* hints[3] = {"Gate: the step plays", "Slide: the step glides into the next", "Accent: the step is louder and brighter"};
-      for (int r = 0; r < 3; ++r)
-        if (lg::button(cv, ids[r], sx, gy + (rowH + rowGap) * (r + 1), cw, rowH, "", rows[r][i], hints[r], seqCol)) rows[r][i] = !rows[r][i], changed = true;
+      static const char* names[3] = {"gate", "slide", "accent"};
+      for (int r = 0; r < 3; ++r) {
+        audit::nextGridCell();
+        const bool hit = lg::button(cv, ids[r], sx, gy + (rowH + rowGap) * (r + 1), cw, rowH, "", rows[r][i], hints[r], seqCol);
+        gsf::live::item((stepPath + names[r]).c_str());  // K-482 H1
+        if (a11ytree::collecting()) {  // K-475 A8f: a cell of the step grid (it has no text of its own)
+          a11ytree::node(a11y::Role::Toggle, keycaps::fill(i18n::N_("%s, step %s"), {i18n::tr(rowName[r + 1]), std::to_string(i + 1)}));
+          if (rows[r][i]) a11ytree::states(a11y::state::Pressed);
+        }
+        if (hit) rows[r][i] = !rows[r][i], changed = true;
+      }
       const ImVec2 led = cv.p(sx + cw * 0.5f, gy + 4 * rowH + 3 * rowGap + 14);
       cv.dl->AddCircleFilled(led, cv.d(3.5f), inLen ? (i == playing ? theme::litRole(theme::role::kSnap) : seqCol) : cv.c.fieldBorder, 12);
       ImGui::PopID();

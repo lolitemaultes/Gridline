@@ -59,13 +59,12 @@ void pianoViewItems(App& a);                                    // piano roll â€
 void knobItems(App& a, ParamId pid);                            // knob menu (tempo presets)
 
 // ---- top bar ----
-std::string positionText(App& a, double tick);  // song position in the chosen time format
+std::string positionText(App& a, double tick, Tick origin = 0);  // song position in the chosen time format (K-489: from `origin`)
 void timeFormatMenu(App& a);                    // right-click on the song position
 void stopMenuItems(App& a);                     // right-click on the stop button
 bool returnsToSeek(const App& a);               // GitHub #92: Stop goes back to the set position (this layout's choice)
 void stopPressed(App& a);                       // the stop button (remember seek time; J-109: twice = panic)
 void stopButtonPressed(App& a);                 // the button itself: pressed while stopped, also back to the beginning
-void tracksStop(App& a);                        // R02-11: the Tracks layout: stop in place; stopped: to the start (or the cycle's)
 void panicPressed(App& a);                      // J-109: stop and silence everything now
 // J-112: the Play the user presses while the transport is stopped (Space, the
 // Play button, the Play / Pause remote / MIDI / MMC action). Plugin playback

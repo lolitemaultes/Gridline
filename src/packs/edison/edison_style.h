@@ -52,7 +52,6 @@ struct Btn {
   const char* hint = nullptr;
   bool* right = nullptr;  // set on a right click
   bool flat = false;      // no face at rest (menu words)
-  bool mark = true;       // lit: a short bar under the glyph
   ImU32 text = 0;         // label colour at rest (0: the skin's)
 };
 

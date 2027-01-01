@@ -1,0 +1,55 @@
+--- topic
+id: plugin[gl.minishear]
+kind: window
+title: Shear
+summary: A clipper that cuts peaks at a set ceiling, hard or soft.
+keywords: [clipper, clipping, peaks, loudness]
+tags: [plugins, effects]
+status: draft
+---
+Drive pushes up to 24 dB into the clipper, and Softness rounds its corner; at 0 it is a hard clip. Above 0 the sound approaches the ceiling without quite reaching it.
+
+--- topic
+id: plugin[gl.minishear]/params/drive
+kind: pluginParam
+param: 0
+title: Drive
+summary: Drives the sound into the clipper, up to 24 dB.
+keywords: [drive, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minishear]/params/ceiling
+kind: pluginParam
+param: 1
+title: Ceiling
+summary: The level the sound is clipped at.
+keywords: [ceiling, clip, threshold]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minishear]/params/softness
+kind: pluginParam
+param: 2
+title: Softness
+summary: How gently the clipping starts; at 0 it is a hard clip.
+keywords: [softness, knee]
+tags: [plugins, effects]
+status: draft
+---
+Above 0 the sound approaches the ceiling without quite reaching it.
+
+--- topic
+id: plugin[gl.minishear]/params/output
+kind: pluginParam
+param: 3
+title: Output
+summary: Boosts or cuts the output.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---

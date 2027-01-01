@@ -1,0 +1,10 @@
+--- topic
+id: settings/file/scriptEditor
+kind: setting
+title: Script editor
+summary: The command that opens a script for editing; empty uses the system's text editor.
+keywords: [scripts, editor]
+tags: [settings]
+status: draft
+---
+The file's path is added at its end.

@@ -1,0 +1,269 @@
+--- topic
+id: plugin[gl.splitter]
+kind: window
+title: Band Splitter
+summary: Splits the sound into two to four bands, each with its own level, pan and width.
+keywords: [bands, crossover, multiband, split]
+tags: [plugins, effects]
+status: draft
+---
+Each band can be muted or soloed. The Reference model adds a slope for each crossover, band levels, sends to other mixer tracks and a linear-phase split.
+
+--- topic
+id: plugin[gl.splitter]/params/bands
+kind: pluginParam
+param: 0
+title: Bands
+summary: How many bands the sound is split into: 2, 3 or 4.
+keywords: [bands, split]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.splitter]/params/slope
+kind: pluginParam
+param: 1
+title: Slope
+summary: How steep every crossover is: 12, 24 or 48 dB per octave.
+keywords: [slope, crossover]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.splitter]/params/split{n}
+kind: pluginParam
+param: 2
+title: Split {n}
+summary: The frequency of crossover {n}.
+keywords: [split, crossover, frequency]
+tags: [plugins, effects]
+status: draft
+---
+You can also drag the line on the graph. With Link on, all splits move together.
+
+--- topic
+id: plugin[gl.splitter]/params/band{n}Gain
+kind: pluginParam
+param: 5
+title: Band {n} gain
+summary: Boosts or cuts band {n}; at the bottom it is silent.
+keywords: [band, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.splitter]/params/band{n}Pan
+kind: pluginParam
+param: 6
+title: Band {n} pan
+summary: Where band {n} sits between left and right.
+keywords: [band, pan]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.splitter]/params/band{n}Width
+kind: pluginParam
+param: 7
+title: Band {n} width
+summary: How wide band {n} is: 0 is mono, 200% is extra wide.
+keywords: [band, width, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.splitter]/params/band{n}Mute
+kind: pluginParam
+param: 8
+title: Band {n} mute
+summary: Removes band {n} from the output.
+keywords: [band, mute]
+tags: [plugins, effects]
+status: draft
+---
+Its send keeps playing.
+
+--- topic
+id: plugin[gl.splitter]/params/band{n}Solo
+kind: pluginParam
+param: 9
+title: Band {n} solo
+summary: Plays only the soloed bands.
+keywords: [band, solo]
+tags: [plugins, effects]
+status: draft
+---
+Sends ignore it.
+
+--- topic
+id: plugin[gl.splitter]/params/splitterModel
+kind: pluginParam
+param: 25
+title: Splitter model
+summary: Legacy or Reference: Reference adds slopes per crossover, levels, sends and linear phase.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.splitter]/params/slope{n}
+kind: pluginParam
+param: 26
+title: Slope {n}
+summary: How steep a crossover is, from 6 to 96 dB per octave.
+keywords: [slope, crossover]
+tags: [plugins, effects]
+status: draft
+---
+It applies to the crossovers counted from the lowest. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.splitter]/params/linearPhase
+kind: pluginParam
+param: 29
+title: Linear phase
+summary: Splits the bands without phase shifts, at the cost of latency.
+keywords: [linear phase, latency]
+tags: [plugins, effects]
+status: draft
+---
+Gridline makes up for the delay. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.splitter]/params/linearPhaseQuality
+kind: pluginParam
+param: 30
+title: Linear phase quality
+summary: How precise the linear-phase split is; higher adds more latency.
+keywords: [linear phase, quality]
+tags: [plugins, effects]
+status: draft
+---
+It needs linear phase on. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.splitter]/params/linearPhaseSpeed
+kind: pluginParam
+param: 31
+title: Linear phase speed
+summary: How fast the bands fade over when a split or slope changes.
+keywords: [linear phase, crossfade]
+tags: [plugins, effects]
+status: draft
+---
+It needs linear phase on. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.splitter]/params/graphShows
+kind: pluginParam
+param: 32
+title: Graph shows
+summary: Shows the main levels or the send levels on the graph.
+keywords: [graph, sends]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound is not affected.
+
+--- topic
+id: plugin[gl.splitter]/params/linkedCrossovers
+kind: pluginParam
+param: 33
+title: Linked crossovers
+summary: Moves all split lines together when you drag one.
+keywords: [link, crossover]
+tags: [plugins, effects]
+status: draft
+---
+Hold Ctrl while dragging to do the opposite. It only changes the display; the sound is not affected.
+
+--- topic
+id: plugin[gl.splitter]/params/mainView
+kind: pluginParam
+param: 34
+title: Main view
+summary: Shows each band's curve or only their sum.
+keywords: [view, graph]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound is not affected.
+
+--- topic
+id: plugin[gl.splitter]/params/sendView
+kind: pluginParam
+param: 35
+title: Send view
+summary: Shows each band's send curve or only their sum.
+keywords: [view, graph, sends]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound is not affected.
+
+--- topic
+id: plugin[gl.splitter]/params/band{n}Level
+kind: pluginParam
+param: 36
+title: Band {n} level
+summary: The level of band {n} in the output; at the bottom it is off.
+keywords: [band, level]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.splitter]/params/band{n}SendLevel
+kind: pluginParam
+param: 37
+title: Band {n} send level
+summary: How much of band {n} is sent to another mixer track.
+keywords: [band, send, level]
+tags: [plugins, effects]
+status: draft
+---
+The send is taken before gain, pan, width, mute and solo. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.splitter]/params/band{n}SendMute
+kind: pluginParam
+param: 38
+title: Band {n} send mute
+summary: Silences band {n}'s send.
+keywords: [band, send, mute]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.splitter]/params/band{n}SendTo
+kind: pluginParam
+param: 39
+title: Band {n} send to
+summary: Which mixer track or route band {n} is sent to, or none.
+keywords: [band, send, route]
+tags: [plugins, effects]
+status: draft
+---
+Send numbering sets whether it counts mixer tracks or routes.
+
+--- topic
+id: plugin[gl.splitter]/params/sendNumbering
+kind: pluginParam
+param: 52
+title: Send numbering
+summary: Whether send numbers count mixer tracks or this track's routes.
+keywords: [send, numbering, route]
+tags: [plugins, effects]
+status: draft
+---

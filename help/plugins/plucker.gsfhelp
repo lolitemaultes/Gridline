@@ -1,0 +1,54 @@
+--- topic
+id: plugin[gl.plucker]/params/decay
+kind: pluginParam
+param: 0
+title: Decay
+summary: How long the string rings.
+keywords: [decay, ring]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plucker]/params/colour
+kind: pluginParam
+param: 1
+title: Colour
+summary: How bright the pluck is.
+keywords: [colour, brightness, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plucker]/params/evenDecay
+kind: pluginParam
+param: 2
+title: Even decay
+summary: Makes high notes ring as long as low ones; off, they ring shorter.
+keywords: [decay, even]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plucker]/params/gate
+kind: pluginParam
+param: 3
+title: Gate
+summary: Damps the string when the key is let go; off, it rings out.
+keywords: [gate, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.plucker]/params/widen
+kind: pluginParam
+param: 4
+title: Widen
+summary: Plays a slightly detuned string on each side for a wider sound.
+keywords: [widen, stereo]
+tags: [plugins, instruments]
+status: draft
+---

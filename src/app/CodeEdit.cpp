@@ -1,17 +1,20 @@
 // Gridline — the script code pane (see CodeEdit.h).
 #include "CodeEdit.h"
+#include "../core/Motion.h"  // K-475 A1
 
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../core/I18n.h"
 #include "Keys.h"
 #include "Theme.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::codeedit {
 
@@ -139,7 +142,7 @@ void refreshCompletion(State& st, const Host& h) {
   if (st.comps.size() == 1 && st.comps[0].insert == w) st.comps.clear();
   st.compOpen = !st.comps.empty();
   st.compFrom = from;
-  st.compSel = std::clamp(st.compSel, 0, std::max(0, static_cast<int>(st.comps.size()) - 1));
+  st.compSel = gl::clampSafe(st.compSel, 0, std::max(0, static_cast<int>(st.comps.size()) - 1));
   if (!st.compOpen) st.compSel = 0;
 }
 
@@ -225,7 +228,7 @@ void focus(State& st) { st.focusRequest = true; }
 
 bool acceptCompletion(State& st) {
   if (!st.compOpen || st.comps.empty()) return false;
-  const Completion& c = st.comps[static_cast<size_t>(std::clamp(st.compSel, 0, static_cast<int>(st.comps.size()) - 1))];
+  const Completion& c = st.comps[static_cast<size_t>(gl::clampSafe(st.compSel, 0, static_cast<int>(st.comps.size()) - 1))];
   insertMarked(st, st.compFrom, st.caret, c.insert, "Complete in the script");
   st.compOpen = false;
   return true;
@@ -284,8 +287,8 @@ bool pane(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
   ImFont* font = s.mono ? s.mono : ImGui::GetFont();
   const float fs = s.size * k, lh = std::round(s.lineH * k);
   const float cw = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, "M").x;
-  st.caret = std::clamp(st.caret, 0, static_cast<int>(st.src.size()));
-  st.anchor = std::clamp(st.anchor, 0, static_cast<int>(st.src.size()));
+  st.caret = gl::clampSafe(st.caret, 0, static_cast<int>(st.src.size()));
+  st.anchor = gl::clampSafe(st.anchor, 0, static_cast<int>(st.src.size()));
 
   // line table
   std::vector<int> ls{0};
@@ -304,7 +307,7 @@ bool pane(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
                        (g.ActiveId == 0 || g.ActiveId == iid || st.focused);
   const ImVec2 m = io.MousePos;
   auto hit = [&](ImVec2 q) {
-    const int l = std::clamp(static_cast<int>(std::floor((q.y - p0.y - padY + st.scroll) / lh)), 0, nLines - 1);
+    const int l = gl::clampSafe(static_cast<int>(std::floor((q.y - p0.y - padY + st.scroll) / lh)), 0, nLines - 1);
     const int c = std::max(0, static_cast<int>(std::lround((q.x - textX0 + st.scrollX) / cw)));
     return atCol(st.src, ls[static_cast<size_t>(l)], c);
   };
@@ -323,7 +326,7 @@ bool pane(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
     posXY(st.compFrom, &cx, &cy);
     const float rowH = std::round(24.0f * k), w = std::round(300.0f * k);
     const int n = std::min(kRows, static_cast<int>(st.comps.size()));
-    compTop = std::clamp(st.compSel - kRows + 1, 0, std::max(0, static_cast<int>(st.comps.size()) - kRows));
+    compTop = gl::clampSafe(st.compSel - kRows + 1, 0, std::max(0, static_cast<int>(st.comps.size()) - kRows));
     compTop = std::min(compTop, st.compSel);
     ImVec2 c0(std::min(cx - 6.0f * k, bb.Max.x - w), cy + lh + 2.0f * k);
     compBB = ImRect(c0, ImVec2(c0.x + w, c0.y + rowH * static_cast<float>(n) + 8.0f * k));
@@ -351,7 +354,7 @@ bool pane(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
     else if (io.MouseWheel != 0.0f) st.scroll -= io.MouseWheel * 3.0f * lh;
     if (io.MouseWheelH != 0.0f) st.scrollX -= io.MouseWheelH * cw * 4.0f;
   }
-  st.scroll = std::clamp(st.scroll, 0.0f, maxScroll);
+  st.scroll = gl::clampSafe(st.scroll, 0.0f, maxScroll);
   st.scrollX = std::max(0.0f, st.scrollX);
 
   // ---- mouse ----
@@ -365,7 +368,7 @@ bool pane(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
         acceptCompletion(st);
       }
     }
-    if (io.MouseWheel != 0.0f) st.compSel = std::clamp(st.compSel - static_cast<int>(io.MouseWheel), 0, static_cast<int>(st.comps.size()) - 1);
+    if (io.MouseWheel != 0.0f) st.compSel = gl::clampSafe(st.compSel - static_cast<int>(io.MouseWheel), 0, static_cast<int>(st.comps.size()) - 1);
   } else if (hovered) {
     ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -432,7 +435,7 @@ bool pane(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
     selRange(st, a, b);
     const bool sel = a != b;
     auto moveTo = [&](int p, bool keepX = false) {
-      st.caret = std::clamp(p, 0, static_cast<int>(st.src.size()));
+      st.caret = gl::clampSafe(p, 0, static_cast<int>(st.src.size()));
       if (!shift) st.anchor = st.caret;
       if (!keepX) st.wantX = -1;
       st.scrollToCaret = true;
@@ -620,7 +623,7 @@ bool pane(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
     const float xx = cx - textX0 + st.scrollX;
     if (xx < st.scrollX) st.scrollX = std::max(0.0f, xx - cw * 4.0f);
     if (xx > st.scrollX + viewW - cw) st.scrollX = xx - viewW + cw * 4.0f;
-    st.scroll = std::clamp(st.scroll, 0.0f, std::max(0.0f, lh * static_cast<float>(nL) + padY * 2.0f - size.y));
+    st.scroll = gl::clampSafe(st.scroll, 0.0f, std::max(0.0f, lh * static_cast<float>(nL) + padY * 2.0f - size.y));
     st.scrollToCaret = false;
   }
 
@@ -663,10 +666,10 @@ bool pane(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
     auto run = [&](int from, int to, ImU32 col) {
       if (to <= from) return;
       const float x = textX0 - st.scrollX + cw * static_cast<float>(chars(line, 0, from));
-      dl->AddText(font, fs, ImVec2(x, y + textPad), col, line.c_str() + from, line.c_str() + to);
+      dl->AddText(font, fs, ImVec2(x, std::floor(y + textPad)), col, line.c_str() + from, line.c_str() + to);
     };
     for (const Span& sp : spans) {
-      const int s0 = std::clamp(sp.start, at, static_cast<int>(line.size())), s1 = std::clamp(sp.start + sp.len, s0, static_cast<int>(line.size()));
+      const int s0 = gl::clampSafe(sp.start, at, static_cast<int>(line.size())), s1 = gl::clampSafe(sp.start + sp.len, s0, static_cast<int>(line.size()));
       run(at, s0, P.text);
       run(s0, s1, sp.col ? sp.col : P.text);
       at = s1;
@@ -697,17 +700,35 @@ bool pane(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
   }
   dl->PopClipRect();
   // gutter: numbers, the current line, error dots
+  // K-488: the numbers' top below the code's (text is drawn from a whole-px top) so both share a baseline, and
+  // the middle of a digit's ink below that top (the error dot's centre)
+  float numTop = std::round((fs - fs * 0.92f) * 0.5f), numMid = fs * 0.46f, codeBase = fs, numBase = fs * 0.92f;
+  {
+    ImFontBaked* b0 = font->GetFontBaked(fs);
+    ImFontBaked* b1 = font->GetFontBaked(fs * 0.92f);
+    const ImFontGlyph* g0 = b0 ? b0->FindGlyph('1') : nullptr;
+    const ImFontGlyph* g1 = b1 ? b1->FindGlyph('1') : nullptr;
+    if (g0 && g1) numTop = std::round(g0->Y1 - g1->Y1), numMid = (g1->Y0 + g1->Y1) * 0.5f, codeBase = g0->Y1, numBase = g1->Y1;
+  }
+  static const bool trace = std::getenv("GRIDLINE_EDITOR_GEO") != nullptr;  // tests: where a marked line's parts landed
   dl->PushClipRect(bb.Min, ImVec2(bb.Min.x + gutter, bb.Max.y), true);
   char num[16];
   for (int l = first; l <= last; ++l) {
     const float y = std::round(p0.y + padY - st.scroll + lh * static_cast<float>(l));
     std::snprintf(num, sizeof num, "%d", l + 1);
     const float tw = font->CalcTextSizeA(fs * 0.92f, FLT_MAX, 0.0f, num).x;
-    dl->AddText(font, fs * 0.92f, ImVec2(bb.Min.x + gutter - 8.0f * k - tw, y + (lh - fs * 0.92f) * 0.5f), l == curLine ? P.textDim : P.textFaint, num);
+    // K-488: the number on its line's baseline (centring the smaller size left it half a px above the code's)
+    dl->AddText(font, fs * 0.92f, ImVec2(bb.Min.x + gutter - 8.0f * k - tw, std::floor(y + textPad) + numTop), l == curLine ? P.textDim : P.textFaint, num);
     bool err = false, warn = false;
     for (size_t i = 0; i < st.marks.size(); ++i)
       if (st.marks[i].line - 1 == l) (st.marks[i].warning ? warn : err) = true;
-    if (err || warn) dl->AddCircleFilled(ImVec2(bb.Min.x + 7.0f * k, y + lh * 0.5f), 3.0f * k, err ? P.danger : P.hot, 12);
+    if (err || warn) dl->AddCircleFilled(ImVec2(bb.Min.x + 7.0f * k, std::floor(y + textPad) + numTop + numMid), 3.0f * k, err ? P.danger : P.hot, 12);
+    if (trace && (err || warn)) {
+      // (screen px from the line's top: text is drawn from a whole-px top, so the baselines are top + glyph bottom)
+      const float top = std::floor(y + textPad), nTop = std::floor(top + numTop);
+      std::fprintf(stderr, "codeedit gutter line %d code %.1f number %.1f dot %.1f mid %.1f\n", l + 1, static_cast<double>(top + codeBase - y),
+                   static_cast<double>(nTop + numBase - y), static_cast<double>(top + numTop + numMid - y), static_cast<double>(nTop + numMid - y));
+    }
     if (hovered && (err || warn) && m.x < bb.Min.x + gutter && m.y >= y && m.y < y + lh)
       for (size_t i = 0; i < st.marks.size(); ++i)
         if (st.marks[i].line - 1 == l) st.hoverMark = static_cast<int>(i);
@@ -717,7 +738,7 @@ bool pane(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
   if (st.focused) {
     float cx, cy;
     posXY(st.caret, &cx, &cy);
-    const bool on = std::fmod(ImGui::GetTime() - std::max(0.0, st.lastEditT), 1.06) < 0.62 || st.lastEditT < 0;
+    const bool on = motion::blink(ImGui::GetTime(), 1.06, 0.62 / 1.06, std::max(0.0, st.lastEditT)) || st.lastEditT < 0;  // K-475 A1
     if (on && cx >= textX0 - 1.0f && cx <= bb.Max.x && cy >= bb.Min.y - lh && cy <= bb.Max.y)
       dl->AddRectFilled(ImVec2(std::round(cx), cy + 2.0f * k), ImVec2(std::round(cx) + std::max(1.0f, 1.6f * k), cy + lh - 2.0f * k), P.hot);
   }
@@ -772,7 +793,7 @@ bool pane(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
     if (ImGui::MenuItem(i18n::tr("Undo"), keys::shownText("Ctrl+Z"), false, h.undo != nullptr)) h.undo(false);
     if (ImGui::MenuItem(i18n::tr("Redo"), keys::shownText("Ctrl+Shift+Z"), false, h.undo != nullptr)) h.undo(true);
     ImGui::Separator();
-    if (ImGui::MenuItem(i18n::tr("Cut"), keys::shownText("Ctrl+X"), false, sel && !s.readOnly)) {
+    if (ImGui::MenuItem(i18n::tr(C_("clipboard", "Cut")), keys::shownText("Ctrl+X"), false, sel && !s.readOnly)) {
       ImGui::SetClipboardText(st.src.substr(static_cast<size_t>(a), static_cast<size_t>(b - a)).c_str());
       replaceRange(st, a, b, "", "Cut in the script", 3);
     }

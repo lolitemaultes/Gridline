@@ -5,7 +5,7 @@
 #      or a text prompt open over the mixer, the selection stays; Ctrl+D goes back to one;
 #   2. a double-click reset on a selected track's fader resets all selected tracks in one undo
 #      step, undo restores them all; on a track outside the selection it resets only that track;
-#   3. the wheel over the names or a strip's empty part scrolls sideways at the playlist's speed
+#   3. the wheel over the names or a strip's empty part scrolls sideways, exactly one strip with each step
 #      (Shift and a horizontal wheel too); over a fader it changes the fader and does not scroll;
 #      a scroll under way never changes a fader sliding under the pointer;
 #   4. all of it in a detached mixer.
@@ -107,10 +107,44 @@ dump(reset 3)
 check("double-click outside the selection resets only that track (${d_v5})" d_v5 STREQUAL unity AND d_v1 STREQUAL before_v1 AND d_v3 STREQUAL before_v3)
 
 # ---- 3. the wheel ----
-run(names 1280x800 26 "8 move 140 145\n10 wheel -1\n14 waitfor k176-none 0.8\n20 mixer\n" --show mixer)
-dump(names 0)
-check("the wheel over a track name scrolls sideways (${d_x})" d_x GREATER 70 AND d_x LESS 90)
-check("... at the playlist's speed, changing nothing (undo ${d_undo})" d_undo EQUAL 0)
+# first_strip(<tag> <n>): from the n-th "mixer" report: f_strip, the strip whose left edge stands at the strips pane's
+# left edge (at most 1 px off), or "none".
+function(first_strip tag n)
+  string(REGEX MATCHALL "mrect mixstrips [0-9-]+" panes "${${tag}_out}")
+  list(LENGTH panes count)
+  if(count LESS_EQUAL n)
+    message(FATAL_ERROR "FAIL (${tag}): no strips pane in report ${n}. Output:\n${${tag}_out}")
+  endif()
+  set(rest "${${tag}_out}")
+  foreach(k RANGE ${n})  # the n-th report's own strips
+    string(FIND "${rest}" "mixer frame" at)
+    math(EXPR at "${at} + 11")
+    string(SUBSTRING "${rest}" ${at} -1 rest)
+  endforeach()
+  string(FIND "${rest}" "mixer frame" at)
+  string(SUBSTRING "${rest}" 0 ${at} rest)
+  list(GET panes ${n} pane)
+  string(REGEX REPLACE "mrect mixstrips " "" pane "${pane}")
+  set(f_strip none)
+  string(REGEX MATCHALL "srect [0-9]+ [0-9-]+" strips "${rest}")
+  foreach(s ${strips})
+    string(REGEX MATCH "srect ([0-9]+) ([0-9-]+)" _ "${s}")
+    math(EXPR off "${CMAKE_MATCH_2} - ${pane}")
+    if(off GREATER -2 AND off LESS 2)
+      set(f_strip "${CMAKE_MATCH_1}")
+    endif()
+  endforeach()
+  set(f_strip "${f_strip}" PARENT_SCOPE)
+endfunction()
+# K-629: exactly the next strip at the left edge with every step (before: 70 to 90 px, the playlist's speed).
+run(names 900x800 70 "8 move 140 145\n10 wheel -1\n14 waitfor k176-none 0.8\n20 mixer\n24 wheel -1\n28 waitfor k176-none 0.8\n34 mixer\n38 wheel -1\n42 waitfor k176-none 0.8\n48 mixer\n" --show mixer)
+foreach(step 1 2 3)
+  math(EXPR n "${step} - 1")
+  first_strip(names ${n})
+  check("the wheel over a track name: after step ${step} strip ${step} stands at the left edge (${f_strip})" f_strip STREQUAL "${step}")
+endforeach()
+dump(names 2)
+check("... changing nothing (undo ${d_undo})" d_undo EQUAL 0)
 
 run(meter 1280x800 34 "8 move 131 400\n10 wheel -1\n12 wheel -1\n14 wheel -1\n20 waitfor k176-none 0.8\n28 mixer\n" --show mixer)
 dump(meter 0)
@@ -141,7 +175,7 @@ if(geo_out MATCHES "available 0")
   message(STATUS "SKIP: the detached part: windows cannot be detached on this platform (${why})")
   return()
 endif()
-run(detached 1440x900 110 "8 detach Mixer 1600 120 900 520\n14 viewports\n16 move 1755 420\n18 wheel -1\n22 move 1823 420\n24 wheel -1\n26 move 1731 420\n27 down 0\n28 up 0\n29 focusmove Mixer\n31 mixer\n32 playstate\n34 mod ${P} 1\n35 key a\n37 mod ${P} 0\n40 mixer\n44 move 1823 420\n46 down 0\n47 up 0\n48 down 0\n49 up 0\n54 mixer\n56 undo\n60 mixer\n64 move 1740 212\n66 wheel -1\n70 waitfor k176-none 0.8\n76 mixer\n78 move 1743 420\n80 waitfor k176-none 0.5\n84 wheel -1\n88 waitfor k176-none 0.8\n94 mixer\n")
+run(detached 1440x900 110 "8 detach Mixer 1600 120 900 520\n14 viewports\n16 move 1755 420\n18 wheel -1\n22 move 1832 420\n24 wheel -1\n26 move 1731 420\n27 down 0\n28 up 0\n29 focusmove Mixer\n31 mixer\n32 playstate\n34 mod ${P} 1\n35 key a\n37 mod ${P} 0\n40 mixer\n44 move 1832 420\n46 down 0\n47 up 0\n48 down 0\n49 up 0\n54 mixer\n56 undo\n60 mixer\n64 move 1740 212\n66 wheel -1\n70 waitfor k176-none 0.8\n76 mixer\n78 move 1715 420\n80 waitfor k176-none 0.5\n84 wheel -1\n88 waitfor k176-none 0.8\n94 mixer\n")
 check("the mixer is detached" detached_out MATCHES "window \"Mixer\"[^\n]*viewport [1-9]")
 dump(detached 0)
 set(moved1 "${d_v1}")

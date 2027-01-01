@@ -1,14 +1,19 @@
 // Gridline — piano roll: notes of (selected pattern, selected channel).
+#include "A11yTree.h"  // K-475 A6
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <unordered_map>
-#include "ClipEditor.h"
+#include "GsfLive.h"
+#include "A11yKeys.h"  // K-475 A5
+#include "../core/A11yGrid.h"
 #include "../core/MenuOpsExtra.h"
 #include "PixelGrid.h"
 #include "Viewports.h"
 #include "../core/I18n.h"
+#include "TrackerLook.h"
 #include "CursorAnchor.h"
 #include "CollabUi.h"
 #include "CollabChatUi.h"
@@ -19,7 +24,6 @@
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "App.h"
-#include "LogicPlugins.h"
 #include "ScrollBarUi.h"
 #include "SmoothScrollUi.h"
 #include "TrackpadGestureUi.h"
@@ -41,22 +45,23 @@
 #include "LaneUi.h"
 #include "../core/TrackerGrid.h"
 #include "Theme.h"
-#include "TrackIcons.h"
 #include "TrackerPages.h"
-#include "LiveLook.h"
+#include "ClipGridView.h"
 #include "Widgets.h"
 #include "SnapMenu.h"
 #include "Windows.h"
 #include "BrowserUi.h"
 #include "ChordStampUi.h"
 #include "LayoutPresets.h"
-#include "LayoutShellUi.h"
+#include "OnOffPair.h"
 #include "PianoVibrato.h"
 #include "DragLog.h"
 #include "HarmonyUi.h"
 #include "MelodyUi.h"
 #include "../core/Harmony.h"
 #include "NoteRefs.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl {
 
@@ -75,38 +80,6 @@ namespace {
 // K-24: the key rows' height range and one Alt+wheel notch's factor.
 constexpr float kRowHMin = 7.0f, kRowHMax = 28.0f;
 
-// K-112D (D3, G5): a zoom slider as the reference's local bar has (a glyph, then a thin track with a
-// round thumb): t (0..1) is where the thumb is; returns the new position while dragged or clicked, else -1.
-constexpr float kZoomSliderW = 54.0f;
-float zoomSlider(const char* id, bool horizontal, float t, float h, const char* hint) {
-  const auto& P = theme::pal();
-  const ImVec2 p = ImGui::GetCursorScreenPos();
-  const float gw = 16.0f, w = gw + kZoomSliderW;
-  ImGui::InvisibleButton(id, ImVec2(w, h));
-  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float cy = std::round(p.y + h * 0.5f), gx = p.x + 7;
-  const ImU32 gc = hov || act ? P.text : P.textDim;
-  ui::drawIconFitC(dl, horizontal ? ui::Icon::StretchMode : ui::Icon::ZoomVertical, ImVec2(std::round(gx), cy), ImVec2(12.0f, 12.0f), gc);
-  const float x0 = p.x + gw + 4, x1 = p.x + w - 4;
-  const float tc = std::clamp(t, 0.0f, 1.0f), tx = std::round(x0 + (x1 - x0) * tc);
-  dl->AddRectFilled(ImVec2(x0, cy - 1), ImVec2(x1, cy + 1), theme::mix(P.surface950, P.text, 0.18f), 1.0f);
-  dl->AddRectFilled(ImVec2(x0, cy - 1), ImVec2(tx, cy + 1), theme::withAlpha(P.text, 0.55f), 1.0f);
-  dl->AddCircleFilled(ImVec2(tx, cy + 0.5f), 5.5f, theme::withAlpha(P.ink, 0.35f), 16);
-  dl->AddCircleFilled(ImVec2(tx, cy), 5.0f, act ? theme::mix(P.text, P.accent, 0.3f) : hov ? P.paper : P.text, 16);
-  if (hov) ui::Hint(hint);
-  if (horizontal) zoomSliderGeometry(1) = {x0, x1, cy, ImGui::GetFrameCount()};
-  // 0.7.8: a press on the knob keeps its offset from the knob's centre (the value stays put until the
-  // pointer moves); a press on the line beside it jumps there.
-  // The time zoom's drag is finer than the line (zoomSliderFine): relative to the press, the knob following the zoom.
-  static float grab = 0;
-  const float mx = ImGui::GetIO().MousePos.x, knobX = x0 + (x1 - x0) * tc;
-  if (horizontal) return zoomSliderFine(t, x0, x1 - x0, knobX);
-  if (ImGui::IsItemActivated()) grab = std::fabs(mx - knobX) <= 7.0f ? knobX - mx : 0.0f;
-  if (act && (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) || ImGui::IsItemActivated()))
-    return std::clamp((mx + grab - x0) / std::max(1.0f, x1 - x0), 0.0f, 1.0f);
-  return -1.0f;
-}
 constexpr double kRowZoomStep = 1.1;
 
 const char* kNoteNames[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
@@ -133,13 +106,14 @@ RollStyle rollStyle() {
   return r;
 }
 std::string noteName(int pitch) { return std::string(kNoteNames[pitch % 12]) + std::to_string(pitch / 12 - 1); }
-// K-112D (audit G5): the pitch and position under the pointer in the last frame, for Smooth's read-out
-// in the local bar (-1: the pointer is not over the notes).
-int gReadPitch = -1;
-Tick gReadTick = 0;
 
 struct Gesture {
-  enum Kind { None, Move, Resize, Select, Paint, Erase, Velocity, Slice, Scrub, Mute, Play, Zoom, Detune, Keys, Bend, BendCurve, Vibrato } kind = None;
+  enum Kind { None, Move, Resize, Select, Paint, Erase, Velocity, Slice, Scrub, Mute, Play, Zoom, Detune, Keys, Bend, BendCurve, Vibrato, Scale } kind = None;
+  // K-499 (GitHub #93): the time-scale handle's drag: the selection's span at the press, the factor
+  // now (for the readout) and whether it scales around the span's end (Alt).
+  Tick spanFirst = 0, spanLast = 0;
+  double factor = 1.0;
+  bool aroundEnd = false;
   int bendPt = -1;  // K-25: the bend point dragged (index in the note's line at gesture start), -1 = a new one
                     // (BendCurve, K-28: the point ending the segment whose curve handle is dragged)
   double bendT = 0, bendV = 0;  // K-25: where it is now (ticks from the note start, semitones)
@@ -205,6 +179,10 @@ struct LaneSplit {
   float y0 = 0, h0 = 0;
 } laneSplit;
 PianoLaneGeometry laneGeo;  // dev check: last drawn lane geometry
+PianoDrawn drawnNotes;      // K-655 dev check: notes drawn last frame
+// K-499 (GitHub #93): the time-scale handle at the right end of a selection of two notes or more,
+// as drawn last frame (the press test, the dev report).
+PianoScaleHandle scaleHandle;
 // The view scrollers (time above the ruler, keys left of the keyboard), held
 // across frames, and the key row held at the opposite edge while an end of the
 // vertical one zooms.
@@ -338,34 +316,7 @@ void commit(App& a, ObjectId pat, ObjectId ch, std::vector<Note> notes, std::vec
   }
   sel.resize(notes.size(), false);
   sortWithSelection(notes, sel);
-  // hunt-1119: Smooth has no patterns apart from its regions. Notes drawn in the editor where no region
-  // plays them (the editor opened from the toolbar on a new project's empty track) went into a pattern
-  // nothing in the arrangement played: the first of them makes its region, on the track the layout is
-  // about, at the playhead's bar, in the same undo step.
-  bool placed = !logicplug::active(a) || notes.empty() || !a.doc.song().pattern(pat);
-  for (const Clip& c : a.doc.song().playlist) {
-    if (placed) {
-      break;
-    }
-    placed = c.kind == ClipKind::Pattern && c.pattern == pat;
-  }
-  if (!placed) {
-    a.doc.beginGroup(label);
-  }
   stepnotes::write(a.doc, pat, ch, notes, label, key);  // K-22: the first edit moves rack steps in
-  if (!placed) {
-    const Song& s = a.doc.song();
-    int tr = logicplug::focusTrack(a);
-    if (tr < 0 || tr >= static_cast<int>(s.tracks.size()) || logicplug::autoFold(a).takesNoRegions(tr)) {
-      tr = 0;
-    }
-    const MeterMap mm(s);
-    const Tick at = mm.barStartAt(std::max<Tick>(0, static_cast<Tick>(a.engine.position())));
-    if (const ObjectId id = a.doc.addClip(pat, tr, at); id != kNoId) {
-      a.playlist.selected = {id};
-    }
-    a.doc.endGroup();
-  }
   a.piano.selected.clear();
   for (size_t i = 0; i < sel.size(); ++i)
     if (sel[i]) a.piano.selected.insert(i);
@@ -383,6 +334,9 @@ std::vector<bool> selVector(const App& a, size_t n) {
     if (i < n) v[i] = true;
   return v;
 }
+
+int gLaneFrame = -10;  // the last frame that showed the automation lane, and its grid
+Tick gLaneGrid = 1;
 
 // K-198 follow-up: the selection over the target channel (`selected`) and the channels edited
 // beside it (`editSel`). Edits of it are one undo step over every channel touched.
@@ -559,7 +513,7 @@ bool segHitsRect(ImVec2 a, ImVec2 b, ImVec2 r0, ImVec2 r1) {
 
 // K-28: the curve shapes of the bend point menu, in menu order (names are i18n keys).
 struct BendCurveItem { uint8_t curve; const char* name; };
-const BendCurveItem kBendCurves[] = {{bend::Straight, i18n::N_("Straight")}, {bend::Smooth, i18n::N_("Smooth")},
+const BendCurveItem kBendCurves[] = {{bend::Straight, i18n::N_("Straight")}, {bend::Smooth, C_("curve shape", "Smooth")},
                                      {bend::EaseIn, i18n::N_("Ease in")},    {bend::EaseOut, i18n::N_("Ease out")},
                                      {bend::Step, i18n::N_("Step (hold, then jump)")}};
 const char* bendCurveName(uint8_t c) {
@@ -601,6 +555,9 @@ bool curveMenuItem(const char* id, const char* label, uint8_t curve, float tensi
 }  // namespace
 
 const PianoLaneGeometry& pianoLaneGeometry() { return laneGeo; }
+const PianoDrawn& pianoDrawn() { return drawnNotes; }
+void devPianoLane(int kind) { lane = static_cast<Lane>(std::clamp(kind, 0, static_cast<int>(Lane::Count) - 1)); }
+const PianoScaleHandle& pianoScaleHandle() { return scaleHandle; }
 void pianoToolbarState(int& vibIcon, int& zoomButtons) { vibIcon = devVibIcon, zoomButtons = devZoomBtns; }
 std::string pianoToolbarFold() {
   char b[256];
@@ -624,10 +581,33 @@ struct ChordSnap {
   const Song* song = nullptr;
   Tick songAt = 0;
 } gChordSnap;
+// K-477 H2 (dev): the grid's mapping last frame (atpiano <tick> <pitch>: the pointer onto that cell).
+struct DevGeom {
+  ImVec2 gridMin{0, 0};
+  float pxPerTick = 1, scrollX = 0, scrollY = 0, rowH = 1;
+  bool shown = false;
+} gDevGeom;
+// K-477 H2: the chord the keyboard's dots showed last frame (song tick, pitch classes; mask 0: none).
+struct KeyDots {
+  Tick at = -1;
+  uint16_t mask = 0;
+  uint16_t next = 0;  // K-477 H6: the next chord's pitch classes (hollow dots in its last beat); 0: none
+} gKeyDots;
 
 std::vector<Note> notesToAdd(const PianoRollState& st, Note n) {
   if (st.snapToScale && st.scale > 0) n.pitch = tools::snapPitchToScale(n.pitch, st.scaleRoot, st.scale);
   if (gChordSnap.on && gChordSnap.song) n.pitch = harmonyui::snapToChordTone(*gChordSnap.song, gChordSnap.songAt + n.start, n.pitch);
+  if (st.stampAuto == 3) {  // K-477 H2: the chord lane's chord at this time, voiced up from the clicked key
+    const HarmonyChord* hc = gChordSnap.song ? harmony::chordAt(gChordSnap.song->harmony, gChordSnap.songAt + n.start) : nullptr;
+    if (!hc) return {n};
+    std::vector<Note> out;
+    for (int p : harmony::voiceFrom(hc->spell, n.pitch)) {
+      Note x = n;
+      x.pitch = p;
+      out.push_back(x);
+    }
+    return out;
+  }
   if (st.stampAuto > 0 && st.scale > 0) {  // J-27: a chord from the scale
     std::vector<Note> out;
     for (int p : ops::scaleChord(n.pitch, st.scaleRoot, st.scale, 3, st.stampAuto == 2)) {
@@ -686,241 +666,14 @@ void pianoVibratoStrip(App& a) {
   vibratoStrip(a, s.pattern(a.curPattern), s.channel(a.selChannel));
 }
 
-static void liveToolbar(App& a, const Pattern*& pat, const Channel*& chan, const MeterMap& pm) {
-  const auto& P = pal();
-  const Song& s = a.doc.song();
-  PianoRollState& st = a.piano;
-  const float fh = ImGui::GetFrameHeight();
-  const float x0 = ImGui::GetCursorScreenPos().x, W = ImGui::GetContentRegionAvail().x;
-  {
-    const uint64_t rev = a.doc.revision();
-    menuButton("prmenu", livelook::active(a) ? "Notes editor menu: tools, selection, chords, snap, view"  // clips-audit (F2)
-                                                 : "Piano roll menu: tools, selection, chords, snap, view",
-                   [&a]() { pianoRollMenu(a); });
-    if (a.doc.revision() != rev) {
-      pat = s.pattern(a.curPattern);
-      chan = s.channel(a.selChannel);
-    }
-  }
-  // The tool: its icon lit in its colour, a chevron; the list names each tool and its key.
-  struct T { ui::Icon icon; Tool tool; const char* name; const char* key; uint32_t role; };
-  static const T tools[] = {{ui::Icon::ToolDraw, Tool::Draw, i18n::N_("Draw"), "piano.toolDraw", theme::role::kDraw},
-                            {ui::Icon::ToolBend, Tool::Bend, i18n::N_("Pitch bend"), "piano.toolBend", theme::role::kGraph},
-                            {ui::Icon::Sine, Tool::Vibrato, i18n::N_("Vibrato"), "piano.toolVibrato", theme::role::kGraph},
-                            {ui::Icon::ToolPaint, Tool::Paint, i18n::N_("Paint"), "piano.toolPaint", theme::role::kPaint},
-                            {ui::Icon::ToolDelete, Tool::Erase, i18n::N_("Delete"), "piano.toolDelete", theme::role::kDelete},
-                            {ui::Icon::ToolSelect, Tool::Select, i18n::N_("Select"), "piano.toolSelect", theme::role::kSelect},
-                            {ui::Icon::ToolSlice, Tool::Slice, i18n::N_("Slice"), "piano.toolSlice", theme::role::kSlice},
-                            {ui::Icon::ToolMute, Tool::Mute, i18n::N_("Mute"), "piano.toolMute", theme::role::kMute},
-                            {ui::Icon::ToolPlay, Tool::Play, i18n::N_("Playback"), "piano.toolPlay", theme::role::kPlay},
-                            {ui::Icon::ToolZoom, Tool::Zoom, i18n::N_("Zoom"), "piano.toolZoom", theme::role::kZoom},
-                            {ui::Icon::ToolDetune, Tool::Detune, i18n::N_("Detune"), "piano.toolDetune", theme::role::kSlip}};
-  const T* cur = &tools[0];
-  for (const T& t : tools)
-    if (t.tool == st.tool) cur = &t;
-  ImGui::SameLine(0, 4);
-  {
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float bw = fh + 14;
-    const bool open = ImGui::IsPopupOpen("##livetools");
-    if (ImGui::InvisibleButton("##livetool", ImVec2(bw, fh))) ImGui::OpenPopup("##livetools");
-    const bool hov = ImGui::IsItemHovered();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + fh), open || hov ? P.surface700 : P.field, theme::kRadiusSm);
-    ui::drawIconFit(dl, cur->icon, ImVec2(p.x + 4, p.y + 3), ImVec2(p.x + fh - 4, p.y + fh - 3), theme::rgb(cur->role));
-    ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(p.x + bw - 7, p.y + fh * 0.5f), 9, P.textDim);
-    ui::Hint(ui::toolTip(cur->name, "the tool in use: click for the others (their keys work as before)", cur->key).c_str());
-    ui::noteActiveTool("piano", static_cast<int>(cur->tool), cur->name, cur->key);
-    ImGui::SetNextWindowPos(ImVec2(p.x, p.y + fh + 2));
-    if (ImGui::BeginPopup("##livetools")) {
-      for (const T& t : tools)
-        if (ImGui::MenuItem(i18n::tr(t.name), keys::label(t.key), st.tool == t.tool)) st.tool = t.tool;
-      ImGui::EndPopup();
-    }
-  }
-  // The channel whose notes are edited.
-  ImGui::SameLine(0, 4);
-  // Checkpoint 58 (N57-15): as wide as the device's name needs ("1 Analog Synth" read "1 Analog Syn..."
-  // with room to spare), within 90 px and a fifth of the bar.
-  const char* chanName = chan ? chan->name.c_str() : i18n::tr("No channel");
-  const float chanW = std::clamp(std::ceil(ImGui::CalcTextSize(chanName).x) + fh + 16.0f, 90.0f, std::max(140.0f, std::floor(W * 0.2f)));
-  if (ui::BeginCombo("##chanlive", chanName, chanW)) {
-    for (const auto& c : s.channels)
-      if (ImGui::Selectable((c.name + "##" + std::to_string(c.id)).c_str(), c.id == a.selChannel)) a.selectChannel(c.id);
-    ImGui::EndCombo();
-  }
-  ui::Hint("Channel being edited");
-  ui::ToolbarDivider();
-  if (ui::TextButton("Fold", st.fold, 0, "Fold: only the rows that hold notes (click again for every key)")) {
-    st.fold = !st.fold;
-    st.scrollY = 0;
-  }
-  ImGui::SameLine(0, 4);
-  {
-    static const char* const kSharpKeys[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-    static const char* const kFlatKeys[] = {"C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"};
-    // c080-hype-bugs: a flat key reads with flats ("Db Major", as the Clips key box and the chord lane), not "C# Major"
-    const char* const* keys = harmony::keyUsesFlats(std::clamp(st.scaleRoot, 0, 11), st.scale > 0 ? st.scale : 1) ? kFlatKeys : kSharpKeys;
-    const auto& sc = tools::scales();
-    const std::string sl = st.scale > 0 ? std::string(keys[st.scaleRoot]) + " " + sc[static_cast<size_t>(st.scale)].name : i18n::tr("Scale");
-    if (ui::BeginCombo("##scalelivepr", sl.c_str(), std::clamp(W * 0.1f, 80.0f, 120.0f))) {
-      if (ImGui::Selectable(i18n::tr("No scale"), st.scale == 0)) st.scale = 0;
-      for (size_t i = 1; i < sc.size(); ++i)
-        if (ImGui::Selectable(sc[i].name, st.scale == static_cast<int>(i))) st.scale = static_cast<int>(i);
-      ImGui::Separator();
-      for (int k = 0; k < 12; ++k) {
-        if (k % 6) ImGui::SameLine(0, 2);
-        ImGui::PushID(k);
-        if (ui::TextButton(keys[k], st.scaleRoot == k, 26)) st.scaleRoot = k;
-        ImGui::PopID();
-      }
-      ImGui::Separator();
-      ImGui::Checkbox(i18n::tr("Snap notes to the scale"), &st.snapToScale);
-      ImGui::EndCombo();
-    }
-    ui::Hint("The clip's scale: its key and scale (rows outside it can be shaded, drawn notes can snap to it)");
-  }
-  if (st.tool == Tool::Vibrato) {  // K-262: the lane tabs, More and the grid on the right keep their room
-    const float keep = std::clamp(W * 0.1f, 84.0f, 120.0f) + fh * 2 + 8 + (56.0f * 3 + 4 + 24);
-    const float room = x0 + W - keep - ImGui::GetItemRectMax().x - 12;
-    if (room > fh * 4) {
-      ui::ToolbarDivider();
-      vibratoStripOrButton(a, pat, chan, room);
-    }
-  }
-  const float leftEnd = ImGui::GetItemRectMax().x;
-  // Right: More, then the grid.
-  // K-112c (round 24): the pop-out button at the far right (the clip band shows no tab bar).
-  const bool pop = viewports::poppable();
-  const float gridW = std::clamp(W * 0.1f, 84.0f, 120.0f), moreW = fh, popW = pop ? fh + 4 : 0.0f;
-  const float rightX = x0 + W - gridW - moreW - 4 - popW;
-  // Middle: the lane tabs, centred in the toolbar when they fit, else after the left group.
-  static const char* const tabs[] = {i18n::N_("Notes"), i18n::N_("Envelopes"), i18n::N_("MPE")};
-  const bool autoLane = pianoAutomationLane().owner != kNoId;
-  int tab = autoLane ? 1 : lane != Lane::Velocity || st.tool == Tool::Bend || st.tool == Tool::Vibrato ? 2 : 0;
-  float segW = 76.0f;
-  // Highlight scale sits after the scale when the row has room for it and the tabs.
-  const float hlW = ImGui::CalcTextSize(i18n::tr("Highlight scale")).x + fh + 8;
-  const bool hlHere = rightX - (leftEnd + 8 + hlW) >= segW * 3 + 4 + 16;
-  float after = leftEnd;
-  if (hlHere) {
-    ImGui::SameLine(0, 8);
-    ImGui::Checkbox(i18n::tr("Highlight scale"), &st.highlightScale);
-    ui::Hint("Shade the rows outside the scale (the scale stays chosen either way)");
-    after = ImGui::GetItemRectMax().x;
-  }
-  const float room = rightX - after - 16;
-  segW = std::clamp(room / 3.0f - 2, 56.0f, 76.0f);
-  const float tabsW = segW * 3 + 4;
-  float tx = std::round(x0 + (W - tabsW) * 0.5f);
-  tx = std::clamp(tx, after + 8, std::max(after + 8, rightX - 8 - tabsW));
-  if (tx + tabsW <= rightX - 4) {
-    ImGui::SameLine(0, 0);
-    ImGui::SetCursorScreenPos(ImVec2(tx, ImGui::GetCursorScreenPos().y));
-    const ImVec2 tp = ImGui::GetCursorScreenPos();
-    ui::SetNextSegmentedTabs();  // K-112c (round 30): a tab strip, as the refs' clip view (058, 034, 417)
-    if (ui::Segmented("##lanetabs", tabs, 3, &tab, segW)) {
-      if (tab == 0) {
-        lane = Lane::Velocity;
-        pianoAutomationLane() = ParamId{};
-        if (st.tool == Tool::Bend || st.tool == Tool::Vibrato) st.tool = Tool::Draw;
-      } else if (tab == 1) {
-        ImGui::OpenPopup("##envlive");
-      } else {
-        ImGui::OpenPopup("##mpelive");
-      }
-    }
-    ui::Hint("The lower lane: Notes (velocity), Envelopes (the pattern's automation), MPE (each note's own expression)");
-    ImGui::SetNextWindowPos(ImVec2(tp.x + segW, tp.y + fh + 2));
-    if (ImGui::BeginPopup("##envlive")) {
-      if (pat && chan) patternLaneMenu(a, pat->id, chan->id);
-      ImGui::EndPopup();
-    }
-    ImGui::SetNextWindowPos(ImVec2(tp.x + segW * 2, tp.y + fh + 2));
-    if (ImGui::BeginPopup("##mpelive")) {
-      for (int k = 1; k < static_cast<int>(Lane::Count); ++k)
-        if (ImGui::MenuItem(i18n::tr(kLaneNames[k]), nullptr, !autoLane && static_cast<int>(lane) == k)) lane = static_cast<Lane>(k), pianoAutomationLane() = ParamId{};
-      ImGui::Separator();
-      if (ImGui::MenuItem(i18n::tr("Pitch bend tool"), keys::label("piano.toolBend"), st.tool == Tool::Bend)) st.tool = Tool::Bend;
-      if (ImGui::MenuItem(i18n::tr("Vibrato"), keys::label("piano.toolVibrato"), st.tool == Tool::Vibrato)) st.tool = Tool::Vibrato;  // K-262
-      ImGui::EndPopup();
-    }
-  }
-  // More: the rest of the full toolbar.
-  ImGui::SameLine(0, 0);
-  ImGui::SetCursorScreenPos(ImVec2(rightX, ImGui::GetCursorScreenPos().y));
-  if (ui::IconButton("prmorelive", ui::Icon::More, false, fh, "More: follow, quantize, ghost notes, slide, note colour, meter, zoom"))
-    ImGui::OpenPopup("##morelive");
-  if (ImGui::BeginPopup("##morelive")) {
-    if (!hlHere) ImGui::MenuItem(i18n::tr("Highlight scale"), nullptr, &st.highlightScale);
-    const bool follow = a.settings.getBool("ui.autoScrollPattern");
-    if (ImGui::MenuItem(i18n::tr("Follow the pattern position"), nullptr, follow)) a.settings.set("ui.autoScrollPattern", !follow);
-    if (ImGui::MenuItem(i18n::tr("Quantize"), keys::shownText("Ctrl+Q"), false, pat && chan)) {
-      if (std::vector<Note> ns = rollNotes(a, pat->id, chan->id); !ns.empty()) {
-        const SnapGrid gsz = st.effGrid > 1 ? st.effGrid : snapSize(pm, st.snap);
-        auto sel = selVector(a, ns.size());
-        const bool any = !st.selected.empty();
-        for (size_t i = 0; i < ns.size(); ++i)
-          if (!any || sel[i]) ns[i].start = snapNearest(ns[i].start, gsz);
-        commit(a, pat->id, chan->id, ns, sel, "quantize notes", 0);
-      }
-    }
-    if (ImGui::MenuItem(i18n::tr("Ghost notes"), nullptr, st.ghostNotes)) st.ghostNotes = !st.ghostNotes;
-    harmonyui::pianoItems(a);  // K-102: chord tones
-    if (ImGui::MenuItem(i18n::tr("Slide notes"), nullptr, newSlide)) newSlide = !newSlide;
-    if (ImGui::BeginMenu(i18n::tr("Note colour"))) {
-      const ImU32 chanCol = chan ? theme::rgb(chan->color) : P.textDim;
-      for (int k = 0; k < kNoteColors; ++k) {
-        if (k % 8) ImGui::SameLine(0, 4);
-        const ImVec2 q = ImGui::GetCursorScreenPos();
-        ImGui::PushID(k);
-        if (ImGui::InvisibleButton("##c", ImVec2(20, 20))) {
-          newColor = k;
-          if (pat && chan && !st.selected.empty())
-            if (std::vector<Note> ns = rollNotes(a, pat->id, chan->id); !ns.empty()) {
-              auto sel = selVector(a, ns.size());
-              for (size_t i = 0; i < ns.size(); ++i)
-                if (sel[i]) ns[i].color = k;
-              commit(a, pat->id, chan->id, ns, sel, "colour notes", 0);
-            }
-          ImGui::CloseCurrentPopup();
-        }
-        ImGui::PopID();
-        ImDrawList* pdl = ImGui::GetWindowDrawList();
-        pdl->AddRectFilled(q, ImVec2(q.x + 20, q.y + 20), groupColor(k, chanCol), 3);
-        if (k == newColor) pdl->AddRect(ImVec2(q.x - 1, q.y - 1), ImVec2(q.x + 21, q.y + 21), P.accent, 3.0f, 2.0f, 0);
-      }
-      ImGui::EndMenu();
-    }
-    if (pat && ImGui::BeginMenu(i18n::tr("Meter"))) {
-      meterui::patternMeterMenu(a, pat->id);
-      ImGui::EndMenu();
-    }
-    ImGui::Separator();
-    if (ImGui::MenuItem(i18n::tr("Zoom in"), "PgUp")) st.zoomRequest *= 1.5f;
-    if (ImGui::MenuItem(i18n::tr("Zoom out"), "PgDn")) st.zoomRequest /= 1.5f;
-    ImGui::EndPopup();
-  }
-  // The grid: the snap and its value.
-  ImGui::SameLine(0, 4);
-  std::string snapLabel = snapmenu::label(st.snap);
-  if (adaptiveSnap(st.snap) && st.effGrid > 0 && !st.effGrid.fractional()) {
-    // As a note value (1/16) when it is one, as the refs show the grid; else its name (bar, step...).
-    const Tick whole = static_cast<Tick>(s.ppq) * 4, eg = st.effGrid;
-    snapLabel = eg <= whole && whole % eg == 0 ? "1/" + std::to_string(whole / eg) : timeline::gridName(pm, eg);
-  }
-  if (ui::BeginCombo("##snaplive", snapLabel.c_str(), gridW)) {
-    snapmenu::items(st.snap, true, false);
-    ImGui::EndCombo();
-  }
-  ui::Hint("The grid: notes snap to it (Line and Cell follow the zoom); hold Alt while dragging to bypass");
-  if (pop) {
-    ImGui::SameLine(0, 4);
-    const bool docked = ImGui::IsWindowDocked();
-    if (ui::IconButton("prpopout", docked ? ui::Icon::WindowPopout : ui::Icon::WindowDockin, false, fh,
-                       docked ? "Pop out: the piano roll in a window of its own" : "Dock back: the piano roll into the clip band"))
-      viewports::togglePopOut("Piano roll");
-  }
+// Quick quantize of the menu, for what only the roll knows: the automation lane's points when they have the keyboard, or the
+// selected notes of several channels. False: neither, the row quantizes the channel's notes.
+bool pianoQuickQuantize(App& a) {
+  if (gLaneFrame >= ImGui::GetFrameCount() - 1 && automationLaneQuantize(a, a.curPattern, gLaneGrid)) return true;
+  if (!multiSel(a)) return false;
+  const SnapGrid q = a.piano.effGrid > 1 ? a.piano.effGrid : SnapGrid(1);
+  multiApply(a, a.curPattern, a.selChannel, [&](Note& n) { n.start = snapNearest(n.start, q); }, "quantize notes");
+  return true;
 }
 
 void drawPianoRoll(App& a) {
@@ -938,34 +691,14 @@ void drawPianoRoll(App& a) {
     ui::EndDockWindow();
     return;
   }
-  // K-112 (Live): an audio clip selected: the band shows that clip (its sample), not the notes.
-  if (livelook::active(a))
-    if (const ObjectId ac = livelook::focusedAudioClip(a); ac != kNoId) {
-      clipeditor::drawBody(a, ac, ImGui::GetContentRegionAvail(), clipeditor::Host::Clips);  // K-249: the audio clip editor
-      ui::EndDockWindow();
-      return;
-    }
-  // C44-26: in Clips the clip band shows the selected clip only; with none selected it is empty.
-  if (livelook::active(a) && a.playlist.selected.empty()) {
-    const ImVec2 p0 = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
-    ui::EmptyState(ImGui::GetWindowDrawList(), p0, ImVec2(p0.x + av.x, p0.y + std::max(av.y, 60.0f)), i18n::tr("No clip selected"),
-                   i18n::tr("Select a clip in the clip grid or the arrangement to edit it here"));
-    ImGui::Dummy(ImVec2(av.x, std::max(av.y, 60.0f)));
-    ui::EndDockWindow();
-    return;
-  }
-  // K-112c: the Live layout's clip column on the left; the piano roll indents itself past it and
-  // stays one window (no child), so its focus, hover, popups and shortcuts are as everywhere else.
   if (trackerpages::active(a)) {  // K-106: the Tracker's Roll page has the pages' title bar (pattern and channel as the tracker numbers them)
     const Song& ts = a.doc.song();
     const Channel* tc = ts.channel(a.selChannel);
     char info[160];
     std::snprintf(info, sizeof info, "%s %02X  %s %02X %s", i18n::tr("Pattern"), trk::patternNumber(ts, a.curPattern), i18n::tr("Instrument"),
                   ts.channelIndex(a.selChannel) + 1, tc ? tc->name.c_str() : "");
-    trackerpages::pageTitle(a, i18n::tr("Roll"), info);
+    trackerpages::pageTitle(a, i18n::tr(C_("tracker page", "Roll")), info);
   }
-  const float clipColW = livelook::active(a) ? livelook::clipColumn(a) : 0.0f;
-  if (clipColW > 0) ImGui::Indent(clipColW);
   const auto& P = pal();
   const Song& s = a.doc.song();
   PianoRollState& st = a.piano;
@@ -1009,8 +742,6 @@ void drawPianoRoll(App& a) {
   j31::pianoKey(a, st.scaleRoot, st.scale);  // J-31: scale highlighting follows key markers
 
   // ---------------- toolbar ----------------
-  // K-112c (round 24): Live's toolbar is 20 px with 18 px controls, as the refs' clip view strip.
-  const bool liveBar = livelook::active(a);
   // K-106 cp16: the Tracker's Roll page has a row of bevel buttons in the band's look instead (the
   // tools, the snap, the instrument, zoom; its Menu holds everything else the toolbar offers).
   const bool trackerBar = trackerpages::active(a);
@@ -1019,39 +750,22 @@ void drawPianoRoll(App& a) {
     pat = s.pattern(a.curPattern);
     chan = s.channel(a.selChannel);
   } else {
-  if (liveBar) {
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, std::max(0.0f, std::floor((18.0f - ImGui::GetFontSize()) * 0.5f))));
-    ui::BeginToolbar("##prtb", 20.0f);
-  } else {
-    ui::BeginToolbar("##prtb");
-  }
-  if (liveBar) liveToolbar(a, pat, chan, pm);  // K-112: the slim toolbar
-  else {
+  ui::BeginToolbar("##prtb");
+  {
     const float fh = ImGui::GetFrameHeight();
     const float W = ImGui::GetContentRegionAvail().x;
     {
       // Some items are whole-song edits (events into a playlist automation clip replace the patterns):
       // look the pattern and channel up again rather than read the old ones.
       const uint64_t rev = a.doc.revision();
-      // K-112b (checkpoint 24): the Tracks layout heads the piano roll with the same three text menus as
-      // the tracks area (Edit, Functions, View), as 144, 152 and 127 do; the other layouts keep the menu button.
-      const bool textMenus = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-      if (textMenus) {
-        static const char* const names[] = {i18n::N_("Edit"), i18n::N_("Functions"), i18n::N_("View")};
-        static const char* const hints[] = {i18n::N_("Edit and select notes"), i18n::N_("Import and export, note tools, chords, scripts and the stamp"),
-                                            i18n::N_("Tool, snap, zoom and what the piano roll shows")};
-        ui::MenuGroup("##prmenus", names, hints, 3, [&a](int k) { pianoRollMenu(a, k); });
-      } else {
-        menuButton("prmenu", livelook::active(a) ? "Notes editor menu: tools, selection, chords, snap, view"  // clips-audit (F2)
-                                                 : "Piano roll menu: tools, selection, chords, snap, view",
-                   [&a]() { pianoRollMenu(a); });
-      }
+      menuButton("prmenu", "Piano roll menu: tools, selection, chords, snap, view",
+                 [&a]() { pianoRollMenu(a); });
       if (a.doc.revision() != rev) {
         pat = s.pattern(a.curPattern);
         chan = s.channel(a.selChannel);
       }
     }
-    ImGui::SameLine(0, layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic) ? 8.0f : 2.0f);  // D8: Smooth's bar: 8 between groups
+    ImGui::SameLine(0, 2.0f);
     stampui::button(a, W >= 760.0f);  // the chord stamp, beside the menu (its chord's name shows on wide windows)
     ImGui::SameLine(0, 4);
     // Channel picker (colour chip + name).
@@ -1062,10 +776,11 @@ void drawPianoRoll(App& a) {
     {
       ImVec2 p = ImGui::GetCursorScreenPos();
       ImGui::InvisibleButton("##chanbtn", ImVec2(chanW, fh));
+      gsf::live::item("channel");  // K-482 H1
       bool hov = ImGui::IsItemHovered(), open = ImGui::IsPopupOpen("##chanpop");
       if (ImGui::IsItemClicked()) ImGui::OpenPopup("##chanpop");
       ImDrawList* tdl = ImGui::GetWindowDrawList();
-      tdl->AddRectFilled(p, ImVec2(p.x + chanW, p.y + fh), open || hov ? theme::mix(P.field, P.surface700, 0.5f) : P.field, theme::kRadius);
+      tdl->AddRectFilled(p, ImVec2(p.x + chanW, p.y + fh), open || hov ? theme::mix(P.field, P.surface700, 0.5f) : P.field, theme::radius());
       if (chan) tdl->AddRectFilled(ImVec2(p.x + 6, p.y + 6), ImVec2(p.x + 10, p.y + fh - 6), theme::rgb(chan->color), 2);
       theme::textEllipsis(tdl, a.fontRegular, theme::kFontBody, ImVec2(p.x + 16, std::round(p.y + (fh - theme::kFontBody) * 0.5f)),
                           chanW - 36 - (st.editChannels.empty() ? 0.0f : 24.0f), P.text, chan ? chan->name.c_str() : "No channel");
@@ -1074,7 +789,7 @@ void drawPianoRoll(App& a) {
         tdl->AddText(ImVec2(p.x + chanW - 22 - ImGui::CalcTextSize(more.c_str()).x, std::round(p.y + (fh - theme::kFontBody) * 0.5f)), P.hot, more.c_str());
       }
       ui::drawIcon(tdl, ui::Icon::ChevronDown, ImVec2(p.x + chanW - 12, p.y + fh * 0.5f), 11, P.textDim);
-      ui::Hint(st.editChannels.empty() ? "Target channel: the channel being edited (tick others in the list to edit them here too)"
+      ui::Hint(st.editChannels.empty() ? "The channel being edited (tick others in the list to edit them here too)"
                                        : "Target channel: new notes go here; the other ticked channels are edited here too (click one of their notes to make it the target)");
       ImGui::SetNextWindowPos(ImVec2(p.x, p.y + fh + 2));
       if (ImGui::BeginPopup("##chanpop")) {
@@ -1116,21 +831,20 @@ void drawPianoRoll(App& a) {
     // K-424: pattern length + 'x2' double-pattern pill right beside the channel picker (clear of zoom '-'/'+').
     if (pat) {
       ImGui::SameLine(0, 4);
-      // (Smooth's bar keeps its two zoom sliders at the right: the pill there is the doubling button alone)
-      const bool smoothBar = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-      const bool showBars = W >= 720.0f && !smoothBar;
+      const bool showBars = W >= 720.0f;
       char lenBuf[32];
-      std::snprintf(lenBuf, sizeof lenBuf, "%d %s", pat->bars, pat->bars == 1 ? i18n::tr("bar") : i18n::tr("bars"));
+      std::snprintf(lenBuf, sizeof lenBuf, "%s", i18n::plural(pat->bars, "%d bar", "%d bars").c_str());
       const char* dblLbl = "\xC3\x97" "2";  // ×2
       const float lenW = showBars ? a.fontRegular->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, lenBuf).x : 0.0f;
       const float dblW = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, dblLbl).x;
       const float pillW = showBars ? std::round(lenW + dblW + 25.0f) : std::round(dblW + 14.0f);
       ImVec2 p = ImGui::GetCursorScreenPos();
       const bool clicked = ImGui::InvisibleButton("##prdblpat", ImVec2(pillW, fh));
+      gsf::live::item("pattern");  // K-482 H1
       const bool hov = ImGui::IsItemHovered();
       ImDrawList* tdl = ImGui::GetWindowDrawList();
-      tdl->AddRectFilled(p, ImVec2(p.x + pillW, p.y + fh), hov ? theme::mix(P.field, P.surface700, 0.55f) : P.field, theme::kRadius);
-      if (hov) tdl->AddRect(p, ImVec2(p.x + pillW, p.y + fh), P.lineStrong, theme::kRadius);
+      tdl->AddRectFilled(p, ImVec2(p.x + pillW, p.y + fh), hov ? theme::mix(P.field, P.surface700, 0.55f) : P.field, theme::radius());
+      if (hov) tdl->AddRect(p, ImVec2(p.x + pillW, p.y + fh), P.lineStrong, theme::radius());
       if (showBars) {
         tdl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(p.x + 8.0f, std::round(p.y + (fh - theme::kFontLabel) * 0.5f)), P.textDim, lenBuf);
         const float divX = std::round(p.x + lenW + 14.0f);
@@ -1143,12 +857,10 @@ void drawPianoRoll(App& a) {
       ui::Hint("Double the pattern's length (its notes and automation repeat)");
       if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
       if (clicked) {
-        Tick rA = 0, rB = 0;
-        const ObjectId rClip = livelook::clipRegion(a, pat->id, rA, rB);
-        if (ops::doublePattern(a.doc, pat->id, rClip)) {
+        if (ops::doublePattern(a.doc, pat->id, kNoId)) {
           const Pattern* np = a.doc.song().pattern(a.curPattern);
           if (np) {
-            a.notify("Pattern doubled to " + std::to_string(np->bars) + " bars");
+            a.notify(i18n::plural(np->bars, "Pattern doubled to %d bar", "Pattern doubled to %d bars"));
             pat = np;
           }
         }
@@ -1157,77 +869,25 @@ void drawPianoRoll(App& a) {
     ui::ToolbarDivider();
     // Q-12: the shared tool family; tooltips "Name (key): what it does" from the keymap.
     struct T { ui::Icon icon; Tool tool; const char* name; const char* desc; const char* key; uint32_t role; };
-    // k078: Smooth's and Clips' left tool is a pointer: on a note it moves and resizes, as the tracks area's does.
-    const bool pointerTool = logicplug::active(a) || livelook::active(a);
-#ifdef __APPLE__
-    static const char* const kPointerToolTip =
-        i18n::N_("drag a note to move it, its right end to resize it, Cmd+drag to copy it; drag on an empty spot to select with a box, Shift adds");
-#else
-    static const char* const kPointerToolTip =
-        i18n::N_("drag a note to move it, its right end to resize it, Ctrl+drag to copy it; drag on an empty spot to select with a box, Shift adds");
-#endif
     const T tools[] = {{ui::Icon::ToolDraw, Tool::Draw, i18n::N_("Draw"), i18n::N_("click to add, Shift+click and drag to set the new note's length, drag to move, drag the end to resize, right-click deletes"), "piano.toolDraw", theme::role::kDraw},
                        {ui::Icon::ToolBend, Tool::Bend, i18n::N_("Pitch bend"), i18n::N_("drag anywhere on a note to bend its pitch like an automation line (semitone steps, Alt: free); right-click a point: its curve menu, Shift+click: its next curve; double-click a point to remove it, a curve to straighten it, the note to reset its line"), "piano.toolBend", theme::role::kGraph},
                        {ui::Icon::Sine, Tool::Vibrato, i18n::N_("Vibrato"), i18n::N_("drag up on a note: vibrato depth; sideways or the wheel: its rate; the round handles: fade in and out (up or down: their curve); right-click: shape, sync, presets, copy and paste"), "piano.toolVibrato", theme::role::kGraph},
                        {ui::Icon::ToolPaint, Tool::Paint, i18n::N_("Paint"), i18n::N_("paint notes while dragging"), "piano.toolPaint", theme::role::kPaint},
                        {ui::Icon::ToolDelete, Tool::Erase, i18n::N_("Delete"), i18n::N_("click or drag over notes to delete them"), "piano.toolDelete", theme::role::kDelete},
-                       {ui::Icon::ToolSelect, Tool::Select, pointerTool ? i18n::N_("Pointer") : i18n::N_("Select"),
-                        pointerTool ? kPointerToolTip
-                                    : i18n::N_("drag a box; Ctrl+drag selects with any tool"),
+                       {ui::Icon::ToolSelect, Tool::Select, i18n::N_("Select"),
+                        i18n::N_("drag a box; Ctrl+drag selects with any tool"),
                         "piano.toolSelect", theme::role::kSelect},
                        {ui::Icon::ToolSlice, Tool::Slice, i18n::N_("Slice"), i18n::N_("drag across notes to cut them"), "piano.toolSlice", theme::role::kSlice},
                        {ui::Icon::ToolMute, Tool::Mute, i18n::N_("Mute"), i18n::N_("click or drag over notes to mute / unmute them"), "piano.toolMute", theme::role::kMute},
                        {ui::Icon::ToolPlay, Tool::Play, i18n::N_("Playback"), i18n::N_("hold and move to hear the notes under the pointer"), "piano.toolPlay", theme::role::kPlay},
                        {ui::Icon::ToolZoom, Tool::Zoom, i18n::N_("Zoom"), i18n::N_("drag a range to fill the view, click zooms in, right-click zooms out"), "piano.toolZoom", theme::role::kZoom},
                        {ui::Icon::ToolDetune, Tool::Detune, i18n::N_("Detune"), i18n::N_("drag a note up / down to change its fine pitch (Shift: finer)"), "piano.toolDetune", theme::role::kSlip}};
-    // K-112b: the Logic layout's calmer bar: one tool button (the tool in use, a click lists them
-    // all) instead of the row, and only snap, quantise and zoom after it; the rest stay in the menu.
-    const bool calm = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-    // K-112D (D3, G5): in Smooth the tool comes after the view switches (lane, catch), as 144's local bar
-    // runs: menus, view switches, the tool, the position, Snap, then the zoom sliders. Its glyph is drawn
-    // in the text colour (R09-09: the Studio layout's per-tool colours are gone from Smooth).
-    auto calmTool = [&]() {
-      size_t cur = 0;
-      for (size_t i = 0; i < sizeof tools / sizeof tools[0]; ++i)
-        if (st.tool == tools[i].tool) cur = i;
-      const T& t = tools[cur];
-      const ImVec2 p = ImGui::GetCursorScreenPos();
-      const float bw = fh + 16;
-      ImGui::InvisibleButton("##prtoolmenu", ImVec2(bw, fh));
-      const bool hov = ImGui::IsItemHovered(), open = ImGui::IsPopupOpen("##prtoolpop");
-      if (ImGui::IsItemClicked()) ImGui::OpenPopup("##prtoolpop");
-      ImDrawList* tdl = ImGui::GetWindowDrawList();
-      tdl->AddRectFilled(p, ImVec2(p.x + bw, p.y + fh), open || hov ? theme::mix(P.field, P.surface700, 0.5f) : P.field, theme::kRadius);
-      ui::drawIcon(tdl, t.icon, ImVec2(p.x + fh * 0.5f + 1, p.y + fh * 0.5f), fh - 10, P.text);
-      ui::drawIcon(tdl, ui::Icon::ChevronDown, ImVec2(p.x + bw - 9, p.y + fh * 0.5f), 10, P.textDim);
-      const char* k = keys::label(t.key);
-      ui::Hint(std::string(i18n::tr(t.name)) + (k ? std::string(" (") + k + ")" : std::string()) + ": " + i18n::tr(t.desc) + "  " + i18n::tr("(click: all tools)"));
-      ui::noteActiveTool("piano", static_cast<int>(t.tool), t.name, t.key);
-      ImGui::SetNextWindowPos(ImVec2(p.x, p.y + fh + 2));
-      if (ImGui::BeginPopup("##prtoolpop")) {
-        for (size_t i = 0; i < sizeof tools / sizeof tools[0]; ++i) {
-          ImGui::PushID(static_cast<int>(i));
-          const ImVec2 q = ImGui::GetCursorScreenPos();
-          const float lh = ImGui::GetTextLineHeight();
-          if (ImGui::Selectable("##t", st.tool == tools[i].tool, 0, ImVec2(200, 0))) st.tool = tools[i].tool;
-          ImDrawList* pdl = ImGui::GetWindowDrawList();
-          ui::drawIcon(pdl, tools[i].icon, ImVec2(q.x + 8, q.y + lh * 0.5f), lh - 2, st.tool == tools[i].tool ? P.text : P.textDim);
-          pdl->AddText(ImVec2(q.x + 22, q.y), P.text, i18n::tr(tools[i].name));
-          if (const char* kk = keys::label(tools[i].key)) {
-            const float kw = ImGui::CalcTextSize(kk).x;
-            pdl->AddText(ImVec2(q.x + 200 - kw, q.y), P.textDim, kk);
-          }
-          ImGui::PopID();
-        }
-        ImGui::EndPopup();
-      }
-    };
     // Studio: the zoom buttons always show. When the whole tool row leaves no room for them, the
     // tools at the row's end fold into one "..." button that lists them (the Tool menu's order, the
     // tool in use picked). A wide toolbar shows the whole row as before. Clips keeps its own rule
     // (the Vibrato icon steps out).
     constexpr size_t nTools = sizeof tools / sizeof tools[0];
-    const bool foldBar = !calm && layoutui::active() == layout::Preset::Studio;
+    const bool foldBar = layoutui::active() == layout::Preset::Studio;
     size_t rowTools = nTools;
     if (foldBar) {
       const float x0 = ImGui::GetCursorScreenPos().x;
@@ -1244,8 +904,8 @@ void drawPianoRoll(App& a) {
     }
     devFoldShown = foldBar ? static_cast<int>(rowTools) : -1;
     devFoldHidden.clear();
-    devVibIcon = calm ? -1 : foldBar ? 1 : vibIconOff ? 0 : 1;
-    for (size_t i = 0; i < nTools && !calm; ++i) {
+    devVibIcon = foldBar ? 1 : vibIconOff ? 0 : 1;
+    for (size_t i = 0; i < nTools; ++i) {
       if (foldBar && i >= rowTools) {
         if (tools[i].tool == Tool::Vibrato) devVibIcon = 0;
         continue;
@@ -1310,100 +970,32 @@ void drawPianoRoll(App& a) {
     }
     // Groups to the right of the tools appear only when they fit (no clipping).
     auto roomLeft = []() { return ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::GetItemRectMax().x; };
-    bool calmToolDrawn = false;
     // Studio: the zoom buttons keep their place, so a group beside the tools shows only with room for them after it.
-    const float zoomKeep = calm ? 0.0f : 76.0f;
+    const float zoomKeep = 76.0f;
     if (roomLeft() - zoomKeep > fh + 6) {  // K-4: auto scrolling, the pattern editors' switch (beside the tools, as in the playlist)
       ImGui::SameLine(0, 4);
-      if (calm) {  // K-112D (audit G9): the lane under the notes shows on request, as the reference's MIDI Draw (144)
-        const bool laneOn = a.settings.getBool("piano.smoothLane");
-        if (ui::IconButton("prlane", ui::Icon::EnvelopePoints, laneOn, fh,
-                           laneOn ? "The velocity lane is shown under the notes (click to hide it)" : "Show the velocity lane under the notes",
-                           P.accent))
-          a.settings.set("piano.smoothLane", !laneOn);
-        ImGui::SameLine(0, 4);
-      }
       const bool follow = a.settings.getBool("ui.autoScrollPattern");
-      // K-112D (audit G5): Smooth draws auto scrolling as the reference's catch, lit in its blue.
-      if (ui::IconButton("prfollow", calm ? ui::Icon::Follow : ui::Icon::ScrollTo, follow, fh,
+      if (ui::IconButton("prfollow", ui::Icon::ScrollTo, follow, fh,
                          follow ? "Auto scrolling is on: the piano roll and channel rack follow the pattern position while it plays (click to keep the view still)"
                                 : "Auto scrolling is off: the view stays where you put it while the pattern plays (click to follow the pattern position)",
-                         calm ? P.accent : theme::rgb(theme::role::kView)))
+                         theme::rgb(theme::role::kView)))
         a.settings.set("ui.autoScrollPattern", !follow);
-      if (calm) {  // D8: 8 px between the bar's groups (10 and 6 before), 4 inside one
-        ImGui::SameLine(0, 8);
-        calmTool();
-        calmToolDrawn = true;
-        ImGui::SameLine(0, 8);
-      }
-      if (calm && roomLeft() > 120 + fh) {  // K-112D (audit G5): the pitch and position under the pointer (144: "B7 1.4.1.1")
-        char rb[96] = "";  // four 64-bit tick fields can take 80 characters
-        if (gReadPitch >= 0 && gReadPitch < 128) {
-          const Tick bar = std::max<Tick>(1, pm.baseBar()), beat = std::max<Tick>(1, pm.baseBeat()), div = std::max<Tick>(1, beat / 4);
-          const Tick t = gReadTick;
-          std::snprintf(rb, sizeof rb, "%s%d   %lld.%lld.%lld.%lld", kNoteNames[gReadPitch % 12], gReadPitch / 12 - 1, static_cast<long long>(t / bar + 1),
-                        static_cast<long long>(t % bar / beat + 1), static_cast<long long>(t % beat / div + 1), static_cast<long long>(t % div + 1));
-        }
-        // R09 (visual gap 8): off the grid the box keeps the last reading, as 144's always shows one
-        static char lastRb[96] = "C3   1.1.1.1";
-        if (rb[0]) std::snprintf(lastRb, sizeof lastRb, "%s", rb);
-        else std::snprintf(rb, sizeof rb, "%s", lastRb);
-        const ImVec2 rp = ImGui::GetCursorScreenPos();
-        const float rw = 112.0f;
-        ImGui::Dummy(ImVec2(rw, fh));
-        ImDrawList* rdl = ImGui::GetWindowDrawList();
-        rdl->AddRectFilled(rp, ImVec2(rp.x + rw, rp.y + fh), theme::mix(P.surface950, P.ink, 0.3f), 5.0f);
-        const float rfs = theme::kFontLabel + 1;
-        const float tw = a.fontRegular->CalcTextSizeA(rfs, 1e9f, 0, rb).x;
-        // D8: centred as the bar's other text (it sat 1 px high)
-        rdl->AddText(a.fontRegular, rfs, ImVec2(std::round(rp.x + (rw - tw) * 0.5f), std::round(rp.y + (fh - rfs) * 0.5f)), P.text, rb);
-        ui::Hint("The pitch and the position (bar, beat, division, tick) under the pointer");
-        ImGui::SameLine(0, 4);
-      }
     }
-    if (calm && !calmToolDrawn) {  // a narrow pane: the tool still shows
-      ImGui::SameLine(0, 4);
-      calmTool();
-    }
-    if (calm && roomLeft() > fh + 120) {
-      // R09-09: Smooth's snap as the arrange's and 144's: "Snap:", a blue power switch, the grid ("Smart"
-      // for the grid that follows the zoom: the reference's word for it).
-      ImGui::SameLine(0, 8);
-      {
-        const char* lbl = i18n::tr("Snap:");
-        const ImVec2 lp = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddText(ImVec2(lp.x, std::round(lp.y + (fh - ImGui::GetFontSize()) * 0.5f)), P.textDim, lbl);
-        ImGui::Dummy(ImVec2(ImGui::CalcTextSize(lbl).x, fh));
-        ImGui::SameLine(0, 4);
-      }
-      static Snap lastSnap = Snap::Line;
-      const bool snapOn = st.snap != Snap::None;
-      if (ui::IconButton("##prsnapon", ui::Icon::Power, snapOn, fh, snapOn ? "Snap is on: click to place notes freely" : "Snap is off: click to snap to the grid again",
-                         P.accent)) {
-        if (snapOn) lastSnap = st.snap, st.snap = Snap::None;
-        else st.snap = lastSnap != Snap::None ? lastSnap : Snap::Line;
-      }
-      ImGui::SameLine(0, 2);
-      if (ui::BeginCombo("##prcalmsnap", snapmenu::label(st.snap, true), 112)) {
-        if (snapmenu::items(st.snap, true, false, true) && st.snap != Snap::None) lastSnap = st.snap;
-        ImGui::EndCombo();
-      }
-      ui::Hint("Snap: where notes land while drawing and dragging (Smart follows the zoom; hold Alt while dragging to bypass it)");
-    } else if (!calm && roomLeft() - zoomKeep > fh + 2 + 128 + 18) {
+    if (roomLeft() - zoomKeep > fh + 2 + 128 + 18) {
       ui::ToolbarDivider();
       ui::ToolButton("snapicon", ui::Icon::ToolSnap, st.snap != Snap::None, fh, i18n::N_("Snap"),
                      i18n::N_("snap to the grid chosen beside it (hold Alt while dragging to bypass)"), nullptr, theme::rgb(theme::role::kSnap));
       ImGui::SameLine(0, 2);
       std::string snapLabel = snapmenu::label(st.snap);
       if ((adaptiveSnap(st.snap) || st.snap == Snap::Main) && st.effGrid > 0)
-        snapLabel += " \xC2\xB7 " + timeline::gridName(pm, st.effGrid);
+        snapLabel += " \xC2\xB7 " + snapmenu::gridText(timeline::gridName(pm, st.effGrid));
       if (ui::BeginCombo("##snap", snapLabel.c_str(), 128)) {
         snapmenu::items(st.snap, true, false);
         ImGui::EndCombo();
       }
       ui::Hint("Snap: Line and Cell follow the zoom (free at the deepest zoom); hold Alt while dragging to invert snapping");
     }
-    if (pat && !calm && roomLeft() - zoomKeep > 56 + 8) {  // K-193: the pattern's meter, and whether it matches where it plays
+    if (pat && roomLeft() - zoomKeep > 56 + 8) {  // K-193: the pattern's meter, and whether it matches where it plays
       ImGui::SameLine(0, 6);
       const int pn = s.patternMeterNum(*pat), pd = s.patternMeterDen(*pat);
       // The pattern's first clip in the playlist, and the meter of the section it starts in.
@@ -1434,7 +1026,7 @@ void drawPianoRoll(App& a) {
       }
     }
     float room = roomLeft() - zoomKeep;
-    if (!calm && room > 120 + 60) {  // K-112D (D3): Smooth quantizes from its local inspector (Q), as 144
+    if (room > 120 + 60) {
       ui::ToolbarDivider();
       const bool quantize = ui::TextButton("Quantize", false, 0, keys::withKeys(i18n::N_("Quantize note starts to the snap grid (%s)"), {keys::cmdKey("piano.quickQuantize", "Ctrl+Q")})) && pat && chan;
       if (quantize && multiSel(a)) {  // K-198 follow-up: the selection over every edited channel
@@ -1470,22 +1062,22 @@ void drawPianoRoll(App& a) {
         }
       }
       ImGui::SameLine(0, 4);
-      if (!calm && ui::IconButton("ghosts", ui::Icon::Clone, st.ghostNotes, fh, "Ghost notes: show other channels' notes (double-click a ghost note to edit its channel)",
+      if (ui::IconButton("ghosts", ui::Icon::Clone, st.ghosts(false), fh, "Ghost notes: show other channels' notes (double-click a ghost note to edit its channel)",
                          theme::rgb(theme::role::kGhost)))
-        st.ghostNotes = !st.ghostNotes;
+        st.ghosts(false) = !st.ghosts(false);
     }
-    if (!calm && roomLeft() - zoomKeep > 120 + 30) {  // J-11: scale helper (the chord stamp has its own button beside the menu)
+    if (roomLeft() - zoomKeep > 120 + 30) {  // J-11: scale helper (the chord stamp has its own button beside the menu)
       ui::ToolbarDivider();
       static const char* const kSharpKeys[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
       static const char* const kFlatKeys[] = {"C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"};
       // c080-hype-bugs: a flat key reads with flats ("Db Major", as the Clips key box and the chord lane), not "C# Major"
       const char* const* keys = harmony::keyUsesFlats(std::clamp(st.scaleRoot, 0, 11), st.scale > 0 ? st.scale : 1) ? kFlatKeys : kSharpKeys;
       const auto& sc = tools::scales();
-      std::string sl = st.scale > 0 ? std::string(keys[st.scaleRoot]) + " " + sc[static_cast<size_t>(st.scale)].name : "No scale";
+      std::string sl = st.scale > 0 ? std::string(keys[st.scaleRoot]) + " " + i18n::tr(sc[static_cast<size_t>(st.scale)].name) : i18n::tr("No scale");
       if (ui::BeginCombo("##scale", sl.c_str(), 120)) {
         if (ImGui::Selectable(i18n::tr("No scale"), st.scale == 0)) st.scale = 0;
         for (size_t i = 1; i < sc.size(); ++i)
-          if (ImGui::Selectable(sc[i].name, st.scale == static_cast<int>(i))) st.scale = static_cast<int>(i);
+          if (ImGui::Selectable(i18n::tr(sc[i].name), st.scale == static_cast<int>(i))) st.scale = static_cast<int>(i);
         ImGui::Separator();
         for (int k = 0; k < 12; ++k) {
           if (k % 6) ImGui::SameLine(0, 2);
@@ -1501,7 +1093,7 @@ void drawPianoRoll(App& a) {
     }
     // Slide button and note colour: shown when both fit (divider, button, swatch).
     const float slideNeed = 2 * theme::kS2 + 1 + ImGui::CalcTextSize(i18n::tr("Slide")).x + 2 * ImGui::GetStyle().FramePadding.x + 4 + fh + 2;
-    if (!calm && roomLeft() - zoomKeep > slideNeed) {
+    if (roomLeft() - zoomKeep > slideNeed) {
       ui::ToolbarDivider();
       if (ui::TextButton("Slide", newSlide, 0, "Slide mode: new notes glide the channel's sounding notes to their pitch instead of starting a note. Instruments that cannot glide bend their sounding notes instead"))
         newSlide = !newSlide;
@@ -1511,7 +1103,7 @@ void drawPianoRoll(App& a) {
       if (ImGui::InvisibleButton("##notecolor", ImVec2(fh, fh))) ImGui::OpenPopup("##colorpop");
       ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(sp.x + 4, sp.y + 4), ImVec2(sp.x + fh - 4, sp.y + fh - 4),
                                                 groupColor(newColor, chanCol), 3);
-      if (ImGui::IsItemHovered()) ImGui::GetWindowDrawList()->AddRect(sp, ImVec2(sp.x + fh, sp.y + fh), P.lineStrong, theme::kRadius);
+      if (ImGui::IsItemHovered()) ImGui::GetWindowDrawList()->AddRect(sp, ImVec2(sp.x + fh, sp.y + fh), P.lineStrong, theme::radius());
       ui::Hint("Note colour group for new notes; picking a colour also recolours the selected notes");
       if (ImGui::BeginPopup("##colorpop")) {
         for (int k = 0; k < kNoteColors; ++k) {
@@ -1538,30 +1130,14 @@ void drawPianoRoll(App& a) {
         ImGui::EndPopup();
       }
     }
-    // K-262: the vibrato defaults (or a button for them); Studio puts it before the zoom buttons, Smooth keeps its zoom sliders
-    const float vibKeep = calm ? 2 * (kZoomSliderW + 22) + 28 : 0.0f;
-    if (st.tool == Tool::Vibrato && roomLeft() - vibKeep > fh * 1.6f) {
-      if (calm) ImGui::SameLine(0, 10);
-      else ui::ToolbarDivider();
-      const float r = roomLeft() - vibKeep;
+    // K-262: the vibrato defaults (or a button for them); Studio puts it before the zoom buttons
+    if (st.tool == Tool::Vibrato && roomLeft() > fh * 1.6f) {
+      ui::ToolbarDivider();
+      const float r = roomLeft();
       vibratoStripOrButton(a, pat, chan, r - fh * 4 >= fh * 15.5f ? r - fh * 4 : std::min(r - 8, fh * 3.4f));  // the zoom controls keep room after the whole strip
     }
     bool zoomShown = false;
-    if (calm && roomLeft() > 2 * (kZoomSliderW + 22) + 18) {
-      // K-112D (D3, G5): the reference's two zoom sliders (144: key height, then time) in place of - and +.
-      ImGui::SameLine(0, 10);
-      const double zmin = timeline::minPxPerTick(s), zmax = timeline::maxPxPerTick(s);
-      const float vt = (st.rowHeight - kRowHMin) / (kRowHMax - kRowHMin);
-      const float nv = zoomSlider("##przv", false, vt, fh, "Key height: drag to zoom the rows (Alt+wheel over the notes)");
-      if (nv >= 0) st.rowHeight = std::round(kRowHMin + nv * (kRowHMax - kRowHMin));
-      ImGui::SameLine(0, 8);
-      // 0.7.8: the knob shows where the zoom is going (a glide's end); a drag asks for an absolute zoom
-      // (applied with the zooms below), no longer a ratio of the gliding zoom drawn this frame.
-      const double zNow = st.zoomGlide.active() ? st.zoomGlide.targetZoom() : static_cast<double>(st.pxPerTick);
-      const float ht = static_cast<float>(std::log(zNow / zmin) / std::log(zmax / zmin));
-      const float nh = zoomSlider("##przh", true, ht, fh, "Time zoom: drag to zoom (Ctrl+wheel over the notes, PgUp / PgDn)");
-      if (nh >= 0) st.zoomSliderSet = static_cast<float>(zmin * std::pow(zmax / zmin, static_cast<double>(nh)));
-    } else if (!calm && roomLeft() > 76) {
+    if (roomLeft() > 76) {
       ui::ToolbarDivider();
       if (ui::IconButton("zout", ui::Icon::Minus, false, fh, "Zoom out (PgDn, Ctrl+wheel)")) st.zoomRequest /= 1.5f;
       ImGui::SameLine(0, 2);
@@ -1572,14 +1148,13 @@ void drawPianoRoll(App& a) {
     // back when the room left after them holds it (it sits in the tool row, before them).
     if (foldBar) {
       devZoomBtns = zoomShown ? 1 : 0;
-    } else if (!calm) {
+    } else {
       if (!vibIconOff && !zoomShown) vibIconOff = true;
       else if (vibIconOff && zoomShown && roomLeft() > fh + 2 + 6) vibIconOff = false;
       devZoomBtns = zoomShown ? 1 : 0;
     }
   }
   ui::EndToolbar();
-  if (liveBar) ImGui::PopStyleVar();
   }  // (not the Tracker's row)
   stampui::escapeTurnsOff(a);  // Esc over the piano roll turns a chord stamp off
 
@@ -1588,247 +1163,38 @@ void drawPianoRoll(App& a) {
     ImGui::Dummy(av);
     ui::EmptyState(ImGui::GetWindowDrawList(), mn, ImVec2(mn.x + av.x, mn.y + av.y), "Nothing to edit",
                    "Select a pattern and a channel to edit its notes");
-    if (clipColW > 0) ImGui::Unindent(clipColW);
     ui::EndDockWindow();
     return;
   }
 
   const ObjectId patId = pat->id, chId = chan->id;
   std::vector<Note> notes = rollNotes(a, patId, chId);  // K-22: rack steps show as step notes
-  // K-112 (Live): Fold shows only the rows that hold notes (top to bottom, highest first): foldRow
-  // gives each pitch its row (-1: folded away), foldPitch each row its pitch. Studio never folds.
-  const bool fold = st.fold && livelook::active(a) && !notes.empty();
-  std::array<int, 128> foldRow{};
-  std::vector<int> foldPitch;
-  if (fold) {
-    std::array<bool, 128> used{};
-    for (const auto& n : notes) used[static_cast<size_t>(std::clamp(n.pitch, 0, 127))] = true;
-    for (int p = 127; p >= 0; --p) {
-      foldRow[static_cast<size_t>(p)] = used[static_cast<size_t>(p)] ? static_cast<int>(foldPitch.size()) : -1;
-      if (used[static_cast<size_t>(p)]) foldPitch.push_back(p);
-    }
-  }
-  const float rowsN = fold ? static_cast<float>(foldPitch.size()) : 128.0f;  // rows the view scrolls through
+  const float rowsN = 128.0f;  // rows the view scrolls through
   const bool rackSteps = stepnotes::hasSteps(s, *pat, chId);
   for (auto it = st.selected.begin(); it != st.selected.end();)
     it = *it < notes.size() ? std::next(it) : st.selected.erase(it);
-
-  // K-112b: the Logic layout's editor inspector on the left: what is edited, quantise with strength
-  // and swing, the scale, and the selected notes' velocity.
-  if (layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic) && ImGui::GetContentRegionAvail().x >= 760) {
-    const float iw = 196;
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface800));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 8));
-    ImGui::BeginChild("##prinsp", ImVec2(iw, 0), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-    ImDrawList* idl = ImGui::GetWindowDrawList();
-    {  // the pattern, and the channel that plays it
-      const ImVec2 q = ImGui::GetCursorScreenPos();
-      const float w = ImGui::GetContentRegionAvail().x;
-      // K-112D (audit G6): the track's icon, then the region's name and "on" its track, as 144 heads it.
-      const int ic = chan->icon > 0 ? chan->icon : trackicons::guess(chan->name, "Synth");
-      if (ic > 0) trackicons::draw(idl, ic, ImVec2(q.x + 12, q.y + 18), 24, theme::mix(theme::content(chan->color), P.text, 0.3f));
-      else idl->AddRectFilled(ImVec2(q.x, q.y + 2), ImVec2(q.x + 4, q.y + 34), theme::content(chan->color), 2.0f);
-      const float tx = q.x + (ic > 0 ? 30.0f : 10.0f);
-      theme::textEllipsis(idl, a.fontBold, theme::kFontBody, ImVec2(tx, q.y + 2), q.x + w - tx, P.text, pat->name.c_str());
-      const std::string on = std::string(i18n::tr("on")) + " " + chan->name;
-      theme::textEllipsis(idl, a.fontRegular, theme::kFontCaption, ImVec2(tx, q.y + 20), q.x + w - tx, P.textDim, on.c_str());
-      ImGui::Dummy(ImVec2(w, 40));
-    }
-    auto section = [&](const char* title) {
-      ImGui::Dummy(ImVec2(0, 4));
-      const ImVec2 q = ImGui::GetCursorScreenPos();
-      idl->AddLine(ImVec2(q.x - 10, q.y), ImVec2(q.x + ImGui::GetContentRegionAvail().x + 10, q.y), P.line);
-      ImGui::Dummy(ImVec2(0, 6));
-      if (title) ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr(title));
-    };
-    auto valueSlider = [&](const char* id, const char* label, int* v, int lo, int hi, const char* hint) {
-      const float w = ImGui::GetContentRegionAvail().x;
-      const ImVec2 q = ImGui::GetCursorScreenPos();
-      const char* l = i18n::tr(label);
-      char val[16];
-      std::snprintf(val, sizeof val, "%d", *v);
-      idl->AddText(q, P.text, l);
-      idl->AddText(ImVec2(q.x + w - ImGui::CalcTextSize(val).x, q.y), P.text, val);
-      ImGui::Dummy(ImVec2(w, ImGui::GetTextLineHeight() + 2));
-      const ImVec2 t0 = ImGui::GetCursorScreenPos();
-      ImGui::InvisibleButton(id, ImVec2(w, 16));
-      const bool act = ImGui::IsItemActive(), hov = ImGui::IsItemHovered();
-      bool changed = false;
-      if (act) {
-        const float f = std::clamp((ImGui::GetIO().MousePos.x - t0.x - 6) / std::max(1.0f, w - 12), 0.0f, 1.0f);
-        const int nv = lo + static_cast<int>(std::lround(f * static_cast<float>(hi - lo)));
-        if (nv != *v) *v = nv, changed = true;
-      }
-      const float f = static_cast<float>(*v - lo) / static_cast<float>(std::max(1, hi - lo));
-      const float tx = std::round(t0.x + 6 + (w - 12) * f), cy = t0.y + 8;
-      idl->AddRectFilled(ImVec2(t0.x, cy - 2), ImVec2(t0.x + w, cy + 2), theme::mix(P.surface800, P.ink, 0.45f), 2.0f);
-      idl->AddRectFilled(ImVec2(t0.x, cy - 2), ImVec2(tx, cy + 2), P.hot, 2.0f);
-      idl->AddCircleFilled(ImVec2(tx, cy), 6.0f, hov || act ? P.text : theme::mix(P.text, P.surface800, 0.15f), 16);
-      if (hint && hov) ui::Hint(hint);
-      return changed;
-    };
-    // Quantise: the snap grid, with a strength (how far notes move) and a swing (every second
-    // grid position later or earlier).
-    static int strength = 100, swing = 50;
-    // Checkpoint 30: the quantise section shows only when it fits whole (150 %, short panes): its
-    // heading, two sliders and the button, never a button cut at the pane's foot.
-    const float lh = ImGui::GetTextLineHeight(), sp = ImGui::GetStyle().ItemSpacing.y;
-    const bool showQuant = ImGui::GetContentRegionAvail().y >= 10 + lh + sp + 2 * (lh + 2 + 16 + 2 * sp) + ImGui::GetFrameHeight() + sp;
-    // R02-21: a short pane (960 x 600) keeps the Quantize button on its own (strength and swing as
-    // last set): the reference's inspector always shows its time quantize.
-    const bool quantButton = showQuant || ImGui::GetContentRegionAvail().y >= 10 + ImGui::GetFrameHeight() + sp + 10 + lh + 2 + 16 + 2 * sp + 4;
-    if (showQuant) section("Quantize");
-    if (!showQuant && quantButton) section(nullptr);
-    // K-112D (audit G7): Smooth quantizes as the reference's inspector does: a pop-up for the grid
-    // ("Snap grid" follows the editor's snap, or a fixed note value) beside a compact Q button, in one
-    // row above Strength and Swing (144, 152).
-    const bool lgQ = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-    static int qValue = 0;  // 0 the snap grid; else an entry of kQ below
-    struct QVal {
-      const char* name;
-      int perQuarter;  // grid steps per quarter note (3 and 6: triplets)
-    };
-    static const QVal kQ[] = {{i18n::N_("Snap grid"), 0}, {i18n::N_("1/4 note"), 1},     {i18n::N_("1/8 note"), 2},     {i18n::N_("1/16 note"), 4},
-                                {i18n::N_("1/32 note"), 8}, {i18n::N_("1/8 triplet"), 3}, {i18n::N_("1/16 triplet"), 6}};
-    bool quantNow = false;
-    if (lgQ && quantButton) {
-      const float qw = 30.0f, cw = ImGui::GetContentRegionAvail().x - qw - 4;
-      if (ui::BeginCombo("##prqgrid", i18n::tr(kQ[qValue].name), cw)) {
-        for (int i = 0; i < static_cast<int>(sizeof kQ / sizeof kQ[0]); ++i)
-          if (ImGui::Selectable(i18n::tr(kQ[i].name), qValue == i)) qValue = i;
-        ImGui::EndCombo();
-      }
-      ui::Hint("The grid the notes are quantized to");
-      ImGui::SameLine(0, 4);
-      quantNow = ui::TextButton("Q##prq", false, qw, keys::withKeys(i18n::N_("Quantize the selected notes (none selected: every note) to the grid beside it (%s)"), {keys::cmdKey("piano.quickQuantize", "Ctrl+Q")}));
-    }
-    if (showQuant) valueSlider("##prqstr", "Strength", &strength, 0, 100, "How far the notes move toward the grid, in percent");
-    if (showQuant) valueSlider("##prqswing", "Swing", &swing, 0, 100, "50: straight; higher: every second grid position later, lower: earlier");
-    if (!lgQ && quantButton)
-      quantNow = ui::TextButton("Quantize notes", false, ImGui::GetContentRegionAvail().x, "Quantize the selected notes (none selected: every note) to the snap grid");
-    if (quantNow) {
-      std::vector<Note> ns = notes;
-      SnapGrid gsz = st.effGrid > 1 ? st.effGrid : snapSize(pm, st.snap == Snap::None ? Snap::Line : st.snap);
-      if (lgQ && qValue > 0) gsz = SnapGrid(std::max<Tick>(1, static_cast<Tick>(s.ppq) / kQ[qValue].perQuarter));
-      auto sel = selVector(a, ns.size());
-      const bool any = !st.selected.empty();
-      for (size_t i = 0; i < ns.size(); ++i) {
-        if (any && !sel[i]) continue;
-        Tick target = snapNearest(ns[i].start, gsz);
-        if (gsz.indexDown(target) % 2 != 0)
-          target += static_cast<Tick>(std::lround(static_cast<double>(swing - 50) / 100.0 * static_cast<double>(gsz.num) / static_cast<double>(gsz.den)));
-        ns[i].start += static_cast<Tick>(std::lround(static_cast<double>(target - ns[i].start) * strength / 100.0));
-      }
-      commit(a, patId, chId, ns, sel, "quantize notes", 0);
-      notes = rollNotes(a, patId, chId);
-    }
-    // Checkpoint 30: a short pane (1280 x 800) shows only the sections that fit whole, velocity first
-    // (it acts on the selection), then the scale; nothing is cut off at the pane's foot.
-    const float roomY = ImGui::GetContentRegionAvail().y;
-    const float velNeed = 10 + lh + 2 + 16 + 2 * sp + 4, scaleNeed = 10 + lh + sp + 2 * (ImGui::GetFrameHeight() + sp) + 4;
-    const bool showVel = roomY >= velNeed, showScale = roomY >= velNeed + scaleNeed;
-    if (showScale) section("Scale");
-    if (showScale) {
-      static const char* const keyNames[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-      const auto& sc = tools::scales();
-      const float w = ImGui::GetContentRegionAvail().x;
-      if (ui::BeginCombo("##prroot", keyNames[std::clamp(st.scaleRoot, 0, 11)], 52)) {
-        for (int k = 0; k < 12; ++k)
-          if (ImGui::Selectable(keyNames[k], st.scaleRoot == k)) st.scaleRoot = k;
-        ImGui::EndCombo();
-      }
-      ImGui::SameLine(0, 4);
-      const char* scName = st.scale > 0 && st.scale < static_cast<int>(sc.size()) ? sc[static_cast<size_t>(st.scale)].name : i18n::tr("No scale");
-      if (ui::BeginCombo("##prscale", scName, w - 56)) {
-        if (ImGui::Selectable(i18n::tr("No scale"), st.scale == 0)) st.scale = 0;
-        for (size_t i = 1; i < sc.size(); ++i)
-          if (ImGui::Selectable(sc[i].name, st.scale == static_cast<int>(i))) st.scale = static_cast<int>(i);
-        ImGui::EndCombo();
-      }
-      ui::Hint("Rows outside the scale are shaded");
-      ImGui::BeginDisabled(st.scale == 0);
-      ImGui::Checkbox(i18n::tr("Snap drawn notes to it"), &st.snapToScale);
-      ImGui::EndDisabled();
-    }
-    if (showVel) section(nullptr);  // K-112b (second pass): the velocity row is its own heading (144), not "Velocity" twice
-    if (showVel) {
-      // hunt-1119: with nothing selected it shows the velocity new notes really get (80 in Smooth until a note
-      // is touched, R02-17); it read 100 while drawn notes came out at 80.
-      int vel = !st.lastSet && logicplug::active(a) ? 80 : st.lastVelocity;
-      if (!st.selected.empty()) {
-        int sum = 0;
-        for (size_t i : st.selected) sum += notes[i].velocity;
-        vel = sum / static_cast<int>(st.selected.size());
-      }
-      const int before = vel;
-      if (valueSlider("##prvel", "Velocity", &vel, 0, 127, "The selected notes' velocity (none selected: the velocity new notes get)") && vel != before) {
-        if (st.selected.empty()) {
-          st.lastVelocity = vel;
-          st.lastSet = true;
-        } else {
-          std::vector<Note> ns = notes;
-          auto sel = selVector(a, ns.size());
-          for (size_t i = 0; i < ns.size(); ++i)
-            if (sel[i]) ns[i].velocity = vel;
-          commit(a, patId, chId, ns, sel, "note velocity", 0x112B0310);
-          notes = rollNotes(a, patId, chId);
-        }
-      }
-      if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-    }
-    // K-262: with the Vibrato tool, its defaults (the toolbar has no room for them beside the zoom sliders).
-    if (st.tool == Tool::Vibrato && ImGui::GetContentRegionAvail().y >= 10 + lh + 2 * sp + ImGui::GetFrameHeight()) {
-      section("Vibrato");
-      if (ui::TextButton(i18n::tr("Preset, depth and rate..."), ImGui::IsPopupOpen("##prvibinsp"), ImGui::GetContentRegionAvail().x,
-                         "The vibrato a note gets with the Vibrato tool (and the selected notes' vibrato)"))
-        ImGui::OpenPopup("##prvibinsp");
-      if (ImGui::BeginPopup("##prvibinsp")) {
-        vibratoStrip(a, pat, chan);
-        ImGui::EndPopup();
-      }
-    }
-    ImGui::EndChild();
-    ImGui::SameLine(0, 0);
-  }
 
   // ---------------- canvas geometry ----------------
   ImVec2 origin = ImGui::GetCursorScreenPos();
   ImVec2 avail = ImGui::GetContentRegionAvail();
   avail.x = std::max(avail.x, 160.0f);
-  // K-112 (Live): the stacked band can be short (1280 x 800); a lower floor keeps the lane or the
-  // envelope choosers inside the window instead of cut off at its foot.
-  avail.y = std::max(avail.y, livelook::active(a) ? 96.0f : 140.0f);
+  avail.y = std::max(avail.y, 140.0f);
   // K-171: the lower lane's height: dragged on its splitter (saved), 0 = automatic.
   const float laneMaxH = std::max(40.0f, std::round(avail.y * 0.6f));
   const float laneSetH = static_cast<float>(a.settings.getNumber("piano.laneHeight"));
-  // K-112c (round 25): Live's lane is 32 px by default and can be dragged down to it (Studio: 40).
-  constexpr float kLiveVelH = 32.0f;
-  const float laneMinH = livelook::active(a) ? kLiveVelH : 40.0f;
+  const float laneMinH = 40.0f;
   // Left to right: a slim vertical scroller, the keyboard, the grid; above the
   // grid a slim horizontal scroller with the notes' overview, then the ruler
   // (the playlist's arrangement).
   const float vbarW = scrollbarui::kBarW, hbarH = scrollbarui::kBarH;
-  // K-112 (Live): an envelope (the Envelopes tab: the pattern's automation) is drawn across the
-  // notes, as the refs draw it; the band under the grid then holds only its device and parameter
-  // choosers (kEnvFootH).
-  const bool liveEnvelope = livelook::active(a) && pianoAutomationLane().owner != kNoId;
-  constexpr float kEnvFootH = 34.0f;
-  // K-112 (Live): a loop brace row under the ruler (the pattern's length in its colour).
-  // K-112c (round 24): Live's ruler is one 16 px row of bar numbers over a 10 px brace (the refs'
-  // 35 to 40 px with the scroller).
-  const float braceH = livelook::active(a) ? 10.0f : 0.0f, numDy = livelook::active(a) ? 2.0f : 4.0f;
-  // K-112b (checkpoint 24): the Tracks layout's keyboard is 44 px, as 144, 127 and 152 draw it (the plan's
-  // size; it was the other layouts' 64).
-  const bool lgKeys = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-  const float keyW = lgKeys ? 44.0f : 64.0f, rulerH = hbarH + (livelook::active(a) ? 16.0f : 26.0f) + braceH,
-              velH = lgKeys && !liveEnvelope && !a.settings.getBool("piano.smoothLane") ? 0.0f  // K-112D (audit G9): hidden until asked for
-                     : liveEnvelope ? kEnvFootH
-                     : laneSetH > 0 ? std::clamp(laneSetH, laneMinH, laneMaxH)
-                     : livelook::active(a) ? std::min(kLiveVelH, std::round(avail.y * 0.3f))  // K-112c (round 25): 32 px, the refs' slim lane
-                                           : std::clamp(avail.y * 0.18f, 48.0f, 96.0f);
+  const float numDy = 4.0f;
+  const float keyW = 64.0f, rulerH = hbarH + 26.0f,
+              velH = laneSetH > 0 ? gl::clampSafe(laneSetH, laneMinH, laneMaxH)
+                                  : std::clamp(avail.y * 0.18f, 48.0f, 96.0f);
   ImGui::InvisibleButton("##canvas", avail, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  const ImGuiID canvasId = ImGui::GetItemID();  // K-475 A5: the keyboard cursor's focus stop
+  const ImVec2 canvasMin = ImGui::GetItemRectMin(), canvasMax = ImGui::GetItemRectMax();
+  gsf::live::item("notes");  // K-482 H1
   if (ImGui::BeginDragDropTarget()) {  // MIDI files from the browser (J-16)
     browserui::acceptFileDrop(a, browse::DropTarget::PianoRoll, {});
     ImGui::EndDragDropTarget();
@@ -1860,32 +1226,6 @@ void drawPianoRoll(App& a) {
   auto layoutKeys = [&](float h) {
     for (size_t i = 0; i < keyTop.size(); ++i) keyTop[i] = static_cast<float>(i) * h;
   };
-  // Checkpoint 59 (N58-08): in Clips a clip that opens, or gets its first notes (a recording into an
-  // empty clip), shows at least 12 key rows and is centred on its notes.
-  // Checkpoint 60 (N59-05): and while nobody scrolled it since, it follows the notes' range as notes
-  // arrive (a recording's later, higher notes), so the top note stays in view; a range of up to 12
-  // semitones that the rows cannot show fits by lower rows (a short panel at 1024 x 640).
-  if (livelook::active(a) && gridH > 0) {
-    static ObjectId lastPat = kNoId;
-    static int lastLo = -1, lastHi = -1;
-    static bool scrolled = false;
-    int lo = 128, hi = -1;
-    for (const auto& n : notes) lo = std::min(lo, n.pitch), hi = std::max(hi, n.pitch);
-    if (patId != lastPat) scrolled = false;
-    if (hasPan2D || (hovered && (io.MouseWheel != 0 || io.MouseWheelH != 0 || ImGui::IsMouseDragging(ImGuiMouseButton_Middle)))) scrolled = true;
-    // hunt-clips4-1119: a press in the editor (drawing, moving or erasing notes by hand) stops the
-    // following too: the rows must stay under the pointer, or the next note lands a key off.
-    if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
-      scrolled = true;
-    }
-    if (patId != lastPat || (!scrolled && (lo != lastLo || hi != lastHi))) {
-      const int span = hi >= lo ? hi - lo + 1 : 0;
-      const float fit = std::floor(gridH / static_cast<float>(span > 0 && span <= 12 ? std::max(span + 1, 4) : 12));
-      if (fit < st.rowHeight) st.rowHeight = std::max(kRowHMin, fit);
-      st.centred = false;
-    }
-    lastPat = patId, lastLo = lo, lastHi = hi;
-  }
   {
     smoothzoom::Params zp;
     zp.smooth = scrollui::smoothZoom();
@@ -1905,11 +1245,11 @@ void drawPianoRoll(App& a) {
       double to = std::clamp(vg.target(drawn) * std::pow(kRowZoomStep, static_cast<double>(io.MouseWheel)), static_cast<double>(kRowHMin),
                              static_cast<double>(kRowHMax));
       if (notch) to = std::round(to);  // a notch lands on whole pixels: crisp key rows (a trackpad moves freely)
-      vg.zoomTo(drawn, to, anchorAt(drawn, std::clamp(io.MousePos.y - gridMin.y, 0.0f, gridH)), notch, zp);
+      vg.zoomTo(drawn, to, anchorAt(drawn, gl::clampSafe(io.MousePos.y - gridMin.y, 0.0f, gridH)), notch, zp);
     }
     if (pinchVert && st.centred) {
       const double to = std::clamp(vg.target(drawn) * gesture::pinchFactor(pinchMag), static_cast<double>(kRowHMin), static_cast<double>(kRowHMax));
-      vg.zoomTo(drawn, to, anchorAt(drawn, std::clamp(pinchPos.y - gridMin.y, 0.0f, gridH)), false, zp);
+      vg.zoomTo(drawn, to, anchorAt(drawn, gl::clampSafe(pinchPos.y - gridMin.y, 0.0f, gridH)), false, zp);
     }
     // An end of the vertical scroller dragged: the thumb's length sets the key height, the opposite edge's row stays put (1:1).
     if (vBarDrag.zooming() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
@@ -1922,15 +1262,10 @@ void drawPianoRoll(App& a) {
   const float rowH = st.rowHeight;
   layoutKeys(rowH);
   const Tick patLen = s.patternContentLength(*pat);
-  // N48-12: in Clips the selected clip's Start and End bound the notes that play: the brace, the
-  // shading and the clip view's fields are that one region (its ends drag in the brace row).
-  Tick regA = 0, regB = patLen;
-  const ObjectId regClip = livelook::clipRegion(a, pat->id, regA, regB);
-  bool braceTook = false;
   // The scrollable time: the pattern and eight bars after it (as the playlist's
   // song), in proportion to the zoom so the scroller's thumb and ends track the
   // pointer exactly while they scroll and zoom.
-  const Tick contentTicks = std::max(patLen, regB) + pm.baseBar() * 8;
+  const Tick contentTicks = patLen + pm.baseBar() * 8;
   auto maxScrollAt = [&](float pxPerTick) { return std::max(0.0f, static_cast<float>(contentTicks) * pxPerTick - gridW); };
   // First open: centre on the notes (C5-ish at the top when there are none).
   // Re-centred for a few frames while the dock layout settles the window size.
@@ -1942,14 +1277,12 @@ void drawPianoRoll(App& a) {
     if (!notes.empty()) {
       int lo = 127, hi = 0;
       for (const auto& n : notes) lo = std::min(lo, n.pitch), hi = std::max(hi, n.pitch);
-      // N59-05: the middle of the range's rows at the middle of the grid (row p spans (127 - p) * rowH
-      // and one row more).
-      st.scrollY = ((livelook::active(a) ? 127.5f : 127.0f) - (lo + hi) * 0.5f) * rowH - gridH * 0.5f;
+      st.scrollY = (127.0f - (lo + hi) * 0.5f) * rowH - gridH * 0.5f;
     }
   }
   if (st.rowGlide.anchored()) {  // K-24: the anchored point back under the pointer (the range's edges hold)
     const smoothzoom::RowAnchor& an = st.rowGlide.anchor();
-    st.scrollY = std::clamp(static_cast<float>(smoothzoom::rowAnchorPos(keyTop.data(), 128, rowH, an) - an.px), 0.0f, std::max(0.0f, rowsN * rowH - gridH));
+    st.scrollY = gl::clampSafe(static_cast<float>(smoothzoom::rowAnchorPos(keyTop.data(), 128, rowH, an) - an.px), 0.0f, std::max(0.0f, rowsN * rowH - gridH));
     st.rowGlide.scrollOut = st.scrollY;
   }
   // J-67: outside writes are clamped here; the view's own glide / elastic
@@ -1959,23 +1292,19 @@ void drawPianoRoll(App& a) {
 
   auto xOf = [&](Tick t) { return gridMin.x + static_cast<float>(t) * st.pxPerTick - st.scrollX; };
   auto yOf = [&](int pitch) {
-    if (fold) {
-      const int r = foldRow[static_cast<size_t>(std::clamp(pitch, 0, 127))];
-      return r < 0 ? -1.0e6f : gridMin.y + static_cast<float>(r) * rowH - st.scrollY;  // folded away: off the view
-    }
     return gridMin.y + (127 - pitch) * rowH - st.scrollY;
   };
+  gDevGeom = {gridMin, st.pxPerTick, st.scrollX, st.scrollY, rowH, true};  // K-477 H2 (dev: atpiano)
   auto tickAt = [&](float x) { return timeline::tickAtPx(x - gridMin.x + st.scrollX, st.pxPerTick); };
   // J-46: clamped before the conversion (the pointer is -FLT_MAX outside the window).
   auto pitchAt = [&](float y) {
-    if (fold)
-      return foldPitch[static_cast<size_t>(std::clamp(std::floor((y - gridMin.y + st.scrollY) / rowH), 0.0f, rowsN - 1))];
     return 127 - static_cast<int>(std::clamp(std::floor((y - gridMin.y + st.scrollY) / rowH), 0.0f, 127.0f));
   };
   // ---- zoom: Ctrl+wheel at the pointer, PgUp/PgDn, Home = fit the pattern ----
   // J-188: on the logical zoom and scroll; zoomEnd below makes them glide.
   scrollui::zoomBegin(st.zoomGlide, st.pxPerTick, st.scrollX);
   if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput) {
+    st.scoreInFront = false;
     if (keys::pressed("piano.zoomIn")) st.zoomRequest *= 1.5f;
     if (keys::pressed("piano.zoomOut")) st.zoomRequest /= 1.5f;
     if (keys::pressed("piano.zoomFit")) st.fitRequest = true;
@@ -1986,15 +1315,6 @@ void drawPianoRoll(App& a) {
     const float sixteenth = static_cast<float>(std::max(1, s.ppq / 4));
     st.pxPerTick = std::min(20.0f / sixteenth, std::max(8.0f / sixteenth, gridW / static_cast<float>(std::max<Tick>(1, pm.baseBar()))));
     st.zoomInit = true;
-  }
-  {  // D4 (R10 visual gap 7): Smooth opens a region zoomed to it, as the reference's piano roll shows the
-     // whole region across the editor (144, 304); a 2-bar region no longer sits in a wide empty grid.
-    // The fit is asked again for a few frames: the pane settles its width after it opens.
-    static ObjectId fitPat = kNoId;
-    static int fitFrames = 0;
-    if (logicplug::active(a) && patId != fitPat) fitFrames = 8;
-    fitPat = patId;
-    if (fitFrames > 0 && gridW > 120) st.fitRequest = true, --fitFrames;
   }
   if (st.fitRequest) {
     st.pxPerTick = static_cast<float>(timeline::fitZoom(s, std::max<Tick>(patLen, pm.baseBar()) + pm.baseBeat(), gridW));
@@ -2018,18 +1338,18 @@ void drawPianoRoll(App& a) {
     const double z = timeline::clampZoom(s, st.zoomSliderSet);
     st.pxPerTick = static_cast<float>(z);
     // (inside the view's range: past the notes' end the right edge holds, as a scroll there would)
-    st.scrollX = std::clamp(static_cast<float>(st.zoomSliderTick * z - static_cast<double>(st.zoomSliderPx)), 0.0f, maxScrollAt(st.pxPerTick));
+    st.scrollX = gl::clampSafe(static_cast<float>(st.zoomSliderTick * z - static_cast<double>(st.zoomSliderPx)), 0.0f, maxScrollAt(st.pxPerTick));
     st.zoomSliderSet = 0;
   }
   const bool wheelZoom = hovered && io.MouseWheel != 0 && io.KeyCtrl;
   if (wheelZoom) timeline::zoomAt(s, st.pxPerTick, st.scrollX, std::pow(1.2, static_cast<double>(io.MouseWheel)), io.MousePos.x - gridMin.x);
   // K-410: trackpad pinch-to-zoom (1:1 anchored at pointer) and smart-zoom toggle (glided).
   if (pinchHoriz) {
-    timeline::zoomAt(s, st.pxPerTick, st.scrollX, gesture::pinchFactor(pinchMag), std::clamp(pinchPos.x - gridMin.x, 0.0f, gridW));
+    timeline::zoomAt(s, st.pxPerTick, st.scrollX, gesture::pinchFactor(pinchMag), gl::clampSafe(pinchPos.x - gridMin.x, 0.0f, gridW));
   }
   if (hasSmartZoom) {
     const float fitZ = static_cast<float>(timeline::fitZoom(s, std::max<Tick>(patLen, pm.baseBar()) + pm.baseBeat(), gridW));
-    st.smartZoom.toggle(s, st.pxPerTick, st.scrollX, std::clamp(smartPos.x - gridMin.x, 0.0f, gridW), fitZ, 0.0f);
+    st.smartZoom.toggle(s, st.pxPerTick, st.scrollX, gl::clampSafe(smartPos.x - gridMin.x, 0.0f, gridW), fitZ, 0.0f);
   }
   // An end of the horizontal scroller dragged: the thumb's length sets the zoom, the opposite edge's tick stays put (1:1).
   bool barZoom = false;
@@ -2062,11 +1382,45 @@ void drawPianoRoll(App& a) {
   livelook::editGrid(a, 1, st.snap, st.pxPerTick, visGrid, snapG, st.effGrid);  // grid2-1118: Clips' Cmd+1 .. 5
   const Tick grid = std::max<Tick>(1, st.effGrid);  // keyboard nudges
   const SnapGrid qgrid = st.effGrid > 1 ? st.effGrid : SnapGrid(1);  // quantize: exact, a tuplet too
-  // R02-17: the Tracks layout starts as the reference does (a 16th note at velocity 80) until a
-  // note is touched; then new notes copy the last edited one.
-  const bool tracksDefaults = !st.lastSet && logicplug::active(a);
-  const Tick defLen = st.lastLength > 0 && !tracksDefaults ? st.lastLength : std::max<Tick>(1, s.ppq / 4);
-  const int defVel = tracksDefaults ? 80 : st.lastVelocity;
+  // New notes copy the last edited one.
+  const Tick defLen = st.lastLength > 0 ? st.lastLength : std::max<Tick>(1, s.ppq / 4);
+  const int defVel = st.lastVelocity;
+
+  // K-475 A5: the keyboard cursor while the notes canvas has keyboard focus (Ctrl/Cmd+F6 to this pane, then
+  // Tab to the grid): arrows move a cell on the snap grid, Enter places a note of the current length (or selects
+  // the one there), Shift+Left/Right shorten / lengthen it, Ctrl/Cmd+arrows move it, Delete removes it; Space
+  // still plays. Each change is one undo step, through the same commit as a mouse edit.
+  static a11y::NoteCursor kbCursor{0, 60};
+  static uint64_t kbFor = 0;
+  const a11ykeys::GridInput kb = a11ykeys::gridKeys(canvasId, canvasMin, canvasMax, true);
+  a11ytree::nodeAt(canvasId, canvasMin, canvasMax, a11y::Role::Grid, i18n::tr(C_("musical notes", "Notes")));  // K-475 A6: one node; its value is the cursor's cell
+  const int kbBeats = std::max(1, static_cast<int>(pm.baseBar() / std::max(1, s.ppq)));
+  if (kb.focused) {
+    const uint64_t forNow = (static_cast<uint64_t>(patId) << 32) ^ static_cast<uint64_t>(chId);
+    if (kbFor != forNow) {  // a new pattern or channel: start where the view is
+      kbFor = forNow;
+      kbCursor.tick = std::max<Tick>(0, (tickAt(gridMin.x + 1.0f) + grid - 1) / grid * grid);
+      kbCursor.pitch = pitchAt((gridMin.y + gridMax.y) * 0.5f);
+    }
+    if (kb.has) {
+      std::vector<Note> ns = rollNotes(a, patId, chId);
+      const a11y::GridEdit e = a11y::pianoKey(ns, kbCursor, kb.key, grid, defLen, defVel, std::max<Tick>(patLen, pm.baseBar()));
+      if (e.changed) {
+        std::vector<bool> sel(ns.size(), false);
+        if (e.select >= 0 && static_cast<size_t>(e.select) < sel.size()) sel[static_cast<size_t>(e.select)] = true;
+        commit(a, patId, chId, ns, sel, e.label.c_str(), 0);
+      } else if (e.select >= 0) {
+        a.piano.selected = {static_cast<size_t>(e.select)};
+      }
+      // keep the cursor in view
+      const float cx0 = xOf(kbCursor.tick), cx1 = xOf(kbCursor.tick + grid), cy0 = yOf(kbCursor.pitch);
+      if (cx0 < gridMin.x) st.scrollX -= gridMin.x - cx0;
+      else if (cx1 > gridMax.x) st.scrollX += cx1 - gridMax.x;
+      if (cy0 < gridMin.y) st.scrollY -= gridMin.y - cy0;
+      else if (cy0 + rowH > gridMax.y) st.scrollY += cy0 + rowH - gridMax.y;
+    }
+    a11ykeys::setGridSummary(a11y::describeNote(rollNotes(a, patId, chId), kbCursor, s.ppq, kbBeats));
+  }
 
   // Scroll & zoom.
   // J-67: wheel / trackpad input goes through the smooth scroller: a notch
@@ -2130,12 +1484,7 @@ void drawPianoRoll(App& a) {
   auto rowY1 = [&](int pitch) { return pixelgrid::edge(yOf(pitch) + rowH, dpp); };
   dl->PushClipRect(gridMin, gridMax, true);
   // Grid well: black-key rows a step darker, every other bar a step lighter.
-  // K-112b (checkpoint 21): in the Tracks layout (dark faces) the tracks area's near-black ground,
-  // black-key rows clearly darker still and time lines lighter than the ground, as 144, 127 and 152
-  // draw the piano roll (white-key rows #232323, black-key rows #0E0E0E, light lines).
-  const bool lgDark = P.dark && layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-  const ImU32 well = lgDark ? P.surface950 : P.well;
-  // K-112c (round 28): Live's black-key rows read as clearly as the refs' bands (058, 112, 198, 044).
+  const ImU32 well = P.well;
   // The grid a little firmer against the well than the palette's lines (the step lines all but
   // vanished on dark slate), in every theme and brightness, and the Contrast setting moves it. Each
   // line keeps its direction from the well and moves further away from it, at least a few levels
@@ -2158,16 +1507,14 @@ void drawPianoRoll(App& a) {
     return out;
   };
   const float rowA = 1.0f + 0.25f * firmK;
-  const ImU32 blackRow = lgDark ? theme::mix(well, P.ink, std::min(0.62f, 0.5f * (1.0f + 0.12f * firmK)))
-                         : theme::withAlpha(P.ink, rowA * (livelook::active(a) ? (P.dark ? 0.30f : 0.09f) : (P.dark ? 0.16f : 0.05f)));
-  const ImU32 lineBar = lgDark ? theme::mix(well, P.text, 0.15f * (1.0f + 0.2f * firmK)) : firm(P.gridBar, P.dark ? 0.3f : 0.15f, 0.0f),
-              lineBeat = lgDark ? theme::mix(well, P.text, 0.08f * (1.0f + 0.35f * firmK)) : firm(P.gridBeat, P.dark ? 0.55f : 0.35f, P.dark ? 12.0f : 9.0f),
-              lineStep = lgDark ? theme::mix(well, P.text, 0.04f * (1.0f + 0.6f * firmK)) : firm(P.gridStep, 0.8f, P.dark ? 8.0f : 5.0f);
+  const ImU32 blackRow = theme::withAlpha(P.ink, rowA * (P.dark ? 0.16f : 0.05f));
+  const ImU32 lineBar = firm(P.gridBar, P.dark ? 0.3f : 0.15f, 0.0f),
+              lineBeat = firm(P.gridBeat, P.dark ? 0.55f : 0.35f, P.dark ? 12.0f : 9.0f),
+              lineStep = firm(P.gridStep, 0.8f, P.dark ? 8.0f : 5.0f);
   dl->AddRectFilled(gridMin, gridMax, well);
   {
     const Tick bar = std::max<Tick>(1, pm.baseBar());
-    // K-112 (Live): the bar blocks read clearly (each ref shows them at a glance).
-    const float barA = livelook::active(a) ? (P.dark ? 0.06f : 0.035f) : (P.dark ? 0.03f : 0.015f);
+    const float barA = P.dark ? 0.03f : 0.015f;
     for (Tick t = snapDown(std::max<Tick>(0, tickAt(gridMin.x)), bar); xOf(t) < gridMax.x; t += bar)
       if ((t / bar) % 2 == 1)
         dl->AddRectFilled(ImVec2(snapX(t), gridMin.y), ImVec2(snapX(t + bar), gridMax.y), theme::withAlpha(P.paper, barA));
@@ -2178,7 +1525,7 @@ void drawPianoRoll(App& a) {
     if (y > gridMax.y || y + rowH < gridMin.y) continue;
     const ImVec2 r0(gridMin.x, rowY0(p)), r1(gridMax.x, rowY1(p));
     if (isBlack(p)) dl->AddRectFilled(r0, r1, blackRow);
-    if (st.scale > 0 && (st.highlightScale || !livelook::active(a))) {  // J-11 scale highlighting (K-112: Live can turn it off): out-of-scale rows shaded, root rows tinted
+    if (st.scale > 0) {  // J-11 scale highlighting: out-of-scale rows shaded, root rows tinted
       if (!tools::inScale(p, st.scaleRoot, st.scale))
         dl->AddRectFilled(r0, r1, theme::withAlpha(P.ink, P.dark ? 0.22f : 0.08f));
       else if ((p - st.scaleRoot) % 12 == 0)
@@ -2213,24 +1560,10 @@ void drawPianoRoll(App& a) {
         dl->AddRectFilled(ImVec2(l.x0, gridMin.y), ImVec2(l.x1, gridMax.y), lineStep);
       }
     }
-    // Pattern end shading (N48-12: in Clips, outside the clip's Start and End).
-    float xe = snapX(regClip != kNoId ? regB : patLen);
-    if (lgDark && xe < gridMax.x) {
-      // K-112D (audit G8): past the region's end the reference darkens the grid and hatches it, so the
-      // region's extent reads at a glance (144); a line in the region's colour marks the end.
-      const float hx0 = std::max(xe, gridMin.x);
-      dl->AddRectFilled(ImVec2(hx0, gridMin.y), gridMax, theme::withAlpha(P.ink, 0.42f));
-      const ImU32 hatch = theme::withAlpha(P.text, 0.035f);
-      const float hs = 9.0f, span = gridMax.y - gridMin.y;
-      for (float x = std::floor((hx0 - span) / hs) * hs; x < gridMax.x; x += hs)
-        if (x + span > hx0) dl->AddLine(ImVec2(x, gridMax.y), ImVec2(x + span, gridMin.y), hatch, 1.0f);
-      if (xe >= gridMin.x) dl->AddRectFilled(ImVec2(xe - 1, gridMin.y), ImVec2(xe, gridMax.y), theme::withAlpha(theme::content(pat->color), 0.7f));
-    } else if (xe < gridMax.x) {
+    // Pattern end shading.
+    float xe = snapX(patLen);
+    if (xe < gridMax.x) {
       dl->AddRectFilled(ImVec2(std::max(xe, gridMin.x), gridMin.y), gridMax, theme::withAlpha(P.surface950, 0.55f));
-    }
-    if (regClip != kNoId && regA > 0) {
-      const float xa = snapX(regA);
-      if (xa > gridMin.x) dl->AddRectFilled(gridMin, ImVec2(std::min(xa, gridMax.x), gridMax.y), theme::withAlpha(P.surface950, 0.55f));
     }
   }
   j31::drawPianoBackground(a, gridMin.x, gridMin.y, gridMax.x, gridMax.y, static_cast<double>(tickAt(gridMin.x)),
@@ -2240,20 +1573,28 @@ void drawPianoRoll(App& a) {
   // drawn notes; the melody generator's notes waiting for Keep, as outlined ghosts.
   {
     const Song& song = a.doc.song();
-    const Tick songAt = ops::patternSongPosition(song, patId);
+    const Tick songAt = harmonyui::patternOrigin(a, patId);  // K-477 H0 (A9)
     gChordSnap = {a.settings.getBool("piano.snapChordTones") && !song.harmony.chords.empty(), &song, songAt};
     if (a.settings.getBool("piano.chordTones") && !song.harmony.chords.empty()) {
-      const ImU32 tint = theme::litRole(theme::role::kSnap, 0.10f), rootTint = theme::litRole(theme::role::kSnap, 0.20f);
+      // GSF G2b: the rows from the theme's chord-tone fills (AA against the grid in both themes). K-475 (K-477 H2
+      // review): a solid mark at the chord's left edge, 3:1 on every row background (theme::chordToneMark), carries it;
+      // the root's mark is twice as wide (a shape, not only a colour).
+      const ImU32 tint = theme::chordToneFill(false), rootTint = theme::chordToneFill(true);
+      const ImU32 mark = theme::chordToneMark(P);
+      const float markW = std::max(2.0f, std::round(3.0f * ImGui::GetFontSize() / theme::kFontBody));
       dl->PushClipRect(gridMin, gridMax, true);
       for (const harmony::Span& sp : harmony::resolvedChords(song.harmony)) {
-        const float x0 = std::max(gridMin.x, xOf(sp.start - songAt)), x1 = std::min(gridMax.x, xOf(sp.end - songAt));
+        const float xs = xOf(sp.start - songAt);
+        const float x0 = std::max(gridMin.x, xs), x1 = std::min(gridMax.x, xOf(sp.end - songAt));
         if (x1 <= x0) continue;
         const auto pcs = harmony::pitchClasses(sp.chord->spell);
         for (int p = 0; p < 128; ++p) {
           if (!pcs[static_cast<size_t>(p % 12)]) continue;
           const float y = yOf(p);
           if (y + rowH < gridMin.y || y > gridMax.y) continue;
-          dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + rowH), p % 12 == sp.chord->spell.root ? rootTint : tint);
+          const bool root = p % 12 == sp.chord->spell.root;
+          dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + rowH), root ? rootTint : tint);
+          dl->AddRectFilled(ImVec2(x0, y + 1), ImVec2(std::min(x1, x0 + markW * (root ? 2.0f : 1.0f)), y + rowH - 1), mark);
         }
       }
       dl->PopClipRect();
@@ -2275,11 +1616,9 @@ void drawPianoRoll(App& a) {
   GhostHit ghostHover{kNoId, -1, -1};
   // K-198: channels edited beside the target draw solid in their colour (a click takes them); their
   // lists are the piano roll's (rack steps as step notes), so a selection of them lines up.
-  // K-112D (D3, G1 / R09 visual gap 8): Smooth's editor shows the region's own track only, as the
-  // reference's (a drum pattern's other sounds drew as faint outlined boxes over the kick's row); the
-  // channels ticked to edit here still show.
-  const bool smoothGhostsOff = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-  if ((st.ghostNotes && !smoothGhostsOff) || !st.editChannels.empty()) {
+  const bool showGhosts = st.ghosts(false);
+  drawnNotes = PianoDrawn{};
+  if (showGhosts || !st.editChannels.empty()) {
     std::vector<ObjectId> ghostChans;
     for (const auto& [cid, ns] : pat->notes) ghostChans.push_back(cid);
     for (ObjectId cid : st.editChannels)
@@ -2292,7 +1631,7 @@ void drawPianoRoll(App& a) {
         if (!pat->notes.count(cid) && !st.editChannels.count(cid) && stepnotes::hasSteps(s, *pat, cid)) ghostChans.push_back(cid);
     for (ObjectId cid : ghostChans) {
       const bool edited = st.editChannels.count(cid) > 0;
-      if (cid == chId || (!edited && (smoothGhostsOff || !st.ghostNotes || (!st.ghostChannels.empty() && !st.ghostChannels.count(cid))))) continue;
+      if (cid == chId || (!edited && (!showGhosts || (!st.ghostChannels.empty() && !st.ghostChannels.count(cid))))) continue;
       const Channel* oc = s.channel(cid);
       if (edited && !oc) continue;
       const ImU32 gcol = oc ? theme::rgb(oc->color) : P.text;
@@ -2305,6 +1644,12 @@ void drawPianoRoll(App& a) {
         float y = yOf(n.pitch);
         const pixelgrid::Span gsx = pixelgrid::block(xOf(n.start), xOf(n.start + n.length), dpp, 0.0f, 1.0f), gsy = pixelgrid::block(y, y + rowH, dpp);
         ImVec2 g0(gsx.x0, gsy.x0), g1(gsx.x1, gsy.x1);
+        ++drawnNotes.ghostNotes;
+        if (hovered && io.MousePos.x >= g0.x && io.MousePos.x < g1.x && io.MousePos.y >= g0.y && io.MousePos.y < g1.y)
+          ghostHover = {cid, n.pitch, edited ? static_cast<int>(i) : -1};
+        // K-655: a ghost wholly outside the grid is not drawn (the pointer test above stays: it covers the whole roll).
+        if (g1.x < gridMin.x - 2 || g0.x > gridMax.x + 2 || g1.y < gridMin.y - 2 || g0.y > gridMax.y + 2) continue;
+        ++drawnNotes.ghosts;
         const bool picked = edited && selIt != st.editSel.end() && selIt->second.count(i) > 0;
         dl->AddRectFilled(g0, g1, picked ? theme::mix(gcol, P.paper, 0.45f) : theme::withAlpha(gcol, edited ? 0.62f : 0.13f), 2);
         if (picked) {  // K-198 follow-up: selected, with the lit rim of the target's selected notes
@@ -2313,25 +1658,11 @@ void drawPianoRoll(App& a) {
         } else {
           dl->AddRect(g0, g1, edited ? theme::withAlpha(P.ink, 0.6f) : theme::withAlpha(gcol, 0.32f), 2);
         }
-        if (hovered && io.MousePos.x >= g0.x && io.MousePos.x < g1.x && io.MousePos.y >= g0.y && io.MousePos.y < g1.y)
-          ghostHover = {cid, n.pitch, edited ? static_cast<int>(i) : -1};
       }
     }
   }
   // Notes.
   const ImU32 noteCol = theme::rgb(chan->color);
-  // K-112b: the Logic layout colours notes by velocity (soft: cool, loud: warm), as all the
-  // reference editors do; notes in a colour group keep the group's colour.
-  // D4 (R10 gap 7): View > Note colours > By region colour (per person) draws them in the region's colour.
-  const bool velColours = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic) &&
-                          a.settings.getString("piano.smoothNoteColour") != "region";
-  auto velocityColour = [](float v) {
-    static const ImU32 stops[] = {theme::rgb(0x6A63E8), theme::rgb(0x3AA7D8), theme::rgb(0x3FBF6A), theme::rgb(0xD9C13A), theme::rgb(0xE07A32),
-                                  theme::rgb(0xE0453A)};
-    const float t = std::clamp(v, 0.0f, 1.0f) * 5.0f;
-    const int k = std::min(4, static_cast<int>(t));
-    return theme::mix(stops[k], stops[k + 1], t - static_cast<float>(k));
-  };
   int hoverNote = -1;
   bool hoverEdge = false;
   smooth::Tracker<3>::Vec noteOff{};  // J-37: drawn minus logical delta of the selected notes
@@ -2349,9 +1680,8 @@ void drawPianoRoll(App& a) {
   std::vector<NoteBox> noteBoxes(notes.size());
   struct NoteLabel { size_t note; float x0, x1, y; ImU32 fill; std::string text; };
   std::vector<NoteLabel> labels;  // K-28
-  const bool liveNotes = livelook::active(a);
   const RollStyle style = rollStyle();
-  const bool squareNotes = liveNotes || style.squareNotes;  // (Live's flat bars; the Tracker's square notes)
+  const bool squareNotes = style.squareNotes;  // (the Tracker's square notes)
   // GitHub #87: slide notes that glide velocity show the fade: a ramp from the velocity they start
   // from to their own, in the note and in the velocity lane.
   const std::vector<int> slideFrom = a.doc.song().slidesVelocity ? slideFromVelocities(notes, a.doc.song().slidesAnyColour) : std::vector<int>(notes.size(), -1);
@@ -2372,10 +1702,8 @@ void drawPianoRoll(App& a) {
     const ImU32 col = groupColor(n.color, noteCol);
     // Note: colour-group body whose brightness follows velocity, a darker
     // "title" cap on the left (name lives there), lit rim when selected.
-    ImU32 fill = velColours && n.color == 0 ? velocityColour(vel)
-                                            : theme::mix(theme::mix(col, P.well, 0.55f), theme::mix(col, P.paper, 0.12f), vel);
+    ImU32 fill = theme::mix(theme::mix(col, P.well, 0.55f), theme::mix(col, P.paper, 0.12f), vel);
     if (sel) fill = theme::mix(fill, P.paper, 0.45f);
-    if (liveEnvelope && !sel) fill = theme::mix(P.ink, P.surface700, 0.35f);  // K-112c: under an envelope the notes go neutral and dark (the refs)
     if (n.slide) fill = theme::withAlpha(fill, 0.55f);  // slide notes: lighter body + glide mark
     if (n.muted) fill = theme::withAlpha(theme::mix(fill, P.well, 0.6f), 0.6f);  // muted: dim, hollow look
     // K-81: the body (and its cap) is slightly see-through, so a note lying under or over another
@@ -2385,27 +1713,22 @@ void drawPianoRoll(App& a) {
     // K-276: the drawn box on whole device pixels; a note ends 1 px before the next one starts.
     const pixelgrid::Span nsx = pixelgrid::block(x0, x1, dpp, 0.0f, 1.0f, 2.0f), nsy = pixelgrid::block(y, y + rowH, dpp);
     const ImVec2 n0(nsx.x0, nsy.x0), n1(nsx.x1, nsy.x1);
-    // K-112c: Live's notes are flat square bars with a dark rim (no cap, no top light), as every ref.
-    const float nr = squareNotes ? 0.0f : theme::kRadiusSm;
+    const float nr = squareNotes ? 0.0f : theme::radiusSm();
     dl->AddRectFilled(n0, n1, body, nr);
     if (n.muted && x1 - x0 > 6) dl->AddLine(ImVec2(n0.x + 2, n1.y - 2), ImVec2(n1.x - 2, n0.y + 2), theme::withAlpha(theme::rgb(theme::role::kMute), 0.7f), 1.2f);
-    if (x1 - x0 > 10 && rowH >= 9 && !squareNotes && !velColours)
-      dl->AddRectFilled(n0, ImVec2(std::min(n1.x, n0.x + 4), n1.y), theme::mix(body, P.ink, 0.25f), theme::kRadiusSm, ImDrawFlags_RoundCornersLeft);
-    if (!squareNotes && !velColours) dl->AddLine(ImVec2(n0.x + 1, n0.y + 0.5f), ImVec2(n1.x - 1, n0.y + 0.5f), theme::withAlpha(P.paper, 0.35f));
-    if (velColours && x1 - x0 > 6 && rowH >= 7) {  // K-112D (audit G1): the reference's velocity line, as long as the note is loud
-      const float ly = std::round((n0.y + n1.y) * 0.5f);
-      dl->AddLine(ImVec2(n0.x + 2, ly), ImVec2(n0.x + 2 + (n1.x - n0.x - 4) * vel, ly), theme::withAlpha(P.paper, 0.8f), 1.0f);
-    }
+    if (x1 - x0 > 10 && rowH >= 9 && !squareNotes)
+      dl->AddRectFilled(n0, ImVec2(std::min(n1.x, n0.x + 4), n1.y), theme::mix(body, P.ink, 0.25f), theme::radiusSm(), ImDrawFlags_RoundCornersLeft);
+    if (!squareNotes) dl->AddLine(ImVec2(n0.x + 1, n0.y + 0.5f), ImVec2(n1.x - 1, n0.y + 0.5f), theme::withAlpha(P.paper, 0.35f));
     {  // K-276: the rim stroked wholly inside the note (a selected one reached into the gap)
       const float rimIn = pixelgrid::strokeIn(sel ? 1.5f : 1.0f);
-      dl->AddRect(ImVec2(n0.x + rimIn, n0.y + rimIn), ImVec2(n1.x - rimIn, n1.y - rimIn), sel ? P.hot : theme::withAlpha(P.ink, liveNotes ? 0.75f : 0.55f), nr,
+      dl->AddRect(ImVec2(n0.x + rimIn, n0.y + rimIn), ImVec2(n1.x - rimIn, n1.y - rimIn), sel ? P.hot : theme::withAlpha(P.ink, 0.55f), nr,
                   sel ? 1.5f : 1.0f, 0);
     }
     if (ImU32 fc = 0; const float fl = collabchat::noteFlash(a, patId, chId, n, &fc)) {
       dl->AddRectFilled(n0, n1, theme::withAlpha(fc, 0.34f * fl), nr);
       dl->AddRect(ImVec2(n0.x - 1.0f, n0.y - 1.0f), ImVec2(n1.x + 1.0f, n1.y + 1.0f), theme::withAlpha(fc, 0.95f * fl), nr, 0, 2.5f);
     }
-    if (slideFrom[i] >= 0 && slideFrom[i] != n.velocity && !n.muted && !liveEnvelope && n1.x - n0.x > 14 && n1.y - n0.y >= 8) {
+    if (slideFrom[i] >= 0 && slideFrom[i] != n.velocity && !n.muted && n1.x - n0.x > 14 && n1.y - n0.y >= 8) {
       // GitHub #87: the fade, inside the note: a soft area under a line from the velocity it starts
       // from (left) to its own (right), ending short of the slide mark.
       const float ix0 = n0.x + 2, ix1 = n1.x - 2, iy0 = n0.y + 2, iy1 = n1.y - 2;
@@ -2424,15 +1747,64 @@ void drawPianoRoll(App& a) {
       dl->AddTriangleFilled(ImVec2(tx - h, cy - h * 0.8f), ImVec2(tx, cy), ImVec2(tx - h, cy + h * 0.8f), theme::contrastText(fill));
     }
     if (n.porta) dl->AddCircleFilled(ImVec2(x0 + 4, y + rowH * 0.5f), std::max(1.5f, rowH * 0.14f), theme::contrastText(fill), 8);
-    if (x1 - x0 > 28 && rowH >= (velColours ? 16.0f : 11.0f)) {  // K-112D: Smooth names notes only on tall rows (audit G1). K-28: drawn after the bend lines (labelPass below), so a line never hides a name
+    if (x1 - x0 > 28 && rowH >= 11.0f) {  // K-28: drawn after the bend lines (labelPass below), so a line never hides a name
       const std::string* kn = keyLabel(n.pitch);
       labels.push_back({i, x0, x1, y, fill, kn ? *kn : noteName(n.pitch)});
     }
     if (hovered && io.MousePos.x >= x0 && io.MousePos.x < x1 && io.MousePos.y >= y && io.MousePos.y < y + rowH &&
-        io.MousePos.y < gridMax.y && io.MousePos.x > gridMin.x && !liveEnvelope) {
+        io.MousePos.y < gridMax.y && io.MousePos.x > gridMin.x) {
       hoverNote = static_cast<int>(i);
       hoverEdge = io.MousePos.x > x1 - std::min(8.0f, (x1 - x0) * 0.35f);
     }
+  }
+  // K-499 (GitHub #93): the time-scale handle: a slim double arrow just past the right end of a
+  // selection of two notes or more (every edited channel's selected notes count), on the selection's
+  // middle row (kept inside the view). Dragging it stretches the selection in time (Gesture::Scale).
+  {
+    const bool dragging = g.kind == Gesture::Scale;
+    PianoScaleHandle h;
+    h.dragging = dragging;
+    h.factor = dragging ? g.factor : 1.0;
+    int count = 0, pLo = 127, pHi = 0;
+    Tick first = 0, last = 0;
+    auto take = [&](const Note& n) {
+      first = count ? std::min(first, n.start) : n.start;
+      last = count ? std::max(last, n.start + n.length) : n.start + n.length;
+      pLo = std::min(pLo, n.pitch), pHi = std::max(pHi, n.pitch);
+      ++count;
+    };
+    for (size_t i : st.selected)
+      if (i < notes.size()) take(notes[i]);
+    if (multiSel(a)) {
+      multinote::Selection other = st.editSel;
+      other.erase(chId);
+      for (const auto& [ch, list] : multinote::lists(s, patId, other))
+        if (auto it = other.find(ch); it != other.end())
+          for (size_t i : it->second)
+            if (i < list.size()) take(list[i]);
+    }
+    const bool toolOk = st.tool == Tool::Draw || st.tool == Tool::Select || st.tool == Tool::Paint;
+    if (count >= 2 && last > first && toolOk && (g.kind == Gesture::None || dragging)) {
+      const float fs = ImGui::GetFontSize();
+      const float w = std::round(fs * 1.6f), hh = std::round(fs * 0.95f);
+      const float gap = std::round(fs * 0.25f);
+      const float xEnd = xOf(last);  // (while dragging the notes are already stretched: it rides the new end)
+      float cy = yOf((pLo + pHi + 1) / 2) + rowH * 0.5f;
+      cy = gl::clampSafe(cy, gridMin.y + hh * 0.5f + 2.0f, gridMax.y - hh * 0.5f - 2.0f);
+      h.x0 = std::round(xEnd + gap), h.x1 = h.x0 + w;
+      h.y0 = std::round(cy - hh * 0.5f), h.y1 = h.y0 + hh;
+      h.first = first, h.last = last, h.count = count;
+      h.rowY0 = std::max(gridMin.y, yOf(pHi)), h.rowY1 = std::min(gridMax.y, yOf(pLo) + rowH);
+      h.keysX0 = keysX0;
+      // While dragging: the selection's end before the drag (Alt: its start, which moves then), marked.
+      if (dragging) h.markX = std::round(xOf(g.aroundEnd ? g.spanFirst : g.spanLast));
+      h.shown = h.x1 > gridMin.x && h.x0 < gridMax.x;
+      const float slop = std::round(fs * 0.2f);
+      h.hover = h.shown && hovered && io.MousePos.x >= h.x0 - slop && io.MousePos.x < h.x1 + slop && io.MousePos.y >= h.y0 - slop &&
+                io.MousePos.y < h.y1 + slop;
+      if (h.hover) hoverNote = -1, hoverEdge = false;  // the handle sits over the notes' row: it wins
+    }
+    scaleHandle = h;
   }
   // Slide notes: a faint arrow from each note the slide moves (sounding at its start, same colour
   // unless slides take every colour) to the slide's pitch, so it is clear what a slide acts on.
@@ -2584,7 +1956,7 @@ void drawPianoRoll(App& a) {
     // Note names, over the lines. A name is clipped where a later note on its row starts (that
     // note is drawn over it) and left out when a later note covers its start.
     if (!labels.empty()) {
-      ImGui::PushFont(livelook::active(a) ? a.fontRegular : a.fontMono, std::min(11.0f, rowH - 3));  // K-112c (round 28): sans in Live, as the refs' labels
+      ImGui::PushFont(a.fontMono, std::min(11.0f, rowH - 3));
       const float fs = ImGui::GetFontSize();
       std::unordered_map<int, std::vector<size_t>> rows;  // notes in view by row
       for (size_t i = 0; i < notes.size(); ++i) {
@@ -2613,7 +1985,7 @@ void drawPianoRoll(App& a) {
         }
         dl->PushClipRect(ImVec2(lb.x0, lb.y), ImVec2(clipR, lb.y + rowH), true);
         if (rampOn[lb.note]) crossed = true;  // GitHub #87: the fade passes behind the name
-        if (crossed) dl->AddRectFilled(c0, c1, rampOn[lb.note] ? theme::withAlpha(lb.fill, 1.0f) : lb.fill, theme::kRadiusSm);
+        if (crossed) dl->AddRectFilled(c0, c1, rampOn[lb.note] ? theme::withAlpha(lb.fill, 1.0f) : lb.fill, theme::radiusSm());
         dl->AddText(tp, theme::withAlpha(theme::contrastText(lb.fill), 0.85f), lb.text.c_str());
         dl->PopClipRect();
       }
@@ -2672,13 +2044,7 @@ void drawPianoRoll(App& a) {
     a.setHint(pianovib::describe(ns[ni].vib));
   }
   if (g.kind == Gesture::Vibrato && g.moved && !vibReadout.empty()) pianovib::readoutTip(vibReadout);
-  // Playhead (#70: song mode too). N47-06: in Clips also a launched clip's place in its notes (the clip launch mode).
-  double liveTick = 0;
-  const bool livePh = a.engine.playing() && a.engine.mode() == PlayMode::Live && livelook::clipPlayhead(a, patId, liveTick);
-  if (livePh) {
-    const float x = xOf(static_cast<Tick>(liveTick));
-    dl->AddLine(ImVec2(x, gridMin.y), ImVec2(x, gridMax.y), P.playhead, 1.5f);
-  }
+  // Playhead (#70: song mode too).
   if (playPos >= 0) {
     float x = xOf(static_cast<Tick>(playPos));
     dl->AddLine(ImVec2(x, gridMin.y), ImVec2(x, gridMax.y), P.playhead, 1.5f);
@@ -2690,7 +2056,7 @@ void drawPianoRoll(App& a) {
     // marks its start and a flag hangs from the top edge. GitHub #71: a chord held while Right
     // lengthens it tints the length it will get.
     float x = std::round(xOf(a.stepRecorder.cursor));
-    const Tick stepG = std::max<Tick>(1, a.piano.effGrid > 0 ? a.piano.effGrid : snapTicks(pm, a.piano.snap));
+    const Tick stepG = a.stepRecordGrid();
     const float xs = std::round(xOf(a.stepRecorder.cursor + stepG * (1 + a.stepRecorder.extraSteps())));
     dl->AddRectFilled(ImVec2(x, gridMin.y), ImVec2(std::max(x + 2, xs), gridMax.y), theme::withAlpha(P.danger, 0.10f));
     dl->AddLine(ImVec2(x, gridMin.y), ImVec2(x, gridMax.y), theme::withAlpha(P.danger, 0.9f), 2.0f);
@@ -2709,6 +2075,91 @@ void drawPianoRoll(App& a) {
   if (g.kind == Gesture::Select && active)
     dl->AddRectFilled(g.start, io.MousePos, theme::withAlpha(P.accent, 0.12f)),
         dl->AddRect(g.start, io.MousePos, P.accent, 0, 1.5f, 0);
+  if (scaleHandle.shown) {  // K-499 (GitHub #93): the time-scale handle and, while dragging, its readout
+    const PianoScaleHandle& h = scaleHandle;
+    const bool lit = h.hover || h.dragging;
+    const ImVec2 b0(h.x0, h.y0), b1(h.x1, h.y1);
+    // The Tracker draws its pop-ups in its own classic look (K-524 rule): square bevels, the value ink,
+    // hard pixel edges. The other layouts: a rounded pill and a pop-up-coloured tag.
+    const bool classic = layoutui::active() == layout::Preset::Tracker;
+    std::optional<trackerview::Aliased> hard;
+    if (classic) hard.emplace(dl);
+    if (h.markX >= 0.0f) {  // the selection's end before the drag: a faint 1 px dashed line over its rows and a row
+      // either side. Dim text, not the grid's line colour: the end often falls on a bar line, which would hide it.
+      const ImU32 mc = classic ? theme::mix(P.surface700, P.text, 0.62f) : P.textDim;
+      const float y0 = std::max(gridMin.y, h.rowY0 - rowH), y1 = std::min(gridMax.y, h.rowY1 + rowH);
+      for (float y = y0; y < y1; y += 6.0f) dl->AddRectFilled(ImVec2(h.markX, y), ImVec2(h.markX + 1.0f, std::min(y1, y + 4.0f)), mc);
+    }
+    ImU32 ink;
+    if (classic) {  // a small bevel button: pressed while dragging, a lighter face on hover
+      trackerview::bevelBox(dl, b0, b1, h.dragging);
+      if (h.hover && !h.dragging) dl->AddRectFilled(ImVec2(b0.x + 2, b0.y + 2), ImVec2(b1.x - 2, b1.y - 2), theme::withAlpha(P.surface600, 0.6f));
+      ink = lit ? trackerview::valueInk() : P.text;
+    } else {
+      dl->AddRectFilled(b0, b1, lit ? P.accent : theme::mix(P.surface700, P.accent, 0.35f), theme::radius());
+      dl->AddRect(b0, b1, lit ? P.hot : theme::withAlpha(P.accent, 0.9f), theme::radius(), 0, 1.0f);
+      ink = lit ? theme::contrastText(P.accent) : P.text;
+    }
+    // A horizontal double arrow: a shaft and a head on each end (pressed, it sinks a pixel with the face).
+    const float sink = classic && h.dragging ? 1.0f : 0.0f;
+    const float cx = std::round((h.x0 + h.x1) * 0.5f) + sink, cy = std::round((h.y0 + h.y1) * 0.5f) + (classic ? sink : 0.5f);
+    const float half = std::round((h.x1 - h.x0) * 0.5f - std::max(3.0f, (h.y1 - h.y0) * 0.22f));
+    const float ah = std::max(2.5f, std::round((h.y1 - h.y0) * 0.24f));
+    if (classic) {  // whole pixels: a one-pixel-row shaft
+      dl->AddRectFilled(ImVec2(cx - half + ah, cy), ImVec2(cx + half - ah, cy + 1), ink);
+    } else {
+      dl->AddLine(ImVec2(cx - half + ah * 0.6f, cy), ImVec2(cx + half - ah * 0.6f, cy), ink, std::max(1.0f, std::round(ah * 0.45f)));
+    }
+    const float ty = classic ? cy + 0.5f : cy;
+    dl->AddTriangleFilled(ImVec2(cx - half, ty), ImVec2(cx - half + ah, ty - ah), ImVec2(cx - half + ah, ty + ah), ink);
+    dl->AddTriangleFilled(ImVec2(cx + half, ty), ImVec2(cx + half - ah, ty + ah), ImVec2(cx + half - ah, ty - ah), ink);
+    if (h.dragging) {
+      // The readout beside the handle: a caption and the factor (mono, so the digits don't jitter).
+      // Modern: a pop-up-coloured tag, the caption dim, the factor in the lit-glyph colour.
+      // Tracker: a raised bevel box, the caption in the text colour, the factor in a sunken field in the value ink.
+      char rb[24];
+      std::snprintf(rb, sizeof rb, "x%.2f", h.factor);
+      const std::string cap = i18n::tr("Stretch");
+      ImFont* numFont = classic ? trackerview::monoFont(a) : a.fontMonoBold ? a.fontMonoBold : a.fontMono;
+      if (!numFont) numFont = ImGui::GetFont();
+      const float capFs = theme::kFontLabel, numFs = theme::kFontNumber;
+      const ImVec2 cs = ImGui::GetFont()->CalcTextSizeA(capFs, 1e9f, 0, cap.c_str());
+      const ImVec2 ns = numFont->CalcTextSizeA(numFs, 1e9f, 0, rb);
+      const float px = classic ? trackerview::space::kPad + 2.0f : 7.0f, gap = classic ? trackerview::space::kGroup : 6.0f;
+      const float wellPad = classic ? trackerview::space::kPad : 0.0f;  // the sunken field round the factor
+      // As tall as the text needs, but grown by whole pixels on both sides of the handle, so the two
+      // share one centre exactly (whole pixels at every interface scale).
+      const float hh = h.y1 - h.y0, need = std::max(hh + 4.0f, std::round(std::max(cs.y, ns.y)) + (classic ? 10.0f : 6.0f));
+      const float grow = std::ceil((need - hh) * 0.5f), th = hh + 2.0f * grow;
+      const float tw = std::round(px + cs.x + gap + wellPad + ns.x + wellPad + (classic ? 3.0f : px));
+      const float my = std::round((h.y0 + h.y1) * 0.5f);
+      ImVec2 r0(h.x1 + 6.0f, h.y0 - grow);
+      if (r0.x + tw > gridMax.x - 2.0f) r0.x = h.x0 - 6.0f - tw;  // no room: on the left
+      const ImVec2 r1(r0.x + tw, r0.y + th);
+      const float numX = r0.x + px + cs.x + gap + wellPad;
+      ImU32 fill, numInk;
+      if (classic) {
+        trackerview::bevelBox(dl, r0, r1, false);
+        trackerview::bevelBox(dl, ImVec2(numX - wellPad, r0.y + 3.0f), ImVec2(r1.x - 3.0f, r1.y - 3.0f), true);
+        fill = P.surface700, numInk = trackerview::valueInk();
+        dl->AddText(ImGui::GetFont(), capFs, ImVec2(r0.x + px, std::round(my - cs.y * 0.5f)), P.text, cap.c_str());
+      } else {
+        // a soft 1 px halo all round (a drop shadow below would pull the eye under the handle's centre)
+        dl->AddRectFilled(ImVec2(r0.x - 1, r0.y - 1), ImVec2(r1.x + 1, r1.y + 1), theme::withAlpha(P.ink, P.dark ? 0.40f : 0.12f), theme::radius() + 1);
+        dl->AddRectFilled(r0, r1, theme::popupBg(P), theme::radius());
+        dl->AddRect(r0, r1, P.lineStrong, theme::radius(), 0, 1.0f);
+        // the factor in the lit-glyph orange, darkened only as far as small text needs (4.5:1) on the tag
+        fill = theme::popupBg(P), numInk = theme::readableOn(P.hot, fill, 4.5f);
+        dl->AddText(ImGui::GetFont(), capFs, ImVec2(r0.x + px, std::round(my - cs.y * 0.5f)), P.textDim, cap.c_str());
+      }
+      dl->AddText(numFont, numFs, ImVec2(numX, std::round(my - ns.y * 0.5f)), numInk, rb);
+      scaleHandle.tx0 = r0.x, scaleHandle.ty0 = r0.y, scaleHandle.tx1 = r1.x, scaleHandle.ty1 = r1.y;
+      scaleHandle.tagFill = fill, scaleHandle.popupFill = theme::popupBg(P);
+      scaleHandle.tagRound = classic ? 0.0f : theme::radius(), scaleHandle.factorInk = numInk, scaleHandle.valueInk = trackerview::valueInk();
+      scaleHandle.factorBg = classic ? P.surface950 : fill;
+      scaleHandle.drawnY0 = classic ? r0.y : r0.y - 1.0f, scaleHandle.drawnY1 = classic ? r1.y : r1.y + 1.0f;
+    }
+  }
   if (g.kind == Gesture::Slice && active) {  // J-67: drawn on the snapped cut, gliding between grid lines (smooth motion)
     const Tick cut = std::max<Tick>(0, snapNearest(tickAt(io.MousePos.x), snapG));
     const float x = std::round(gridMin.x + static_cast<float>(scrollui::glide(0x50525343ull, static_cast<double>(cut), snapG > 1, 0.5)) * st.pxPerTick - st.scrollX);
@@ -2720,18 +2171,19 @@ void drawPianoRoll(App& a) {
     dl->AddRect(ImVec2(g.start.x, gridMin.y), ImVec2(io.MousePos.x, gridMax.y), zc, 0, 1.2f, 0);
   }
   if (g.kind == Gesture::Play && active) dl->AddLine(ImVec2(io.MousePos.x, gridMin.y), ImVec2(io.MousePos.x, gridMax.y), theme::rgb(theme::role::kPlay), 1.5f);
+  if (kb.focused)  // K-475 A5: the keyboard cursor's cell, in the focus colour
+    dl->AddRect(ImVec2(xOf(kbCursor.tick), yOf(kbCursor.pitch)), ImVec2(xOf(kbCursor.tick + grid), yOf(kbCursor.pitch) + rowH), pal().focus, 0, 0,
+                std::max(2.0f, std::round(2.0f * ImGui::GetFontSize() / theme::kFontBody)));
   dl->PopClipRect();
 
   // ---------------- keyboard ----------------
-  const bool liveKeys = livelook::active(a);
-  const float nameW = liveKeys ? 34.0f : 0.0f;
-  const float kx0 = keysX0 + nameW, kx1 = gridMin.x - 1;
-  const float blackW = liveKeys ? kx1 - kx0 : std::round((kx1 - kx0) * 0.6f);
+  const float kx0 = keysX0, kx1 = gridMin.x - 1;
+  const float blackW = std::round((kx1 - kx0) * 0.6f);
   const float blackRight = kx0 + blackW;
   auto keyPitchAt = [&](ImVec2 m) {
     const int pitch = pitchAt(m.y);
     // The strip past a short black key belongs to the white keys above and below it.
-    if (!liveKeys && !fold && m.x >= blackRight && m.x < gridMin.x && isBlack(pitch) && !keyLabel(pitch))
+    if (m.x >= blackRight && m.x < gridMin.x && isBlack(pitch) && !keyLabel(pitch))
       return pitch + (m.y < yOf(pitch) + rowH * 0.5f ? 1 : -1);
     return pitch;
   };
@@ -2739,35 +2191,14 @@ void drawPianoRoll(App& a) {
   const bool inKeys = m.x >= keysX0 && m.x < gridMin.x && m.y >= gridMin.y && m.y < gridMax.y;
   {
     dl->PushClipRect(ImVec2(keysX0, gridMin.y), ImVec2(gridMin.x, gridMax.y), true);
-    // K-112D (audit G2): Smooth's keyboard as the reference's: near-white keys with grey hairline
-    // dividers, near-black keys at 60 % of the width with a soft sheen (144, 127, 152).
-    const ImU32 white = lgKeys ? theme::rgb(0xE8E8E8) : P.keyWhite;
-    const ImU32 whiteEdge = lgKeys ? theme::rgb(0x9A9A9A) : theme::mix(P.keyWhite, P.ink, 0.28f);
-    const ImU32 black = lgKeys ? theme::rgb(0x1A1A1A) : P.keyBlack;
-    // K-112 (Live): a column of octave names (C1, C2, ...) left of a narrow keyboard.
-    if (liveKeys) {
-      dl->AddRectFilled(ImVec2(keysX0, gridMin.y), ImVec2(keysX0 + nameW, gridMax.y), P.surface800);
-      dl->AddLine(ImVec2(keysX0 + nameW - 1, gridMin.y), ImVec2(keysX0 + nameW - 1, gridMax.y), P.line);
-      for (int p = 0; p < 128; p += fold ? 1 : 12) {  // folded: every row shows its note's name
-        const float y = yOf(p);
-        if (y > gridMax.y || y + rowH < gridMin.y) continue;
-        const float by = std::round(y + rowH);  // the octave's (or row's) bottom edge, as the grid's line
-        dl->AddLine(ImVec2(keysX0, by), ImVec2(keysX0 + nameW - 1, by), P.line);
-        const float fs = theme::kFontLabel;
-        // K-112c (round 28): the octave names in the sans face, as the refs (058, 198, 038).
-        const float ty = fold ? theme::textTop(a.fontRegular, fs, y, rowH) : std::round(by - fs - 3);
-        if (!fold || rowH >= fs) dl->AddText(a.fontRegular, fs, ImVec2(keysX0 + 5, ty), P.textDim, noteName(p).c_str());
-      }
-    }
+    const ImU32 white = P.keyWhite;
+    const ImU32 whiteEdge = theme::mix(P.keyWhite, P.ink, 0.28f);
+    const ImU32 black = P.keyBlack;
     const bool gliss = g.kind == Gesture::Keys;  // K-21
     const int hoverPitch = !gliss && hovered && inKeys ? keyPitchAt(m) : -1;
     // White keys: light face shading to a darker tip (left), like a keyboard seen from above.
-    if (fold) dl->AddRectFilled(ImVec2(kx0, gridMin.y), ImVec2(kx1, gridMax.y), P.surface800);  // below the last folded row
-    else if (liveKeys)
-      dl->AddRectFilled(ImVec2(kx0, gridMin.y), ImVec2(kx1, gridMax.y), white);
-    else
-      dl->AddRectFilledMultiColor(ImVec2(kx0, gridMin.y), ImVec2(kx1, gridMax.y), theme::mix(white, P.ink, lgKeys ? 0.07f : 0.12f), white, white,
-                                  theme::mix(white, P.ink, lgKeys ? 0.07f : 0.12f));
+    dl->AddRectFilledMultiColor(ImVec2(kx0, gridMin.y), ImVec2(kx1, gridMax.y), theme::mix(white, P.ink, 0.12f), white, white,
+                                theme::mix(white, P.ink, 0.12f));
     // J-77: keys sounding on this channel (playback, MIDI, typing keyboard, previews) light in the
     // channel colour while held and fade out smoothly on release.
     const keylight::ChannelLights* lit = keylight::lights(a, chId);
@@ -2791,16 +2222,7 @@ void drawPianoRoll(App& a) {
       if (p < 127 && isBlack(p + 1)) strip(y - rowH * 0.5f, y);         // lower half of the black row above
       if (p > 0 && isBlack(p - 1)) strip(y + rowH, y + rowH * 1.5f);    // upper half of the black row below
     };
-    if (fold)  // K-112 (Live): folded rows are flat key plates, white or black, lit and hovered as keys
-      for (int p : foldPitch) {
-        const float y = yOf(p);
-        if (y > gridMax.y || y + rowH < gridMin.y) continue;
-        const float lv = keyLevel(p);
-        const ImU32 face = isBlack(p) ? black : white;
-        dl->AddRectFilled(ImVec2(kx0, y), ImVec2(kx1, y + rowH), lv > 0.004f ? litTint(face, lv) : hoverPitch == p ? P.accent : face);
-        dl->AddLine(ImVec2(kx0, std::round(y + rowH)), ImVec2(kx1, std::round(y + rowH)), whiteEdge);
-      }
-    for (int p = 0; p < 128 && !fold; ++p) {
+    for (int p = 0; p < 128; ++p) {
       const float y = yOf(p);
       if (isBlack(p) || y - rowH > gridMax.y || y + rowH * 2 < gridMin.y) continue;
       const float lv = keyLevel(p);
@@ -2811,7 +2233,7 @@ void drawPianoRoll(App& a) {
         fillWhiteKey(p, y, P.accent, P.accent);  // the accent chosen in Settings, as it is
       }
     }
-    for (int p = 0; p < 128 && !fold; ++p) {
+    for (int p = 0; p < 128; ++p) {
       float y = yOf(p);
       if (y > gridMax.y || y + rowH < gridMin.y) continue;
       bool isB = isBlack(p);
@@ -2826,26 +2248,71 @@ void drawPianoRoll(App& a) {
       } else {
         // The white-key seam continues to the right of the black key.
         dl->AddLine(ImVec2(blackRight, std::round(y + rowH * 0.5f)), ImVec2(kx1, std::round(y + rowH * 0.5f)), whiteEdge);
-        if (lgKeys) {  // K-112D: a shadow under the key, then the key, lighter toward its front edge
-          const float by0 = std::round(y) + 0.5f, by1 = std::round(y + rowH) - 0.5f;
-          dl->AddRectFilled(ImVec2(kx0, by0 + 1), ImVec2(blackRight + 1, by1 + 1), theme::withAlpha(P.ink, 0.25f), 2.0f, ImDrawFlags_RoundCornersRight);
-          if (tint) dl->AddRectFilled(ImVec2(kx0, by0), ImVec2(blackRight, by1), tint, 2.0f, ImDrawFlags_RoundCornersRight);
-          else dl->AddRectFilledMultiColor(ImVec2(kx0, by0), ImVec2(blackRight, by1), black, theme::rgb(0x343434), theme::rgb(0x343434), black);
-          if (!tint && rowH >= 6) dl->AddRectFilled(ImVec2(blackRight - 5, by0 + 1), ImVec2(blackRight - 1, by1 - 1), theme::withAlpha(P.paper, 0.10f), 1.0f);
-        } else {
-          dl->AddRectFilled(ImVec2(kx0, y), ImVec2(blackRight, y + rowH), tint ? tint : black, liveKeys ? 0.0f : 2.0f, ImDrawFlags_RoundCornersRight);
-        }
-        if (!tint && rowH >= 6 && !liveKeys && !lgKeys)  // highlight along the black key's top face
+        dl->AddRectFilled(ImVec2(kx0, y), ImVec2(blackRight, y + rowH), tint ? tint : black, 2.0f, ImDrawFlags_RoundCornersRight);
+        if (!tint && rowH >= 6)  // highlight along the black key's top face
           dl->AddRectFilled(ImVec2(kx0 + 2, y + 1.5f), ImVec2(blackRight - 3, y + 3), theme::withAlpha(P.paper, 0.14f), 1.0f);
       }
-      if (((p % 12 == 0 && !liveKeys) || st.keyNames) && rowH >= 9 && !keyLabel(p)) {
+      if ((p % 12 == 0 || st.keyNames) && rowH >= 9 && !keyLabel(p)) {
         float fs = std::min(theme::kFontLabel, rowH - 1);
         std::string nn = noteName(p);
-        // The Tracks layout: the octave's name in the bold face, near the ink, at the key's right end (144, 127).
-        ImFont* const kf = lgKeys ? a.fontBold : a.fontMono;
+        ImFont* const kf = a.fontMono;
         ImVec2 ts = kf->CalcTextSizeA(fs, 1e9f, 0, nn.c_str());
-        dl->AddText(kf, fs, ImVec2(kx1 - ts.x - (lgKeys ? 3 : 5), std::round(y + (rowH - ts.y) * 0.5f)),
-                    lv <= 0.004f && hoverPitch == p ? theme::contrastText(P.accent) : lgKeys ? theme::rgb(0x5A5A5A) : theme::mix(P.keyWhite, P.ink, 0.6f), nn.c_str());
+        dl->AddText(kf, fs, ImVec2(kx1 - ts.x - 5, std::round(y + (rowH - ts.y) * 0.5f)),
+                    lv <= 0.004f && hoverPitch == p ? theme::contrastText(P.accent) : theme::mix(P.keyWhite, P.ink, 0.6f), nn.c_str());
+      }
+    }
+    // K-477 H2: with "Show chord tones", the keys of the chord sounding at the pointer (else at the
+    // playhead while the song plays through this placement, else at the view's left edge) carry a small
+    // dot: a shape, not a colour alone (K-475); the root's is larger.
+    gKeyDots = {};
+    if (a.settings.getBool("piano.chordTones") && !s.harmony.chords.empty()) {
+      const Tick songAt = harmonyui::patternOrigin(a, patId);
+      const bool overGrid = hovered && m.x >= gridMin.x && m.x < gridMax.x && m.y >= gridMin.y && m.y < gridMax.y;
+      const double play = a.engine.position();
+      Tick at = songAt + std::max<Tick>(0, tickAt(gridMin.x));
+      bool atPlayhead = false;
+      if (overGrid)
+        at = songAt + std::max<Tick>(0, tickAt(m.x));
+      else if (a.engine.playing() && a.engine.mode() == PlayMode::Song && play >= static_cast<double>(harmonyui::patternAt(a, patId)) &&
+               play < static_cast<double>(songAt + patLen))
+        at = static_cast<Tick>(play), atPlayhead = true;
+      // K-477 H6: following the playhead, in the last beat before a chord change the next chord's tones show as
+      // hollow dots (View > Chord lane > Show next chord); nothing appears on the grid
+      if (atPlayhead) {
+        const harmonyui::NextChord nc = harmonyui::nextChord(a);
+        if (nc.id != kNoId)
+          if (const HarmonyChord* nx = harmony::chordAt(s.harmony, nc.start)) {
+            const auto npcs = harmony::pitchClasses(nx->spell);
+            for (int k = 0; k < 12; ++k)
+              if (npcs[static_cast<size_t>(k)]) gKeyDots.next = static_cast<uint16_t>(gKeyDots.next | (1u << k));
+          }
+      }
+      if (const HarmonyChord* hc = harmony::chordAt(s.harmony, at)) {
+        const auto pcs = harmony::pitchClasses(hc->spell);
+        const int rootPc = ((hc->spell.root % 12) + 12) % 12;
+        gKeyDots.at = at;
+        for (int k = 0; k < 12; ++k)
+          if (pcs[static_cast<size_t>(k)]) gKeyDots.mask = static_cast<uint16_t>(gKeyDots.mask | (1u << k));
+        const ImU32 dot = theme::litRole(theme::role::kSnap, 1.0f);
+        const float r = std::max(1.5f, std::min(3.0f, rowH * 0.22f));
+        for (int p = 0; p < 128; ++p) {
+          if (!pcs[static_cast<size_t>(p % 12)]) continue;
+          const float y = yOf(p);
+          if (y > gridMax.y || y + rowH < gridMin.y) continue;
+          const ImVec2 c(std::round(kx0 + 4 + r), std::round(y + rowH * 0.5f));
+          dl->AddCircleFilled(c, p % 12 == rootPc ? r + 1.0f : r, theme::readableOn(dot, isBlack(p) ? P.keyBlack : P.keyWhite, 3.0f), 12);
+        }
+      }
+      if (gKeyDots.next) {  // hollow: a ring (around the dot where the tone stays)
+        const ImU32 dot = theme::litRole(theme::role::kSnap, 1.0f);
+        const float r = std::max(1.5f, std::min(3.0f, rowH * 0.22f));
+        for (int p = 0; p < 128; ++p) {
+          if (!((gKeyDots.next >> (p % 12)) & 1u)) continue;
+          const float y = yOf(p);
+          if (y > gridMax.y || y + rowH < gridMin.y) continue;
+          const ImVec2 c(std::round(kx0 + 4 + r), std::round(y + rowH * 0.5f));
+          dl->AddCircle(c, r + 2.0f, theme::readableOn(dot, isBlack(p) ? P.keyBlack : P.keyWhite, 3.0f), 12, 1.0f);
+        }
       }
     }
     // J-159: named keys are flat name plates over the keyboard (a drum-map look)
@@ -2876,28 +2343,6 @@ void drawPianoRoll(App& a) {
     dl->AddRectFilled(ImVec2(origin.x, origin.y), r1, P.dark ? P.field : P.surface950);
     dl->AddLine(ImVec2(origin.x, r1.y - 1), ImVec2(r1.x, r1.y - 1), P.dark ? P.ink : P.lineStrong);
     dl->PushClipRect(r0, r1, true);
-    if (layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic)) {
-      // K-112b: the edited pattern as a band along the ruler's foot, in its colour, with its name
-      // (solid, as every reference editor shows the region: a coloured bar with its name)
-      const float bx0 = snapX(0), bx1 = snapX(patLen), by0 = r1.y - 13, by1 = r1.y - 1;  // K-276: on the notes' edges
-      // K-112D (audit G4): the reference's strip is a tint of the region's colour with a play glyph and
-      // the name in white (144), not a solid bar with dark text.
-      const ImU32 rc = theme::content(pat->color);
-      // R09 (visual gap 8): a light tint of the region's colour with dark type, as 144 and 304 draw it.
-      const ImU32 pc = lgDark ? theme::mix(rc, theme::rgb(0xFFFFFF), 0.42f) : theme::mix(P.surface700, rc, 0.85f);
-      const ImU32 ptx = theme::contrastText(pc);
-      dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx1, by1), pc, 2.0f);
-      const float nf = theme::kFontLabel - 1;
-      float nx = std::max(bx0, r0.x) + 4;
-      if (lgDark) {  // the play glyph in a small outlined box, as the reference's strip starts
-        const float gy = std::round((by0 + by1) * 0.5f);
-        dl->AddRect(ImVec2(nx, gy - 4), ImVec2(nx + 9, gy + 4), theme::withAlpha(ptx, 0.8f), 1.5f);
-        dl->AddTriangleFilled(ImVec2(nx + 3, gy - 2), ImVec2(nx + 3, gy + 2), ImVec2(nx + 6.5f, gy), ptx);
-        nx += 14;
-      }
-      theme::textEllipsis(dl, a.fontBold, nf, ImVec2(nx, std::round(by0 + (by1 - by0 - nf) * 0.5f) - 1),
-                          std::max(0.0f, bx1 - nx - 4), ptx, pat->name.c_str());
-    }
     const Tick bar = std::max<Tick>(1, pm.baseBar()), beat = std::max<Tick>(1, pm.baseBeat());
     const Tick labelGrid = timeline::visibleGrid(pm, st.pxPerTick, 64.0);
     for (Tick t = snapDown(std::max<Tick>(0, tickAt(r0.x)), visGrid); xOf(t) < r1.x; t += visGrid) {
@@ -2905,67 +2350,21 @@ void drawPianoRoll(App& a) {
       const float x = l.x0;
       bool major = t % labelGrid == 0;
       float len = major ? 10.0f : t % beat == 0 ? 6.0f : 3.0f;
-      if (major && livelook::active(a))  // K-112c: the numbered tick at the number's left, from the top (the refs)
-        dl->AddLine(ImVec2(x + 0.5f, rulerTop + numDy), ImVec2(x + 0.5f, rulerTop + numDy + 12), P.textFaint);
-      else
-        dl->AddRectFilled(ImVec2(l.x0, r1.y - braceH - len), ImVec2(l.x1, r1.y - braceH - 1), major ? P.lineStrong : P.line);
+      dl->AddRectFilled(ImVec2(l.x0, r1.y - len), ImVec2(l.x1, r1.y - 1), major ? P.lineStrong : P.line);
       if (major) {
         std::string lbl = timeline::rulerLabel(pm, t, labelGrid);
-        if (lgKeys && t % bar == 0) lbl = std::to_string(t / bar + 1);  // R02-18: a bar reads as its number ("2", not "2.1"), as the reference's
-        // K-112b (checkpoint 25): the Tracks layout's numbers in the interface face at caption size, as the
-        // tracks area's ruler and 144, 152 set them.
-        if (lgKeys) dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(x + 4, rulerTop + numDy - 1), t % bar == 0 ? P.text : P.textFaint, lbl.c_str());
-        else dl->AddText(livelook::numFont(a), theme::kFontLabel, ImVec2(x + 4, rulerTop + numDy), t % bar == 0 ? P.text : P.textFaint, lbl.c_str());
+        dl->AddText(theme::numFont(a), theme::kFontLabel, ImVec2(x + 4, rulerTop + numDy), t % bar == 0 ? P.text : P.textFaint, lbl.c_str());
       }
     }
     // position marker cap (pattern mode: the pattern position; #70 song mode: where a clip of this
-    // pattern plays; N47-06 Clips: a launched clip's place)
-    const double capPos = livePh ? liveTick : a.engine.mode() == PlayMode::Pattern ? a.engine.position() : rollPlayPos(a, patId);
+    // pattern plays)
+    const double capPos = a.engine.mode() == PlayMode::Pattern ? a.engine.position() : rollPlayPos(a, patId);
     if (capPos >= 0) {
       float px = snapX(static_cast<Tick>(capPos));
-      dl->AddTriangleFilled(ImVec2(px - 5, r1.y - braceH - 9), ImVec2(px + 5, r1.y - braceH - 9), ImVec2(px, r1.y - braceH - 1), P.playhead);
+      dl->AddTriangleFilled(ImVec2(px - 5, r1.y - 9), ImVec2(px + 5, r1.y - 9), ImVec2(px, r1.y - 1), P.playhead);
     }
     float xe = snapX(patLen);
-    if (braceH > 0) {
-      // K-112 (Live): the loop brace: a bar in the pattern's colour from its start to its end, with a
-      // flag at each end, on its own row under the bar numbers.
-      const float by0 = r1.y - braceH + 1, by1 = r1.y - 2, xs = snapX(regA);
-      if (regClip != kNoId) xe = snapX(regB);
-      // N48-12: the brace is the clip's Start to End: its ends drag them, its middle moves both.
-      static int bDrag = 0;  // 1 the start, 2 the end, 3 the whole region
-      static Tick bA = 0, bB = 0;
-      static float bX = 0;
-      if (regClip != kNoId) {
-        const float mx = io.MousePos.x;
-        const bool inBrace = hovered && io.MousePos.y >= by0 - 3 && io.MousePos.y < r1.y + 1 && mx >= xs - 6 && mx < xe + 6;
-        const int part = std::fabs(mx - xs) <= 5.0f ? 1 : std::fabs(mx - xe) <= 5.0f ? 2 : 3;
-        if (inBrace || bDrag) ImGui::SetMouseCursor((bDrag ? bDrag : part) == 3 ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeEW);
-        if (inBrace && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) bDrag = part, bA = regA, bB = regB, bX = mx;
-        if (bDrag && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-          braceTook = true;
-          const Tick six = std::max<Tick>(1, s.beatTicks() / 4);
-          const double dt = static_cast<double>(mx - bX) / std::max(1e-6, static_cast<double>(st.pxPerTick));
-          const Tick d = static_cast<Tick>(std::llround(dt / static_cast<double>(six))) * six;
-          Tick na = bA, nb = bB;
-          if (bDrag == 1) na = std::clamp<Tick>(bA + d, 0, bB - six);
-          else if (bDrag == 2) nb = std::max<Tick>(bA + six, bB + d);
-          else na = std::max<Tick>(0, bA + d), nb = na + (bB - bA);
-          if (na != regA || nb != regB)
-            livelook::setClipRegion(a, regClip, na, nb, bDrag == 3 ? "move clip loop" : bDrag == 1 ? "clip start" : "clip end",
-                                    0x4252414345000000ull ^ static_cast<uint64_t>(regClip) ^ (static_cast<uint64_t>(bDrag) << 40));
-        } else if (bDrag) {
-          bDrag = 0;
-        }
-      }
-      const ImU32 bc = theme::rgb(pat->color);
-      dl->AddRectFilled(ImVec2(xs, by0), ImVec2(xe, by1), theme::withAlpha(bc, 0.85f));
-      dl->AddTriangleFilled(ImVec2(xs, by0), ImVec2(xs + 5, (by0 + by1) * 0.5f), ImVec2(xs, by1), theme::contrastText(bc));
-      dl->AddTriangleFilled(ImVec2(xe, by0), ImVec2(xe - 5, (by0 + by1) * 0.5f), ImVec2(xe, by1), theme::contrastText(bc));
-      if (hovered && io.MousePos.y >= by0 - 2 && io.MousePos.y < by1 + 2 && io.MousePos.x >= xs && io.MousePos.x < xe)
-        a.setHint(regClip != kNoId ? i18n::tr("The clip's Start and End: drag an end to move it, the middle to move both") : i18n::tr("The pattern's loop: its length is set in the clip column"));
-    } else {
-      dl->AddTriangleFilled(ImVec2(xe - 5, r1.y - 9), ImVec2(xe + 5, r1.y - 9), ImVec2(xe, r1.y - 2), P.textFaint);
-    }
+    dl->AddTriangleFilled(ImVec2(xe - 5, r1.y - 9), ImVec2(xe + 5, r1.y - 9), ImVec2(xe, r1.y - 2), P.textFaint);
     if (lanes::ownGrid(*pat, chId)) {
       // K-255: the row's own grid over the ruler's foot: a bracket over each beat (or bar) with the
       // count of the row's steps in it, as tuplets are written.
@@ -2997,13 +2396,19 @@ void drawPianoRoll(App& a) {
         }
       }
     }
+    if (scaleHandle.markX >= 0.0f) {  // K-499: the selection's end before a stretch, ticked in the ruler too
+      const bool classic = layoutui::active() == layout::Preset::Tracker;
+      std::optional<trackerview::Aliased> hard;
+      if (classic) hard.emplace(dl);
+      dl->AddRectFilled(ImVec2(scaleHandle.markX, r1.y - 7.0f), ImVec2(scaleHandle.markX + 1.0f, r1.y - 1.0f),
+                        classic ? theme::mix(P.surface700, P.text, 0.62f) : P.textDim);
+    }
     dl->PopClipRect();
     // Corner above the keyboard: pattern name.
     dl->AddRectFilled(origin, ImVec2(gridMin.x, r1.y), P.dark ? P.field : P.surface950);
     dl->AddLine(ImVec2(origin.x, r1.y - 1), ImVec2(gridMin.x, r1.y - 1), P.dark ? P.ink : P.lineStrong);
-    if (!lgKeys)  // K-112D: the reference leaves the corner over its keyboard empty (144, 152)
-      theme::textEllipsis(dl, livelook::numFont(a), theme::kFontLabel, ImVec2(keysX0 + 8, rulerTop + numDy), keyW - 12, P.textFaint,
-                          livelook::active(a) ? i18n::tr("Notes") : "NOTES");  // K-112c: sans, sentence case in Live  // J-128: on the bar numbers' line
+    theme::textEllipsis(dl, theme::numFont(a), theme::kFontLabel, ImVec2(keysX0 + 8, rulerTop + numDy), keyW - 12, P.textFaint,
+                        "NOTES");  // J-128: on the bar numbers' line
   }
 
   // ---------------- view scrollers ----------------
@@ -3024,7 +2429,7 @@ void drawPianoRoll(App& a) {
     dl->AddRectFilled(ImVec2(origin.x, gridMin.y), ImVec2(keysX0, gridMax.y), P.dark ? P.well : P.surface950);
     scrollbarui::draw(dl, hBar, hOver != Part::None || hBarDrag.held(), lit(hBarDrag, hOver));
     scrollbarui::draw(dl, vBar, vOver != Part::None || vBarDrag.held(), lit(vBarDrag, vOver));
-    const ImU32 markCol = theme::withAlpha(theme::rgb(chan->color), 0.9f), selCol = P.hot;
+    const ImU32 markCol = scrollbarui::markInk(theme::withAlpha(theme::rgb(chan->color), 0.9f)), selCol = P.hot;
     int lo = 127, hi = 0;
     std::array<bool, 128> used{};
     for (const Note& n : notes) {
@@ -3050,7 +2455,7 @@ void drawPianoRoll(App& a) {
     dl->PushClipRect(vBar.p0, ImVec2(vBar.p1.x + 2, vBar.p1.y), true);
     for (int p = 0; p < 128; ++p) {
       if (!used[static_cast<size_t>(p)]) continue;
-      const float y = std::round(vBar.toRail((static_cast<float>(fold ? foldRow[static_cast<size_t>(p)] : 127 - p) + 0.5f) * rowH));
+      const float y = std::round(vBar.toRail((static_cast<float>(127 - p) + 0.5f) * rowH));
       dl->AddRectFilled(ImVec2(vBar.p0.x + 3, y), ImVec2(vBar.p1.x - 1, y + 1), markCol);
     }
     dl->PopClipRect();
@@ -3065,81 +2470,48 @@ void drawPianoRoll(App& a) {
   dl->AddRectFilled(ImVec2(origin.x, gridMax.y), ImVec2(gridMax.x, origin.y + avail.y), P.dark ? P.field : P.surface950);
   dl->AddRectFilled(ImVec2(origin.x, gridMax.y), ImVec2(gridMax.x, gridMax.y + 3), P.dark ? P.surface800 : P.lineStrong);
   dl->AddLine(ImVec2(origin.x, gridMax.y + 3), ImVec2(gridMax.x, gridMax.y + 3), P.dark ? P.ink : P.lineStrong);
-  // K-112 (Live): the velocity lane's scale (127, 64, 0; GitHub #87: velocity goes down to 0) at the right of its header column.
-  const bool liveScale = livelook::active(a) && lane == Lane::Velocity && pianoAutomationLane().owner == kNoId && vMax.y - vMin.y >= 2 * theme::kFontLabel - 2;  // round 25: kept in the 32 px lane
-  if (liveScale) {
-    const float fs = theme::kFontLabel;
-    const struct { const char* t; float f; } marks[] = {{"127", 1.0f}, {"64", 0.5f}, {"0", 0.0f}};
-    const bool slim = vMax.y - vMin.y < 3 * theme::kFontLabel;  // round 25: a slim lane shows 127 and 0 only (041, 112)
-    for (const auto& m : marks) {
-      if (slim && m.f == 0.5f) continue;
-      const float y = vMax.y - (vMax.y - vMin.y) * m.f;
-      const ImVec2 ts = livelook::numFont(a)->CalcTextSizeA(fs, 1e9f, 0, m.t);
-      const float ty = std::clamp(std::round(y - ts.y * 0.5f), vMin.y - 4, vMax.y - ts.y + 2);
-      dl->AddText(livelook::numFont(a), fs, ImVec2(gridMin.x - 6 - ts.x, ty), P.textFaint, m.t);
-      dl->AddLine(ImVec2(gridMin.x - 4, std::round(y)), ImVec2(gridMin.x, std::round(y)), P.line);
-    }
-  }
   bool chipTook = false;
-  if (liveEnvelope) {
-    // K-112 (Live): the notes stay visible under a veil, the envelope is drawn and edited across
-    // the whole grid, and the band below holds the choosers and the draw-curve chip.
-    dl->AddRectFilled(gridMin, gridMax, theme::withAlpha(P.dark ? P.surface950 : P.paper, 0.45f));
-    const bool envHover = hovered && !laneSplit.on && io.MousePos.y >= gridMin.y;
-    drawPatternAutomationLane(
-        a, dl, ImVec2(gridMin.x, gridMin.y + 6), ImVec2(gridMax.x, gridMax.y - 6), patId,
-        [&](double t) { return gridMin.x + static_cast<float>(t) * st.pxPerTick - st.scrollX; },
-        [&](float x) { return static_cast<double>((x - gridMin.x + st.scrollX) / st.pxPerTick); }, snapG, envHover, active, st.tool, true);
-    const float fy0 = gridMax.y + 4, ch = 22, cy0 = std::round(fy0 + (origin.y + avail.y - fy0 - ch) * 0.5f);
-    const bool click = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-    chipTook = drawPatternLaneChoosers(a, dl, ImVec2(origin.x + 6, cy0), ImVec2(std::min(gridMax.x - 110, origin.x + 6 + 366), cy0 + ch), patId, chId,
-                                       hovered, click);
-    const float chipX = std::min(gridMax.x - 104, origin.x + 6 + 366 + 6);
-    chipTook = drawLaneCurveChip(a, dl, ImVec2(chipX, cy0), ImVec2(chipX + 96, cy0 + ch), patId, hovered, click) || chipTook;
-  }
-  if (!liveEnvelope) {  // lane selector: the property shown and edited in the lane
-    const ImVec2 l0(origin.x + 4, gridMax.y + 5), l1(gridMin.x - (liveScale ? 30 : 4), gridMax.y + 5 + theme::kFontLabel + 6);
+  {  // lane selector: the property shown and edited in the lane
+    const ImVec2 l0(origin.x + 4, gridMax.y + 5), l1(gridMin.x - 4, gridMax.y + 5 + theme::kFontLabel + 6);
     const bool lh = hovered && io.MousePos.x >= l0.x && io.MousePos.x < l1.x && io.MousePos.y >= l0.y && io.MousePos.y < l1.y;
-    if (lh) dl->AddRectFilled(l0, l1, P.surface800, theme::kRadius);
+    if (lh) dl->AddRectFilled(l0, l1, P.surface800, theme::radius());
     const std::string autoLabel = patternLaneLabel(a);  // J-5: pattern automation lane shown instead
-    // K-112c (Live): the lane's name in the sans face and sentence case, as the refs label it.
-    const bool liveL = livelook::active(a);
-    static const char* const kLaneLive[] = {"Velocity", "Pan", "Release", "Fine pitch", "Mod X", "Mod Y", "Pressure", "Timbre"};
-    const char* laneName = autoLabel.empty() ? (liveL ? i18n::tr(kLaneLive[static_cast<int>(lane)]) : kLaneShort[static_cast<int>(lane)]) : autoLabel.c_str();
-    theme::textEllipsis(dl, livelook::numFont(a), theme::kFontLabel, ImVec2(l0.x + 4, l0.y + 3), l1.x - l0.x - 16, lh ? P.text : P.textFaint, laneName);
+    const char* laneName = autoLabel.empty() ? kLaneShort[static_cast<int>(lane)] : autoLabel.c_str();
+    theme::textEllipsis(dl, theme::numFont(a), theme::kFontLabel, ImVec2(l0.x + 4, l0.y + 3), l1.x - l0.x - 16, lh ? P.text : P.textFaint, laneName);
     ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(l1.x - 6, (l0.y + l1.y) * 0.5f), 9, lh ? P.text : P.textFaint);
   }
   // K-171: the automation lane's draw-curve chip under the lane name (when there is room).
-  if (pianoAutomationLane().owner != kNoId && !liveEnvelope) {
+  if (pianoAutomationLane().owner != kNoId) {
     const float cy0 = gridMax.y + 5 + theme::kFontLabel + 6 + 4, cy1 = cy0 + theme::kFontLabel + 6;
     if (cy1 <= origin.y + avail.y - 3)
       chipTook = drawLaneCurveChip(a, dl, ImVec2(origin.x + 4, cy0), ImVec2(gridMin.x - 4, cy1), patId, hovered, ImGui::IsMouseClicked(ImGuiMouseButton_Left));
   }
   const bool autoLane = pianoAutomationLane().owner != kNoId;
+  if (autoLane) gLaneFrame = ImGui::GetFrameCount(), gLaneGrid = std::max<Tick>(1, snapG);
   // K-423: per-lane snap grid selector in the event-lane header bar (Velocity, Pan, Release, Fine pitch, Mod X/Y).
-  const bool propLane = !autoLane && !exprLane(lane) && !liveEnvelope;
+  const bool propLane = !autoLane && !exprLane(lane);
   const auto curProp = static_cast<tools::NoteProp>(std::clamp(static_cast<int>(lane), 0, static_cast<int>(tools::NoteProp::Count) - 1));
   const int laneGridMode = propLane ? notelane::clampGridMode(curProp, static_cast<int>(std::lround(a.settings.getNumber(notelane::gridSettingKey(curProp))))) : 0;
   const int laneGridSteps = propLane ? notelane::gridSteps(curProp, laneGridMode) : 0;
   if (propLane && !laneHidden) {
     const float gy0 = gridMax.y + 5 + theme::kFontLabel + 6 + 4;
     const float gy1 = gy0 + theme::kFontLabel + 6;
-    const float gx0 = origin.x + 4, gx1 = gridMin.x - (liveScale ? 30 : 4);
+    const float gx0 = origin.x + 4, gx1 = gridMin.x - 4;
     if (gy1 <= origin.y + avail.y - 2 && gx1 - gx0 >= 28.0f) {
       const bool gh = hovered && io.MousePos.x >= gx0 && io.MousePos.x < gx1 && io.MousePos.y >= gy0 && io.MousePos.y < gy1;
       const bool activeGrid = laneGridSteps > 0;
       const ImU32 snapCol = theme::rgb(theme::role::kSnap);
       if (gh) {
-        dl->AddRectFilled(ImVec2(gx0, gy0), ImVec2(gx1, gy1), P.surface800, theme::kRadius);
+        dl->AddRectFilled(ImVec2(gx0, gy0), ImVec2(gx1, gy1), P.surface800, theme::radius());
       } else if (activeGrid) {
-        dl->AddRectFilled(ImVec2(gx0, gy0), ImVec2(gx1, gy1), P.surface900, theme::kRadius);
-        dl->AddRect(ImVec2(gx0, gy0), ImVec2(gx1, gy1), P.line, theme::kRadius);
+        dl->AddRectFilled(ImVec2(gx0, gy0), ImVec2(gx1, gy1), P.surface900, theme::radius());
+        dl->AddRect(ImVec2(gx0, gy0), ImVec2(gx1, gy1), P.line, theme::radius());
       }
       const float cy = (gy0 + gy1) * 0.5f;
       ui::drawIcon(dl, ui::Icon::ToolSnap, ImVec2(gx0 + 9.0f, cy), 9.0f, activeGrid ? snapCol : (gh ? P.text : P.textFaint));
       const auto& opts = notelane::gridOptions(curProp);
       const char* gLabel = opts[static_cast<size_t>(laneGridMode)].shortLabel;
-      theme::textEllipsis(dl, livelook::numFont(a), theme::kFontLabel, ImVec2(gx0 + 17.0f, gy0 + 3.0f), gx1 - gx0 - 29.0f,
+      theme::textEllipsis(dl, theme::numFont(a), theme::kFontLabel, ImVec2(gx0 + 17.0f, gy0 + 3.0f), gx1 - gx0 - 29.0f,
                           activeGrid ? P.text : (gh ? P.text : P.textFaint), gLabel);
       ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(gx1 - 6.0f, cy), 9.0f, gh ? P.text : P.textFaint);
       if (gh) {
@@ -3176,25 +2548,25 @@ void drawPianoRoll(App& a) {
     }
   } else {
     for (float f : {0.25f, 0.5f, 0.75f, 1.0f}) {
-      if (liveEnvelope) break;
       float y = std::round(vMax.y - (vMax.y - vMin.y) * f);
       dl->AddLine(ImVec2(vMin.x, y), ImVec2(vMax.x, y), f == 1.0f || (bip && f == 0.5f) ? P.line : P.gridStep);
     }
   }
-  if (autoLane && !liveEnvelope)
+  if (autoLane)
     drawPatternAutomationLane(
         a, dl, vMin, vMax, patId, [&](double t) { return gridMin.x + static_cast<float>(t) * st.pxPerTick - st.scrollX; },
         [&](float x) { return static_cast<double>((x - gridMin.x + st.scrollX) / st.pxPerTick); }, snapG, hovered && !laneSplit.on, active, st.tool);
   // GitHub #87: as far below the 0 line as above the top one, so a 0% head shows whole.
   dl->PushClipRect(ImVec2(vMin.x, vMin.y - 4), ImVec2(vMax.x, vMax.y + 4), true);
-  const bool liveVel = livelook::active(a);
   for (size_t i = 0; i < notes.size() && !autoLane; ++i) {
     const Note& n = notes[i];
+    ++drawnNotes.laneNotes;
     if (exprLane(lane)) {  // K-99: the note's pressure or timbre line over its length
       const ExprDim d = laneDim(lane);
       const float span = vMax.y - vMin.y;
       const float x0 = snapX(n.start), x1 = snapX(n.start + n.length);
       if (x1 < vMin.x - 2 || x0 > vMax.x + 2) continue;
+      ++drawnNotes.lane;
       const bool lsel = st.selected.count(i) > 0;
       const ImU32 c = lsel ? P.hot : theme::mix(groupColor(n.color, noteCol), P.paper, 0.15f);
       const bool has = !exprlane::laneOf(n, d).empty();
@@ -3224,32 +2596,20 @@ void drawPianoRoll(App& a) {
     ImU32 c = lsel ? P.hot : theme::mix(groupColor(n.color, noteCol), P.paper, 0.15f);
     // Lollipop stem: a translucent bar to the note's length, a solid stem and a round head.
     float xe = snapX(n.start + n.length);
+    // K-655: a note wholly outside the lane is not drawn. The margin holds the round head and its rim (up to 6 px
+    // right of the note's start, 4 left) and a fade's line; the glide above keeps running, so a bar scrolled into
+    // view stands where it would have.
+    if (std::max(xe, x + 6.0f) < vMin.x - 4.0f || x - 6.0f > vMax.x + 4.0f) continue;
+    ++drawnNotes.lane;
     // GitHub #87: a slide that glides velocity: its bar is the fade, from the velocity it starts from
     // up or down to its own at its end.
     const bool fade = lane == Lane::Velocity && i < slideFrom.size() && slideFrom[i] >= 0 && slideFrom[i] != n.velocity && xe - x > 4;
     const float yFrom = fade ? vMax.y - span * static_cast<float>(slideFrom[i]) / 127.0f : yv;
-    if (liveVel) {
-      // K-112c (round 21): Live draws a velocity as every ref's lane does (058, 038, 041, 112): a line at
-      // its height for the note's length and a hollow ring at the note's start, no stem.
-      const float ly = std::round(yv) + 0.5f;
-      // Round 22: a note starting at the lane's left edge keeps a whole ring, drawn just inside the
-      // edge (the lane never draws over its scale); its line still starts at the note, level with the roll.
-      const float rx = x < vMin.x + 4.5f && x > vMin.x - 4.5f ? vMin.x + 4.5f : x + 0.5f;
-      if (fade) {
-        const float lx0 = std::max(x + 4, rx + 3.5f), t0 = (lx0 - x) / std::max(1.0f, xe - x);
-        dl->AddLine(ImVec2(lx0, std::round(yFrom + (yv - yFrom) * t0) + 0.5f), ImVec2(xe - 1, ly), c, 1.5f);
-      } else if (xe - x > 4) {
-        dl->AddLine(ImVec2(std::max(x + 4, rx + 3.5f), ly), ImVec2(xe - 1, ly), c, 1.5f);
-      }
-      dl->AddCircleFilled(ImVec2(rx, ly), 3.5f, theme::mix(c, P.ink, 0.55f), 12);
-      dl->AddCircle(ImVec2(rx, ly), 3.5f, c, 12, 1.5f);
-      continue;
-    }
     if (style.plainVelocity) {
       // K-106 cp22 (the Tracker): a plain bar, the note's length (1 px short of the next), filled to its
       // value with a solid edge at the value; no head.
       const float bx1 = std::max(x + 3, xe - 1), top = std::round(std::min(yv, y0)), bot = std::round(std::max(yv, y0));
-      const float ey = std::clamp(std::round(yv), vMin.y, vMax.y - 1);
+      const float ey = gl::clampSafe(std::round(yv), vMin.y, vMax.y - 1);
       if (fade) {
         dl->AddQuadFilled(ImVec2(x, y0), ImVec2(x, std::round(yFrom)), ImVec2(bx1, std::round(yv)), ImVec2(bx1, y0), theme::withAlpha(c, lsel ? 0.75f : 0.5f));
         dl->AddLine(ImVec2(x, std::round(yFrom) + 0.5f), ImVec2(bx1, std::round(yv) + 0.5f), c, 1.0f);
@@ -3292,12 +2652,10 @@ void drawPianoRoll(App& a) {
 
   // ---------------- interaction ----------------
   const bool overGrid = m.x >= gridMin.x && m.x < gridMax.x && m.y >= gridMin.y && m.y < gridMax.y;
-  gReadPitch = hovered && overGrid ? pitchAt(m.y) : -1;  // K-112D
-  if (gReadPitch >= 0) gReadTick = std::max<Tick>(0, tickAt(m.x));
-  const bool inGrid = overGrid && !liveEnvelope;  // K-112 (Live): the envelope over the notes takes the grid
+  const bool inGrid = overGrid;
   const bool inRuler = m.y >= rulerTop && m.y < gridMin.y && m.x >= gridMin.x;
   const bool inVel = m.y >= gridMax.y && m.x >= gridMin.x;
-  const bool inLaneLabel = m.y >= gridMax.y && m.x >= origin.x && m.x < gridMin.x && !liveEnvelope;
+  const bool inLaneLabel = m.y >= gridMax.y && m.x >= origin.x && m.x < gridMin.x;
   // K-25: the other notes a bend edit applies to: a selected note's edit gives every selected
   // note the same line (a chord bends as one); an unselected note bends alone.
   auto bendTargets = [&](size_t ni) {
@@ -3335,12 +2693,29 @@ void drawPianoRoll(App& a) {
     }
   }
   if (hovered && hOver == Part::None && vOver == Part::None) {
-    if (inGrid) {
-      if (hoverNote >= 0 && (st.tool == Tool::Draw || (st.tool == Tool::Select && (logicplug::active(a) || livelook::active(a)) && !io.KeyCtrl)))
+    if (inGrid && (scaleHandle.hover || g.kind == Gesture::Scale)) {  // K-499 (GitHub #93)
+      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+      a.setHint(i18n::tr("Drag to stretch the selected notes in time \xC2\xB7 Alt: around their end \xC2\xB7 Shift: off the grid"));
+    } else if (inGrid) {
+      if (hoverNote >= 0 && st.tool == Tool::Draw)
         ImGui::SetMouseCursor(hoverEdge ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_ResizeAll);
-      char buf[96];
-      std::snprintf(buf, sizeof buf, "%s  ·  bar %lld", noteName(pitchAt(m.y)).c_str(),
-                    static_cast<long long>(tickAt(m.x) / std::max<Tick>(1, pm.baseBar()) + 1));
+      char buf[160];
+      std::string where = noteName(pitchAt(m.y));
+      // K-477 H2: on a note, with the chord lane's help on, its role in the chord over it ("E4, the 3rd of C")
+      if (hoverNote >= 0 && static_cast<size_t>(hoverNote) < notes.size() && !s.harmony.chords.empty() &&
+          (a.settings.getBool("piano.chordTones") || a.settings.getBool("piano.snapChordTones"))) {
+        const Note& hn = notes[static_cast<size_t>(hoverNote)];
+        if (const HarmonyChord* hc = harmony::chordAt(s.harmony, harmonyui::patternOrigin(a, patId) + hn.start)) {
+          const std::string role = harmony::toneRole(hc->spell, hn.pitch), sym = hc->symbol();
+          char rb[96];
+          if (role.empty())
+            std::snprintf(rb, sizeof rb, i18n::tr("%s, outside %s"), noteName(hn.pitch).c_str(), sym.c_str());
+          else
+            std::snprintf(rb, sizeof rb, i18n::tr("%s, the %s of %s"), noteName(hn.pitch).c_str(), i18n::tr(role.c_str()), sym.c_str());
+          where = rb;
+        }
+      }
+      std::snprintf(buf, sizeof buf, "%s  ·  bar %lld", where.c_str(), static_cast<long long>(tickAt(m.x) / std::max<Tick>(1, pm.baseBar()) + 1));
       if (st.tool == Tool::Vibrato && g.kind != Gesture::Vibrato) {  // K-262
         if (vibHover.kind == pianovib::Hit::Depth) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
         else if (vibHover.kind == pianovib::Hit::FadeIn || vibHover.kind == pianovib::Hit::FadeOut || vibHover.kind == pianovib::Hit::Delay)
@@ -3377,18 +2752,12 @@ void drawPianoRoll(App& a) {
         }
       } else if (hoverNote >= 0 && st.tool == Tool::Draw)
         a.setHint(std::string(buf) + "   " + i18n::tr("(drag: move · edge: resize · Shift+drag: copy · Esc / right-click while dragging: cancel · Alt: no snap)"));
-      else if (hoverNote >= 0 && st.tool == Tool::Select && (logicplug::active(a) || livelook::active(a)))  // k078: the pointer
-#ifdef __APPLE__
-        a.setHint(std::string(buf) + "   " + i18n::tr("(drag: move · Cmd+drag: copy · right end: resize · Shift+click: add to the selection · Esc / right-click while dragging: cancel · Alt: no snap)"));
-#else
-        a.setHint(std::string(buf) + "   " + i18n::tr("(drag: move · Ctrl+drag: copy · right end: resize · Shift+click: add to the selection · Esc / right-click while dragging: cancel · Alt: no snap)"));
-#endif
       else if (st.tool == Tool::Draw)  // K-20
         a.setHint(std::string(buf) + "   " + i18n::tr("(click: draw · Shift+click: draw and drag its length · wheel: scroll · Ctrl+wheel: zoom · Alt: no snap)"));
       else
-        a.setHint(std::string(buf) + "   (wheel: scroll · Shift+wheel: horizontal · Ctrl+wheel: zoom · Alt: no snap)");
+        a.setHint(keycaps::fill(i18n::N_("%s   (wheel: scroll · Shift+wheel: horizontal · Ctrl+wheel: zoom · Alt: no snap)"), {buf}));
     } else if (inVel && !autoLane) {
-      a.setHint(std::string(kLaneNames[static_cast<int>(lane)]) + ": " +
+      a.setHint(std::string(i18n::tr(kLaneNames[static_cast<int>(lane)])) + ": " +
                 i18n::tr("drag over notes to set it, right-drag to draw a line (selected notes only when there is a selection)"));
     } else if (inLaneLabel) {
       a.setHint("Choose the note property shown in the lane (wheel cycles)");
@@ -3408,7 +2777,7 @@ void drawPianoRoll(App& a) {
   bool lClick = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
   bool rClick = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
   {  // K-171: the splitter above the lane: drag to resize it, double-click for the automatic height
-    const bool onSplit = hovered && !liveEnvelope && !laneHidden && m.y >= gridMax.y - 3 && m.y < gridMax.y + 4 && m.x >= origin.x && m.x < gridMax.x;
+    const bool onSplit = hovered && !laneHidden && m.y >= gridMax.y - 3 && m.y < gridMax.y + 4 && m.x >= origin.x && m.x < gridMax.x;
     if (onSplit || laneSplit.on) {
       ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
       if (!laneSplit.on) a.setHint(i18n::tr("Drag to resize the lane \xC2\xB7 double-click: automatic height"));
@@ -3425,7 +2794,7 @@ void drawPianoRoll(App& a) {
     }
     if (laneSplit.on) {
       if (active) {
-        const float nh = std::round(std::clamp(laneSplit.h0 - (m.y - laneSplit.y0), laneMinH, laneMaxH));
+        const float nh = std::round(gl::clampSafe(laneSplit.h0 - (m.y - laneSplit.y0), laneMinH, laneMaxH));
         if (nh != velH) a.settings.set("piano.laneHeight", static_cast<double>(nh));
         lClick = rClick = false;
       } else {
@@ -3443,7 +2812,7 @@ void drawPianoRoll(App& a) {
         hBarDrag = {};
         st.fitRequest = true;
       } else if (const int page = scrollbarui::press(hBarDrag, hBar, hOver, m, st.pxPerTick, st.scrollX)) {
-        st.scrollX = std::clamp(st.scrollX + static_cast<float>(page) * gridW * 0.9f, 0.0f, maxScrollX);
+        st.scrollX = gl::clampSafe(st.scrollX + static_cast<float>(page) * gridW * 0.9f, 0.0f, maxScrollX);
       }
       lClick = rClick = false;
     } else if (lClick && vOver != Part::None) {
@@ -3451,7 +2820,7 @@ void drawPianoRoll(App& a) {
         vBarDrag = {};
         st.centred = false;  // centred on the notes again (as at the first open)
       } else if (const int page = scrollbarui::press(vBarDrag, vBar, vOver, m, rowH, st.scrollY)) {
-        st.scrollY = std::clamp(st.scrollY + static_cast<float>(page) * gridH * 0.9f, 0.0f, std::max(0.0f, rowsN * rowH - gridH));
+        st.scrollY = gl::clampSafe(st.scrollY + static_cast<float>(page) * gridH * 0.9f, 0.0f, std::max(0.0f, rowsN * rowH - gridH));
       } else if (vBarDrag.zooming()) {
         vBarRow = smoothzoom::rowAnchorAt(keyTop.data(), 128, rowH, static_cast<double>(vBarDrag.edgePx + st.scrollY), vBarDrag.edgePx);
       }
@@ -3489,7 +2858,7 @@ void drawPianoRoll(App& a) {
   }
   // Q-3: Esc or a right-click during a note drag (move, Shift+drag copies,
   // resize) cancels it: notes back, copies gone, selection restored.
-  if ((g.kind == Gesture::Move || g.kind == Gesture::Resize) && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+  if ((g.kind == Gesture::Move || g.kind == Gesture::Resize || g.kind == Gesture::Scale) && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
       (keys::pressedHeld("piano.cancelDrag") || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
     if (g.grouped) a.doc.cancelGroup();
     st.selected = g.selBefore;
@@ -3502,18 +2871,8 @@ void drawPianoRoll(App& a) {
     notes = rollNotes(a, patId, chId);
   }
 
-  // N47-05: in Clips a double-click on an empty spot of the grid adds a note whatever the tool (as the
-  // reference's pointer), by the Draw path below; the tool comes back after.
-  const Tool toolKept = st.tool;
-  // N48-09: did the first click of this double-click draw the note now under the pointer? (Then the
-  // second click keeps it; a double-click on a note that was already there deletes it.)
-  static bool clickDrewNote = false;
-  const bool drewThisNote = clickDrewNote;
-  if (lClick) clickDrewNote = false;
-  const bool liveAdd = livelook::active(a) && lClick && dbl && inGrid && hoverNote < 0 && !io.KeyCtrl && st.tool != Tool::Draw && st.tool != Tool::Bend;
-  if (liveAdd) st.tool = Tool::Draw;
   if (lClick || rClick) {
-    if (!inVel && !(liveEnvelope && overGrid)) automationLaneBlur();  // K-171: the editing keys go back to the notes
+    if (!inVel) automationLaneBlur();  // K-171: the editing keys go back to the notes
     g = Gesture{};
     g.selBefore = st.selected;
     g.editSelBefore = st.editSel;
@@ -3524,34 +2883,26 @@ void drawPianoRoll(App& a) {
     g.sel = selVector(a, notes.size());
     g.key = 0x50520000000000ull ^ (gestureCounter++ << 8);
     g.anchor = hoverNote;
-    if (inKeys && lClick) {
+    if (lClick && scaleHandle.hover && inGrid) {
+      // K-499 (GitHub #93): the time-scale handle: the selection stretches around its first start
+      // (Alt: around its last end), one undo step for the drag.
+      g.kind = Gesture::Scale;
+      g.spanFirst = scaleHandle.first, g.spanLast = scaleHandle.last;
+      g.startTick = std::max<Tick>(0, tickAt(m.x));
+      g.factor = 1.0;
+      if (multiSel(a)) {
+        g.multi = true;
+        g.msel = unionSel(a, chId);
+        g.mbase = multinote::lists(s, patId, g.msel);
+      }
+      a.doc.beginGroup("stretch notes");
+      g.grouped = true;
+    } else if (inKeys && lClick) {
       g.kind = Gesture::Keys;  // K-21: a glissando while held: the key under the pointer sounds, one at a time
       previewOn(a, chId, keyPitchAt(m), 100);
-    } else if (inRuler && lClick && !braceTook) {
+    } else if (inRuler && lClick) {
       g.scrubOrigin = -1;
-      if (logicplug::active(a)) {
-        // hunt-1119: Smooth has no pattern mode (nothing shows it or leaves it): a click on the editor's
-        // ruler puts the song's playhead there in the region shown (the selected one, else the first that
-        // plays the pattern). It switched to pattern mode, and Space then played the pattern alone.
-        const Song& s = a.doc.song();
-        const Clip* shown = nullptr;
-        for (const Clip& c : s.playlist) {
-          if (c.kind != ClipKind::Pattern || c.pattern != patId) {
-            continue;
-          }
-          if (a.playlist.selected.count(c.id)) {
-            shown = &c;
-            break;
-          }
-          if (!shown || c.start < shown->start) {
-            shown = &c;
-          }
-        }
-        g.scrubOrigin = shown ? shown->start : 0;
-        if (a.engine.mode() != PlayMode::Song) {
-          a.engine.setMode(PlayMode::Song);
-        }
-      } else if (a.engine.mode() != PlayMode::Pattern) {  // J-49 (J-77: scrubbing here keeps the rack where it is)
+      if (a.engine.mode() != PlayMode::Pattern) {  // J-49 (J-77: scrubbing here keeps the rack where it is)
         a.engine.setMode(PlayMode::Pattern);
         a.rackReveal.quietSwitch(PlayMode::Pattern);
       }
@@ -3595,14 +2946,6 @@ void drawPianoRoll(App& a) {
       g.kind = Gesture::Erase;
     } else if (inGrid && lClick) {
       bool ctrl = io.KeyCtrl;
-      // k078: Smooth's and Clips' left tool is a pointer (their default): a press on a note moves it (its
-      // right end resizes it), as the Draw tool's does, and only a press on an empty spot draws a box. It
-      // drew a box from the note, so a note could only be nudged a step at a time with the arrow keys.
-      const bool pointerMoves = logicplug::active(a) || livelook::active(a);
-      // Cmd+drag (Ctrl on Windows and Linux) on a note with that Pointer copies it: the originals stay, the
-      // copies move, one undo step (the Draw tool's Shift+drag copy). Alt stays the snap bypass. Studio's
-      // Select tool keeps Ctrl+drag for a box.
-      const bool pointerCopy = pointerMoves && st.tool == Tool::Select && ctrl && !io.KeyShift && hoverNote >= 0 && !hoverEdge;
       if (st.tool == Tool::Vibrato && !ctrl) {
         // K-262: a press on a note (or a handle of its vibrato) starts a vibrato drag; the selected
         // notes follow a selected note. An empty spot does nothing (Ctrl+drag still selects).
@@ -3686,9 +3029,9 @@ void drawPianoRoll(App& a) {
               // K-28: a new point lands on the snap grid (whole ticks when free) and splits the
               // segment it falls in, both halves keeping its shape.
               const Note& n = notes[ni];
-              double t = std::clamp(static_cast<double>(m.x - xOf(n.start)) / std::max(1e-6f, st.pxPerTick), 0.0, static_cast<double>(n.length));
+              double t = gl::clampSafe(static_cast<double>(m.x - xOf(n.start)) / std::max(1e-6f, st.pxPerTick), 0.0, static_cast<double>(n.length));
               t = snapG > 1 ? static_cast<double>(snapNearest(n.start + static_cast<Tick>(std::lround(t)), snapG) - n.start) : std::round(t);
-              t = std::clamp(t, 0.0, static_cast<double>(n.length));
+              t = gl::clampSafe(t, 0.0, static_cast<double>(n.length));
               auto pos = std::upper_bound(line.begin(), line.end(), static_cast<float>(t), [](float x, const BendPoint& b) { return x < b.tick; });
               BendPoint np(static_cast<float>(t), static_cast<float>(bend::value(line, t)));
               if (pos != line.end() && pos->curve != bend::Step) np.curve = pos->curve, np.tension = pos->tension;
@@ -3733,20 +3076,10 @@ void drawPianoRoll(App& a) {
         // Multi-channel editing: double-clicking a ghost note edits its channel.
         a.selectChannel(ghostHover.ch);
         a.notify("Editing " + std::string(s.channel(ghostHover.ch) ? s.channel(ghostHover.ch)->name : "channel"));
-      } else if (livelook::active(a) && dbl && toolKept == Tool::Draw && (hoverNote < 0 || drewThisNote)) {
-        // N47-04: the first click of a double-click in Draw drew the note: the second adds nothing.
-      } else if (livelook::active(a) && dbl && hoverNote >= 0) {
-        // N47-05: a double-click on a note deletes it, as the reference's (its properties: right-click).
-        std::vector<Note> ns = notes;
-        ns.erase(ns.begin() + hoverNote);
-        st.selected.clear();
-        commit(a, patId, chId, ns, std::vector<bool>(ns.size(), false), "delete note", 0);
-        notes = rollNotes(a, patId, chId);
-        g.base = notes;
       } else if (dbl && hoverNote >= 0) {
         propsNote = hoverNote;
         ImGui::OpenPopup("##noteprops");
-      } else if ((ctrl && !pointerCopy) || (st.tool == Tool::Select && !(pointerMoves && hoverNote >= 0 && !io.KeyShift))) {
+      } else if (ctrl || st.tool == Tool::Select) {
         g.kind = Gesture::Select;
         if (!io.KeyShift) st.selected.clear(), st.editSel.clear();
       } else if (st.tool == Tool::Erase) {
@@ -3774,7 +3107,7 @@ void drawPianoRoll(App& a) {
         if (hoverNote >= 0) {
           // Q-3: Shift+drag on a note copies the selection (or just that
           // note when it is not selected), like FL; the copies follow the pointer.
-          const bool shiftCopy = (io.KeyShift && !io.KeyCtrl && !hoverEdge) || pointerCopy;
+          const bool shiftCopy = io.KeyShift && !io.KeyCtrl && !hoverEdge;
           if (!st.selected.count(static_cast<size_t>(hoverNote))) {
             if (!io.KeyShift || shiftCopy) st.selected.clear(), st.editSel.clear();
             st.selected.insert(static_cast<size_t>(hoverNote));
@@ -3812,23 +3145,17 @@ void drawPianoRoll(App& a) {
           std::vector<Note> ns = notes;
           std::vector<bool> sel(ns.size(), false);
           for (const Note& x : notesToAdd(st, n)) {  // one note or a chord stamp
-            // N47-04: in Clips never a second note on the same key at the same start (the reference keeps one)
-            if (livelook::active(a) && std::any_of(ns.begin(), ns.end(), [&](const Note& y) { return y.pitch == x.pitch && y.start == x.start; })) continue;
             ns.push_back(x), sel.push_back(true);
           }
           if (st.snapToScale && st.scale > 0) n.pitch = tools::snapPitchToScale(n.pitch, st.scaleRoot, st.scale);
-          if (ns.size() != notes.size()) {  // N47-04: already there: nothing added, nothing dragged
-            clickDrewNote = true;
-            commit(a, patId, chId, ns, sel, st.stampChord >= 0 ? "add chord" : "add note", g.key);
+          if (ns.size() != notes.size()) {
+            commit(a, patId, chId, ns, sel, st.stampChord >= 0 || st.stampAuto > 0 ? "add chord" : "add note", g.key);
             if (st.stampOnce && (st.stampChord >= 0 || st.stampAuto > 0)) st.stampChord = -1, st.stampAuto = 0, st.stampOnce = false;
             notes = rollNotes(a, patId, chId);
             g.base = notes;
             g.sel = selVector(a, notes.size());
             g.anchor = static_cast<int>(*st.selected.begin());
-            // N47-04: in Clips the drag counts from the click itself, not the snapped start: a click past
-            // the middle of a step moved the new note one step on, out from under the pointer (so a
-            // second click missed it and drew another).
-            g.startTick = livelook::active(a) ? tickAt(m.x) : n.start;
+            g.startTick = n.start;
             // K-20: Shift+click draws the note and the drag sets its length (FL-familiar); a click
             // without a drag keeps the default length.
             g.kind = io.KeyShift ? Gesture::Resize : Gesture::Move;
@@ -3841,7 +3168,6 @@ void drawPianoRoll(App& a) {
     }
   }
 
-  st.tool = toolKept;
   if (lClick || rClick) {  // J-37: a new drag starts its own glide
     noteAnim.clear();
     noteAnimT = NoteAnimTarget{patId, chId, {}};
@@ -3868,15 +3194,15 @@ void drawPianoRoll(App& a) {
         break;
       case Gesture::Scrub: {
         // Smooth: follows the pointer every frame, landing on the snap grid (Alt = free).
-        Tick t = std::max<Tick>(0, timeline::snapTick(std::max<Tick>(0, tickAt(std::clamp(m.x, gridMin.x, gridMax.x))), snapG, Snap::Line));
+        Tick t = std::max<Tick>(0, timeline::snapTick(std::max<Tick>(0, tickAt(gl::clampSafe(m.x, gridMin.x, gridMax.x))), snapG, Snap::Line));
         if (t != g.lastScrub) {
           a.engine.setPosition(g.scrubOrigin >= 0 ? g.scrubOrigin + t : t);
           g.lastScrub = t;
         }
         // GitHub #71: step recording, the step cursor goes where the ruler is clicked (on the step grid).
         if (a.stepRecord && !a.engine.playing()) {
-          const Tick sg = std::max<Tick>(1, a.piano.effGrid > 0 ? a.piano.effGrid : snapTicks(pm, a.piano.snap));
-          a.stepRecorder.cursor = snapDown(std::max<Tick>(0, tickAt(std::clamp(m.x, gridMin.x, gridMax.x))), sg);
+          const Tick sg = a.stepRecordGrid();
+          a.stepRecorder.cursor = snapDown(std::max<Tick>(0, tickAt(gl::clampSafe(m.x, gridMin.x, gridMax.x))), sg);
         }
         break;
       }
@@ -3887,6 +3213,8 @@ void drawPianoRoll(App& a) {
           const Tick dt = timeline::moveDistance(curTick - g.startTick, snapG, st.snap, earliest);
           int dp = curPitch - g.startPitch;
           if (st.snapToScale && st.scale > 0) dp = tools::snapPitchToScale(g.anchorPitch + dp, st.scaleRoot, st.scale) - g.anchorPitch;
+          if (dp != 0 && gChordSnap.on && gChordSnap.song)  // K-477 H2: a note moved up or down lands on a chord tone
+            dp = harmonyui::snapToChordTone(*gChordSnap.song, gChordSnap.songAt + g.anchorStart + dt, g.anchorPitch + dp) - g.anchorPitch;
           dp = multinote::clampPitchDelta(g.mbase, g.msel, dp);
           noteAnimT.d = {static_cast<double>(dt), static_cast<double>(dp), 0.0};
           if (dt == 0 && dp == 0 && !g.moved) break;
@@ -3905,9 +3233,11 @@ void drawPianoRoll(App& a) {
         const Tick dt = timeline::moveDistance(curTick - g.startTick, snapG, st.snap, earliest);
         int dp = curPitch - g.startPitch;
         if (st.snapToScale && st.scale > 0) dp = tools::snapPitchToScale(an.pitch + dp, st.scaleRoot, st.scale) - an.pitch;
+        if (dp != 0 && gChordSnap.on && gChordSnap.song)  // K-477 H2: a note moved up or down lands on a chord tone
+          dp = harmonyui::snapToChordTone(*gChordSnap.song, gChordSnap.songAt + an.start + dt, an.pitch + dp) - an.pitch;
         // Keep the whole selection in range.
         for (size_t i = 0; i < g.base.size(); ++i)
-          if (g.sel[i]) dp = std::clamp(dp, -g.base[i].pitch, 127 - g.base[i].pitch);
+          if (g.sel[i]) dp = gl::clampSafe(dp, -g.base[i].pitch, 127 - g.base[i].pitch);
         noteAnimT.d = {static_cast<double>(dt), static_cast<double>(dp), 0.0};
         if (dt == 0 && dp == 0 && !g.moved) break;
         if (g.copyPending) {  // Q-3: the copies (every property kept, new groups) are what moves from here
@@ -3952,6 +3282,33 @@ void drawPianoRoll(App& a) {
         st.lastSet = true;
         noteAnimT.d = {0.0, 0.0, static_cast<double>(dl2)};
         commit(a, patId, chId, ns, g.sel, "resize notes", g.key);
+        break;
+      }
+      case Gesture::Scale: {  // K-499 (GitHub #93)
+        if (!g.moved && !ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f)) break;  // a click changes nothing
+        g.moved = true;
+        const Tick span = std::max<Tick>(1, g.spanLast - g.spanFirst);
+        // The span's end follows the pointer: on the snap grid (as other drags; Shift: free, fine).
+        const SnapGrid sg = timeline::snapGrid(pm, st.snap, st.pxPerTick, false);
+        const Tick grid = io.KeyShift || st.snap == Snap::None ? 1 : std::max<Tick>(1, static_cast<Tick>(sg));
+        const Tick d = curTick - g.startTick;
+        Tick dSnapped = grid > 1 ? static_cast<Tick>(std::llround(static_cast<double>(d) / static_cast<double>(grid))) * grid : d;
+        Tick newSpan = span + dSnapped;
+        const Tick lo = std::max<Tick>(1, static_cast<Tick>(std::ceil(static_cast<double>(span) * tools::kScaleTimeMin)));
+        newSpan = gl::clampSafe<Tick>(newSpan, std::max(lo, std::min(grid, span)), static_cast<Tick>(static_cast<double>(span) * tools::kScaleTimeMax));
+        g.aroundEnd = io.KeyAlt;
+        g.factor = static_cast<double>(newSpan) / static_cast<double>(span);
+        const Tick pivot = g.aroundEnd ? g.spanLast : g.spanFirst;
+        const double f = g.factor;
+        if (g.multi) {
+          splitSel(a, chId, multinote::transform(a.doc, patId, g.mbase, g.msel, [&](Note& n) { tools::scaleNoteTime(n, pivot, f); }, false,
+                                                 "stretch notes", g.key));
+          break;
+        }
+        std::vector<Note> ns = g.base;
+        ops::NoteSel nsel = g.sel;
+        tools::scaleTime(ns, nsel, pivot, f);
+        commit(a, patId, chId, ns, nsel, "stretch notes", g.key);
         break;
       }
       case Gesture::Select: {
@@ -4032,7 +3389,7 @@ void drawPianoRoll(App& a) {
         for (int p : now)
           if (std::find(g.playing.begin(), g.playing.end(), p) == g.playing.end()) a.engine.noteOn(chId, p, 0.8f);
         g.playing = now;
-        a.setHint("Playing " + std::to_string(now.size()) + " note(s)");
+        a.setHint(i18n::plural(static_cast<long>(now.size()), "Playing %d note", "Playing %d notes"));
         break;
       }
       case Gesture::Zoom: break;  // drawn below, applied on release
@@ -4063,10 +3420,10 @@ void drawPianoRoll(App& a) {
         const double hi = k + 1 < line.size() ? line[k + 1].tick : static_cast<double>(bn.length);
         double t = static_cast<double>(m.x - xOf(bn.start)) / std::max(1e-6f, st.pxPerTick);
         t = snapG > 1 ? static_cast<double>(snapNearest(bn.start + static_cast<Tick>(std::lround(t)), snapG) - bn.start) : std::round(t);
-        t = std::clamp(t, lo, std::max(lo, hi));
+        t = gl::clampSafe(t, lo, std::max(lo, hi));
         double v = static_cast<double>(yOf(bn.pitch) + rowH * 0.5f - m.y) / std::max(1.0f, rowH);
         v = snapOn ? std::round(v) : std::round(v * 100.0) / 100.0;
-        v = std::clamp(v, std::max(-static_cast<double>(bend::kMaxSemis), -static_cast<double>(bn.pitch)),
+        v = gl::clampSafe(v, std::max(-static_cast<double>(bend::kMaxSemis), -static_cast<double>(bn.pitch)),
                        std::min(static_cast<double>(bend::kMaxSemis), 127.0 - bn.pitch));
         g.bendT = t, g.bendV = v;
         std::vector<Note> ns = g.base;
@@ -4112,7 +3469,7 @@ void drawPianoRoll(App& a) {
           if (g.sel[i]) ns[i].fine = std::clamp(g.base[i].fine + cents, -kNoteFineMax, kNoteFineMax);
         commit(a, patId, chId, ns, g.sel, "detune notes", g.key);
         if (g.anchor >= 0 && static_cast<size_t>(g.anchor) < ns.size())
-          a.setHint("Fine pitch " + std::to_string(ns[static_cast<size_t>(g.anchor)].fine) + " cents (Shift: finer)");
+          a.setHint(i18n::plural(ns[static_cast<size_t>(g.anchor)].fine, "Fine pitch %d cent (Shift: finer)", "Fine pitch %d cents (Shift: finer)"));
         break;
       }
       case Gesture::Velocity: {  // property lane (velocity, pan, release, fine pitch, mod X / Y)
@@ -4155,7 +3512,7 @@ void drawPianoRoll(App& a) {
           std::set<size_t> sel;
           for (size_t i : notelane::notesBetween(notes, {}, ld.tickA, t)) sel.insert(i);
           st.selected = sel;
-          a.setHint(std::to_string(sel.size()) + " " + i18n::tr("notes selected"));
+          a.setHint(i18n::plural(static_cast<long>(sel.size()), "%d note selected", "%d notes selected"));
         } else if (ld.line) {
           // Line tool: the notes between A and the pointer follow the line live
           // (from the gesture's start state), so release leaves exactly the line.
@@ -4241,9 +3598,9 @@ void drawPianoRoll(App& a) {
       if (x + w > gridMax.x - 4) x = std::round(q.x - 10 - w);
       if (y < gridMin.y + 4) y = std::round(q.y + 10);
       dl->PushClipRect(gridMin, gridMax, true);
-      dl->AddRectFilled(ImVec2(x + 1, y + 2), ImVec2(x + w + 1, y + h + 2), theme::withAlpha(P.ink, 0.25f), theme::kRadius);  // soft drop
-      dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), theme::popupBg(P), theme::kRadius);
-      dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), P.lineStrong, theme::kRadius);
+      dl->AddRectFilled(ImVec2(x + 1, y + 2), ImVec2(x + w + 1, y + h + 2), theme::withAlpha(P.ink, 0.25f), theme::radius());  // soft drop
+      dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), theme::popupBg(P), theme::radius());
+      dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), P.lineStrong, theme::radius());
       dl->AddText(a.fontMono, fs, ImVec2(x + 6, y + 4), P.text, tip.c_str());
       dl->PopClipRect();
     }
@@ -4275,7 +3632,7 @@ void drawPianoRoll(App& a) {
           left.length = cut - n.start;
           right.start = cut;
           right.length = n.start + n.length - cut;
-          if (!n.bend.empty() || n.vib.active()) bend::split(n, cut - n.start, left, right);  // K-25, K-262: each part keeps its piece
+          if (!n.bend.empty() || n.vib.active() || !n.word.empty()) bend::split(n, cut - n.start, left, right);  // K-25, K-262, K-603: each part keeps its piece
           ns.push_back(left);
           ns.push_back(right);
           changed = true;
@@ -4305,7 +3662,7 @@ void drawPianoRoll(App& a) {
 
   if (ImGui::BeginPopup("##lanepop")) {
     for (int k = 0; k < static_cast<int>(Lane::Count); ++k)
-      if (ImGui::Selectable(kLaneNames[k], !autoLane && static_cast<int>(lane) == k)) lane = static_cast<Lane>(k), pianoAutomationLane() = ParamId{};
+      if (ImGui::MenuItem(i18n::tr(kLaneNames[k]), nullptr, !autoLane && static_cast<int>(lane) == k)) lane = static_cast<Lane>(k), pianoAutomationLane() = ParamId{};
     if (propLane) {
       ImGui::Separator();
       if (ImGui::BeginMenu(i18n::tr("Snap grid"))) {
@@ -4433,6 +3790,8 @@ void drawPianoRoll(App& a) {
 
   // Note properties popup.
   if (ImGui::BeginPopup("##noteprops")) {
+    // K-570 g: a 160 px track and the number beside it: on a shorter one a pixel would skip pitches (128 of them)
+    constexpr float kFieldW = 218.0f;
     const std::vector<Note> curNotes = rollNotes(a, patId, chId);  // K-22: step notes too
     if (propsNote >= 0 && static_cast<size_t>(propsNote) < curNotes.size()) {
       Note n = curNotes[static_cast<size_t>(propsNote)];
@@ -4442,47 +3801,47 @@ void drawPianoRoll(App& a) {
       ImGui::PopFont();
       int pitch = n.pitch, vel = n.velocity;
       long long start = n.start, len = n.length;
-      ImGui::SetNextItemWidth(160);
+      ImGui::SetNextItemWidth(kFieldW);
       ImGui::SliderInt(i18n::tr("Pitch"), &pitch, 0, 127, noteName(pitch).c_str());
-      ImGui::SetNextItemWidth(160);
+      ImGui::SetNextItemWidth(kFieldW);
       ImGui::SliderInt(i18n::tr("Velocity"), &vel, 0, 127);
-      ImGui::SetNextItemWidth(160);
+      ImGui::SetNextItemWidth(kFieldW);
       ImGui::InputScalar("Start (ticks)", ImGuiDataType_S64, &start);
-      ImGui::SetNextItemWidth(160);
+      ImGui::SetNextItemWidth(kFieldW);
       ImGui::InputScalar("Length (ticks)", ImGuiDataType_S64, &len);
       int pan = n.pan, fineP = n.fine, rel = n.release, mx = n.modX, my = n.modY, colorG = n.color;
-      ImGui::SetNextItemWidth(160);
+      ImGui::SetNextItemWidth(kFieldW);
       ImGui::SliderInt(i18n::tr("Pan"), &pan, -kNotePanMax, kNotePanMax, pan == 0 ? "centre" : "%d");
-      ImGui::SetNextItemWidth(160);
+      ImGui::SetNextItemWidth(kFieldW);
       ImGui::SliderInt(i18n::tr("Fine pitch (cents)"), &fineP, -kNoteFineMax, kNoteFineMax);
-      ImGui::SetNextItemWidth(160);
+      ImGui::SetNextItemWidth(kFieldW);
       ImGui::SliderInt(i18n::tr("Release velocity"), &rel, 0, 127);
-      ImGui::SetNextItemWidth(160);
+      ImGui::SetNextItemWidth(kFieldW);
       ImGui::SliderInt(i18n::tr("Mod X"), &mx, 0, kNoteModMax);
-      ImGui::SetNextItemWidth(160);
+      ImGui::SetNextItemWidth(kFieldW);
       ImGui::SliderInt(i18n::tr("Mod Y"), &my, 0, kNoteModMax);
       {  // K-99: per-note MPE expression quick controls (pitch bend, slide / timbre, pressure)
         ImGui::SeparatorText(i18n::tr("MPE expression"));
         float mpeBend = n.bend.empty() ? 0.0f : n.bend.back().semis;
         float mpeTimbre = exprlane::valueAt(n, ExprDim::Timbre, 0.0);
         float mpePress = exprlane::valueAt(n, ExprDim::Pressure, 0.0);
-        ImGui::SetNextItemWidth(160);
+        ImGui::SetNextItemWidth(kFieldW);
         if (ImGui::SliderFloat(i18n::tr("Note pitch bend"), &mpeBend, -48.0f, 48.0f, "%+.1f st")) {
           if (std::fabs(mpeBend) < 0.05f) n.bend.clear();
           else n.bend = {BendPoint(0.0f, mpeBend)};
         }
-        ImGui::SetNextItemWidth(160);
+        ImGui::SetNextItemWidth(kFieldW);
         if (ImGui::SliderFloat(i18n::tr("Note timbre"), &mpeTimbre, 0.0f, 1.0f, "%.2f")) {
           if (std::fabs(mpeTimbre - 0.5f) < 0.005f) n.timbre.clear();
           else n.timbre = {BendPoint(0.0f, mpeTimbre - 0.5f)};
         }
-        ImGui::SetNextItemWidth(160);
+        ImGui::SetNextItemWidth(kFieldW);
         if (ImGui::SliderFloat(i18n::tr("Note pressure"), &mpePress, 0.0f, 1.0f, "%.2f")) {
           if (mpePress < 0.005f) n.pressure.clear();
           else n.pressure = {BendPoint(0.0f, mpePress)};
         }
       }
-      ImGui::SetNextItemWidth(160);
+      ImGui::SetNextItemWidth(kFieldW);
       ImGui::SliderInt(i18n::tr("Colour group"), &colorG, 0, kNoteColors - 1);
       bool slide = n.slide, porta = n.porta;
       ImGui::Checkbox(i18n::tr("Slide"), &slide);
@@ -4491,10 +3850,36 @@ void drawPianoRoll(App& a) {
       ImGui::Checkbox(i18n::tr("Porta"), &porta);
       ui::Hint("Starts at the previous note's pitch and glides to its own (channel porta time)");
       {  // K-262: the note's vibrato (the Vibrato tool draws and drags it)
+        // K-609: every field with its name right of it, as in the rows above; the switches are the shared [Off | On] pair
         ImGui::SeparatorText(i18n::tr("Vibrato"));
         NoteVibrato& v = n.vib;
         bool on = v.active();
-        if (ImGui::Checkbox("##vibon", &on)) {
+        // (two to a row below it: a field and its name in each half, the fields and the names under each other)
+        const float gap = ImGui::GetStyle().ItemInnerSpacing.x, rowX = ImGui::GetCursorPosX();
+        const char* const halves[] = {i18n::tr("Depth"), i18n::tr("Rate"), i18n::tr("Sync"), i18n::tr("Delay"), i18n::tr("Fade in"), i18n::tr("Fade out")};
+        float leftW = 0, rightW = 0, winW = 0;
+        for (int k = 0; k < 6; ++k) (k % 2 ? rightW : leftW) = std::max(k % 2 ? rightW : leftW, ImGui::CalcTextSize(halves[k]).x);
+        for (const char* t : {i18n::tr("Note vibrato"), i18n::tr("Fine pitch (cents)"), i18n::tr("Release velocity")}) winW = std::max(winW, ImGui::CalcTextSize(t).x);
+        winW += kFieldW + gap;
+        const float mid = gap * 3, halfW = std::max(std::floor((winW - leftW - rightW - gap * 2 - mid) * 0.5f), std::ceil(ImGui::CalcTextSize("0.000 beats").x) + 8.0f);
+        const float rightX = rowX + halfW + gap + leftW + mid;
+        const auto pair = [&](const char* id, const char* name, float w, bool value, bool dimmed, const char* hint) {
+          const ImVec2 p0 = ImGui::GetCursorScreenPos(), p1(p0.x + w, p0.y + ImGui::GetFrameHeight());
+          ui::OnOffStyle st;
+          st.fontPx = ImGui::GetFontSize();
+          st.dimmed = dimmed;
+          ImGui::PushID(id);
+          const int pick = ui::onOffPair(ImGui::GetWindowDrawList(), p0, p1, value, ui::onOffName(name), st, [&](int) { ui::Hint(hint); }, "piano::note");
+          ImGui::PopID();
+          ImGui::SetCursorScreenPos(p0);
+          ImGui::Dummy(ImVec2(p1.x - p0.x, p1.y - p0.y));
+          ImGui::SameLine(0.0f, gap);
+          ImGui::AlignTextToFramePadding();
+          ImGui::TextUnformatted(i18n::tr(name));
+          return pick >= 0 && (pick == 1) != value;
+        };
+        if (pair("vibon", i18n::N_("Note vibrato"), kFieldW, on, false, i18n::N_("The note's vibrato (the Vibrato tool shows it on the note)"))) {
+          on = !on;
           if (on) {
             const float c = v.centre;
             v = pianovib::defaults();
@@ -4503,26 +3888,28 @@ void drawPianoRoll(App& a) {
             v = NoteVibrato{};
           }
         }
-        ui::Hint("The note's vibrato (the Vibrato tool shows it on the note)");
-        ImGui::SameLine();
         ImGui::BeginDisabled(!on);
-        const float w = ImGui::GetFontSize() * 4.6f;
-        ImGui::SetNextItemWidth(w);
-        ImGui::DragFloat("##vibdepth", &v.depth, 1.0f, 1.0f, vib::kMaxDepth, "%.0f ct", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetNextItemWidth(halfW);
+        ImGui::DragFloat(i18n::tr("Depth"), &v.depth, 1.0f, 1.0f, vib::kMaxDepth, "%.0f ct", ImGuiSliderFlags_AlwaysClamp);
         ui::Hint("Depth in cents (100 = a semitone each way)");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(w);
-        if (v.sync) ImGui::DragFloat("##vibrate", &v.rate, 0.005f, vib::kMinRateBeats, vib::kMaxRateBeats, "%.3f beats", ImGuiSliderFlags_AlwaysClamp);
-        else ImGui::DragFloat("##vibrate", &v.rate, 0.05f, vib::kMinRateHz, vib::kMaxRateHz, "%.1f Hz", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SameLine(rightX);
+        ImGui::SetNextItemWidth(halfW);
+        if (v.sync) ImGui::DragFloat(i18n::tr("Rate"), &v.rate, 0.005f, vib::kMinRateBeats, vib::kMaxRateBeats, "%.3f beats", ImGuiSliderFlags_AlwaysClamp);
+        else ImGui::DragFloat(i18n::tr("Rate"), &v.rate, 0.05f, vib::kMinRateHz, vib::kMaxRateHz, "%.1f Hz", ImGuiSliderFlags_AlwaysClamp);
         ui::Hint(v.sync ? "One cycle's length in beats" : "Rate in cycles a second");
-        ImGui::SameLine();
-        bool sync = v.sync;
-        if (ImGui::Checkbox(i18n::tr("Sync"), &sync)) v.sync = sync, v.rate = sync ? 0.25f : 5.5f, v.rateEnd = 0;
-        float pct[3] = {v.delay * 100.0f, v.fadeIn * 100.0f, v.fadeOut * 100.0f};
-        ImGui::SetNextItemWidth(w * 3 + ImGui::GetStyle().ItemSpacing.x * 2);
-        if (ImGui::DragFloat3("##vibtimes", pct, 0.5f, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
-          v.delay = pct[0] / 100.0f, v.fadeIn = pct[1] / 100.0f, v.fadeOut = pct[2] / 100.0f;
-        ui::Hint("Delay, fade in and fade out, each as a share of the note's length");
+        if (pair("vibsync", i18n::N_("Sync"), halfW, v.sync, !on, i18n::N_("On: the rate follows the song's tempo, in beats. Off: in cycles a second")))
+          v.sync = !v.sync, v.rate = v.sync ? 0.25f : 5.5f, v.rateEnd = 0;
+        const auto share = [&](const char* name, float& part, const char* hint) {
+          float pct = part * 100.0f;
+          ImGui::SetNextItemWidth(halfW);
+          if (ImGui::DragFloat(name, &pct, 0.5f, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) part = pct / 100.0f;
+          ui::Hint(hint);
+        };
+        ImGui::SameLine(rightX);
+        share(i18n::tr("Delay"), v.delay, i18n::N_("The time before the vibrato starts, as a share of the note's length"));
+        share(i18n::tr("Fade in"), v.fadeIn, i18n::N_("The time it takes to reach its full depth, as a share of the note's length"));
+        ImGui::SameLine(rightX);
+        share(i18n::tr("Fade out"), v.fadeOut, i18n::N_("The time it takes to fade at the note's end, as a share of the note's length"));
         ImGui::EndDisabled();
         if (on) vib::clamp(v);
       }
@@ -4573,9 +3960,9 @@ void drawPianoRoll(App& a) {
     const float x = std::round(gridMax.x - w - 10), y = std::round(gridMin.y + 8);
     const bool over = hovered && io.MousePos.x >= x && io.MousePos.x < x + w && io.MousePos.y >= y && io.MousePos.y < y + h;
     dl->PushClipRect(gridMin, gridMax, true);
-    dl->AddRectFilled(ImVec2(x + 1, y + 2), ImVec2(x + w + 1, y + h + 2), theme::withAlpha(P.ink, 0.22f), theme::kRadius);
-    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), theme::withAlpha(theme::popupBg(P), over ? 1.0f : 0.92f), theme::kRadius);
-    dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), over ? P.lineStrong : P.line, theme::kRadius);
+    dl->AddRectFilled(ImVec2(x + 1, y + 2), ImVec2(x + w + 1, y + h + 2), theme::withAlpha(P.ink, 0.22f), theme::radius());
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), theme::withAlpha(theme::popupBg(P), over ? 1.0f : 0.92f), theme::radius());
+    dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), over ? P.lineStrong : P.line, theme::radius());
     const ImU32 lit = theme::mix(noteCol, P.paper, P.dark ? 0.15f : 0.0f);
     for (int k = 0; k < 3; ++k) {  // three rack step buttons, the middle one off
       const float gx = x + 9 + static_cast<float>(k) * (cell + gap), gy = std::round(y + (h - cell) * 0.5f);
@@ -4638,7 +4025,8 @@ void drawPianoRoll(App& a) {
       const multinote::Selection all = unionSel(a, chId);
       st.multiClipboard = multinote::copy(multinote::lists(s, patId, all), all);
       st.clipboard.clear();
-      a.notify(std::to_string(st.multiClipboard.size()) + " notes copied from " + std::to_string(all.size()) + " channels");
+      a.notify(i18n::pluralf(static_cast<long>(st.multiClipboard.size()), "%d note copied from %s", "%d notes copied from %s", static_cast<int>(st.multiClipboard.size()),
+                           i18n::plural(static_cast<long>(all.size()), "%d channel", "%d channels").c_str()));
       if (cut) multiErase("cut notes");
     } else {
       if (!laneKeys && keys::pressed("piano.copy") && anySel) {
@@ -4646,7 +4034,7 @@ void drawPianoRoll(App& a) {
         st.multiClipboard.clear();
         for (size_t i = 0; i < ns.size(); ++i)
           if (sel[i]) st.clipboard.push_back(ns[i]);
-        a.notify(std::to_string(st.clipboard.size()) + " notes copied");
+        a.notify(i18n::plural(static_cast<long>(st.clipboard.size()), "%d note copied", "%d notes copied"));
       }
       if (!laneKeys && keys::pressed("piano.cut") && anySel) {
         st.clipboard.clear();
@@ -4710,8 +4098,21 @@ void drawPianoRoll(App& a) {
       if (keys::pressed("piano.slideMode")) newSlide = !newSlide;
     }
   }
-  if (clipColW > 0) ImGui::Unindent(clipColW);
   ui::EndDockWindow();
+}
+
+// K-477 H2 (dev): where the piano roll drew (tick, pitch) last frame (the middle of that row), and the
+// chord its keyboard dots showed (song tick, pitch-class mask; at < 0: none).
+bool devPianoPoint(Tick tick, int pitch, ImVec2& at) {
+  if (!gDevGeom.shown) return false;
+  at = ImVec2(gDevGeom.gridMin.x + static_cast<float>(tick) * gDevGeom.pxPerTick - gDevGeom.scrollX,
+              gDevGeom.gridMin.y + (127 - pitch) * gDevGeom.rowH - gDevGeom.scrollY + gDevGeom.rowH * 0.5f);
+  return true;
+}
+uint16_t devPianoNextDots() { return gKeyDots.next; }
+void devPianoKeyDots(Tick& at, uint16_t& mask) {
+  at = gKeyDots.at;
+  mask = gKeyDots.mask;
 }
 
 }  // namespace gl

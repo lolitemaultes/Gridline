@@ -1,0 +1,16 @@
+sadie2_ku100_h0_48k.bin
+
+Head-related impulse responses measured on a dummy head (subject D1) from the SADIE II Database,
+version 2-2, by AudioLab, Department of Electronic Engineering, University of York
+(Cal Armstrong, Lewis Thresh, Gavin Kearney).
+
+Source:  https://doi.org/10.5281/zenodo.12092466 (D1.zip, md5 468f0fce29c2f5880627c571b73e64c3)
+Licence: Apache License, Version 2.0 (LICENSE, the copy published with the database)
+
+Changes made by Gridline: the 72 directions of the horizontal plane at 5 degree steps were taken from
+the 48 kHz, 24-bit files (D1_HRIR_WAV/48K_24bit, elevation 0), put in clockwise order and packed into
+one file of 32-bit floats by tools/hrir_pack.py. The measurements themselves are not altered.
+
+Size 147488 bytes, sha256 1ce07af8cc7c5fb4e12b9c7b11d748a1cd504b84c6ea412b3f828bf35a34de8b.
+
+The University of York and the authors do not endorse Gridline.

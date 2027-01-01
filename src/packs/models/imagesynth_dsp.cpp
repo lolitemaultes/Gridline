@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include "models_rt.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models {
 
@@ -168,14 +169,14 @@ class ImageGen final : public Generator {
           v.ending = true;
           v.held = false;
           v.env.gate(false);
-          v.pos = std::clamp(v.pos, 0.0, W - 1e-6);
+          v.pos = gl::clampSafe(v.pos, 0.0, W - 1e-6);
         } else {
-          v.pos = std::clamp(v.pos, 0.0, W - 1e-6);
+          v.pos = gl::clampSafe(v.pos, 0.0, W - 1e-6);
         }
       }
     }
-    int c0 = std::clamp(static_cast<int>(v.pos), 0, W - 1);
-    int c1 = loop_ ? (c0 + (reverse_ ? W - 1 : 1)) % W : std::clamp(c0 + (reverse_ ? -1 : 1), 0, W - 1);
+    int c0 = gl::clampSafe(static_cast<int>(v.pos), 0, W - 1);
+    int c1 = loop_ ? (c0 + (reverse_ ? W - 1 : 1)) % W : gl::clampSafe(c0 + (reverse_ ? -1 : 1), 0, W - 1);
     float fr = grainy_ ? 0.0f : static_cast<float>(reverse_ ? std::ceil(v.pos) - v.pos : v.pos - std::floor(v.pos));
     double ratio = keyTrack_ ? std::pow(2.0, (v.pitch - 60.0) / 12.0) : 1.0;
     float g = norm_ * vol_ * (0.3f + 0.7f * v.vel);

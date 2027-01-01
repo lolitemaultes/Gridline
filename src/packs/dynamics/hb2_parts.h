@@ -19,6 +19,7 @@
 #include "../../core/I18n.h"
 #include "../../core/Params.h"
 #include "../../core/PluginInfo.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::hb2 {
 
@@ -78,13 +79,14 @@ inline void seg(App& a, const PluginTarget& t, Row& r, int param, const char* ca
   const float w = segW(cap, labels, n);
   const float x0 = r.x;
   caption(r, cap);
-  if (cur < 0) cur = std::clamp(static_cast<int>(std::lround(pui::paramValue(a, t, param))), 0, std::max(0, n - 1));
+  if (cur < 0) cur = gl::clampSafe(static_cast<int>(std::lround(pui::paramValue(a, t, param))), 0, std::max(0, n - 1));
   float seg = 0;
   const float pad = ImGui::GetStyle().FramePadding.x;
   for (int i = 0; i < n; ++i) seg = std::max(seg, ImGui::CalcTextSize(i18n::tr(labels[i])).x + pad * 2);
   ImGui::PushID(param + 7919);
   r.place(kCtl);
   int idx = cur;
+  pui::nameNextSegmented(t.pid(param));  // GSF: …/params/x[#option:k], not hb2seg[#option:k] (two header switches clashed)
   if (ui::Segmented("##hb2seg", labels, n, &idx, seg, kCtl, hints) && idx != cur) setValue(a, t, param, valueOf ? valueOf(idx) : idx, built);
   hooks(a, t, param);
   const ImVec2 r1 = ImGui::GetItemRectMax();

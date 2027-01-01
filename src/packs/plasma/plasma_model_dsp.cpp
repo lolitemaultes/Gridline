@@ -14,6 +14,7 @@
 #include "../../core/Json.h"
 #include "../../core/Platform.h"
 #include "plasma.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma {
 
@@ -191,12 +192,12 @@ bool getBool(const Json& o, const char* k, bool d) {
 int getInt(const Json& o, const char* k, int d, int lo, int hi) {
   const Json* v = o.find(k);
   if (!v || !v->is(Json::Type::Number)) return d;
-  return std::clamp(jsonInt<int>(v->number), lo, hi);
+  return gl::clampSafe(jsonInt<int>(v->number), lo, hi);
 }
 float getF(const Json& o, const char* k, float d, float lo, float hi) {
   const Json* v = o.find(k);
   if (!v || !v->is(Json::Type::Number) || !std::isfinite(v->number)) return d;
-  return std::clamp(static_cast<float>(v->number), lo, hi);
+  return gl::clampSafe(static_cast<float>(v->number), lo, hi);
 }
 
 Json curveJson(const Curve& c) {
@@ -215,7 +216,7 @@ Curve curveFrom(const Json* j) {
   for (size_t i = 0; i < n; ++i) {
     const auto& x = j->array[i * 3], &y = j->array[i * 3 + 1], &k = j->array[i * 3 + 2];
     if (!x.is(Json::Type::Number) || !y.is(Json::Type::Number) || !k.is(Json::Type::Number)) continue;
-    auto fin = [](double v, double lo, double hi) { return std::isfinite(v) ? static_cast<float>(std::clamp(v, lo, hi)) : 0.f; };
+    auto fin = [](double v, double lo, double hi) { return std::isfinite(v) ? static_cast<float>(gl::clampSafe(v, lo, hi)) : 0.f; };
     CurvePt p{fin(x.number, 0, 1), fin(y.number, 0, 1), fin(k.number, -1, 1)};
     if (!c.empty() && p.x < c.back().x) p.x = c.back().x;  // keep x sorted
     c.push_back(p);
@@ -232,7 +233,7 @@ std::vector<float> floatsFrom(const Json* j, size_t maxN, float lo, float hi) {
   if (!j || !j->is(Json::Type::Array)) return v;
   for (const auto& e : j->array) {
     if (v.size() >= maxN) break;
-    if (e.is(Json::Type::Number) && std::isfinite(e.number)) v.push_back(std::clamp(static_cast<float>(e.number), lo, hi));
+    if (e.is(Json::Type::Number) && std::isfinite(e.number)) v.push_back(gl::clampSafe(static_cast<float>(e.number), lo, hi));
   }
   return v;
 }
@@ -425,6 +426,22 @@ Model defaultModel() {
   return m;
 }
 
+std::string dataForPreset(const std::string& preset, const std::string& current) {
+  std::array<int, kFxSlots> marks{};
+  if (!preset.empty()) {
+    Model p = defaultModel();
+    if (!modelFromData(preset, p)) return preset;
+    for (size_t s = 0; s < marks.size(); ++s) marks[s] = p.fxExtra[s].v, p.fxExtra[s].v = 0;
+    if (modelToData(p) != modelToData(defaultModel())) return preset;  // it has data of its own
+  }
+  if (current.empty()) return preset;
+  Model m = defaultModel();
+  if (!modelFromData(current, m)) return preset;
+  bool same = true;
+  for (size_t s = 0; s < marks.size(); ++s) same = same && m.fxExtra[s].v == marks[s], m.fxExtra[s].v = marks[s];
+  return same ? current : modelToData(m);
+}
+
 std::string modelToData(const Model& m) {
   Json r = Json::makeObject();
   r.object["plasma"] = num(1);
@@ -542,12 +559,13 @@ std::string modelToData(const Model& m) {
   Json fe = Json::makeObject();
   for (int s = 0; s < kFxSlots; ++s) {
     const FxExtra& e = m.fxExtra[static_cast<size_t>(s)];
-    if (e.ir.empty() && e.shapeA.empty() && e.shapeB.empty() && !e.pz.has && !e.hasHyperPh) continue;
+    if (e.ir.empty() && e.shapeA.empty() && e.shapeB.empty() && !e.pz.has && !e.hasHyperPh && e.v < 2) continue;
     Json j = Json::makeObject();
     if (!e.ir.empty()) j.object["ir"] = str(e.ir);
     if (!e.shapeA.empty()) j.object["shapeA"] = curveJson(e.shapeA);
     if (!e.shapeB.empty()) j.object["shapeB"] = curveJson(e.shapeB);
     if (e.pz.has) j.object["pz"] = pzBankJson(e.pz);
+    if (e.v >= 2) j.object["v"] = num(e.v);
     if (e.hasHyperPh) {
       Json hp = Json::makeArray();
       for (int ch = 0; ch < 2; ++ch)
@@ -995,6 +1013,7 @@ bool modelFromData(const std::string& data, Model& m) {
       if (!j || !j->is(Json::Type::Object)) continue;
       FxExtra& e = m.fxExtra[static_cast<size_t>(s)];
       e.ir = j->text("ir");
+      e.v = std::clamp(static_cast<int>(j->num("v", 0)), 0, 99);
       e.shapeA = curveFrom(j->find("shapeA"));
       e.shapeB = curveFrom(j->find("shapeB"));
       if (const Json* bj = j->find("pz"); bj && bj->is(Json::Type::Object) && getBool(*bj, "has", false)) {
@@ -1076,7 +1095,7 @@ bool modelFromData(const std::string& data, Model& m) {
           if (!e.is(Json::Type::Array) || e.array.size() < 6 || a.steps.size() >= 256) continue;
           auto f = [&](size_t k, double lo, double hi) {
             return e.array[k].is(Json::Type::Number) && std::isfinite(e.array[k].number)
-                       ? static_cast<float>(std::clamp(e.array[k].number, lo, hi)) : static_cast<float>(lo);
+                       ? static_cast<float>(gl::clampSafe(e.array[k].number, lo, hi)) : static_cast<float>(lo);
           };
           ArpSlot::Step s;
           s.time = f(0, 0, 64);
@@ -1112,7 +1131,7 @@ bool modelFromData(const std::string& data, Model& m) {
         for (const auto& e : ns->array) {
           if (!e.is(Json::Type::Array) || e.array.size() < 5 || c.notes.size() >= 4096) continue;
           auto f = [&](size_t k, double lo, double hi, double d) {
-            return e.array[k].is(Json::Type::Number) && std::isfinite(e.array[k].number) ? std::clamp(e.array[k].number, lo, hi) : d;
+            return e.array[k].is(Json::Type::Number) && std::isfinite(e.array[k].number) ? gl::clampSafe(e.array[k].number, lo, hi) : d;
           };
           ClipNote n;
           n.start = static_cast<float>(f(0, 0, 1024, 0));
@@ -1538,7 +1557,7 @@ void arpOrder(int shape, int count, const std::vector<int>& played, uint32_t& rn
       int v = static_cast<int>(rnd() % static_cast<uint32_t>(count));
       for (int i = 0; i < count; ++i) {
         out.push_back(v);
-        v = std::clamp(v + ((rnd() & 1) ? 1 : -1), 0, count - 1);
+        v = gl::clampSafe(v + ((rnd() & 1) ? 1 : -1), 0, count - 1);
       }
       break;
     }

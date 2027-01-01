@@ -123,6 +123,7 @@ bool loadTemplate(const std::string& path, Song& out, std::string* err) {
   s.info.title = "Untitled";
   s.info.created = 0;
   s.info.workTime = 0;
+  s.info.uid.clear();  // K-472 V1: every project made from a template is a project of its own
   out = std::move(s);
   return true;
 }
@@ -136,10 +137,10 @@ std::string templateSummary(const Song& s) {
     for (const auto& c : s.channels) used = used || c.mixerTrack == m.id;
     if (used) ++inserts;
   }
-  std::ostringstream os;
-  os << s.channels.size() << (s.channels.size() == 1 ? " channel" : " channels") << " \xC2\xB7 " << s.patterns.size()
-     << (s.patterns.size() == 1 ? " pattern" : " patterns") << " \xC2\xB7 " << inserts << " mixer "
-     << (inserts == 1 ? "track" : "tracks") << " in use \xC2\xB7 " << static_cast<int>(std::lround(s.tempo)) << " BPM \xC2\xB7 "
+  std::ostringstream os;  // count-ok (the next three lines): a template's stored description (English data), one/many already
+  os << s.channels.size() << (s.channels.size() == 1 ? " channel" : " channels") << " \xC2\xB7 " << s.patterns.size()  // count-ok
+     << (s.patterns.size() == 1 ? " pattern" : " patterns") << " \xC2\xB7 " << inserts << " mixer "  // count-ok: see above
+     << (inserts == 1 ? "track" : "tracks") << " in use \xC2\xB7 " << static_cast<int>(std::lround(s.tempo)) << " BPM \xC2\xB7 "  // count-ok: see above
      << s.timeSigNum << "/" << s.timeSigDen << " \xC2\xB7 " << s.ppq << " PPQ";
   return os.str();
 }
@@ -180,6 +181,7 @@ Song addStarterKit(Song base) {
       // A -1 dB ceiling: the export's peaks stay clear of full scale (and of
       // inter-sample overs after an MP3 / AAC encode).
       PluginState lim = defaultPluginState("gl.limiter");
+      if (static_cast<size_t>(pp::LimCeiling) >= lim.params.size()) break;  // K-484: a catalogue without the Limiter (a single-plugin file)
       lim.params[static_cast<size_t>(pp::LimCeiling)] = -1.0f;
       m.slots.back().plugin = std::move(lim);
     }

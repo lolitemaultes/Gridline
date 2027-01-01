@@ -5,6 +5,7 @@
 #include <limits>
 #include "Json.h"
 #include "PluginInfo.h"
+#include "ClampSafe.h"
 
 namespace gl {
 
@@ -140,7 +141,7 @@ uint32_t sampleWarpAdd(std::vector<WarpMarker>& m, double w, double fileSec, con
     if (std::isfinite(best)) s = best;
   }
   if (s < -1e-9 || s > fileSec + 1e-9) return 0;
-  s = std::clamp(s, 0.0, fileSec);
+  s = gl::clampSafe(s, 0.0, fileSec);
   std::vector<WarpMarker> next = m;
   const uint32_t id = insertAt(next, s);
   if (!id) return 0;
@@ -172,7 +173,7 @@ bool sampleWarpMove(std::vector<WarpMarker>& m, uint32_t id, double w, double fi
     hi = std::min(hi, n.to - std::max(kWarpMinSection, ds / kWarpMaxSpeed) * (1 + slack));
   }
   if (!(lo <= hi)) return false;
-  k.to = std::clamp(target, lo, hi);
+  k.to = gl::clampSafe(target, lo, hi);
   return commit(m, std::move(x), fileSec);
 }
 
@@ -188,7 +189,7 @@ bool sampleWarpSlide(std::vector<WarpMarker>& m, uint32_t id, double w, double f
   const double lo = i > 0 ? x[static_cast<size_t>(i - 1)].at + 0.001 : 0.0;
   const double hi = static_cast<size_t>(i) + 1 < x.size() ? x[static_cast<size_t>(i) + 1].at - 0.001 : fileSec;
   if (!(lo <= hi)) return false;
-  s = std::clamp(s, lo, hi);
+  s = gl::clampSafe(s, lo, hi);
   x[static_cast<size_t>(i)].at = s;
   return commit(m, std::move(x), fileSec);
 }

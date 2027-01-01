@@ -783,6 +783,9 @@ bool ImGui::ButtonBehavior(const ImRect& bb, ImGuiID id, bool* out_hovered, bool
     return pressed;
 }
 
+// GRIDLINE PATCH (K-628): a button's own hairline colour (0: the general border's), used while the border has its
+// general colour `plain`: a caller that pushes a border of its own keeps it.
+ImU32 GImGuiGridlineButtonEdge = 0, GImGuiGridlineButtonPlain = 0;
 bool ImGui::ButtonEx(const char* label, const ImVec2& size_arg, ImGuiButtonFlags flags)
 {
     ImGuiWindow* window = GetCurrentWindow();
@@ -811,7 +814,12 @@ bool ImGui::ButtonEx(const char* label, const ImVec2& size_arg, ImGuiButtonFlags
     // Render
     const ImU32 col = GetColorU32((held && hovered) ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
     RenderNavCursor(bb, id);
+    const bool own_edge = GImGuiGridlineButtonEdge != 0 && ColorConvertFloat4ToU32(style.Colors[ImGuiCol_Border]) == GImGuiGridlineButtonPlain;  // GRIDLINE PATCH (K-628)
+    if (own_edge)
+        PushStyleColor(ImGuiCol_Border, GImGuiGridlineButtonEdge);
     RenderFrame(bb.Min, bb.Max, col, true, style.FrameRounding);
+    if (own_edge)
+        PopStyleColor();
 
     if (g.LogEnabled)
         LogSetNextTextDecoration("[", "]");
@@ -863,7 +871,7 @@ bool ImGui::InvisibleButton(const char* str_id, const ImVec2& size_arg, ImGuiBut
     bool pressed = ButtonBehavior(bb, id, &hovered, &held, flags);
     RenderNavCursor(bb, id);
 
-    IMGUI_TEST_ENGINE_ITEM_INFO(id, str_id, g.LastItemData.StatusFlags);
+    IMGUI_TEST_ENGINE_ITEM_INFO(id, str_id, g.LastItemData.StatusFlags | ImGuiItemStatusFlags_LabelNotShown); // GRIDLINE PATCH (K-475)
     return pressed;
 }
 
@@ -891,7 +899,7 @@ bool ImGui::ArrowButtonEx(const char* str_id, ImGuiDir dir, ImVec2 size, ImGuiBu
     RenderFrame(bb.Min, bb.Max, bg_col, true, g.Style.FrameRounding);
     RenderArrow(window->DrawList, bb.Min + ImVec2(ImMax(0.0f, (size.x - g.FontSize) * 0.5f), ImMax(0.0f, (size.y - g.FontSize) * 0.5f)), text_col, dir);
 
-    IMGUI_TEST_ENGINE_ITEM_INFO(id, str_id, g.LastItemData.StatusFlags);
+    IMGUI_TEST_ENGINE_ITEM_INFO(id, str_id, g.LastItemData.StatusFlags | ImGuiItemStatusFlags_LabelNotShown); // GRIDLINE PATCH (K-475)
     return pressed;
 }
 
@@ -1255,6 +1263,13 @@ bool GImGuiGridlineMenuLive = false;  // GRIDLINE PATCH (K-112c round 25)
 bool GImGuiGridlineSplitterOwn = false;  // GRIDLINE PATCH (K-297)
 bool GImGuiGridlineSplitterCentre = false;  // GRIDLINE PATCH (rsz-1118)
 void (*GImGuiGridlineSplitterLimits)(ImGuiDockNode* node, float total, float* min0, float* min1) = NULL;  // GRIDLINE PATCH (rsz-1118)
+// GRIDLINE PATCH (K-475 A8b): a text field's placeholder and its text (NULL for a password field) for the accessibility tree
+void (*GImGuiGridlineInputHint)(ImGuiID id, const char* hint, const char* text) = NULL;
+// GRIDLINE PATCH (K-475): a drag's or slider's text as shown, its value and its range (NULL when unbounded) for the
+// accessibility tree
+void (*GImGuiGridlineScalar)(ImGuiID id, ImGuiDataType data_type, const void* p_data, const void* p_min, const void* p_max, const char* shown) = NULL;
+// GRIDLINE PATCH (K-570 g): a slider as drawn: its box, its track and how far the grab travels, for the alignment audit
+void (*GImGuiGridlineSliderSeen)(const char* label, const ImRect& frame_bb, const ImRect& track_bb, float travel) = NULL;
 float GImGuiGridlineSplitterLine = 0.0f;  // GRIDLINE PATCH (rsz-1118)
 int GImGuiGridlineSplitterCursor = ImGuiMouseCursor_None;  // GRIDLINE PATCH (rsz-1118)
 int GImGuiGridlineSplitterFrame = -1;  // GRIDLINE PATCH (rsz-1118)
@@ -2069,7 +2084,7 @@ bool ImGui::BeginCombo(const char* label, const char* preview_value, ImGuiComboF
         if (w <= arrow_size)
             window->DrawList->AddRectFilled(ImVec2(value_x2, bb.Min.y), bb.Max, GetColorU32((popup_open || hovered) ? ImGuiCol_ButtonHovered : ImGuiCol_Button), style.FrameRounding);
         if (value_x2 + arrow_size - style.FramePadding.x <= bb.Max.x)
-            RenderArrow(window->DrawList, ImVec2(value_x2 + IM_TRUNC((arrow_size - g.FontSize * 0.7f) * 0.5f), bb.Min.y + IM_TRUNC((bb.GetHeight() - g.FontSize * 0.7f) * 0.5f)), text_col, ImGuiDir_Down, 0.7f);
+            RenderArrow(window->DrawList, ImVec2(value_x2 + IM_TRUNC((arrow_size - g.FontSize * 0.7f) * 0.5f), (bb.Min.y + bb.Max.y - window->DrawList->_Data->FontSize * 0.6f) * 0.5f), text_col, ImGuiDir_Down, 0.7f); // GRIDLINE PATCH (K-536): the arrow's middle on the middle of the text's capitals, a little below the field's
     }
     RenderFrameBorder(bb.Min, bb.Max, style.FrameRounding);
 
@@ -2879,6 +2894,8 @@ bool ImGui::DragScalar(const char* label, ImGuiDataType data_type, void* p_data,
     // Display value using user-provided display format so user can add prefix/suffix/decorations to the value.
     char value_buf[64];
     const char* value_buf_end = value_buf + DataTypeFormatString(value_buf, IM_COUNTOF(value_buf), data_type, p_data, format);
+    if (GImGuiGridlineScalar)  // GRIDLINE PATCH (K-475)
+        GImGuiGridlineScalar(id, data_type, p_data, p_min, p_max, value_buf);
     if (g.LogEnabled)
         LogSetNextTextDecoration("{", "}");
     RenderTextClipped(frame_bb.Min, frame_bb.Max, value_buf, value_buf_end, NULL, ImVec2(0.5f, 0.5f));
@@ -3397,6 +3414,7 @@ bool ImGui::SliderBehavior(const ImRect& bb, ImGuiID id, ImGuiDataType data_type
 
 // Note: p_data, p_min and p_max are _pointers_ to a memory address holding the data. For a slider, they are all required.
 // Read code of e.g. SliderFloat(), SliderInt() etc. or examples in 'Demo->Widgets->Data Types' to understand how to use this function directly.
+ImRect GImGuiGridlineSliderTrack;  // GRIDLINE PATCH (K-570 g): the last slider's track, without its value column
 bool ImGui::SliderScalar(const char* label, ImGuiDataType data_type, void* p_data, const void* p_min, const void* p_max, const char* format, ImGuiSliderFlags flags)
 {
     ImGuiWindow* window = GetCurrentWindow();
@@ -3406,12 +3424,43 @@ bool ImGui::SliderScalar(const char* label, ImGuiDataType data_type, void* p_dat
     ImGuiContext& g = *GImGui;
     const ImGuiStyle& style = g.Style;
     const ImGuiID id = window->GetID(label);
-    const float w = CalcItemWidth();
+    float w = CalcItemWidth();
     const ImU32 color_marker = (g.NextItemData.HasFlags & ImGuiNextItemDataFlags_HasColorMarker) ? g.NextItemData.ColorMarker : 0;
+
+    // Default format string when passing NULL
+    if (format == NULL)
+        format = DataTypeGetInfo(data_type)->PrintFmt;
+
+    // GRIDLINE PATCH (K-570 g): the value stands in a column of its own right of the track, where the grab never covers
+    // it. Sliders of one window with the same left and right edge share the column's width (the widest text so far, the
+    // range's ends included, and no wider: the name follows its number), so their tracks are equal and stay put while dragged. The track is at least six grabs
+    // long: a narrower slider grows by what is missing, so neither the track nor the number is cut. No text: all track.
+    char value_buf[64];
+    const char* value_buf_end = value_buf + DataTypeFormatString(value_buf, IM_COUNTOF(value_buf), data_type, p_data, format);
+    value_buf_end = ImMin<const char*>(value_buf_end, value_buf + ImStrlen(value_buf));  // (a format that cannot be read, "50%", reports the whole buffer as its length)
+    float value_w = 0.0f;
+    if (value_buf[0] != 0 && !(value_buf[0] == ' ' && value_buf[1] == 0))
+    {
+        const float x0 = window->DC.CursorPos.x - window->Pos.x + window->Scroll.x;
+        const float edges[2] = { ImFloor(x0), ImFloor(x0 + w) };
+        float* col_w = window->StateStorage.GetFloatRef(ImHashData(edges, sizeof(edges), ImHashStr("##GridlineSliderValue")), 0.0f);
+        char end_buf[64];
+        float text_w = CalcTextSize(value_buf, value_buf_end).x;
+        DataTypeFormatString(end_buf, IM_COUNTOF(end_buf), data_type, p_min, format);
+        text_w = ImMax(text_w, CalcTextSize(end_buf).x);
+        DataTypeFormatString(end_buf, IM_COUNTOF(end_buf), data_type, p_max, format);
+        text_w = ImMax(text_w, CalcTextSize(end_buf).x);
+        const float step = g.FontSize * 0.5f;
+        *col_w = ImMax(*col_w, ImCeil(text_w / step) * step + 8.0f);
+        value_w = *col_w;
+        w = ImMax(w, value_w + style.GrabMinSize * 6.0f);
+    }
 
     const char* label_end = FindRenderedTextEnd(label);
     const ImVec2 label_size = CalcTextSize(label, label_end, false);
     const ImRect frame_bb(window->DC.CursorPos, window->DC.CursorPos + ImVec2(w, label_size.y + style.FramePadding.y * 2.0f));
+    const ImRect track_bb(frame_bb.Min, ImVec2(ImFloor(frame_bb.Max.x - value_w), frame_bb.Max.y));
+    GImGuiGridlineSliderTrack = track_bb;
     const ImRect total_bb(frame_bb.Min, frame_bb.Max + ImVec2(label_size.x > 0.0f ? style.ItemInnerSpacing.x + label_size.x : 0.0f, 0.0f));
 
     const bool temp_input_allowed = (flags & ImGuiSliderFlags_NoInput) == 0;
@@ -3419,21 +3468,17 @@ bool ImGui::SliderScalar(const char* label, ImGuiDataType data_type, void* p_dat
     if (!ItemAdd(total_bb, id, &frame_bb, temp_input_allowed ? ImGuiItemFlags_Inputable : 0))
         return false;
 
-    // Default format string when passing NULL
-    if (format == NULL)
-        format = DataTypeGetInfo(data_type)->PrintFmt;
-
     const bool hovered = ItemHoverable(frame_bb, id, g.LastItemData.ItemFlags);
     bool temp_input_is_active = temp_input_allowed && TempInputIsActive(id);
     if (!temp_input_is_active)
     {
         // Tabbing or Ctrl+Click on Slider turns it into an input box
-        const bool clicked = hovered && IsMouseClicked(0, ImGuiInputFlags_None, id);
+        const bool clicked = hovered && (g.IO.MousePos.x < track_bb.Max.x || g.IO.KeyCtrl || g.IO.MouseClickedCount[0] == 2) && IsMouseClicked(0, ImGuiInputFlags_None, id);  // GRIDLINE PATCH (K-570 g): a press on the value moves nothing, a double-click on it types
         const bool make_active = (clicked || g.NavActivateId == id);
         if (make_active && clicked)
             SetKeyOwner(ImGuiKey_MouseLeft, id);
         if (make_active && temp_input_allowed)
-            if ((clicked && g.IO.KeyCtrl) || (g.NavActivateId == id && (g.NavActivateFlags & ImGuiActivateFlags_PreferInput)))
+            if ((clicked && (g.IO.KeyCtrl || (g.IO.MouseClickedCount[0] == 2 && g.IO.MousePos.x >= track_bb.Max.x))) || (g.NavActivateId == id && (g.NavActivateFlags & ImGuiActivateFlags_PreferInput)))
                 temp_input_is_active = true;
 
         // Store initial value (not used by main lib but available as a convenience but some mods e.g. to revert)
@@ -3459,27 +3504,30 @@ bool ImGui::SliderScalar(const char* label, ImGuiDataType data_type, void* p_dat
     // Draw frame
     const ImU32 frame_col = GetColorU32(g.ActiveId == id ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
     RenderNavCursor(frame_bb, id);
-    RenderFrame(frame_bb.Min, frame_bb.Max, frame_col, false, style.FrameRounding);
+    RenderFrame(track_bb.Min, track_bb.Max, frame_col, false, style.FrameRounding);
     if (color_marker != 0 && style.ColorMarkerSize > 0.0f)
-        RenderColorComponentMarker(frame_bb, GetColorU32(color_marker), style.FrameRounding);
-    RenderFrameBorder(frame_bb.Min, frame_bb.Max, g.Style.FrameRounding);
+        RenderColorComponentMarker(track_bb, GetColorU32(color_marker), style.FrameRounding);
+    RenderFrameBorder(track_bb.Min, track_bb.Max, g.Style.FrameRounding);
 
     // Slider behavior
     ImRect grab_bb;
-    const bool value_changed = SliderBehavior(frame_bb, id, data_type, p_data, p_min, p_max, format, flags, &grab_bb);
+    const bool value_changed = SliderBehavior(track_bb, id, data_type, p_data, p_min, p_max, format, flags, &grab_bb);
     if (value_changed)
         MarkItemEdited(id);
+    if (GImGuiGridlineSliderSeen)  // GRIDLINE PATCH (K-570 g): (2 px of rest at each end of the track)
+        GImGuiGridlineSliderSeen(label, frame_bb, track_bb, track_bb.GetWidth() - 4.0f - grab_bb.GetWidth());
 
     // Render grab
     if (grab_bb.Max.x > grab_bb.Min.x)
         window->DrawList->AddRectFilled(grab_bb.Min, grab_bb.Max, GetColorU32(g.ActiveId == id ? ImGuiCol_SliderGrabActive : ImGuiCol_SliderGrab), style.GrabRounding);
 
     // Display value using user-provided display format so user can add prefix/suffix/decorations to the value.
-    char value_buf[64];
-    const char* value_buf_end = value_buf + DataTypeFormatString(value_buf, IM_COUNTOF(value_buf), data_type, p_data, format);
+    value_buf_end = value_buf + DataTypeFormatString(value_buf, IM_COUNTOF(value_buf), data_type, p_data, format);
+    if (GImGuiGridlineScalar)  // GRIDLINE PATCH (K-475)
+        GImGuiGridlineScalar(id, data_type, p_data, p_min, p_max, value_buf);
     if (g.LogEnabled)
         LogSetNextTextDecoration("{", "}");
-    RenderTextClipped(frame_bb.Min, frame_bb.Max, value_buf, value_buf_end, NULL, ImVec2(0.5f, 0.5f));
+    RenderTextClipped(ImVec2(track_bb.Max.x + (value_w > 0.0f ? 8.0f : 0.0f), frame_bb.Min.y), frame_bb.Max, value_buf, value_buf_end, NULL, ImVec2(0.0f, 0.5f));  // GRIDLINE PATCH (K-570 g)
 
     if (label_size.x > 0.0f)
         RenderText(ImVec2(frame_bb.Max.x + style.ItemInnerSpacing.x, frame_bb.Min.y + style.FramePadding.y), label, label_end, false);
@@ -3631,6 +3679,8 @@ bool ImGui::VSliderScalar(const char* label, const ImVec2& size, ImGuiDataType d
     // For the vertical slider we allow centered text to overlap the frame padding
     char value_buf[64];
     const char* value_buf_end = value_buf + DataTypeFormatString(value_buf, IM_COUNTOF(value_buf), data_type, p_data, format);
+    if (GImGuiGridlineScalar)  // GRIDLINE PATCH (K-475)
+        GImGuiGridlineScalar(id, data_type, p_data, p_min, p_max, value_buf);
     RenderTextClipped(ImVec2(frame_bb.Min.x, frame_bb.Min.y + style.FramePadding.y), frame_bb.Max, value_buf, value_buf_end, NULL, ImVec2(0.5f, 0.0f));
     if (label_size.x > 0.0f)
         RenderText(ImVec2(frame_bb.Max.x + style.ItemInnerSpacing.x, frame_bb.Min.y + style.FramePadding.y), label, label_end, false);
@@ -3894,15 +3944,12 @@ static bool StepGlyphButton(const char* label, int glyph, const ImVec2& size)
     const bool pressed = ButtonEx("##step", size);
     PopID();
     const ImRect bb(g.LastItemData.Rect);
+    const ImVec2 mid(ImFloor(bb.GetCenter().x + 0.5f), ImFloor(bb.GetCenter().y + 0.5f));  // GRIDLINE PATCH (K-628): both signs in one box, centred
+    const float half = ImMin(5.0f, bb.GetHeight() * 0.5f - 2.0f);
+    if (half > 2.0f && g.GlyphHook(g.CurrentWindow->DrawList, glyph, ImVec2(mid.x - half, mid.y - half), ImVec2(mid.x + half, mid.y + half), GetColorU32(ImGuiCol_Text)))
+        return pressed;
     const ImVec2 ts = CalcTextSize(label);
     const ImVec2 pos(bb.Min.x + ImMax(0.0f, (bb.GetWidth() - ts.x) * g.Style.ButtonTextAlign.x), bb.Min.y + ImMax(0.0f, (bb.GetHeight() - ts.y) * g.Style.ButtonTextAlign.y));
-    const ImFontGlyph* fg = g.FontBaked ? g.FontBaked->FindGlyph((ImWchar)label[0]) : NULL;
-    if (fg && fg->Visible)
-    {
-        const float k = g.FontSize / g.FontBaked->Size;
-        if (g.GlyphHook(g.CurrentWindow->DrawList, glyph, ImVec2(pos.x + fg->X0 * k, pos.y + fg->Y0 * k), ImVec2(pos.x + fg->X1 * k, pos.y + fg->Y1 * k), GetColorU32(ImGuiCol_Text)))
-            return pressed;
-    }
     RenderText(pos, label);
     return pressed;
 }
@@ -5793,6 +5840,8 @@ bool ImGui::InputTextEx(const char* label, const char* hint, char* buf, int buf_
         state->CursorAnim += io.DeltaTime;
         bool cursor_is_visible = (!g.IO.ConfigInputTextCursorBlink) || (state->CursorAnim <= 0.0f) || ImFmod(state->CursorAnim, 1.20f) <= 0.80f;
         ImVec2 cursor_screen_pos = ImTrunc(draw_pos + cursor_offset - draw_scroll);
+        if (is_displaying_hint)  // GRIDLINE PATCH (K-589): before the hint's first letter, not on it
+            cursor_screen_pos.x -= ImMin(3.0f, style.FramePadding.x);
         ImRect cursor_screen_rect(cursor_screen_pos.x, cursor_screen_pos.y - g.FontSize + 0.5f, cursor_screen_pos.x + 1.0f, cursor_screen_pos.y - 1.5f);
         if (cursor_is_visible && cursor_screen_rect.Overlaps(clip_rect))
             draw_window->DrawList->AddLineV(cursor_screen_rect.Min.x, cursor_screen_rect.Min.y, cursor_screen_rect.Max.y, GetColorU32(ImGuiCol_InputTextCursor), style.InputTextCursorSize);
@@ -5848,6 +5897,8 @@ bool ImGui::InputTextEx(const char* label, const char* hint, char* buf, int buf_
     if (value_changed)
         MarkItemEdited(id);
 
+    if (GImGuiGridlineInputHint)  // GRIDLINE PATCH (K-475 A8b)
+        GImGuiGridlineInputHint(id, hint, (flags & ImGuiInputTextFlags_Password) ? NULL : buf);
     IMGUI_TEST_ENGINE_ITEM_INFO(id, label, g.LastItemData.StatusFlags | ImGuiItemStatusFlags_Inputable);
     if ((flags & ImGuiInputTextFlags_EnterReturnsTrue) != 0)
         return validated;
@@ -9536,6 +9587,7 @@ bool ImGui::BeginMenuEx(const char* label, const char* icon, bool enabled)
             menu_is_open = BeginPopupMenuEx(id, label, window_flags); // menu_is_open can be 'false' when the popup is completely clipped (e.g. zero size display)
         else
             g.NextWindowData.ClearFlags();          // we behave like Begin() and need to consume those values
+        if (menu_is_open && GImGuiGridlineMenuOpened) GImGuiGridlineMenuOpened(label);  // Gridline patch (K-482)
         return menu_is_open;
     }
 
@@ -9744,6 +9796,7 @@ bool ImGui::BeginMenuEx(const char* label, const char* icon, bool enabled)
         g.NextWindowData.ClearFlags(); // We behave like Begin() and need to consume those values
     }
 
+    if (menu_is_open && GImGuiGridlineMenuOpened) GImGuiGridlineMenuOpened(label);  // Gridline patch (K-482)
     return menu_is_open;
 }
 
@@ -9766,6 +9819,7 @@ void ImGui::EndMenu()
     ImGuiWindow* window = g.CurrentWindow;
     IM_ASSERT_USER_ERROR_RET((window->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_ChildMenu)) == (ImGuiWindowFlags_Popup | ImGuiWindowFlags_ChildMenu), "Calling EndMenu() in wrong window!");
 
+    if (GImGuiGridlineMenuEnded) GImGuiGridlineMenuEnded();  // Gridline patch (K-482)
     ImGuiWindow* parent_window = window->ParentWindow;  // Should always be != NULL is we passed assert.
     if (window->BeginCount == window->BeginCountPreviousFrame)
         if (g.NavMoveDir == ImGuiDir_Left && NavMoveRequestButNoResultYet())
@@ -10088,7 +10142,8 @@ bool    ImGui::BeginTabBarEx(ImGuiTabBar* tab_bar, const ImRect& tab_bar_bb, ImG
 
     // Draw separator
     // (it would be misleading to draw this in EndTabBar() suggesting that it may be drawn over tabs, as tab bar are appendable)
-    const ImU32 col = GetColorU32((flags & ImGuiTabBarFlags_IsFocused) ? ImGuiCol_TabSelected : ImGuiCol_TabDimmedSelected);
+    // GRIDLINE PATCH: the bar's line keeps the panel's colour (upstream: the shown tab's, which Gridline tints, so the tint ran along the whole pane)
+    const ImU32 col = GetColorU32(ImGuiCol_TabDimmedSelected);
     if (g.Style.TabBarBorderSize > 0.0f)
     {
         const float y = tab_bar->BarRect.Max.y;
@@ -11118,7 +11173,12 @@ bool    ImGui::TabItemEx(ImGuiTabBar* tab_bar, const char* label, bool* p_open, 
         const ImGuiID close_button_id = p_open ? GetIDWithSeed("#CLOSE", NULL, docked_window ? docked_window->ID : id) : 0;
         bool just_closed;
         bool text_clipped;
+        const bool gl_tab_ink = GImGuiGridlineTabInk != 0 && tab_bar_focused && tab_contents_visible;  // GRIDLINE PATCH (K-544): the shown tab's name in lit ink
+        if (gl_tab_ink)
+            PushStyleColor(ImGuiCol_Text, GImGuiGridlineTabInk);
         TabItemLabelAndCloseButton(display_draw_list, bb, tab_just_unsaved ? (flags & ~ImGuiTabItemFlags_UnsavedDocument) : flags, tab_bar->FramePadding, label, id, close_button_id, tab_contents_visible, &just_closed, &text_clipped);
+        if (gl_tab_ink)
+            PopStyleColor();
         if (just_closed && p_open != NULL)
         {
             *p_open = false;

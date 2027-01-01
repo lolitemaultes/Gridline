@@ -1,4 +1,5 @@
 // Gridline - K-19: plugin editor zoom, see EditorZoomUi.h.
+#include "A11yTree.h"  // K-475 A8
 #include "EditorZoomUi.h"
 #include <algorithm>
 #include <cfloat>
@@ -16,7 +17,10 @@
 #include "App.h"
 #include "Theme.h"
 #include "DialogLayout.h"
+#include "GsfLive.h"
 #include "Widgets.h"
+
+extern float GImGuiGridlineTextGridY;  // imgui_draw.cpp (GRIDLINE PATCH, K-614)
 
 namespace gl::edzoomui {
 namespace {
@@ -96,10 +100,14 @@ ImVec2& currentOrigin() {  // the top-left of the editor region being drawn (its
   return o;
 }
 
-std::map<std::string, Slot>& slots() {
-  static std::map<std::string, Slot> m;
-  return m;
+// K-615: a host can hold several Gridline windows, each with editors and a pointer of its own (told
+// apart by their Dear ImGui contexts; the application has one).
+template <class T>
+std::map<const ImGuiContext*, T>& perWindow() {
+  static std::map<const ImGuiContext*, T> all;
+  return all;
 }
+std::map<std::string, Slot>& slots() { return perWindow<std::map<std::string, Slot>>()[ImGui::GetCurrentContext()]; }
 std::map<std::string, ImVec2>& designCache() {  // per plugin type: the last design size (opens at once at its zoom)
   static std::map<std::string, ImVec2> m;
   return m;
@@ -115,9 +123,17 @@ struct Member {
   const ImGuiWindow* rootChild = nullptr;  // K-404: isolates sibling inline scaled editors
 };
 std::unordered_map<const ImGuiWindow*, Member>& members() {
-  static std::unordered_map<const ImGuiWindow*, Member> m;
-  return m;
+  return perWindow<std::unordered_map<const ImGuiWindow*, Member>>()[ImGui::GetCurrentContext()];
 }
+struct Pointer {
+  ImU32 lastId = 0;
+  int downMask = 0;
+  bool captured = false;
+  Member capture;
+  ImVec2 lastReal{-FLT_MAX, -FLT_MAX};
+  ImVec2 exact{-FLT_MAX, -FLT_MAX};  // K-538: the last pointer mapped into a magnified editor, unrounded
+};
+Pointer& pointer() { return perWindow<Pointer>()[ImGui::GetCurrentContext()]; }
 
 float rememberedZoom(App& a, const std::string& type) { return edzoom::zoomFor(a.settings.getString("ui.editorZoom"), type); }
 // K-136: GRIDLINE_PLUGIN_WINDOW_SIZE (tests): a fixed global size instead of the setting
@@ -186,6 +202,8 @@ void grip(App& a, Slot& s) {
   ImGui::KeepAliveID(id);
   bool hovered = false, held = false;
   const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_PressedOnClick);
+  gsf::live::autoItemAt("##edzoomgrip", id, bb.Min, bb.Max);  // K-482 H1: <window>/zoomGrip (no ImGui item of its own)
+  a11ytree::nodeAt(id, bb.Min, bb.Max, a11y::Role::Button, i18n::tr("Editor zoom"));  // K-475 A8: drag the corner to zoom
   const ImGuiIO& io = ImGui::GetIO();
   if (pressed) {
     s.dragging = true;
@@ -314,19 +332,7 @@ float prepare(App& a, const char* key, const std::string& type, float contentW, 
   // (a few px to spare: a window exactly as tall as the room would show a scrollbar for a rounding px)
   // (when the window's own rows leave no room at all, the editor takes its smallest size and the window scrolls)
   float z = edzoom::fitZoom(want, contentW, fitH, area.x - ch.x - 4.0f, std::max(1.0f, area.y - ch.y - 4.0f));
-  // cleanup-079: Clips keeps its clip and device band visible under floating editors (clips-audit P6), but the
-  // room above it (about 450 px at 1440 x 900) reduced every taller editor to its smallest size, scrolling, its
-  // lower rows cut short. When the band's room would reduce the editor, the window takes the whole work area
-  // (in front of the band, from the top) and opens as large as the screen allows.
-  s.overBand = false;
-  if (ImVec2 r0, r1; ui::EditorRoom(r0, r1)) {
-    ImVec2 w0, w1;
-    ui::WorkArea(w0, w1);
-    ImVec2 full(area.x, std::max(200.0f, w1.y - w0.y - 2 * theme::kS2));
-    if (stretches) full.y = std::min(full.y, autoFitMaxH(s.host));
-    const float zFull = edzoom::fitZoom(want, contentW, fitH, full.x - ch.x - 4.0f, std::max(1.0f, full.y - ch.y - 4.0f));
-    if (zFull > z + 0.005f) z = zFull, area = full, s.overBand = true;
-  }
+  s.overBand = false;  // (K-534: no band under the editors now; the dev report still prints it)
   // cleanup-079 round 2: a stretching editor (a note canvas) is never shrunk below a readable size to fit the
   // height: when its width allows it keeps 85 % at least (or the size asked for, if smaller) and its window
   // scrolls instead (at 200 % on 1440 x 900 the height alone took Scribe down to 60 %).
@@ -358,7 +364,6 @@ float prepare(App& a, const char* key, const std::string& type, float contentW, 
     placeReopened(s);  // its top-left stays put while its size settles
   } else if (s.shownFrames <= 4 && (s.z != 1.0f || std::fabs(prev - s.z) > 0.001f)) {  // opened at another size: centred on its final size
     s.centre = ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.45f);
-    if (ImVec2 r0, r1; !s.overBand && ui::EditorRoom(r0, r1)) s.centre = ImVec2((r0.x + r1.x) * 0.5f, (r0.y + r1.y) * 0.5f);  // clips-audit (P6): above the band
     s.recentre = 4;
   } else if (std::fabs(prev - s.z) > 0.001f && !s.dragging && s.host && s.shownFrames > 1) {
     // Another size picked: the window grows or shrinks about its centre (a drag keeps its corner).
@@ -374,11 +379,6 @@ float prepare(App& a, const char* key, const std::string& type, float contentW, 
     ImVec2 p = p0;
     p.x = std::max(vp->WorkPos.x, std::min(p.x, vp->WorkPos.x + vp->WorkSize.x - sz.x));
     p.y = std::max(vp->WorkPos.y, std::min(p.y, vp->WorkPos.y + vp->WorkSize.y - sz.y));
-    if (ImVec2 r0, r1; ui::EditorRoom(r0, r1)) {  // clips-audit (P6): never over the band (cleanup-079: unless it needs the height)
-      ImVec2 w0, w1;
-      ui::WorkArea(w0, w1);
-      p.y = std::max(r0.y, std::min(p.y, (s.overBand ? w1.y - theme::kS2 : r1.y) - sz.y));
-    }
     if (sz.x > 0 && (p.x != p0.x || p.y != p0.y)) {
       ImGui::SetNextWindowPos(ImVec2(std::round(p.x), std::round(p.y)), ImGuiCond_Always);
     } else {
@@ -436,6 +436,7 @@ void begin(App&, const char* key) {
   s.savedVpPos = vp->Pos, s.savedVpSize = vp->Size;
   {
     const ImVec2 a = mapIn(Member{s.origin, s.z, true, {}}, vp->Pos), b = mapIn(Member{s.origin, s.z, true, {}}, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y));
+    GImGuiGridlineTextGridY = a.y;  // K-614: text keeps to device rows in the magnified region too
     vp->Pos = ImVec2(std::min(a.x, vp->Pos.x), std::min(a.y, vp->Pos.y));
     vp->Size = ImVec2(std::max(b.x, s.savedVpPos.x + s.savedVpSize.x) - vp->Pos.x, std::max(b.y, s.savedVpPos.y + s.savedVpSize.y) - vp->Pos.y);
   }
@@ -534,6 +535,10 @@ void end(App& a, const char* key) {
     s.overflow = s.zoomable ? std::max(0.0f, ImGui::GetItemRectMax().x - (s.origin.x + s.contentW)) : 0.0f;
   } else {
     s.design = s.child ? s.child->Size : ImVec2(s.contentW, 0);
+    // K-492: the region's height is what the editor laid out this frame. The child sizes itself to its content a frame
+    // late, so on the frame a window first leaves 100 % (the region begins) its size was nearly nothing and the
+    // window collapsed to its title and header rows for a frame while its corner was dragged.
+    if (s.child) s.design.y = std::max(s.design.y, std::ceil(s.child->DC.CursorMaxPos.y - s.child->DC.CursorStartPos.y));
     s.stretch = s.stretchFrame == ImGui::GetFrameCount() ? s.stretchNow : 0.0f;
     s.overflow = s.child ? std::max(0.0f, s.child->DC.CursorMaxPos.x - (s.child->Pos.x + s.contentW)) : 0.0f;
     ImGui::EndChild();
@@ -546,6 +551,7 @@ void end(App& a, const char* key) {
     vp->FramebufferScale = s.savedFb;
     vp->Pos = s.savedVpPos, vp->Size = s.savedVpSize;
     g.DrawListSharedData.InitialFringeScale = 1.0f;
+    GImGuiGridlineTextGridY = FLT_MAX;
     ImGui::SetFontRasterizerDensity(s.savedFb.x);
     if (g.IO.Fonts)
       for (ImFont* f : g.IO.Fonts->Fonts)
@@ -606,11 +612,8 @@ void sizeMenu(App& a, const std::string& type, const char* key) {
 
 void mapPointer() {
   ImGuiContext& g = *GImGui;
-  static ImU32 lastId = 0;
-  static int downMask = 0;
-  static bool captured = false;
-  static Member capture;
-  static ImVec2 lastReal(-FLT_MAX, -FLT_MAX);
+  auto& ptr = pointer();
+  auto& [lastId, downMask, captured, capture, lastReal, exact] = ptr;
   auto hit = [&g](ImVec2 q, Member& out) {
     for (int i = g.Windows.Size - 1; i >= 0; --i) {
       const ImGuiWindow* w = g.Windows[i];
@@ -633,7 +636,7 @@ void mapPointer() {
   };
   auto map = [&](ImVec2 q) {
     Member m;
-    if (downMask != 0) return captured ? mapIn(capture, q) : q;
+    if (ptr.downMask != 0) return ptr.captured ? mapIn(ptr.capture, q) : q;  // (C++17: a lambda takes no structured binding)
     return hit(q, m) ? mapIn(m, q) : q;
   };
   bool released = false;
@@ -645,6 +648,7 @@ void mapPointer() {
       const ImVec2 m = map(lastReal);
       e.MousePos.PosX = m.x;
       e.MousePos.PosY = m.y;
+      exact = m.x != lastReal.x || m.y != lastReal.y ? m : ImVec2(-FLT_MAX, -FLT_MAX);
     } else if (e.Type == ImGuiInputEventType_MouseButton) {
       const int bit = 1 << std::clamp(e.MouseButton.Button, 0, 7);
       if (e.MouseButton.Down) {
@@ -815,6 +819,13 @@ void afterRender() {
   }
 }
 
+void windowGone() {
+  const ImGuiContext* c = ImGui::GetCurrentContext();
+  perWindow<std::map<std::string, Slot>>().erase(c);
+  perWindow<std::unordered_map<const ImGuiWindow*, Member>>().erase(c);
+  perWindow<Pointer>().erase(c);
+}
+
 ImVec2 inlineDesignSize(const std::string& key, const std::string& type, float defaultW) {
   if (auto it = slots().find(key); it != slots().end() && it->second.type == type && it->second.design.y > 16.0f) return it->second.design;
   if (auto it = designCache().find(type); it != designCache().end() && it->second.y > 16.0f) return it->second;
@@ -856,6 +867,7 @@ void beginInline(const std::string& key, const std::string& type, float designW,
   {
     const Member tmp{s.origin, s.z, true, {}, nullptr};
     const ImVec2 a = mapIn(tmp, vp->Pos), b = mapIn(tmp, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y));
+    GImGuiGridlineTextGridY = a.y;  // K-614: text keeps to device rows in the magnified region too
     vp->Pos = ImVec2(std::min(a.x, vp->Pos.x), std::min(a.y, vp->Pos.y));
     vp->Size = ImVec2(std::max(b.x, s.savedVpPos.x + s.savedVpSize.x) - vp->Pos.x, std::max(b.y, s.savedVpPos.y + s.savedVpSize.y) - vp->Pos.y);
   }
@@ -892,6 +904,7 @@ void endInline(const std::string& key) {
     vp->Pos = s.savedVpPos;
     vp->Size = s.savedVpSize;
     g.DrawListSharedData.InitialFringeScale = 1.0f;
+    GImGuiGridlineTextGridY = FLT_MAX;
     ImGui::SetFontRasterizerDensity(s.savedFb.x);
     if (g.IO.Fonts)
       for (ImFont* f : g.IO.Fonts->Fonts)
@@ -924,19 +937,38 @@ bool pendingWindowTransform(const void* imguiWindow, ImVec2& origin, float& z, I
   return false;
 }
 
-bool devToScreen(const void* imguiWindow, ImVec2& p) {
+bool shownAt(const void* imguiWindow, Shown& out, bool lastFrame) {
   const auto* w = static_cast<const ImGuiWindow*>(imguiWindow);
   if (!w) return false;
+  if (lastFrame) {
+    const auto m = members().find(w);
+    if (m == members().end() || !m->second.rootChild) return false;
+    const Member& k = m->second;
+    out = Shown{k.rootChild, k.rootChild->ParentWindow, k.origin, k.z, k.inside, k.clip.Min, k.clip.Max};
+    return true;
+  }
   const int frame = GImGui ? GImGui->FrameCount : -1;
   for (const auto& [key, s] : slots()) {
     if (!s.active || s.lastFrame != frame || !s.child) continue;
-    for (const ImGuiWindow* q = w; q; q = q->ParentWindow)  // the family afterRender() scales (popups too)
+    bool inside = true;
+    for (const ImGuiWindow* q = w; q; q = q->ParentWindow) {  // the family afterRender() scales (popups too)
       if (q == s.child) {
-        p = mapOut(s.origin, s.z, p);
+        out = Shown{s.child, s.host, s.origin, s.z, inside, s.clip.Min, s.clip.Max};
         return true;
       }
+      if (!(q->Flags & ImGuiWindowFlags_ChildWindow)) inside = false;
+    }
   }
   return false;
+}
+
+ImVec2 toScreen(const Shown& at, ImVec2 p) { return mapOut(at.origin, at.z, p); }
+
+bool devToScreen(const void* imguiWindow, ImVec2& p) {
+  Shown at;
+  if (!shownAt(imguiWindow, at)) return false;
+  p = toScreen(at, p);
+  return true;
 }
 
 ImVec2 devWindowSize(const char* key) {
@@ -1004,4 +1036,19 @@ ImVec2 toScreen(const char* key, ImVec2 p) {
   return mapOut(s.origin, s.z, p);
 }
 
+}  // namespace gl::edzoomui
+
+namespace gl::edzoomui {
+void restorePointer() {
+  // K-538: Dear ImGui rounds the pointer down to whole pixels each frame; over a magnified editor those are the
+  // editor's design pixels (1.5 screen pixels at 150 %), so a dragged point could only follow the pointer to that.
+  // Over one, the pointer keeps its exact place in design coordinates (and a press made this frame, its click place).
+  ImGuiIO& io = ImGui::GetIO();
+  const ImVec2 exact = pointer().exact;
+  if (exact.x <= -FLT_MAX * 0.5f || !ImGui::IsMousePosValid(&io.MousePos)) return;
+  if (std::floor(exact.x) != io.MousePos.x || std::floor(exact.y) != io.MousePos.y) return;
+  io.MousePos = exact;
+  for (int b = 0; b < IM_ARRAYSIZE(io.MouseClicked); ++b)
+    if (io.MouseClicked[b]) io.MouseClickedPos[b] = exact;
+}
 }  // namespace gl::edzoomui

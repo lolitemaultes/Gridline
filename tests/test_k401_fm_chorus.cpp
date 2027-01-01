@@ -93,9 +93,10 @@ int main() {
     for (size_t pi = 0; pi < fm->presets.size(); ++pi) {
       PluginState st = presetState(*fm, pi);
       gen->kill();
-      std::vector<float> L(512, 0.0f), R(512, 0.0f);
+      // About 1 s (94 blocks of 512 at 48 kHz), so slow-attack presets (K-481 batch 7) are heard too.
+      std::vector<float> L(512 * 94, 0.0f), R(512 * 94, 0.0f);
       gen->noteOn(1, 60, 0.9f, 0);
-      gen->process(st, aux, ctx, L.data(), R.data(), 512);
+      for (size_t b = 0; b < 94; ++b) gen->process(st, aux, ctx, L.data() + b * 512, R.data() + b * 512, 512);
       expect(finiteBuf(L) && finiteBuf(R) && rmsOf(L) > 0.005f, ("FM Synth preset renders: " + fm->presets[pi].name).c_str());
     }
     for (int alg = 0; alg < 8; ++alg) {

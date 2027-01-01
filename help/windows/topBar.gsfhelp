@@ -1,0 +1,416 @@
+--- topic
+id: topBar/home
+kind: control
+title: Home
+summary: Recent projects and templates (right-click: main menu)
+tags: [transport]
+status: draft
+---
+Click to show the start screen with your recent projects and templates; the open project stays behind it.
+Right-click for the main menu.
+
+--- topic
+id: topBar/performance
+kind: control
+title: Performance
+summary: Master output level and audio processing load (click: Performance window)
+tags: [transport]
+status: draft
+---
+OUT shows the master's level, CPU how busy the audio processing is (its bar changes colour above 80 %). Click to open
+the Performance window.
+
+--- topic
+id: topBar/play
+kind: control
+title: Play
+summary: Play / pause (Space)
+tags: [transport]
+status: draft
+---
+Starts playback, or pauses it while playing. Space does the same. Right-click to link the button to a
+controller.
+
+--- topic
+id: topBar/metronome
+kind: control
+title: Metronome
+summary: Turns the metronome click on or off.
+statusline: Metronome ({key})
+commands: [options.metronome]
+keywords: [click, metronome, beat]
+tags: [transport]
+status: draft
+---
+Plays a click on every beat while the song plays, higher on the first beat of each bar. In pattern mode it
+follows the pattern's meter, in song mode the song's.
+
+The click is added after the master, so the mixer and the OUT meter do not hear it. A count-in clicks whether the
+metronome is on or not. Right-click to link the button to a controller.
+
+--- topic
+id: topBar/newPattern
+kind: control
+title: New pattern
+summary: Adds a new pattern.
+statusline: New pattern ({key})
+commands: [pattern.new]
+keywords: [pattern, new, add]
+tags: [patterns]
+status: draft
+---
+Adds a pattern of one bar with 16 steps per bar at the end of the pattern list, names it Pattern and a
+number, and selects it so the channel rack and piano roll edit it. It is not placed in the playlist.
+
+One undo step. A project holds up to 999 patterns.
+
+--- topic
+id: topBar/pattern
+kind: control
+title: Selected pattern
+summary: The pattern the channel rack and the piano roll edit.
+actions: click to choose, scroll to step, right-click: rename & options
+statusline: Selected pattern: {actions} (edited by the channel rack and piano roll)
+keywords: [pattern, select, rename]
+tags: [patterns]
+status: draft
+---
+Shows the pattern being edited. Click to choose another from the list; right-click a row there for that
+pattern's menu. The mouse wheel steps to the previous or next pattern.
+
+Right-click the box for the pattern's menu: insert one before, clone, rename, colour, length, meter, transpose,
+split by channel, select in the playlist, move up or down, or delete. A pattern the arrangement uses asks before
+it is deleted.
+
+--- topic
+id: topBar/record
+kind: control
+title: Record
+summary: Records notes, controller moves and the armed mixer inputs.
+actions: right-click: what to record, punch, count-in
+statusline: Record: notes, controller moves and armed mixer inputs ({actions})
+keywords: [record, punch, count-in]
+tags: [transport, recording]
+status: draft
+---
+Arms recording; it does not start playback. Armed while stopped, the next Play records, after a count-in
+when one is set. Armed while playing, recording starts at once. Shift-click arms without opening the record
+controls.
+
+Right-click for what to record (audio, notes, automation, other messages), punch and count-in, takes, note
+options and more. These options belong to you on this computer, not to the project.
+
+--- topic
+id: topBar/capture
+kind: control
+title: Capture
+summary: Turns what you just played into notes, even when nothing was recording.
+actions: right-click: options
+statusline: Capture what you just played · {key} · {actions}
+commands: [transport.capture]
+keywords: [capture, played, phrase, recover]
+tags: [transport, recording]
+status: draft
+---
+Click to capture the last phrase you played on your MIDI keyboard or the typing keyboard, in one undo step. While
+there is something new to take, the button is lit and shows a dot; pointing at it says how many notes and the tempo
+you seem to have played at. Right-click, or click the arrow beside it, for the options. See the command's help for
+where the notes go.
+
+--- topic
+id: topBar/captureOptions
+kind: control
+title: Capture options
+summary: Capture's options: what to take, the tempo it was played at, how long to keep
+keywords: [capture, options, passes, quantise, keep]
+tags: [transport, recording]
+status: draft
+---
+Opens Capture's options: how much to take (the last phrase, the last 4, 8 or 16 bars, or everything kept), from which
+input, whether to keep the last pass, merge the passes or make a take of each, the tempo, the beat the notes start on
+and whether their starts snap, the punch range only, recordings you undid, whether Gridline listens to what you play,
+and for how many minutes it keeps it.
+
+--- topic
+id: topBar/more
+kind: control
+title: More controls
+summary: Shows the controls the bar has no room for.
+statusline: More controls
+keywords: [more, overflow, hidden]
+tags: [transport]
+status: draft
+---
+When the window is too narrow for the whole bar, the panels that do not fit (such as the master volume, the level and
+load monitor or the window buttons) move into this menu. Widen the window and they come back onto the bar.
+
+--- topic
+id: topBar/stop
+kind: control
+title: Stop
+summary: Stops playback and returns to the set song position.
+actions: right-click: options
+statusline: Stop and return to the set song position; press again (or double-click) to go back to the beginning and silence everything ({actions})
+keywords: [stop, silence, position]
+tags: [transport]
+status: draft
+---
+The first press stops playback, releases every sounding note and, by default, returns to the song position
+you last set. Pressed again while stopped, it goes back to the beginning; if nothing played in between, it
+also silences everything still ringing.
+
+Right-click to choose whether Stop returns to the set position, whether the song stops at its end instead of
+looping, or to stop all sound at once.
+
+--- topic
+id: topBar/tap
+kind: control
+title: Tap tempo
+summary: Sets the tempo from your clicks, one on every beat.
+statusline: Tap tempo: click on every beat. The tempo follows from the second tap, and a pause of over 2 seconds starts over. Right-click to link a controller. ({key})
+commands: [transport.tapTempo]
+keywords: [tap, tempo, bpm]
+tags: [transport, tempo]
+status: draft
+---
+Click on every beat: from the second click the tempo follows the average of the last eight. A pause of more
+than two seconds starts a new run. The tempo stays between 10 and 522 BPM, rounded to 0.1.
+
+A whole run of taps is one undo step. Right-click to link the button to a controller.
+
+--- topic
+id: topBar/typing
+kind: control
+title: Typing keyboard
+summary: Plays notes from the computer keyboard.
+actions: right-click: options
+statusline: Typing keyboard to piano ({key}, {actions})
+commands: [options.typingKeyboard]
+keywords: [typing, keyboard, notes, computer]
+tags: [keys, notes]
+status: draft
+---
+Plays the selected channel from the computer keyboard. The bottom row plays from C, with the row above it
+for the black keys; the next row up plays an octave higher. [ and ] change the octave, - and = the velocity,
+and \ turns chord mode on.
+
+Keys type text instead while a text field has the focus. Right-click to pick the octave, velocity and chord, or
+how keys are named.
+
+--- topic
+id: topBar/masterPitch
+kind: control
+title: Master pitch
+summary: Transposes the whole song in semitones.
+hint: runtime (shows the current value)
+keywords: [pitch, transpose]
+tags: [transport]
+status: draft
+---
+Drag to change it; double-click puts it back to 0. Right-click for the knob menu, such as linking it to a controller.
+
+--- topic
+id: topBar/masterVolume
+kind: control
+title: Master volume
+summary: The level of the whole song at the output.
+hint: runtime (shows the current value)
+keywords: [volume, master]
+tags: [transport]
+status: draft
+---
+Drag to change it; double-click puts it back to the default. Right-click for the knob menu.
+
+--- topic
+id: topBar/mode[#option:*]
+kind: control
+title: Play mode choice
+summary: Chooses how the song plays: pattern, song or live.
+hint: runtime (each choice has its own hint)
+keywords: [mode, pattern, song, live]
+tags: [transport]
+status: draft
+---
+Live launches the clips of the playlist's live area by hand, from the playlist or the pads.
+
+--- topic
+id: topBar/position
+kind: control
+title: Song position
+summary: Song position
+actions: right-click for the time format
+keywords: [position, time]
+tags: [transport]
+status: draft
+---
+Shows where the song is playing. Right-click to choose how the time is shown.
+
+--- topic
+id: topBar/tempo
+kind: control
+title: Tempo
+summary: The song tempo in beats per minute.
+statusline: Tempo (BPM): drag or scroll the decimals to fine-tune (scroll: 0.1, Shift: 0.01), double-click or right-click to type
+keywords: [tempo, bpm]
+tags: [tempo]
+status: draft
+---
+Drag or scroll to change it; over the decimals, scrolling changes it in steps of 0.1, or 0.01 with Shift held. Double-click or right-click to type a value.
+
+--- topic
+id: topBar/window[#window:*]
+kind: control
+title: Window button
+summary: Shows or hides one of the main windows.
+hint: runtime (each button names its window and key)
+keywords: [window, show]
+tags: [window]
+status: draft
+---
+One button for each main window, such as the playlist, the piano roll and the mixer. It is lit while its window is open.
+
+--- topic
+id: topBar
+kind: window
+title: Top bar
+summary: The bar along the top: menus, transport, tempo and window buttons.
+tags: [transport]
+status: draft
+---
+
+--- topic
+id: twoRowTopBar
+kind: window
+title: Two-row top bar
+summary: The top bar laid out in two rows, for narrow windows.
+tags: [transport]
+status: draft
+---
+
+--- topic
+id: statusBar
+kind: window
+title: Status bar
+summary: The line along the bottom that names what the pointer is over.
+tags: [view]
+status: draft
+---
+
+--- topic
+id: statusBar/status
+kind: control
+title: Status line
+summary: Names the control under the pointer and what it does.
+tags: [view]
+status: draft
+---
+It shows the same text as the control's tooltip, and the key that does the same thing where there is one.
+
+--- topic
+id: notificationCards
+kind: window
+title: Notification cards
+summary: Short messages that appear at the corner of the window and fade.
+tags: [view]
+status: draft
+---
+
+--- topic
+id: notificationCards/notifications
+kind: control
+title: Notification stack
+summary: The cards stacked in the corner, newest first.
+tags: [view]
+status: draft
+---
+
+--- topic
+id: notifications/card[~toast:*]
+kind: control
+title: Notification card
+summary: One message; some have a button that acts on it.
+tags: [view]
+status: draft
+---
+A card goes away on its own after a few seconds, or when you close it.
+
+--- topic
+id: dockHost
+kind: window
+title: Dock host
+summary: The area that holds the docked windows of the layout.
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: menuBar/file
+kind: control
+title: File menu
+summary: New, open, save, import and export projects.
+tags: [menus]
+status: draft
+---
+
+--- topic
+id: menuBar/edit
+kind: control
+title: Edit menu
+summary: Undo, redo and the clipboard.
+tags: [menus]
+status: draft
+---
+
+--- topic
+id: menuBar/add
+kind: control
+title: Add menu
+summary: Adds channels, effects, patterns and other items.
+tags: [menus]
+status: draft
+---
+
+--- topic
+id: menuBar/patterns
+kind: control
+title: Patterns menu
+summary: Makes, picks, clones and splits patterns.
+tags: [menus]
+status: draft
+---
+
+--- topic
+id: menuBar/view
+kind: control
+title: View menu
+summary: Shows and hides windows and panels.
+tags: [menus]
+status: draft
+---
+
+--- topic
+id: menuBar/options
+kind: control
+title: Options menu
+summary: Settings, the metronome and other switches.
+tags: [menus]
+status: draft
+---
+
+--- topic
+id: menuBar/tools
+kind: control
+title: Tools menu
+summary: Tools that work on the whole project.
+tags: [menus]
+status: draft
+---
+
+--- topic
+id: menuBar/help
+kind: control
+title: Help menu
+summary: Help, the keyboard shortcuts and information about Gridline.
+tags: [menus]
+status: draft
+---

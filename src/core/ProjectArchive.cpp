@@ -1,5 +1,6 @@
 // Gridline: opening a zipped project. See ProjectArchive.h.
 #include "ProjectArchive.h"
+#include "Versions.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -471,6 +472,8 @@ CacheRefs CacheRefs::standard() {
   CacheRefs r;
   r.recovery.push_back(crash::recoveryDir(cfg.u8string()));
   r.backups.push_back((cfg / "Backup").u8string());
+  // K-472 V6: versions keep the copies they point at for as long as they exist (as recovery files do).
+  for (std::string& v : versions::versionFolders(versions::defaultRoot(cfg.u8string()))) r.recovery.push_back(std::move(v));
   return r;
 }
 

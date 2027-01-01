@@ -1,6 +1,6 @@
 # Gridline - K-102: collaborators' pointers on the chord lane (hidden window, simulated collaborator,
 # in-process network, isolated config and HOME, SDL's dummy audio).
-#   1. in Studio, Smooth and Clips' Arrangement: this computer's pointer on the lane (by the real pointer)
+#   1. in Studio: this computer's pointer on the lane (by the real pointer)
 #      is described as a chord-lane spot at the lane's tick;
 #   2. in Studio: Sam's pointer on a chord-lane spot (bar 2.5) shows; where no lane is shown it fades out.
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P k102_collab_app.cmake
@@ -53,15 +53,11 @@ function(jget out file)
   set(${out} "${v}" PARENT_SCOPE)
 endfunction()
 
-# ---- 1. this computer's pointer on the lane, every layout with a lane ----
-foreach(layout studio logic live)
-  set(pre "")
-  if(layout STREQUAL "live")
-    set(pre "8 key tab\n")
-  endif()
+# ---- 1. this computer's pointer on the lane, in Studio ----
+foreach(layout studio)
   run(me_${layout} ${layout} true "4 typing off
 6 toasts clear
-${pre}10 harmonytype \"Am F C G\"
+10 harmonytype \"Am F C G\"
 20 atlane 960
 30 collab cursors \"${OUT}/me_${layout}.json\"
 ")

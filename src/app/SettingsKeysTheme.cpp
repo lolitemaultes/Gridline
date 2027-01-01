@@ -10,7 +10,10 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include "../../third_party/imgui/imgui_internal.h"
+#include "A11yTree.h"  // K-475
 #include "ControlStyle.h"
+#include "../core/Motion.h"  // K-475 A1
 #include "DisplayConfirmUi.h"
 #include "Look.h"
 #include "../../third_party/imgui/imgui.h"
@@ -20,7 +23,6 @@
 #include "App.h"
 #include "Keys.h"
 #include "LayoutPresets.h"
-#include "LogicPlugins.h"
 #include "MidiUi.h"
 #include "SettingsPages.h"
 #include "SmoothScrollUi.h"
@@ -49,12 +51,13 @@ std::string lower(std::string s) {
 void label(const char* text, float x = 168.0f) { ui::FormLabelFit(tr(text), x, pal().textDim); }
 
 // A key cap: mono text on a raised chip. Returns its width.
+float keyChipW(const App& a, const char* text) { return a.fontMono->CalcTextSizeA(theme::kFontNumber, 1e9f, 0, text).x + 12; }
+
 float keyChip(App& a, ImDrawList* dl, ImVec2 q, const char* text, ImU32 edge) {
   const auto& P = pal();
-  ImVec2 ts = a.fontMono->CalcTextSizeA(theme::kFontNumber, 1e9f, 0, text);
-  const float w = ts.x + 12;
-  dl->AddRectFilled(q, ImVec2(q.x + w, q.y + 20), P.surface800, theme::kRadiusSm);
-  dl->AddRect(q, ImVec2(q.x + w, q.y + 20), edge, theme::kRadiusSm);
+  const float w = keyChipW(a, text);
+  dl->AddRectFilled(q, ImVec2(q.x + w, q.y + 20), P.surface800, theme::radiusSm());
+  dl->AddRect(q, ImVec2(q.x + w, q.y + 20), edge, theme::radiusSm());
   dl->AddText(a.fontMono, theme::kFontNumber, ImVec2(q.x + 6, q.y + 3), P.text, text);
   return w;
 }
@@ -74,8 +77,6 @@ struct KeyEditor {
   keys::Chord pendingChord;
   bool pendingAdd = false;
   std::string message;       // last result (shadow notes, what was unbound)
-  std::string selected;      // checkpoint 28 (Tracks layout): the row whose actions the side panel shows
-  int show = 0;              // checkpoint 29 (Tracks layout): all, with a shortcut, without one, changed
   bool showPad = false;      // K-199: the controller's buttons in place of the key table
 };
 KeyEditor gKE;
@@ -126,8 +127,10 @@ void shortcutSettingsPage(App& a, float fieldW) {
     ImGui::TextColored(theme::vec(P.textDim), "%s", tr("Shortcut set"));
     ImGui::SameLine(0, theme::kS2);
     if (ui::BeginCombo("##keyset", tr(layout::displayName(cur)), 180)) {
-      for (int i = 0; i < layout::kPresetCount; ++i) {
-        const layout::Preset p = static_cast<layout::Preset>(i);
+      layout::Preset offered[layout::kPresetCount];  // K-534 D5-R6: Studio's and the Tracker's sets
+      const int nOffered = layoutui::offered(offered);
+      for (int k = 0; k < nOffered; ++k) {
+        const layout::Preset p = offered[k];
         if (ImGui::Selectable(tr(layout::displayName(p)), p == cur) && p != cur) {
           a.settings.set("keys.profile", layout::id(p));
           layoutui::applyKeyProfile(a);
@@ -150,22 +153,13 @@ void shortcutSettingsPage(App& a, float fieldW) {
     }
     ui::Hint("What is printed on your keys. Shortcuts and the typing keyboard's keys are named after it; no shortcut moves");
   }
-  // Checkpoint 29 (Tracks layout): which commands the list shows, one segmented control leading the
-  // toolbar row, as 015 and 115 lead their window with it.
-  if (logicplug::active(a)) {
-    const char* shows[] = {tr("All"), tr("Used"), tr("Unused"), tr("Changed")};
-    const char* hints[] = {tr("Every command"), tr("Commands with a shortcut"), tr("Commands without a shortcut"), tr("Commands whose shortcut you changed")};
-    float sw = 56.0f;
-    for (const char* l : shows) sw = std::max(sw, std::ceil(ImGui::CalcTextSize(l).x) + 20);
-    ui::Segmented("##keyshow", shows, 4, &E.show, sw, 0, hints);
-    ImGui::SameLine(0, theme::kS3);
-  }
   // Toolbar: search, context filter, reset all.
-  ImGui::SetNextItemWidth(std::min(fieldW, logicplug::active(a) ? 200.0f : 260.0f));
+  ImGui::SetNextItemWidth(std::min(fieldW, 260.0f));
   ImGui::InputTextWithHint("##keysearch", tr("Search commands or keys"), E.search, sizeof E.search);
   ui::FocusRing();
   ImGui::SameLine(0, theme::kS2);
   const char* ctxPreview = E.context < 0 ? tr("All windows") : tr(keys::contextName(static_cast<keys::Context>(E.context)));
+  a11ytree::formLabel(tr("Filter"));  // K-475: it names the list
   if (ui::BeginCombo("##keyctx", ctxPreview, 180)) {
     if (ImGui::Selectable(tr("All windows"), E.context < 0)) E.context = -1;
     for (int i = 0; i < static_cast<int>(keys::Context::Count); ++i)
@@ -200,8 +194,8 @@ void shortcutSettingsPage(App& a, float fieldW) {
     std::string who;
     for (const keys::Command* o : km.conflicts(E.pendingId, E.pendingChord)) who += (who.empty() ? "" : ", ") + std::string(tr(o->label));
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(theme::vec(P.danger), "%s %s %s. %s %s?", keys::named(E.pendingChord).c_str(), tr("is already used by"), who.c_str(),
-                       tr("Use it for"), cmd ? tr(cmd->label) : E.pendingId.c_str());
+    ImGui::TextColored(theme::vec(P.danger), "%s",
+                       keycaps::conflictQuestion(keys::named(E.pendingChord), who, cmd ? tr(cmd->label) : E.pendingId.c_str()).c_str());
     ImGui::PopTextWrapPos();
     if (ui::PrimaryButton(tr("Reassign"), 0, tr("Takes the shortcut away from the other command"))) {
       commitChord(a, E.pendingId, E.pendingChord, E.pendingAdd);
@@ -214,7 +208,7 @@ void shortcutSettingsPage(App& a, float fieldW) {
     }
   } else if (!E.captureId.empty()) {
     const keys::Command* cmd = keys::findCommand(E.captureId);
-    ImGui::TextColored(theme::vec(P.hot), "%s %s  (%s)", tr("Press the new shortcut for"), cmd ? tr(cmd->label) : "", tr("Esc cancels"));
+    ImGui::TextColored(theme::vec(P.hot), "%s", keycaps::capturePrompt(cmd ? tr(cmd->label) : "").c_str());
   } else {
     ImGui::PushTextWrapPos(0);
     ImGui::TextColored(theme::vec(P.textDim), "%s",
@@ -226,27 +220,29 @@ void shortcutSettingsPage(App& a, float fieldW) {
 
   // The command table.
   const std::string q = lower(E.search);
-  // Action buttons as wide as their longest (translated) label.
-  float bw = 58.0f;
-  for (const char* l : {"Change", "Add", "Clear", "Default"})
-    bw = std::max(bw, std::ceil(ImGui::CalcTextSize(tr(l)).x + 2 * ImGui::GetStyle().FramePadding.x));
-  const float actionsW = 4 * bw + 3 * theme::kS1;
-  // The row's actions: in the row (other layouts), or stacked full width in the side panel (Tracks).
-  auto rowActions = [&](const keys::Command& c, float bw, bool stack) {
+  // Action buttons, each as wide as its (translated) label needs: one long word never widens the other three.
+  float bw[4], actionsW = 3 * theme::kS1;
+  {
+    int k = 0;
+    for (const char* l : {"Change", "Add", "Clear", "Default"}) {
+      bw[k] = std::max(58.0f, std::ceil(ImGui::CalcTextSize(tr(l)).x + 2 * ImGui::GetStyle().FramePadding.x));
+      actionsW += bw[k++];
+    }
+  }
+  // The row's actions, in the row.
+  auto rowActions = [&](const keys::Command& c) {
     const bool custom = km.customized(c.id);
-    auto next = [&] {
-      if (!stack) ImGui::SameLine(0, theme::kS1);
-    };
-    if (ui::TextButton("Change", E.captureId == c.id && !E.captureAdd, bw, tr("Press the new key combination next"))) {
+    auto next = [] { ImGui::SameLine(0, theme::kS1); };
+    if (ui::TextButton("Change", E.captureId == c.id && !E.captureAdd, bw[0], tr("Press the new key combination next"))) {
       E.captureId = c.id, E.captureAdd = false, E.pendingId.clear();
     }
     next();
-    if (ui::TextButton("Add", E.captureId == c.id && E.captureAdd, bw, tr("Adds a second shortcut for this command"))) {
+    if (ui::TextButton("Add", E.captureId == c.id && E.captureAdd, bw[1], tr("Adds a second shortcut for this command"))) {
       E.captureId = c.id, E.captureAdd = true, E.pendingId.clear();
     }
     next();
     ImGui::BeginDisabled(km.bindings(c.id).empty());
-    if (ui::TextButton("Clear", false, bw, tr("No shortcut for this command"))) {
+    if (ui::TextButton("Clear", false, bw[2], tr("No shortcut for this command"))) {
       km.set(c.id, {});
       saveKeymap(a);
       E.message = std::string(tr(c.label)) + ": " + tr("no shortcut.");
@@ -254,7 +250,7 @@ void shortcutSettingsPage(App& a, float fieldW) {
     ImGui::EndDisabled();
     next();
     ImGui::BeginDisabled(!custom);
-    if (ui::TextButton("Default", false, bw, tr("Back to the default shortcut"))) {
+    if (ui::TextButton("Default", false, bw[3], tr("Back to the default shortcut"))) {
       // The default chord may be in use elsewhere by now: take it back from there.
       km.reset(c.id);
       for (const auto& ch : c.defaults)
@@ -268,29 +264,42 @@ void shortcutSettingsPage(App& a, float fieldW) {
     }
     ImGui::EndDisabled();
   };
-  // Checkpoint 28: the Tracks layout keeps the actions in a side panel (015, 115).
-  const bool side = logicplug::active(a) && ImGui::GetContentRegionAvail().x >= 560;
-  const float sideW = 220.0f;
   const float tableH = std::max(160.0f, ImGui::GetContentRegionAvail().y - 4);
-  ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX;
-  if (side) tf |= ImGuiTableFlags_BordersInnerV;
-  if (!ImGui::BeginTable("##keymap", side ? 2 : 3, tf, ImVec2(side ? ImGui::GetContentRegionAvail().x - sideW - theme::kS3 : 0.0f, tableH))) return;
+  const ImGuiTableFlags tf = ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH;
+  if (!ui::BeginRowTable("##keymap", 3, tf, ImVec2(0.0f, tableH))) return;
+  // K-545: 190 px for the keys; where a translated name needs the room, no more than the longest keys take.
+  float keysW = 190.0f;
+  {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    float nameNeed = 0, keysNeed = std::ceil(ImGui::CalcTextSize(tr("Shortcut")).x);
+    for (const auto& c : keys::commands()) {
+      nameNeed = std::max(nameNeed, ImGui::CalcTextSize(tr(c.label)).x);
+      float w = 0;
+      for (const auto& ch : km.bindings(c.id)) w += keyChipW(a, keys::shown(ch).c_str()) + theme::kS1;
+      keysNeed = std::max(keysNeed, w);
+    }
+    const float nameW = ImGui::GetContentRegionAvail().x - st.ScrollbarSize - 6 * st.CellPadding.x - actionsW - keysW;
+    if (nameNeed > nameW) keysW = gl::clampSafe(keysW - std::ceil(nameNeed - nameW), std::min(keysW, keysNeed), keysW);
+  }
   ImGui::TableSetupScrollFreeze(0, 1);
   ImGui::TableSetupColumn(tr("Command"), ImGuiTableColumnFlags_WidthStretch);
-  ImGui::TableSetupColumn(tr("Shortcut"), ImGuiTableColumnFlags_WidthFixed, 190.0f);
-  if (!side) ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, actionsW);
-  ImGui::TableHeadersRow();
+  ImGui::TableSetupColumn(tr("Shortcut"), ImGuiTableColumnFlags_WidthFixed, keysW);
+  ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, actionsW);
+  // K-475: headings where there is a text: the empty one over the buttons was a button without a name for a screen reader.
+  ImGui::TableNextRow(ImGuiTableRowFlags_Headers, ImGui::TableGetHeaderRowHeight());
+  for (int i = 0; i < 2; ++i) {
+    ImGui::TableSetColumnIndex(i);
+    ImGui::PushID(i);
+    ImGui::TableHeader(ImGui::TableGetColumnName(i));
+    ImGui::PopID();
+  }
   int lastCtx = -1;
   for (const auto& c : keys::commands()) {
     const int ctx = static_cast<int>(c.context);
     if (E.context >= 0 && ctx != E.context) continue;
-    if (logicplug::active(a) && E.show > 0) {
-      const bool used = !km.bindings(c.id).empty();
-      if ((E.show == 1 && !used) || (E.show == 2 && used) || (E.show == 3 && !km.customized(c.id))) continue;
-    }
     const std::string chords = keys::labels(c.id);
     if (!q.empty()) {
-      const std::string hay = lower(std::string(tr(c.label)) + " " + c.label + " " + c.id + " " + chords + " " + tr(keys::contextName(c.context)));
+      const std::string hay = lower(std::string(tr(c.label)) + " " + c.label + " " + keys::formerName(c.id) + " " + c.id + " " + chords + " " + tr(keys::contextName(c.context)));
       if (hay.find(q) == std::string::npos) continue;
     }
     if (ctx != lastCtx) {
@@ -299,25 +308,13 @@ void shortcutSettingsPage(App& a, float fieldW) {
       ImGui::TableNextColumn();
       std::string up = tr(keys::contextName(c.context));
       ImGui::Dummy(ImVec2(0, 2));
-      if (side) {  // checkpoint 28: a bold heading in sentence case, as 015 names its groups
-        ImGui::PushFont(a.fontBold, 0.0f);
-        ImGui::TextColored(theme::vec(P.textDim), "%s", up.c_str());
-        ImGui::PopFont();
-      } else {
-        for (auto& ch : up) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-        ui::Label(up.c_str());
-      }
+      up = i18n::upper(up);
+      ui::Label(up.c_str());
     }
     ImGui::PushID(c.id);
     ImGui::TableNextRow(ImGuiTableRowFlags_None, 24.0f);
     ImGui::TableNextColumn();
     const bool custom = km.customized(c.id);
-    if (side) {
-      const ImVec2 cp = ImGui::GetCursorPos();
-      if (ImGui::Selectable("##pick", E.selected == c.id, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0, 22)))
-        E.selected = c.id;
-      ImGui::SetCursorPos(cp);
-    }
     ImGui::AlignTextToFramePadding();
     ui::TextFit(tr(c.label), ImGui::GetContentRegionAvail().x, custom ? P.hot : P.text, false);
     ImGui::TableNextColumn();
@@ -347,60 +344,11 @@ void shortcutSettingsPage(App& a, float fieldW) {
         ui::Tooltip(tip.c_str());
       }
     }
-    if (!side) {
-      ImGui::TableNextColumn();
-      rowActions(c, bw, false);
-    }
+    ImGui::TableNextColumn();
+    rowActions(c);
     ImGui::PopID();
   }
   ImGui::EndTable();
-  if (!side) return;
-  // Checkpoint 28 (Tracks layout): the selected command's keys and actions in a panel at the right,
-  // as 015 and 115 hold them (the rows carried four buttons each).
-  ImGui::SameLine(0, theme::kS3);
-  const auto& PP = pal();
-  const ImVec2 q0 = ImGui::GetCursorScreenPos();
-  const float pw = ImGui::GetContentRegionAvail().x, ph = tableH;
-  ImDrawList* pdl = ImGui::GetWindowDrawList();
-  const ImU32 wbg = ImGui::GetColorU32(ImGuiCol_WindowBg);
-  pdl->AddRectFilled(q0, ImVec2(q0.x + pw, q0.y + ph), theme::mix(wbg, PP.text, 0.05f), 8.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS3, theme::kS3));
-  ImGui::BeginChild("##keyside", ImVec2(pw, ph), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground);
-  ImGui::PopStyleVar();
-  const keys::Command* sel = E.selected.empty() ? nullptr : keys::findCommand(E.selected);
-  ImGui::PushFont(a.fontBold, 0.0f);
-  ImGui::TextUnformatted(tr("Keyboard"));
-  ImGui::PopFont();
-  ImGui::Dummy(ImVec2(0, 2));
-  if (!sel) {
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(theme::vec(PP.textDim), "%s", tr("Pick a command in the list: its shortcut and actions show here."));
-    ImGui::PopTextWrapPos();
-  } else {
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextUnformatted(tr(sel->label));
-    ImGui::TextColored(theme::vec(PP.textDim), "%s", tr(keys::contextName(sel->context)));
-    ImGui::PopTextWrapPos();
-    ImGui::Dummy(ImVec2(0, 2));
-    {
-      ImDrawList* dl = ImGui::GetWindowDrawList();
-      const ImVec2 k0 = ImGui::GetCursorScreenPos();
-      const float maxX = k0.x + ImGui::GetContentRegionAvail().x;
-      float x = k0.x;
-      if (km.bindings(sel->id).empty()) dl->AddText(ImVec2(x, k0.y + 3), PP.textFaint, tr("none"));
-      for (const auto& ch : km.bindings(sel->id)) {
-        const std::string t = keys::named(ch);
-        if (x + 40 > maxX) break;
-        x += keyChip(a, dl, ImVec2(x, k0.y), t.c_str(), km.customized(sel->id) ? PP.hot : PP.line) + theme::kS1;
-      }
-      ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, 22));
-    }
-    ImGui::Dummy(ImVec2(0, theme::kS1));
-    ImGui::PushID(sel->id);
-    rowActions(*sel, ImGui::GetContentRegionAvail().x, true);
-    ImGui::PopID();
-  }
-  ImGui::EndChild();
 }
 
 // Help > Keyboard shortcuts: the live map (read-only) plus mouse gestures.
@@ -433,7 +381,7 @@ void shortcutReference(App& a) {
   };
   auto heading = [&](const char* text) {
     std::string up = text;
-    for (auto& ch : up) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    up = i18n::upper(up);
     ImGui::Dummy(ImVec2(0, theme::kS2));
     ui::Label(up.c_str());
   };
@@ -451,9 +399,8 @@ void shortcutReference(App& a) {
   row(tr("Ctrl+wheel / Alt+wheel"), tr("Zoom / row height"));
   row(tr("Alt+drag"), tr("Bypass snap"));
   row(tr("Right-click"), tr("Delete note"));
-  // c080-clips-rdel: the playlist in Studio and the Arrangement in Clips (Smooth's right-click is the region
-  // menu; the Tracker has no clips to sweep).
-  if (!logicplug::active(a) && !trackerpages::active(a)) row(tr("Right-click / right-drag clips"), tr("Delete clips (the name or its arrow: clip menu)"));
+  // c080-clips-rdel: the playlist in Studio and the Arrangement in Clips (the Tracker has no clips to sweep).
+  if (!trackerpages::active(a)) row(tr("Right-click / right-drag clips"), tr("Delete clips (the name or its arrow: clip menu)"));
   row(tr("Double-click clip"), tr("Edit its pattern"));
   heading(tr("Typing keyboard"));
   const auto typingRow = [](const char* keys) {
@@ -508,18 +455,18 @@ void themePreview() {
   const float w = ImGui::GetContentRegionAvail().x, h = 132.0f;
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 o = ImGui::GetCursorScreenPos();
-  dl->AddRectFilled(o, ImVec2(o.x + w, o.y + h), P.surface900, theme::kRadiusLg);
-  dl->AddRect(o, ImVec2(o.x + w, o.y + h), P.line, theme::kRadiusLg);
+  dl->AddRectFilled(o, ImVec2(o.x + w, o.y + h), P.surface900, theme::radiusLg());
+  dl->AddRect(o, ImVec2(o.x + w, o.y + h), P.line, theme::radiusLg());
   // Toolbar strip. J-137: its parts follow one another and stop at the right
   // edge, so a narrow page shows fewer of them instead of overlapping or
   // cutting one in half.
-  dl->AddRectFilled(ImVec2(o.x + 1, o.y + 1), ImVec2(o.x + w - 1, o.y + 30), P.chrome, theme::kRadiusLg, ImDrawFlags_RoundCornersTop);
+  dl->AddRectFilled(ImVec2(o.x + 1, o.y + 1), ImVec2(o.x + w - 1, o.y + 30), P.chrome, theme::radiusLg(), ImDrawFlags_RoundCornersTop);
   const float right = o.x + w - theme::kS3;
   float x = o.x + 7;
   const ui::Icon icons[] = {ui::Icon::ToolDraw, ui::Icon::ToolPaint, ui::Icon::ToolDelete, ui::Icon::ToolSelect, ui::Icon::ToolZoom};
   for (int i = 0; i < 5 && x + 22 <= right; ++i, x += 26) {
     const ImVec2 c(x + 11, o.y + 15);
-    if (i == 0) dl->AddRectFilled(ImVec2(c.x - 11, c.y - 11), ImVec2(c.x + 11, c.y + 11), P.surface700, theme::kRadius);
+    if (i == 0) dl->AddRectFilled(ImVec2(c.x - 11, c.y - 11), ImVec2(c.x + 11, c.y + 11), P.surface700, theme::radius());
     ui::drawIcon(dl, icons[i], c, 14, i == 0 ? theme::lit(P.hot) : P.textDim);
   }
   x += theme::kS2;
@@ -554,7 +501,7 @@ void themePreview() {
   }
   // Grid well with a selection and the song position.
   const ImVec2 g0(o.x + 12, o.y + 72), g1(o.x + w - 12, o.y + h - 10);
-  dl->AddRectFilled(g0, g1, P.well, theme::kRadiusSm);
+  dl->AddRectFilled(g0, g1, P.well, theme::radiusSm());
   for (int i = 0; i <= 16; ++i) {
     const float x = g0.x + (g1.x - g0.x) * i / 16.0f;
     dl->AddLine(ImVec2(x, g0.y), ImVec2(x, g1.y), i % 4 == 0 ? P.gridBar : P.gridBeat);
@@ -618,7 +565,7 @@ bool styleCard(App& a, ui::ControlStyle s, bool selected, float w, float h) {
     ui::DrawFader(dl, v2(L.fader.x0, L.fader.y0), v2(L.fader.x1 - L.fader.x0, L.fader.y1 - L.fader.y0), 0.72f, 0.8f, false, false);
     float lv = 0.42f;  // a still level (gain 0.42, about -8 dB)
     if (scrollui::animations()) {
-      const double t = ImGui::GetTime();
+      const double t = motion::clock(ImGui::GetTime());
       lv = 0.42f + 0.16f * static_cast<float>(std::sin(t * 3.1) * std::sin(t * 1.3));
     }
     ui::DrawMeter(dl, v2(L.meter.x0, L.meter.y0), v2(L.meter.x1 - L.meter.x0, L.meter.y1 - L.meter.y0), lv, lv * 0.85f, 0.71f, 0.63f);
@@ -627,7 +574,7 @@ bool styleCard(App& a, ui::ControlStyle s, bool selected, float w, float h) {
   if (selected || hov) {
     const float th = selected ? 2.0f : 1.0f;
     dl->AddRect(v2(L.ring.x0 + th * 0.5f, L.ring.y0 + th * 0.5f), v2(L.ring.x1 - th * 0.5f, L.ring.y1 - th * 0.5f), selected ? P.accent : P.lineStrong,
-                theme::kRadius + 2, 0, th);
+                theme::radius() + 2, 0, th);
   }
   // Name and line: fitted to the card with an ellipsis (the hint has the whole line).
   const float tw = L.title.x1 - L.title.x0;
@@ -681,17 +628,50 @@ void themeSettingsPage(App& a, float fieldW) {
   ui::BeginSection(nullptr);  // J-137: the group heading above names it (no second APPEARANCE caption)
   {
     label("Theme");
-    int m = static_cast<int>(theme::modeFromSettings(st));
-    const char* modes[] = {tr("Dark"), tr("Light"), tr("Follow system")};
-    if (ui::Segmented("thememode", modes, 3, &m, 0)) {
+    // K-475 A3: Dark, Light, High contrast (a dark and a light variant, chosen on the row below), Follow system.
+    const theme::Mode mode = theme::modeFromSettings(st);
+    int m = mode == theme::Mode::Dark ? 0 : mode == theme::Mode::Light ? 1 : theme::isHigh(mode) ? 2 : 3;
+    const char* modes[] = {tr("Dark"), tr(C_("theme", "Light")), tr("High contrast"), tr("Follow system")};
+    const char* modeHints[] = {tr("The dark slate theme"), tr("The light slate theme"),
+                               tr("Black or white faces, white or black text and outlined controls, for the strongest contrast (WCAG AAA text)"),
+                               tr("Dark or light, as the system is set")};
+    if (ui::Segmented("thememode", modes, 4, &m, 0, 0, modeHints)) {
       const dispconf::Snapshot before = dispconf::take(st, dispconf::themeKeys());
-      theme::modeToSettings(static_cast<theme::Mode>(m), st);
+      const theme::Mode to = m == 0 ? theme::Mode::Dark
+                             : m == 1 ? theme::Mode::Light
+                             : m == 2 ? (theme::isDark() ? theme::Mode::HighDark : theme::Mode::HighLight)
+                                      : theme::Mode::System;
+      theme::modeToSettings(to, st);
       theme::applyFromSettings(st, true);
       ui::confirmTheme(a, before, "Theme");  // J-77
     }
-    if (static_cast<theme::Mode>(m) == theme::Mode::System) {
+    if (m == 3) {
       ImGui::SameLine(0, theme::kS2);
       ImGui::TextColored(theme::vec(P.textFaint), "%s", theme::isDark() ? tr("(the system is dark now)") : tr("(the system is light now)"));
+    }
+    if (theme::isHigh(theme::modeFromSettings(st))) {
+      label("Variant");
+      int v = theme::modeFromSettings(st) == theme::Mode::HighDark ? 0 : 1;
+      const char* variants[] = {tr("Dark"), tr(C_("theme", "Light"))};
+      const char* variantHints[] = {tr("High contrast on black faces"), tr("High contrast on white faces")};
+      if (ui::Segmented("themevariant", variants, 2, &v, 0, 0, variantHints)) {
+        const dispconf::Snapshot before = dispconf::take(st, dispconf::themeKeys());
+        theme::modeToSettings(v == 0 ? theme::Mode::HighDark : theme::Mode::HighLight, st);
+        theme::applyFromSettings(st, true);
+        ui::confirmTheme(a, before, "Theme");
+      }
+    }
+    // K-499 (#93 item 7): the corners of buttons, fields, panels and windows (the Tracker's stay square,
+    // plugin editors keep their own).
+    label("Corners");
+    const double cs = st.getNumber("ui.cornerScale");
+    int c = cs == 0.0 ? 0 : cs == 2.0 ? 2 : 1;
+    const char* corners[] = {tr(C_("corner", "Square")), tr("Default"), tr("Round")};  // K-545i: plain "Square" is the wave shape
+    if (ui::Segmented("corners", corners, 3, &c, 0)) st.set("ui.cornerScale", c);
+    ui::Hint(tr("The corners of buttons, fields, panels and windows: square, as designed, or twice as round (the Tracker and plugin editors keep their own)"));
+    if (layoutui::active() == layout::Preset::Tracker) {
+      label("");
+      ImGui::TextColored(theme::vec(P.textFaint), "%s", tr("The Tracker keeps its own classic look: the corners apply to Studio, Clips and Smooth."));
     }
   }
   ui::EndSection();
@@ -700,6 +680,11 @@ void themeSettingsPage(App& a, float fieldW) {
   const theme::Palette base = theme::makePalette(theme::isDark(), theme::Tweaks{});
   bool changed = false;
   ui::BeginSection(tr("COLOURS"));
+  if (theme::isHighContrast()) {  // K-475 A3: the high-contrast palettes keep their own colours
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(theme::vec(P.textFaint), "%s", tr("High contrast keeps its own colours: these adjust Dark and Light."));
+    ImGui::PopTextWrapPos();
+  }
   {
     label("Accent");
     // Theme default + a few accents that keep the studio look readable.
@@ -755,6 +740,11 @@ void themeSettingsPage(App& a, float fieldW) {
     float c = t.contrast * 100.0f;
     ImGui::SetNextItemWidth(fieldW - 56);
     if (ImGui::SliderFloat("##contrast", &c, -100.0f, 100.0f, " ")) t.contrast = c / 100.0f, changed = true;
+    if (a11ytree::collecting()) {  // K-475: the value as shown beside it (the slider draws none)
+      char shown[32];
+      std::snprintf(shown, sizeof shown, "%+.0f%%", static_cast<double>(c));
+      a11ytree::node(a11y::Role::Slider, tr("Contrast"), shown);
+    }
     dragConfirm("Contrast");
     ui::Hint(tr("Text and lines against the panels"));
     ImGui::SameLine(0, theme::kS2);
@@ -763,6 +753,11 @@ void themeSettingsPage(App& a, float fieldW) {
     float b = t.brightness * 100.0f;
     ImGui::SetNextItemWidth(fieldW - 56);
     if (ImGui::SliderFloat("##brightness", &b, -100.0f, 100.0f, " ")) t.brightness = b / 100.0f, changed = true;
+    if (a11ytree::collecting()) {  // K-475: the value as shown beside it (the slider draws none)
+      char shown[32];
+      std::snprintf(shown, sizeof shown, "%+.0f%%", static_cast<double>(b));
+      a11ytree::node(a11y::Role::Slider, tr("Brightness"), shown);
+    }
     dragConfirm("Brightness");
     ui::Hint(tr("Panels, fields and grids lighter or darker, down to pitch black"));
     ImGui::SameLine(0, theme::kS2);
@@ -772,6 +767,11 @@ void themeSettingsPage(App& a, float fieldW) {
     float hu = t.hue * 180.0f;
     ImGui::SetNextItemWidth(fieldW - 56);
     if (ImGui::SliderFloat("##hue", &hu, -180.0f, 180.0f, " ")) t.hue = hu / 180.0f, changed = true;
+    if (a11ytree::collecting()) {  // K-475: the value as shown beside it (the slider draws none)
+      char shown[32];
+      std::snprintf(shown, sizeof shown, "%+.0f", static_cast<double>(hu));
+      a11ytree::node(a11y::Role::Slider, tr("Hue"), shown);
+    }
     dragConfirm("Hue");
     ui::Hint(tr("Turns the colour of the panels, fields and grids round the colour wheel"));
     ImGui::SameLine(0, theme::kS2);
@@ -780,6 +780,11 @@ void themeSettingsPage(App& a, float fieldW) {
     float sa = t.saturation * 100.0f;
     ImGui::SetNextItemWidth(fieldW - 56);
     if (ImGui::SliderFloat("##saturation", &sa, -100.0f, 100.0f, " ")) t.saturation = sa / 100.0f, changed = true;
+    if (a11ytree::collecting()) {  // K-475: the value as shown beside it (the slider draws none)
+      char shown[32];
+      std::snprintf(shown, sizeof shown, "%+.0f%%", static_cast<double>(sa));
+      a11ytree::node(a11y::Role::Slider, tr("Saturation"), shown);
+    }
     dragConfirm("Saturation");
     ui::Hint(tr("More colour in the panels, or none (grey)"));
     ImGui::SameLine(0, theme::kS2);
@@ -802,7 +807,7 @@ void themeSettingsPage(App& a, float fieldW) {
     applyTheme(a);
   }
 
-  ui::BeginSection(tr("PREVIEW"));
+  ui::BeginSection(tr(C_("look at", "PREVIEW")));
   themePreview();
   ui::EndSection();
 

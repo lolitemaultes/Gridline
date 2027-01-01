@@ -79,6 +79,7 @@ void splitEditorB(EditTarget& e) {
     // the map as a graph
     ImGui::SetCursorScreenPos(w0);
     ImGui::InvisibleButton("##map", ImVec2(w1.x - w0.x, w1.y - w0.y));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Zone map"));  // K-475 A8c: the zones' keys as a graph
     const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     const ImGuiIO& io = ImGui::GetIO();
     const float px = (io.MousePos.x - cv.o.x) / cv.s, py = (io.MousePos.y - cv.o.y) / cv.s;
@@ -116,7 +117,7 @@ void splitEditorB(EditTarget& e) {
       const int z = act ? sel : row;
       const std::string r = nfx::fmt(i18n::tr("Zone %.0f: "), z + 1.0) + nfx::noteName(lo[z]) + " - " + nfx::noteName(hi[z]) + "  \xC2\xB7  " +
                             i18n::tr("pointer") + " " + nfx::noteName(key);
-      nfx::readout(a, r, "drag a zone's end, scroll, double-click: reset");
+      nfx::readout(a, r, "drag a zone's end, scroll, double-click: reset", w0, w1);
     }
   }
 
@@ -126,10 +127,10 @@ void splitEditorB(EditTarget& e) {
     nfx::card(cv, "zones", x0, y, W, 194, "Zones");
     static const char* const kOverlap[2] = {"All matching", "First matching"};
     lg::seg(a, t, cv, SpMode, x0 + W - in - 260, y + 6, 260, 22, kOverlap, 2, false, hot, false, "overlap", lg::kFValue);
-    const float colW[5] = {80, 118, 84, 100, 0};
+    const float colW[5] = {108, 118, 84, 100, 0};  // K-542: the zone column holds its name and an On/Off pair
     float xs[5], ws[5];
     float xx = x0 + in;
-    const float rest = W - 2 * in - (80 + 118 + 84 + 100) - 8 * 4;
+    const float rest = W - 2 * in - (108 + 118 + 84 + 100) - 8 * 4;
     static const char* const kCols[5] = {"Zone", "Keys", "Transpose", "Velocity", "Plays on"};
     for (int i = 0; i < 5; ++i) {
       ws[i] = colW[i] > 0 ? colW[i] : rest;
@@ -146,25 +147,20 @@ void splitEditorB(EditTarget& e) {
       {
         const int k = splitParam(z, SpOn);
         const ParamId pid = t.pid(k);
-        const ImVec2 p0 = cv.p(xs[0], yy), p1 = cv.p(xs[0] + ws[0], yy + nfx::kCtl);
-        ImGui::SetCursorScreenPos(p0);
-        if (ImGui::InvisibleButton("##zon", ImVec2(p1.x - p0.x, p1.y - p0.y))) a.doc.setParam(pid, on[z] ? 0.0 : 1.0, false), sel = z;
-        const bool hv = ImGui::IsItemHovered();
-        pui::devItemHere(pid);
-        pui::paramMenuItem(a, pid);
-        if (hv) a.setHint(nfx::fmt(i18n::tr("Zone %.0f"), z + 1.0) + ": " + (on[z] ? i18n::tr("on (click to switch it off)") : i18n::tr("off (click to switch it on)")));
-        lg::face(cv, p0, p1, z == sel, hv, zc);
-        const ImVec2 lc(p0.x + cv.d(12.0f), (p0.y + p1.y) * 0.5f);
-        if (on[z]) cv.dl->AddCircleFilled(lc, cv.d(3.4f), zc, 14);
-        else {
-          cv.dl->AddCircleFilled(lc, cv.d(3.2f), cv.c.fieldBg, 14);
-          cv.dl->AddCircle(lc, cv.d(3.2f), cv.c.textFaint, 14, 1.0f);
-        }
+        // K-542: the zone's switch is an [Off | On] pair in the zone's colour beside its name (it was a face with a dot);
+        // a click on it also picks the zone (its row is the selected one)
         const std::string nm = nfx::fmt(i18n::tr("Zone %.0f"), z + 1.0);
-        ImGui::PushFont(z == sel ? app().fontBold : nullptr, cv.font(lg::kFBody));
-        cv.dl->AddText(ImVec2(p0.x + cv.d(22.0f), theme::textTop(ImGui::GetFont(), cv.font(lg::kFBody), p0.y, p1.y - p0.y)), z == sel ? zc : cv.c.textDim,
-                       nm.c_str());
-        ImGui::PopFont();
+        dusk::OnOffOpts oo;
+        oo.accent = zc, oo.fontPt = lg::kFBody, oo.markDev = false, oo.pairW = 62.0f;  // one width down the column
+        bool first = true;
+        const int side = dusk::onOffDraw(cv, "##zon", xs[0], yy, ws[0], nfx::kCtl, nm.c_str(), on[z], oo, [&](int) {
+          if (first) pui::devItemHere(pid);
+          first = false;
+          pui::paramMenuItem(a, pid);
+          if (ImGui::IsItemHovered()) a.setHint(nm + ": " + (on[z] ? i18n::tr("on (click Off to switch it off)") : i18n::tr("off (click On to switch it on)")));
+          if (ImGui::IsItemClicked()) sel = z;
+        });
+        if (side >= 0) a.doc.setParam(pid, side == 1 ? 1.0 : 0.0, false), sel = z;
         lg::geo("btn", "zone", xs[0], yy, ws[0], nfx::kCtl);
       }
       const ImU32 tc = on[z] ? 0 : cv.c.textFaint;

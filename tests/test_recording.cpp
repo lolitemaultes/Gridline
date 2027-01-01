@@ -127,6 +127,17 @@ void testMonitoring() {
   expect(peakOf(r.outL, 512) == 0.f, "no input selected: nothing heard");
 }
 
+// K-786: a file whose last bytes meet a full disk is not called saved.
+void testFullDisk() {
+#if defined(__linux__)
+  for (const int64_t frames : {int64_t{100}, int64_t{1000}, int64_t{100'000}}) {
+    std::string why;
+    const bool ok = ed::writeWavFile("/dev/full", ed::makeContent(ed::makeAudio(48000, 2, frames)), 32, &why);
+    expect(!ok && !why.empty(), ("a full disk is an error (" + std::to_string(frames) + " frames)").c_str());
+  }
+#endif
+}
+
 void testInputQueue() {
   Rig r;
   r.song.mixer[1].input = 0;
@@ -518,6 +529,7 @@ int main() {
   gDir = gl::test::hermeticTestEnv("recording");
   testMonitoring();
   testInputQueue();
+  testFullDisk();
   testPlacement();
   testAfterLongStop();
   testPunch();

@@ -10,6 +10,7 @@
 #include "sfx_flcurves.h"
 #include "sfx_mbd.h"
 #include "sfx_resample.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spacefx::detail {
 
@@ -315,9 +316,9 @@ class MultiDelayFx final : public Effect {
       r.mode = std::clamp(static_cast<int>(std::lround(P(MdFbMode))), 0, 3);
       double sec = X(MdxTempo, 1) >= 0.5 ? P(MdSteps, 4) * stepSec : P(MdTimeMs, 300) * 0.001;
       if (X(MdxTempo, 1) >= 0.5 && zeroMin && P(MdSteps, 4) <= 0.002 + 1e-9) sec = 0;  // K-2 round 3: time 0
-      r.D = std::clamp(static_cast<int>(std::lround(sec * sr)), 1, maxD);
+      r.D = gl::clampSafe(static_cast<int>(std::lround(sec * sr)), 1, maxD);
       double offMs = P(MdOffset);
-      int offN = std::clamp(static_cast<int>(std::lround(std::fabs(offMs) * 0.001 * sr)), 0, maxOff);
+      int offN = gl::clampSafe(static_cast<int>(std::lround(std::fabs(offMs) * 0.001 * sr)), 0, maxOff);
       r.offN[0] = offMs < 0 ? offN : 0;
       r.offN[1] = offMs > 0 ? offN : 0;
       double mm[4];

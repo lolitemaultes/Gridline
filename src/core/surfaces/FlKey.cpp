@@ -7,9 +7,11 @@
 #include "../Json.h"
 #include "../Lanes.h"
 #include "../Log.h"
+#include "../MenuOps.h"
 #include "../NoteTools.h"
 #include "../Params.h"
 #include "../SongTools.h"
+#include "../ClampSafe.h"
 
 namespace gl::flkey {
 
@@ -844,7 +846,7 @@ void Surface::idle(double now) {
 void Surface::moveChannel(int by) {
   const int n = static_cast<int>(host_.doc.song().channels.size());
   if (n == 0) return;
-  const int sel = std::clamp(host_.selectedChannel() + by, 0, n - 1);
+  const int sel = gl::clampSafe(host_.selectedChannel() + by, 0, n - 1);
   host_.selectChannel(sel);
   channelBank_ = sel / 8 * 8;
   const Channel* c = host_.doc.song().channel(channelId(sel));
@@ -862,10 +864,10 @@ void Surface::moveMixer(int by) {
   if (inserts == 0) return;
   int sel = std::max(1, host_.selectedMixer());
   if (by == 8 || by == -8) {  // a bank of eight
-    mixerBank_ = std::clamp(mixerBank_ + by, 0, std::max(0, (inserts - 1) / 8 * 8));
+    mixerBank_ = gl::clampSafe(mixerBank_ + by, 0, std::max(0, (inserts - 1) / 8 * 8));
     sel = std::min(inserts, mixerBank_ + 1);
   } else {
-    sel = std::clamp(sel + by, 1, inserts);
+    sel = gl::clampSafe(sel + by, 1, inserts);
     mixerBank_ = (sel - 1) / 8 * 8;
   }
   host_.selectMixer(sel);
@@ -927,12 +929,12 @@ void Surface::button(Button b, bool down) {
         cyclePage(by);  // no page buttons (first FLkey Mini): Shift + up / down picks the pad page
       } else if (page_ == PadPage::Patterns) {
         // FLkey 2 guides (Patterns Pad Mode): up / down move the patterns shown by eight
-        patternBank_ = std::clamp(patternBank_ + by, 0, static_cast<int>(s.patterns.size()) / 8);
+        patternBank_ = gl::clampSafe(patternBank_ + by, 0, static_cast<int>(s.patterns.size()) / 8);
       } else if (page_ == PadPage::Channels) {
         // Channel Rack Banking: the first FLkey by groups of eight, the FLkey 2 by one channel
         const int n = static_cast<int>(s.channels.size());
         const int step = second ? 1 : 8;
-        channelBank_ = std::clamp(channelBank_ + step * by, 0, std::max(0, second ? n - 16 : (n - 1) / 8 * 8));
+        channelBank_ = gl::clampSafe(channelBank_ + step * by, 0, std::max(0, second ? n - 16 : (n - 1) / 8 * 8));
       } else {
         moveChannel(by);
       }
@@ -965,17 +967,17 @@ void Surface::button(Button b, bool down) {
       switch (page_) {
         case PadPage::Steps: {
           const int pages = std::max(1, (stepCount() + 15) / 16);
-          stepPage_ = std::clamp(stepPage_ + by, 0, pages - 1);
+          stepPage_ = gl::clampSafe(stepPage_ + by, 0, pages - 1);
           flash("Steps", std::to_string(stepPage_ * 16 + 1) + "-" + std::to_string(stepPage_ * 16 + 16));
           break;
         }
         case PadPage::Channels: {
           const int n = static_cast<int>(s.channels.size());
-          channelBank_ = std::clamp(channelBank_ + 8 * by, 0, std::max(0, (n - 1) / 8 * 8));
+          channelBank_ = gl::clampSafe(channelBank_ + 8 * by, 0, std::max(0, (n - 1) / 8 * 8));
           break;
         }
         case PadPage::Patterns:
-          patternBank_ = std::clamp(patternBank_ + 2 * by, 0, static_cast<int>(s.patterns.size()) / 8);  // 16 pads
+          patternBank_ = gl::clampSafe(patternBank_ + 2 * by, 0, static_cast<int>(s.patterns.size()) / 8);  // 16 pads
           break;
         case PadPage::Instrument:
           octave_ = std::clamp(octave_ + by, -5, 4);
@@ -1100,7 +1102,7 @@ void Surface::pressPad(int pad, int velocity) {
         host_.selectPattern(s.patterns[static_cast<size_t>(idx)].id);
         flash("Pattern", s.patterns[static_cast<size_t>(idx)].name);
       } else if (static_cast<size_t>(idx) == s.patterns.size()) {
-        const ObjectId id = doc.addPattern("Pattern " + std::to_string(s.patterns.size() + 1));
+        const ObjectId id = doc.addPattern(ops::nextPatternName(s));
         if (id != kNoId) {
           host_.selectPattern(id);
           flash("New pattern", doc.song().pattern(id)->name);

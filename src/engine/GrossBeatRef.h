@@ -17,6 +17,7 @@
 #include <vector>
 #include "Generators.h"
 #include "TimeGateSlots.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::gbref {
 
@@ -99,7 +100,7 @@ class Engine {
     if (R_ != Rn) {  // tempo / rate change: re-align the read base
       R_ = Rn;
       long long D = static_cast<long long>(std::nearbyint(Rn + 0.5)) + 15;
-      D = std::clamp<long long>(D, 15, cap_ - 15);
+      D = gl::clampSafe<long long>(D, 15, cap_ - 15);
       base_ = static_cast<double>(w_ - D);
       rho_ = std::nearbyint(Rn + 0.5) - Rn;
     }
@@ -271,12 +272,14 @@ class Engine {
       return;
     }
     const tg::Slot& sl = slot(bank, b, k);
-    const int p = std::clamp(sl.pos, 0, 5);
+    const int p = std::clamp(sl.pos, 0, tg::PosSlot);
     double d = 0;
     if (p > 0) {
       long long t = now;
       if (holding_) t = now - holdStart_ + 256LL * ppq;
-      d = static_cast<double>(t % syncT[p]) / ppq;
+      // K-504: PosSlot locks the slot to its own length (whole ticks of it).
+      const long long period = p == tg::PosSlot ? std::max(1LL, std::llround(std::max(0.25, static_cast<double>(sl.len)) * ppq)) : syncT[p];
+      d = static_cast<double>(t % period) / ppq;
     }
     st.phase = attS * s + d;
     const int bit = b == 0 ? 2 : 4;

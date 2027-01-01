@@ -27,6 +27,7 @@
 #include "../../packs/utility/utility.h"
 #include "../PluginParams.h"
 #include "FlpEncode.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::enc {
 
@@ -761,9 +762,9 @@ Encoder keyboardSplitter() {
       while (g && z < mod::kSplitZones && prm(*g, mod::splitParam(z, mod::SpOn)) < 0.5f) ++z;
       if (g && z < mod::kSplitZones) {
         const int lo = std::clamp(static_cast<int>(std::lround(prm(*g, mod::splitParam(z, mod::SpLow)))), 0, 127);
-        const int hi = std::clamp(static_cast<int>(std::lround(prm(*g, mod::splitParam(z, mod::SpHigh)))), lo, 127);
+        const int hi = gl::clampSafe(static_cast<int>(std::lround(prm(*g, mod::splitParam(z, mod::SpHigh)))), lo, 127);
         const int vlo = std::clamp(static_cast<int>(std::lround(prm(*g, mod::splitParam(z, mod::SpVelLow)) * 127.0)), 0, 127);
-        const int vhi = std::clamp(static_cast<int>(std::lround(prm(*g, mod::splitParam(z, mod::SpVelHigh)) * 127.0)), vlo, 127);
+        const int vhi = gl::clampSafe(static_cast<int>(std::lround(prm(*g, mod::splitParam(z, mod::SpVelHigh)) * 127.0)), vlo, 127);
         writeEnv(w, rangeEnv(lo, hi, 132.0));
         writeEnv(w, rangeEnv(vlo, vhi, 127.0));
         w.i32(static_cast<int32_t>(std::lround(prm(*g, mod::splitParam(z, mod::SpTranspose)))));

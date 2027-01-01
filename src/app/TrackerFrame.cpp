@@ -20,6 +20,8 @@
 #include <unordered_map>
 #include <vector>
 #include "PluginIcons.h"
+#include "../core/HeldFeatures.h"
+#include "../core/Motion.h"  // K-475 A1
 #include "UrlImportUi.h"
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
@@ -48,14 +50,17 @@
 #include "Keys.h"
 #include "LayoutPresets.h"
 #include "LayoutShellUi.h"
+#include "ClipGridView.h"
 #include "MenuParityUi.h"
 #include "MixerMeters.h"
 #include "PixelGrid.h"
 #include "../packs/PacksUi.h"
 #include "Theme.h"
+#include "VersionsUi.h"
 #include "TrackerEditors.h"
 #include "ClipEditor.h"
 #include "TrackerLook.h"
+#include "TrackerRow.h"
 #include "TrackerPages.h"
 #include "TrackerSampleFiles.h"
 #include "TrackerOrder.h"
@@ -79,6 +84,7 @@
 #include "ToolbarUi.h"
 #include "../core/Toolbar.h"
 #include "EndlessDragUi.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::trackerview {
 
@@ -226,7 +232,7 @@ bool bevelButton(App& a, const char* id, const char* label, ImVec2 p0, ImVec2 p1
   const float fs = ImGui::GetFontSize();
   // Pressed, the label sinks a pixel with the face.
   const ImVec2 d = held ? ImVec2(1, 1) : ImVec2(0, 0);
-  theme::centreText(dl, a.fontRegular, fs, ImVec2(p0.x + d.x, p0.y + d.y), ImVec2(p1.x + d.x, p1.y + d.y), on ? theme::contrastText(P.hot) : off ? P.textFaint : P.text, i18n::tr(label));
+  theme::centreText(dl, a.fontRegular, fs, ImVec2(p0.x + d.x, p0.y + d.y), ImVec2(p1.x + d.x, p1.y + d.y), on ? theme::readableOn(theme::contrastText(P.hot), P.hot) : off ? theme::disabledInk(P, P.surface700) : P.text, i18n::tr(label));  // K-491: AA on the lit face
   if (hint) ui::Hint(hint);
   if (click) trackerview::keysBackToPattern();
   return click;
@@ -259,10 +265,10 @@ bool radioRow(App& a, const char* id, const char* label, ImVec2 p0, ImVec2 p1, b
   const bool off = (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;  // K-391: greyed as the buttons are
   const Aliased hard(dl);  // cp21: a hard-edged diamond
   dl->AddQuadFilled(q[0], q[1], q[2], q[3], on ? P.hot : P.surface950);
-  dl->AddQuad(q[0], q[1], q[2], q[3], on ? theme::mix(P.hot, P.text, 0.3f) : theme::mix(P.surface700, off ? P.textFaint : P.text, 0.42f));
+  dl->AddQuad(q[0], q[1], q[2], q[3], on ? theme::mix(P.hot, P.text, 0.3f) : theme::mix(P.surface700, off ? theme::disabledInk(P, P.surface700) : P.text, 0.42f));
   if (hov && !on && !off) dl->AddRectFilled(ImVec2(p0.x + 2 * r + 8, p0.y + 1), ImVec2(p1.x, p1.y - 1), theme::withAlpha(P.surface600, 0.5f));
   theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(p0.x + 2 * r + 10, std::round((p0.y + p1.y - fs) * 0.5f)), p1.x - p0.x - 2 * r - 12,
-                      on ? P.text : off ? P.textFaint : P.textDim, i18n::tr(label));
+                      on ? P.text : off ? theme::disabledInk(P, P.surface800) : P.textDim, i18n::tr(label));
   if (hint) ui::Hint(hint);
   if (click) trackerview::keysBackToPattern();
   return click;
@@ -286,14 +292,14 @@ bool checkRow(App& a, const char* id, const char* label, ImVec2 p0, ImVec2 p1, b
   bevelBox(dl, q0, q1, true);
   if (hov && !off) dl->AddRect(ImVec2(q0.x - 1, q0.y - 1), ImVec2(q1.x + 1, q1.y + 1), theme::withAlpha(P.hot, 0.6f));
   if (on) {
-    const ImU32 ink = off ? P.textFaint : P.hot;
+    const ImU32 ink = off ? theme::disabledInk(P, P.surface950) : P.hot;
     const float t = std::max(2.0f, std::round(b * 0.18f));
     const Aliased hard(dl);  // cp21: a stepped tick, no soft edge
     dl->AddLine(ImVec2(q0.x + b * 0.2f, q0.y + b * 0.52f), ImVec2(q0.x + b * 0.43f, q1.y - b * 0.22f), ink, t);
     dl->AddLine(ImVec2(q0.x + b * 0.43f, q1.y - b * 0.22f), ImVec2(q1.x - b * 0.18f, q0.y + b * 0.22f), ink, t);
   }
   if (!bare)
-    theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(q1.x + 6, std::round((p0.y + p1.y - fs) * 0.5f)), p1.x - q1.x - 8, off ? P.textFaint : on ? P.text : P.textDim,
+    theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(q1.x + 6, std::round((p0.y + p1.y - fs) * 0.5f)), p1.x - q1.x - 8, off ? theme::disabledInk(P, P.surface800) : on ? P.text : P.textDim,
                         i18n::tr(label));
   if (hint) ui::Hint(hint);
   if (click) trackerview::keysBackToPattern();
@@ -314,7 +320,7 @@ bool arrowButton(App& a, const char* id, ImVec2 p0, ImVec2 p1, bool up, const ch
   // HUNT-1119: a disabled arrow draws faint, as a disabled button's label does (before: as bright
   // as a working one, so the MIDI box's Channel and Program looked live with its output off).
   const bool off = (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
-  const ImU32 ink = off ? P.textFaint : P.text;
+  const ImU32 ink = off ? theme::disabledInk(P, P.surface700) : P.text;  // (not textFaint: G2b keeps it at AA)
   if (up) {
     dl->AddTriangleFilled(ImVec2(cx - r - 1, cy + r * 0.6f), ImVec2(cx + r + 1, cy + r * 0.6f), ImVec2(cx, cy - r * 0.8f), ink);
   } else {
@@ -335,7 +341,7 @@ bool valueBar(const char* id, ImVec2 p0, ImVec2 p1, double v, double lo, double 
   // cp16: the classic slider: a sunken groove with a raised bevel knob at the value (before: a solid
   // green bar, the modern look); the part up to the value (from the middle when centred) a thin line.
   const float x0 = p0.x + 2, x1 = p1.x - 2;
-  const float k = static_cast<float>((std::clamp(v, lo, hi) - lo) / (hi - lo));
+  const float k = static_cast<float>((gl::clampSafe(v, lo, hi) - lo) / (hi - lo));
   const float knobW = std::max(8.0f, std::round((p1.y - p0.y) * 0.6f));
   const float at = std::round(x0 + knobW * 0.5f + (x1 - x0 - knobW) * k);
   const float cy = std::round((p0.y + p1.y) * 0.5f);
@@ -453,7 +459,7 @@ bool scrollBar(App& a, const char* id, ImVec2 p0, ImVec2 p1, double* start, doub
   const float t0 = p0.x + aw + 1, t1 = p1.x - aw - 1, span = std::max(1.0f, t1 - t0);
   bevelBox(dl, ImVec2(t0, p0.y), ImVec2(t1, p1.y), true);
   const double tot = std::max(total, 1e-9);
-  float th0 = t0 + static_cast<float>(span * std::clamp(*start, 0.0, most) / tot);
+  float th0 = t0 + static_cast<float>(span * gl::clampSafe(*start, 0.0, most) / tot);
   float th1 = std::min(t1, th0 + std::max(static_cast<float>(span * std::min(1.0, view / tot)), h * 1.5f));
   th0 = std::round(std::min(th0, th1 - h * 1.5f)), th1 = std::round(th1);
   ImGui::SetCursorScreenPos(ImVec2(t0, p0.y));
@@ -475,7 +481,7 @@ bool scrollBar(App& a, const char* id, ImVec2 p0, ImVec2 p1, double* start, doub
   if (hint) ui::Hint(hint);
   bevelBox(dl, ImVec2(th0, p0.y + 1), ImVec2(th1, p1.y - 1), false);
   ImGui::PopID();
-  *start = std::clamp(*start, 0.0, most);
+  *start = gl::clampSafe(*start, 0.0, most);
   return *start != was;
 }
 
@@ -510,7 +516,7 @@ bool vScrollBar(App& a, const char* id, ImVec2 p0, ImVec2 p1, double* start, dou
   const float t0 = p0.y + ah + 1, t1 = p1.y - ah - 1, span = std::max(1.0f, t1 - t0);
   bevelBox(dl, ImVec2(p0.x, t0), ImVec2(p1.x, t1), true);
   const double tot = std::max(total, 1e-9);
-  float th0 = t0 + static_cast<float>(span * std::clamp(*start, 0.0, most) / tot);
+  float th0 = t0 + static_cast<float>(span * gl::clampSafe(*start, 0.0, most) / tot);
   float th1 = std::min(t1, th0 + std::max(static_cast<float>(span * std::min(1.0, view / tot)), w * 1.5f));
   th0 = std::round(std::max(t0, std::min(th0, th1 - w * 1.5f))), th1 = std::round(th1);
   ImGui::SetCursorScreenPos(ImVec2(p0.x, t0));
@@ -538,7 +544,7 @@ bool vScrollBar(App& a, const char* id, ImVec2 p0, ImVec2 p1, double* start, dou
   }
   bevelBox(dl, ImVec2(p0.x + 1, th0), ImVec2(p1.x - 1, th1), false);
   ImGui::PopID();
-  *start = std::clamp(*start, 0.0, most);
+  *start = gl::clampSafe(*start, 0.0, most);
   return *start != was;
 }
 
@@ -570,7 +576,7 @@ int stepper(App& a, const char* id, const char* label, const std::string& value,
   ImFont* mono = monoFont(a);
   // HUNT-1119: a disabled stepper (BeginDisabled around it) draws its label, value and arrows faint.
   const bool off = (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
-  dl->AddText(a.fontRegular, fs, ImVec2(p0.x, std::round(p0.y + (h - fs) * 0.5f)), off ? P.textFaint : P.textDim, i18n::tr(label));
+  dl->AddText(a.fontRegular, fs, ImVec2(p0.x, std::round(p0.y + (h - fs) * 0.5f)), off ? theme::disabledInk(P, P.surface800) : P.textDim, i18n::tr(label));
   // T-21: a row too narrow for its label, value and two full arrows narrows the arrows first.
   // cp23: peer rows get equal arrows: the need counts the label column when one is given and at least
   // three digits of value (before, "Start" and "End", or "174" and "1", got arrows 1 to 4 px apart).
@@ -596,7 +602,7 @@ int stepper(App& a, const char* id, const char* label, const std::string& value,
   ImGui::PushID(id);
   bevelBox(dl, ImVec2(v0, p0.y), ImVec2(v0 + vw, p0.y + h), true);
   const float tw = mono->CalcTextSizeA(fs, FLT_MAX, 0, value.c_str()).x;
-  dl->AddText(mono, fs, ImVec2(std::round(v0 + vw - 4 - tw), std::round(p0.y + (h - fs) * 0.5f)), off ? P.textFaint : valueInk(), value.c_str());
+  dl->AddText(mono, fs, ImVec2(std::round(v0 + vw - 4 - tw), std::round(p0.y + (h - fs) * 0.5f)), off ? theme::disabledInk(P, P.surface950) : valueInk(), value.c_str());
   static ImGuiID editing = 0;
   static char ebuf[24] = {};
   const ImGuiID vid = ImGui::GetID("##val");
@@ -707,7 +713,7 @@ int currentEntry(App& a, const std::vector<trk::OrderEntry>& ol) {
 }
 
 // The order list rows (both the header box and the part on its own).
-void orderRows(App& a, ImVec2 p0, ImVec2 p1) {
+void orderRows(App& a, ImVec2 p0, ImVec2 p1, float inset = 4) {
   const auto& P = pal();
   const Song& s = a.doc.song();
   ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -728,9 +734,9 @@ void orderRows(App& a, ImVec2 p0, ImVec2 p1) {
   if (ol.empty()) {
     const bool other = std::any_of(s.playlist.begin(), s.playlist.end(), [](const Clip& c) { return c.kind != ClipKind::Pattern; });
     // Wrapped: the box is narrow.
-    dl->AddText(a.fontRegular, rf, ImVec2(p0.x + 4, p0.y + 2), P.textFaint,
+    dl->AddText(a.fontRegular, rf, ImVec2(p0.x + inset, p0.y + 2), P.textFaint,
                 other ? i18n::tr("No pattern clips. Automation clips are on the Song page.") : i18n::tr("The song is empty: type notes, or Ins puts the pattern in"), nullptr,
-                p1.x - p0.x - 8);
+                p1.x - p0.x - inset * 2);
     return;
   }
   const int current = currentEntry(a, ol);
@@ -770,7 +776,7 @@ void orderRows(App& a, ImVec2 p0, ImVec2 p1) {
       nameFs = std::min(nameFs, std::floor(rf * room / w));
     }
   }
-  nameFs = std::clamp(nameFs, std::round(rf * 0.75f), rf);
+  nameFs = gl::clampSafe(nameFs, std::round(rf * 0.75f), rf);
   dl->PushClipRect(p0, p1, true);
   for (int k = 0; k < vis && first + k < static_cast<int>(ol.size()); ++k) {
     const int i = first + k;
@@ -824,7 +830,7 @@ void orderRows(App& a, ImVec2 p0, ImVec2 p1) {
   // The free entries after the song's end: their numbers, faint (the list keeps its rows filled).
   for (int i = static_cast<int>(ol.size()); i - first < vis; ++i) {
     const float y = top + static_cast<float>(i - first) * rowH;
-    dl->AddText(mono, rf, ImVec2(p0.x + 4, std::round(y + (rowH - rf) * 0.5f)), theme::withAlpha(P.textFaint, 0.6f), trk::hexNum(i).c_str());
+    dl->AddText(mono, rf, ImVec2(p0.x + 4, std::round(y + (rowH - rf) * 0.5f)), P.textFaint, trk::hexNum(i).c_str());  // (textFaint is AA since G2b; 60 % of it was 2.7:1 in Light)
   }
   dl->PopClipRect();
 }
@@ -844,12 +850,13 @@ struct Page {
 const Page kPages[] = {
     {i18n::N_("Pattern"), "Pattern editor", i18n::N_("The pattern in rows (Esc: edit mode, F1 to F8: octave)")},
     {i18n::N_("Song"), "Playlist", i18n::N_("The song: the order list, the patterns and the timeline")},
-    {i18n::N_("Roll"), "Piano roll", i18n::N_("The same notes in the piano roll")},
+    {C_("tracker page", "Roll"), "Piano roll", i18n::N_("The same notes in the piano roll")},
+    {i18n::N_("Score"), "Score", i18n::N_("The same notes as written music")},  // K-560: while it is offered
     {i18n::N_("Steps"), "Channel rack", i18n::N_("The channels and their steps")},
     {i18n::N_("Mix"), "Mixer", i18n::N_("The mixer"), nullptr, nullptr, 0},
     // The Stage view of the same mixer: the tracks placed left and right, near and far.
     {i18n::N_("Stage"), "Mixer", i18n::N_("The stage: place the tracks left and right, near and far (%s)"), "view.stage", "Ctrl+Alt+G", 1},
-    {i18n::N_("LFO"), "LFO board", i18n::N_("The LFO board: the song's LFOs and the knobs they move (%s)"), "view.lfoBoard", "Alt+F9"},  // K-247
+    {i18n::N_("Mod"), "LFO board", i18n::N_("Modulation: the song's LFOs, envelopes and other sources, and the knobs they move (%s)"), "view.lfoBoard", "Alt+F9"},  // K-247 (K-476 M4: Modulation)
     {i18n::N_("Pads"), "Live pads", i18n::N_("Clips launched by hand")},
     // T-11: the audio editor docked in the centre is a page too, lit while it is in front.
     {i18n::N_("Audio"), "Loupe", i18n::N_("The audio editor: the selected channel's sample")},
@@ -964,7 +971,8 @@ void scopes(App& a, ImVec2 p0, ImVec2 p1) {
   int rows = all > 1 ? 2 : 1;
   const float wideW = std::max(24.0f, fs * 3.2f);
   const float smallFs = std::round(fs * 0.8f);  // the number's size in the small scopes
-  const float numW = mono->CalcTextSizeA(smallFs, FLT_MAX, 0, "00").x + 8;
+  const std::string widest(all - 1 + trackBase(a) > 99 ? 3 : 2, '0');  // (100 channels and more: room for three digits)
+  const float numW = mono->CalcTextSizeA(smallFs, FLT_MAX, 0, widest.c_str()).x + 8;
   int maxCols = std::max(1, static_cast<int>(W / wideW));
   if (rows * maxCols < all) {
     maxCols = std::max(1, static_cast<int>(W / numW));
@@ -984,6 +992,26 @@ void scopes(App& a, ImVec2 p0, ImVec2 p1) {
   static ops::ChannelSolo solo;
   static ObjectId gScopePress = kNoId;  // the scope a press started on (its buttons decide on release)
   static bool gScopeLeft = false, gScopeRight = false, gScopeSoloed = false;
+  // Which press may act on a scope, decided once, at the press: only one made with no menu or list open and with
+  // nothing lying over the band, and not one that joins a press that was not. Else a click on a menu item over a
+  // scope muted the channel behind it on release. Each entry is the time of the press that may act.
+  static double freePress[2] = {-1, -1};
+  static int popupSeen = -2;  // the last frame a menu or list was open here (a click may close it before this line)
+  {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) popupSeen = ImGui::GetFrameCount();
+    bool heldBlocked = false;
+    for (int b : {ImGuiMouseButton_Left, ImGuiMouseButton_Right})
+      heldBlocked = heldBlocked || (io.MouseDown[b] && !io.MouseClicked[b] && freePress[b] != io.MouseClickedTime[b]);
+    for (int b : {ImGuiMouseButton_Left, ImGuiMouseButton_Right}) {
+      if (!io.MouseClicked[b]) continue;
+      ImGuiWindow* over = nullptr;
+      ImGui::FindHoveredWindowEx(io.MouseClickedPos[b], false, &over, nullptr);
+      const bool free = !heldBlocked && popupSeen < ImGui::GetFrameCount() - 1 && over && over->RootWindow == ImGui::GetCurrentWindow()->RootWindow;
+      freePress[b] = free ? io.MouseClickedTime[b] : -1;
+    }
+  }
+  const auto pressFree = [](int b) { return freePress[b] >= 0 && freePress[b] == ImGui::GetIO().MouseClickedTime[b]; };
   const bool multi = a.settings.getBool("tracker.multiEdit");
   const bool lines = a.settings.getBool("tracker.scopeLines");
   // cp14: each scope draws its channel's own output (the channel's tap, before its fader) over the
@@ -1062,18 +1090,19 @@ void scopes(App& a, ImVec2 p0, ImVec2 p1) {
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool downL = ImGui::IsMouseDown(ImGuiMouseButton_Left), downR = ImGui::IsMouseDown(ImGuiMouseButton_Right);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
-        (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) && gScopePress == kNoId) {
+        ((ImGui::IsMouseClicked(ImGuiMouseButton_Left) && pressFree(ImGuiMouseButton_Left)) ||
+         (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && pressFree(ImGuiMouseButton_Right))) && gScopePress == kNoId) {
       gScopePress = c.id;
       gScopeLeft = gScopeRight = gScopeSoloed = false;
     }
     // R6-09: a press this scope missed (the frame it came in, the band was not yet hovered: another
     // window had the mouse, or the window was not yet focused) still counts on its release, when it
-    // was pressed inside this scope.
+    // was pressed inside this scope with nothing over it (freePress).
     if (gScopePress == kNoId && !downL && !downR) {
       const ImGuiIO& io = ImGui::GetIO();
       const ImRect box(c0, c1);
       for (int b : {ImGuiMouseButton_Left, ImGuiMouseButton_Right})
-        if (ImGui::IsMouseReleased(b) && box.Contains(io.MouseClickedPos[b]) && box.Contains(io.MousePos)) {
+        if (ImGui::IsMouseReleased(b) && pressFree(b) && box.Contains(io.MouseClickedPos[b]) && box.Contains(io.MousePos)) {
           gScopePress = c.id;
           gScopeLeft = b == ImGuiMouseButton_Left, gScopeRight = b == ImGuiMouseButton_Right, gScopeSoloed = false;
         }
@@ -1335,7 +1364,8 @@ TrimCount runTrim(Document& d, const TrimPick& t) {
   if (t.patterns) n.patterns = ops::deleteUnusedPatterns(d);
   if (t.tracks) {
     const std::vector<ObjectId> gone = unusedTracks(d.song());
-    if (!gone.empty() && ops::removeChannels(d, gone)) n.tracks = static_cast<int>(gone.size());
+    const size_t before = d.song().channels.size();
+    if (!gone.empty() && ops::removeChannels(d, gone)) n.tracks = static_cast<int>(before - d.song().channels.size());
   }
   if (t.automation) n.automation = ops::deleteUnusedAutomationClips(d);
   if (t.mixer) n.mixer = ops::trimUnusedMixerTracks(d);  // last: the tracks removed above free their mixer tracks
@@ -1452,7 +1482,7 @@ void trimTool(App& a, ImVec2 p0, ImVec2 p1) {
     a.confirm.action = [&a] {
       const TrimCount n = runTrim(a.doc, gTrim);
       gSizeNow = gSizeAfter = -1;
-      a.notify(n.total() ? std::string(i18n::tr("Cleaned up: ")) + std::to_string(n.total()) + " " + i18n::tr("unused parts removed")
+      a.notify(n.total() ? i18n::plural(static_cast<long>(n.total()), "Cleaned up: %d unused part removed", "Cleaned up: %d unused parts removed")
                          : std::string(i18n::tr("Nothing to clean up")));
     };
   }
@@ -1486,11 +1516,11 @@ void advEditTool(App& a, ImVec2 p0, ImVec2 p1) {
   if (const int d = stepper(a, "remold", "Old number", oldI >= 0 ? trk::hex2(oldI + 1) : std::string("--"), ImVec2(l0.x + 6, rowY(1) + 1), sw, rh - 2,
                             "The instrument whose notes move (the instrument list's source mark sets it too)", sw);  // R7-12: the value against its arrows
       d && n > 0)
-    gRemapOld = s.channels[static_cast<size_t>(std::clamp((oldI < 0 ? 0 : oldI + d), 0, n - 1))].id;
+    gRemapOld = s.channels[static_cast<size_t>(gl::clampSafe((oldI < 0 ? 0 : oldI + d), 0, n - 1))].id;
   if (const int d = stepper(a, "remnew", "New number", newI >= 0 ? trk::hex2(newI + 1) : std::string("--"), ImVec2(l0.x + 6, rowY(2) + 1), sw, rh - 2,
                             "The instrument they move to: the current instrument (the instrument list picks it too)", sw);
       d && n > 0) {
-    const ObjectId to = s.channels[static_cast<size_t>(std::clamp((newI < 0 ? 0 : newI + d), 0, n - 1))].id;
+    const ObjectId to = s.channels[static_cast<size_t>(gl::clampSafe((newI < 0 ? 0 : newI + d), 0, n - 1))].id;
     a.selectChannel(to);
   }
   struct Sc {
@@ -1721,7 +1751,7 @@ void midiTool(App& a, ImVec2 p0, ImVec2 p1) {
       }
       if (ImGui::IsMouseHoveringRect(ImVec2(xm, y), ImVec2(xE, y + r.rh)) && ImGui::GetIO().MouseWheel != 0)
         gMidiFirst += ImGui::GetIO().MouseWheel > 0 ? -1 : 1;
-      gMidiFirst = std::clamp(gMidiFirst, 0, std::max(0, total - fit));
+      gMidiFirst = gl::clampSafe(gMidiFirst, 0, std::max(0, total - fit));
       const int n = std::min(fit, total - gMidiFirst);
       const float dw = std::floor((areaE - xm - gap * static_cast<float>(n - 1)) / static_cast<float>(n));
       for (int k = 0; k < n; ++k) {
@@ -1937,7 +1967,7 @@ void sampleTool(App& a, ImVec2 p0, ImVec2 p1) {
        {i18n::N_("Fix DC"), i18n::N_("Removes the DC offset (centres the wave on zero)"), static_cast<int>(tp::HeaderEdit::FixDc), nullptr, have, nullptr}},
       {{i18n::N_("Crop"), i18n::N_("Only the range stays"), static_cast<int>(tp::HeaderEdit::Crop), nullptr, part, nullptr},
        {i18n::N_("Delete"), i18n::N_("The range goes"), static_cast<int>(tp::HeaderEdit::Delete), nullptr, part, nullptr},
-       {i18n::N_("Cut"), i18n::N_("The range to the clipboard, then out of the sample"), static_cast<int>(tp::HeaderEdit::Cut), nullptr, part, nullptr},
+       {C_("clipboard", "Cut"), i18n::N_("The range to the clipboard, then out of the sample"), static_cast<int>(tp::HeaderEdit::Cut), nullptr, part, nullptr},
        {i18n::N_("Copy"), i18n::N_("The range (or the sample) to the clipboard"), static_cast<int>(tp::HeaderEdit::Copy), nullptr, have, nullptr},
        {i18n::N_("Paste"), i18n::N_("The clipboard over the range, or in at the range's start"), static_cast<int>(tp::HeaderEdit::Paste), nullptr, have && v.clipFrames > 0, nullptr},
        {i18n::N_("Range all"), i18n::N_("The range takes the whole sample"), static_cast<int>(tp::HeaderEdit::SelectAll), nullptr, have, i18n::N_("All")}},
@@ -2132,7 +2162,7 @@ void helpScreen(App& a, ImVec2 p0, ImVec2 p1) {
     {
       const float hs = std::round(fs * 1.7f);
       ImFont* hf = a.fontBold ? a.fontBold : a.fontRegular;
-      cl->AddText(hf, hs, c, P.text, i18n::tr(kHelpSubjects[std::clamp(gHelpSubject, 0, nSubj - 1)]));
+      cl->AddText(hf, hs, c, P.text, i18n::tr(kHelpSubjects[gl::clampSafe(gHelpSubject, 0, nSubj - 1)]));
       c.y += hs + 6;
     }
     float y = c.y;
@@ -2284,7 +2314,7 @@ void helpScreen(App& a, ImVec2 p0, ImVec2 p1) {
     }
     bevelBox(dl, ImVec2(x0 + 1, th0), ImVec2(x1 - 1, th1), false);
     if (move) {
-      helpScrollTo = std::clamp(to, 0.0f, helpScrollMax);
+      helpScrollTo = gl::clampSafe(to, 0.0f, helpScrollMax);
     }
   }
 }
@@ -2302,7 +2332,8 @@ struct DiskEntry {
   bool dir = false;
   uintmax_t size = 0;
 };
-int gDiskKind = 0;    // 0 songs (projects, song files, MIDI), 1 samples
+int gDiskKind = 0;    // 0 songs (projects, song files, MIDI), 1 samples, 2 the project's versions (K-472 V4)
+std::string gDiskVersion;  // K-472 V4: the picked version (its id)
 int gDiskFormat = 0;  // Save writes: 0 a project, 1 an audio file (the export dialog)
 bool gDiskRecent = false;  // the list shows the recent files instead of a folder
 std::string gDiskDir, gDiskSel;
@@ -2486,6 +2517,102 @@ void diskSave(App& a) {
   }
 }
 
+// K-472 V4: Files > Versions: the open project's versions (newest first) with the History window's actions; the commands
+// column holds them, the list takes the places' column too, the foot shows where they are kept and what the picked one
+// differs in. Every text wraps (rows grow): nothing is cut.
+void diskVersions(App& a, ImVec2 p0, ImVec2 p1, float x1, float x2, float yB, float rh) {
+  const auto& P = pal();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const float fs = ImGui::GetFontSize(), gap = 2;
+  ImFont* mono = monoFont(a);
+  const std::vector<versionsui::RowView> v = versionsui::rows(a);
+  const versionsui::RowView* sel = nullptr;
+  for (const auto& r : v)
+    if (r.id == gDiskVersion) sel = &r;
+  // ---- the commands ----
+  bevelBox(dl, ImVec2(x1, p0.y), ImVec2(x2, yB));
+  {
+    const int n = 8;
+    const float pitch = (yB - p0.y - 4 + space::kLine) / static_cast<float>(n);
+    int i = 0;
+    auto btn = [&](const char* id, const char* label, const char* hint, bool enabled) {
+      const int k = i++;
+      const float yy = std::round(p0.y + 2 + static_cast<float>(k) * pitch);
+      const float yy1 = k == n - 1 ? yB - 2 : std::round(p0.y + 2 + static_cast<float>(k + 1) * pitch) - space::kLine;
+      if (!enabled) ImGui::BeginDisabled();
+      const bool c = bevelButton(a, id, label, ImVec2(x1 + 2, yy), ImVec2(x2 - 2, yy1), false, hint);
+      if (!enabled) ImGui::EndDisabled();
+      return c && enabled;
+    };
+    std::string why;
+    const bool may = versionsui::mayRestore(a, &why);
+    const bool ok = sel && sel->good;
+    if (btn("##vrest", "Restore", may ? "Replaces the project with the picked version as one step (Undo brings it back)" : why.c_str(), ok && may))
+      versionsui::requestRestore(a, sel->id);
+    if (btn("##vprev", C_("look at", "Preview"), "Opens the picked version as a separate, unsaved project", ok)) versionsui::openAsNew(a, sel->id);
+    if (btn("##vkeep", sel && sel->kept ? "Unkeep" : "Keep", "A kept version is never thinned out", sel != nullptr)) versionsui::setKept(a, sel->id, !sel->kept);
+    if (btn("##vdel", "Delete", sel && sel->newest ? "The newest version is always kept" : "Removes the picked version from this computer (asks first)",
+            sel && !sel->newest))
+      versionsui::requestDelete(a, sel->id);
+    if (btn("##vfold", "Folder", "Opens the folder the versions are kept in", true)) versionsui::showFolder(a);
+    i += 2;
+    if (btn("##vexit", "Exit", "Back to the header", true)) gSwap = Swap::None;
+  }
+  // ---- the list (with the places' column) ----
+  const ImVec2 l0(x2 + gap, p0.y), l1(p1.x, yB);
+  bevelBox(dl, l0, l1, true);
+  ImGui::SetCursorScreenPos(ImVec2(l0.x + 2, l0.y + 2));
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  const float listH = std::max(1.0f, l1.y - l0.y - 4);
+  if (ImGui::BeginChild("##versionlist", ImVec2(std::max(1.0f, l1.x - l0.x - 4), listH), ImGuiChildFlags_None, 0)) {
+    ImDrawList* cl = ImGui::GetWindowDrawList();
+    const float lw = ImGui::GetContentRegionAvail().x;
+    const float timeW = mono->CalcTextSizeA(fs, FLT_MAX, 0, "0000-00-00 00:00").x, sizeW = mono->CalcTextSizeA(fs, FLT_MAX, 0, "000.0 MB").x;
+    const float tx = 4 + fs + 6, lx = tx + timeW + 10, sx = lw - 4 - sizeW, textW = std::max(40.0f, sx - 10 - lx);
+    if (v.empty())
+      cl->AddText(a.fontRegular, fs, ImVec2(ImGui::GetCursorScreenPos().x + 4, ImGui::GetCursorScreenPos().y + 2), P.textDim,
+                  i18n::tr("No versions yet: they are kept while you work."), nullptr, lw - 8);
+    for (size_t i = 0; i < v.size(); ++i) {
+      const versionsui::RowView& r = v[i];
+      const std::string text = versions::summaryLine(r.why, r.label, r.kept, r.byHand, i18n::tr("kept"));
+      const float h = std::max(std::round(fs + 3), std::ceil(a.fontRegular->CalcTextSizeA(fs, FLT_MAX, textW, text.c_str()).y) + 3);
+      const ImVec2 q = ImGui::GetCursorScreenPos();
+      ImGui::PushID(static_cast<int>(i));
+      const bool click = ImGui::InvisibleButton("##vl", ImVec2(std::max(1.0f, lw), h));
+      const bool hov = ImGui::IsItemHovered();
+      ImGui::PopID();
+      trackereditors::devMenuRow(("version " + std::to_string(i)).c_str(), q.x, q.y, q.x + lw, q.y + h);  // (dev): "menu at version 0"
+      const bool picked = sel == &r;
+      if (picked) cl->AddRectFilled(q, ImVec2(q.x + lw, q.y + h), trackerview::rowSelected(P));
+      else if (hov) cl->AddRectFilled(q, ImVec2(q.x + lw, q.y + h), theme::withAlpha(P.surface700, 0.6f));
+      const ui::Icon ic = r.icon == versions::RowIcon::Save ? ui::Icon::Save : r.icon == versions::RowIcon::Shield ? ui::Icon::Shield
+                          : r.icon == versions::RowIcon::Flag ? ui::Icon::Flag : r.icon == versions::RowIcon::Warning ? ui::Icon::Warning : ui::Icon::Clock;
+      ui::drawIcon(cl, ic, ImVec2(std::round(q.x + 4 + fs * 0.5f), std::round(q.y + 1 + fs * 0.5f)), std::round(fs * 0.85f),
+                   r.icon == versions::RowIcon::Warning ? P.hot : picked ? P.text : P.textDim);
+      cl->AddText(mono, fs, ImVec2(q.x + tx, q.y + 1), picked ? valueInk() : P.text, r.when.c_str());
+      cl->AddText(a.fontRegular, fs, ImVec2(q.x + lx, q.y + 1), r.good ? (picked ? P.text : P.textDim) : P.hot, text.c_str(), nullptr, textW);
+      const float sw = mono->CalcTextSizeA(fs, FLT_MAX, 0, r.size.c_str()).x;
+      cl->AddText(mono, fs, ImVec2(std::round(q.x + lw - 4 - sw), q.y + 1), picked ? valueInk() : P.textDim, r.size.c_str());
+      if (click) gDiskVersion = r.id;
+    }
+  }
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+  // ---- what the picked one differs in (wrapped over the foot's two rows; Folder opens where they are kept) ----
+  bevelBox(dl, ImVec2(p0.x, yB + gap), p1);
+  const char* diffLabel = i18n::tr("Differs");
+  const float plw = labelColumn(a, {diffLabel}, 8);
+  const float maxW = p1.x - p0.x - plw - 14;
+  const float dy = std::round(yB + gap + 3 + (rh - fs) * 0.5f);
+  dl->AddText(a.fontRegular, fs, ImVec2(p0.x + 6, dy), P.textDim, diffLabel);
+  const std::string d = !sel ? std::string(i18n::tr("Pick a version to see what differs from the project now"))
+                         : sel->diff.empty() ? std::string(i18n::tr("Comparing...")) : sel->diff;
+  dl->AddText(a.fontRegular, fs, ImVec2(p0.x + 6 + plw, dy), sel && !sel->diff.empty() ? valueInk() : P.textDim, d.c_str(), nullptr, maxW);
+  gDiskTyping = false;
+}
+
 void diskScreen(App& a, ImVec2 p0, ImVec2 p1) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -2493,7 +2620,7 @@ void diskScreen(App& a, ImVec2 p0, ImVec2 p1) {
   ImFont* mono = monoFont(a);
   ImFont* bold = a.fontBold ? a.fontBold : a.fontRegular;
   diskDir(a);
-  diskRead(a);
+  if (gDiskKind != 2) diskRead(a);
   browserTrashDialog(a);
   const float W = p1.x - p0.x, gap = 2;
   const float rh = std::max(std::round(fs + 4), std::floor((p1.y - p0.y - 6) / 11));
@@ -2507,10 +2634,11 @@ void diskScreen(App& a, ImVec2 p0, ImVec2 p1) {
   float y = p0.y + 3;
   dl->AddText(bold, fs, ImVec2(p0.x + 6, std::round(y + (rh - fs) * 0.5f)), P.text, i18n::tr("Show"));
   y += rh;
-  const char* kinds[] = {i18n::N_("Songs"), i18n::N_("Samples")};
+  const char* kinds[] = {i18n::N_("Songs"), i18n::N_("Samples"), i18n::N_("Versions")};
   const char* kindHints[] = {i18n::N_("Projects, song files and MIDI files: Save saves the project, a double-click opens one"),
-                             i18n::N_("Audio files: a double-click loads one into the current instrument")};
-  for (int i = 0; i < 2; ++i, y += rh) {
+                             i18n::N_("Audio files: a double-click loads one into the current instrument"),
+                             i18n::N_("The versions of this project kept on this computer: restore, preview, keep or delete one")};
+  for (int i = 0; i < 3; ++i, y += rh) {
     ImGui::PushID(i);
     if (radioRow(a, "##dkind", kinds[i], ImVec2(p0.x + 3, y), ImVec2(x1 - 3, y + rh), gDiskKind == i, kindHints[i])) gDiskKind = i, gDiskListed.clear();
     ImGui::PopID();
@@ -2528,6 +2656,10 @@ void diskScreen(App& a, ImVec2 p0, ImVec2 p1) {
     ImGui::PopID();
   }
   if (gDiskKind != 0) ImGui::EndDisabled();
+  if (gDiskKind == 2) {  // K-472 V4
+    diskVersions(a, p0, p1, x1, x2, yB, rh);
+    return;
+  }
   // ---- the commands ----
   bevelBox(dl, ImVec2(x1, p0.y), ImVec2(x2, yB));
   const bool all = a.settings.getBool("tracker.diskAll");
@@ -2658,7 +2790,7 @@ void diskScreen(App& a, ImVec2 p0, ImVec2 p1) {
     const float lrh = lrh0, lw = ImGui::GetContentRegionAvail().x;
     if (gDiskList.empty())
       cl->AddText(a.fontRegular, fs, ImVec2(ImGui::GetCursorScreenPos().x + 4, ImGui::GetCursorScreenPos().y + 2), P.textFaint,
-                  i18n::tr(gDiskRecent ? "No recent files" : all ? "This folder is empty" : "No songs or samples here (All files lists the rest)"));
+                  i18n::tr(gDiskRecent ? i18n::N_("No recent files") : all ? "This folder is empty" : i18n::N_("No songs or samples here (All files lists the rest)")));
     std::string open;
     bool diskMenuAsked = false;
     for (size_t i = 0; i < gDiskList.size(); ++i) {
@@ -2674,7 +2806,7 @@ void diskScreen(App& a, ImVec2 p0, ImVec2 p1) {
       ImGui::PopID();
       trackereditors::devMenuRow(("file " + e.name).c_str(), q.x, q.y, q.x + lw, q.y + lrh);  // 0.7.8 (dev): "tracker editors menu at file <name>"
       const bool sel = e.name == gDiskSel;
-      if (sel) cl->AddRectFilled(q, ImVec2(q.x + lw, q.y + lrh), theme::withAlpha(P.surface600, 0.95f));
+      if (sel) cl->AddRectFilled(q, ImVec2(q.x + lw, q.y + lrh), trackerview::rowSelected(P));
       else if (hov) cl->AddRectFilled(q, ImVec2(q.x + lw, q.y + lrh), theme::withAlpha(P.surface700, 0.6f));
       const std::string shown = gDiskRecent ? std::filesystem::path(e.name).filename().string() : e.dir ? e.name + "/" : e.name;
       const std::string size = e.dir ? std::string() : diskSize(e.size);
@@ -2863,7 +2995,7 @@ void configAudio(App& a, ImVec2 t0, ImVec2 t1, float pad, float rowH, Group grou
     const int total = static_cast<int>(a.audioDevices.size()) + 1;
     if (ImGui::IsMouseHoveringRect(ImVec2(xa, rowY(0)), ImVec2(xa + wDev, rowY(rowsFit))) && ImGui::GetIO().MouseWheel != 0)
       gCfgDevFirst += ImGui::GetIO().MouseWheel > 0 ? -1 : 1;
-    gCfgDevFirst = std::clamp(gCfgDevFirst, 0, std::max(0, total - rowsFit));
+    gCfgDevFirst = gl::clampSafe(gCfgDevFirst, 0, std::max(0, total - rowsFit));
     for (int r = 0; r < rowsFit && gCfgDevFirst + r < total; ++r) {
       const int i = gCfgDevFirst + r;
       const std::string name = i == 0 ? std::string(i18n::tr("System default")) : a.audioDevices[static_cast<size_t>(i - 1)];
@@ -2929,7 +3061,7 @@ void configMidi(App& a, ImVec2 t0, ImVec2 t1, float pad, float rowH, Group group
   const float wDev = std::floor(W * 0.6f);
   const float xa = t0.x + pad, xb = xa + wDev + pad, xe = t1.x - pad;
   group(xa, xa + wDev, "Input devices", rowsFit);
-  group(xb, xe, "Notes", 3);
+  group(xb, xe, C_("musical notes", "Notes"), 3);
   if (!a.midi) {
     dl->AddText(a.fontRegular, fs, ImVec2(xa + 8, std::round(rowY(0) + (rowH - fs) * 0.5f)), P.textDim, i18n::tr("MIDI is off in this run"));
     return;
@@ -2945,7 +3077,7 @@ void configMidi(App& a, ImVec2 t0, ImVec2 t1, float pad, float rowH, Group group
     const int cols = 2, fit = rowsFit * cols;
     if (ImGui::IsMouseHoveringRect(ImVec2(xa, rowY(0)), ImVec2(xa + wDev, rowY(rowsFit))) && ImGui::GetIO().MouseWheel != 0)
       gCfgMidiFirst += ImGui::GetIO().MouseWheel > 0 ? -cols : cols;
-    gCfgMidiFirst = std::clamp(gCfgMidiFirst, 0, std::max(0, ((total - fit + cols - 1) / cols) * cols));
+    gCfgMidiFirst = gl::clampSafe(gCfgMidiFirst, 0, std::max(0, ((total - fit + cols - 1) / cols) * cols));
     const float cw = std::floor((wDev - 8) / static_cast<float>(cols));
     for (int k = 0; k < fit && gCfgMidiFirst + k < total; ++k) {
       const int i = gCfgMidiFirst + k;
@@ -3119,7 +3251,7 @@ void configScreen(App& a, ImVec2 p0, ImVec2 p1) {
       int idx = 0;
       for (int i = 0; i < 6; ++i)
         if (kSnap[i] == cur) idx = i;
-      const std::string val = cur <= 0 ? std::string(i18n::tr("off")) : std::to_string(cur) + " " + (cur == 1 ? i18n::tr("row") : i18n::tr("rows"));
+      const std::string val = cur <= 0 ? std::string(i18n::tr("off")) : i18n::plural(cur, "%d row", "%d rows");
       const float sw2 = std::min(colW - 8, std::round(ImGui::GetFontSize() * 11.5f));
       if (const int d = stepper(a, "cfgsnap", "Record snap", val, ImVec2(xc + 4, rowY(2)), sw2, rowH,
                                 "While recording, a note goes to the nearest row that is a multiple of this (1: the nearest row); off: the row playing", sw2))
@@ -3159,7 +3291,7 @@ void aboutScreen(App& a, ImVec2 p0, ImVec2 p1) {
   dl->AddRectFilled(ImVec2(p0.x + 1, p0.y + 1), ImVec2(p1.x - 1, p1.y - 1), field);
   // The stars: fixed places (a small hash), drifting left slowly; brighter ones nearer.
   const float W = p1.x - p0.x - 4, H = p1.y - p0.y - 4;
-  const double t = ImGui::GetTime();
+  const double t = motion::clock(ImGui::GetTime());  // K-475 A1: the stars hold still under reduced motion
   dl->PushClipRect(ImVec2(p0.x + 1, p0.y + 1), ImVec2(p1.x - 1, p1.y - 1), true);
   for (unsigned i = 0; i < 160; ++i) {
     unsigned h = i * 2654435761u;
@@ -3278,7 +3410,7 @@ void extendedStrip(App& a) {
     if (arrowButton(a, "##xposup", ImVec2(l1.x + 2, l0.y), ImVec2(l1.x + 2 + aw, l0.y + ah), true, "The entry before (the song position)")) d = -1;
     if (arrowButton(a, "##xposdn", ImVec2(l1.x + 2, l0.y + ah + 2), ImVec2(l1.x + 2 + aw, l1.y), false, "The next entry (the song position)")) d = 1;
     if (d && !ol.empty()) {
-      const int to = std::clamp(std::max(0, cur) + d, 0, static_cast<int>(ol.size()) - 1);
+      const int to = gl::clampSafe(std::max(0, cur) + d, 0, static_cast<int>(ol.size()) - 1);
       if (ol[static_cast<size_t>(to)].pattern != kNoId) a.selectPattern(ol[static_cast<size_t>(to)].pattern);
       setSongPosition(a, ol[static_cast<size_t>(to)].start);
     }
@@ -3323,7 +3455,7 @@ void extendedStrip(App& a) {
                               "The pattern's length in rows (a bar at a time)", lw, fill))
       stepRows(a, p, d);
     const float hw = std::floor((rw - 2) / 2), yb = rowY(2), yb1 = std::min(yE - pad, yb + rh);
-    if (bevelButton(a, "##xexp", "Expand", ImVec2(x + pad, yb), ImVec2(x + pad + hw, yb1), false, "Notes twice as far apart: the block, or the whole pattern (made twice as long)"))
+    if (bevelButton(a, "##xexp", C_("rows", "Expand"), ImVec2(x + pad, yb), ImVec2(x + pad + hw, yb1), false, "Notes twice as far apart: the block, or the whole pattern (made twice as long)"))
       scaleBlock(a, true);
     if (bevelButton(a, "##xshr", "Shrink", ImVec2(x + pad + hw + 2, yb), ImVec2(x + bw - pad, yb1), false, "Notes twice as close: the block, or the whole pattern (made half as long)")) scaleBlock(a, false);
     x += bw;
@@ -3343,7 +3475,7 @@ void extendedStrip(App& a) {
       const int pages = std::max(1, (static_cast<int>(s.channels.size()) + per - 1) / per);
       if (ci != lastCi) page = std::max(0, ci) / per, lastCi = ci;
       if (ImGui::IsMouseHoveringRect(l0, l1) && ImGui::GetIO().MouseWheel != 0) page += ImGui::GetIO().MouseWheel > 0 ? -1 : 1;
-      page = std::clamp(page, 0, pages - 1);
+      page = gl::clampSafe(page, 0, pages - 1);
       const float cw = std::floor((l1.x - l0.x) / static_cast<float>(cols));
       const float lrh = std::floor((l1.y - l0.y - 2) / 3);
       dl->PushClipRect(l0, l1, true);
@@ -3367,7 +3499,7 @@ void extendedStrip(App& a) {
           a.selectChannel(c.id);
           cursorToChannel(a, c.id);
         }
-        if (i == ci) dl->AddRectFilled(ImVec2(cx + 1, cy), ImVec2(cx + cw - 1, cy + lrh), theme::withAlpha(P.surface600, 0.95f));
+        if (i == ci) dl->AddRectFilled(ImVec2(cx + 1, cy), ImVec2(cx + cw - 1, cy + lrh), trackerview::rowSelected(P));
         else if (hov) dl->AddRectFilled(ImVec2(cx + 1, cy), ImVec2(cx + cw - 1, cy + lrh), theme::withAlpha(P.surface700, 0.6f));
         dl->AddRectFilled(ImVec2(cx + 2, cy + 2), ImVec2(cx + 5, cy + lrh - 2), theme::rgb(c.color));
         dl->AddText(mono, fs, ImVec2(cx + 9, ty), i == ci ? valueInk() : P.textDim, num.c_str());
@@ -3396,7 +3528,7 @@ void extendedStrip(App& a) {
       sx += a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, l).x + 5;
       dl->AddText(mono, fs, ImVec2(sx, ty), valueInk(), mv);
     }
-    const std::string pos = menuparity::positionText(a, a.engine.playing() ? a.engine.position() : static_cast<double>(songPosition(a)));
+    const std::string pos = menuparity::positionText(a, a.engine.playing() ? a.engine.position() : static_cast<double>(songPosition(a)), a.engine.playing() ? livelook::songOrigin(a) : livelook::arrangementOrigin(a));
     const char* l = i18n::tr("Position");
     const float pw = mono->CalcTextSizeA(fs, FLT_MAX, 0, pos.c_str()).x, lw = a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, l).x + 5;
     dl->AddText(a.fontRegular, fs, ImVec2(std::round(o.x + W - 8 - pw - lw), ty), P.textDim, l);
@@ -3575,7 +3707,7 @@ void header(App& a) {
   // The wordmark gives up height first when the band is short: the song and pattern boxes keep
   // three rows of text (a 1.5x or 2x interface in a small window).
   const float boxNeed = 3 * std::round(fs + 4) + 4 + pad * 2;
-  const float logoH = std::round(std::clamp(topH - boxNeed, std::min(fs + 8, 32 * k), 32 * k));
+  const float logoH = std::round(gl::clampSafe(topH - boxNeed, std::min(fs + 8, 32 * k), 32 * k));
   {
     bevelBox(dl, ImVec2(xs, y0), ImVec2(xs + midW, y0 + logoH));
     logoLine(a, dl, ImVec2(xs, y0), ImVec2(xs + midW, y0 + logoH));
@@ -3597,7 +3729,7 @@ void header(App& a) {
     // left (before, a field started at 30 % of the row: against its arrows in a narrow box, 50 px
     // short of them at 1440x900, and "Tempo" pushed its field 2 px right of Step's at 1024x640).
     bool fill = false;
-    const float rw = songW - pad * 2, lw = peerFields(a, rw, srh, labelColumn(a, {"Tempo", "Step"}, space::kGroup), &fill);
+    const float rw = songW - pad * 2, lw = peerFields(a, rw, srh, labelColumn(a, {"Tempo", C_("grid step", "Step")}, space::kGroup), &fill);
     float y = by0 + pad;
     char bpm[24];
     {  // K-409: show up to 3 decimals as typed, trimming trailing zeros
@@ -3628,9 +3760,12 @@ void header(App& a) {
     {  // K-409: right-click > Type a value... (and double-click on the Tempo label)
       static bool openTrkBpmType = false;
       const ImVec2 tp0(xs + pad, y), tp1(xs + pad + rw, y + srh);
-      if (ImGui::IsMouseHoveringRect(tp0, tp1) && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+      const bool onTop = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);  // K-542: not through a menu or a window
+      if (onTop && ImGui::IsMouseHoveringRect(tp0, tp1) && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
         ImGui::OpenPopup("##trkbpmmenu");
-      if (ImGui::IsMouseHoveringRect(tp0, ImVec2(xs + pad + lw, y + srh)) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+      static bool firstOnTop = false;  // both clicks of a double click: the first may have closed a menu that lay here
+      if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::GetIO().MouseClickedCount[0] == 1) firstOnTop = onTop;
+      if (onTop && firstOnTop && ImGui::IsMouseHoveringRect(tp0, ImVec2(xs + pad + lw, y + srh)) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
         openTrkBpmType = true;
       if (ImGui::BeginPopup("##trkbpmmenu")) {
         if (ImGui::MenuItem(i18n::tr("Type a value..."))) openTrkBpmType = true;
@@ -3666,7 +3801,7 @@ void header(App& a) {
     }
     readout(a, "Rows/beat", std::to_string(g.rowsPerBeat), ImVec2(xs + pad, y), std::max(1.0f, digitsEnd - (xs + pad)), srh, "Rows per beat: the pattern's steps per beat");
     y += srh + 2;
-    if (const int d = stepper(a, "step", "Step", std::to_string(editStep()), ImVec2(xs + pad, y), rw, srh, "Rows the cursor moves after each note (Ctrl+0 to 9)", lw, fill))
+    if (const int d = stepper(a, "step", C_("grid step", "Step"), std::to_string(editStep()), ImVec2(xs + pad, y), rw, srh, "Rows the cursor moves after each note (Ctrl+0 to 9)", lw, fill))
       setEditStep(editStep() + d);
   }
   {
@@ -3697,14 +3832,14 @@ void header(App& a) {
     y += srh + 2;
     const float dblW = 24.0f;
     const float hw = std::floor((rw - dblW - 4.0f) / 2.0f);
-    if (bevelButton(a, "##exp", "Expand", ImVec2(xp + pad, y), ImVec2(xp + pad + hw, y + srh), false, "Notes twice as far apart: the block, or the whole pattern (made twice as long)"))
+    if (bevelButton(a, "##exp", C_("rows", "Expand"), ImVec2(xp + pad, y), ImVec2(xp + pad + hw, y + srh), false, "Notes twice as far apart: the block, or the whole pattern (made twice as long)"))
       scaleBlock(a, true);
     if (bevelButton(a, "##shr", "Shrink", ImVec2(xp + pad + hw + 2, y), ImVec2(xp + pad + hw * 2 + 2, y + srh), false, "Notes twice as close: the block, or the whole pattern (made half as long)"))
       scaleBlock(a, false);
     if (bevelButton(a, "##dblpat", "+", ImVec2(xp + pad + hw * 2 + 4, y), ImVec2(xp + patW - pad, y + srh), false, "Double pattern length (duplicate notes & automation)") && p) {
       if (ops::doublePattern(a.doc, p->id)) {
         const Pattern* np = a.doc.song().pattern(p->id);
-        if (np) a.notify("Pattern doubled to " + std::to_string(np->bars) + " bars");
+        if (np) a.notify(i18n::plural(np->bars, "Pattern doubled to %d bar", "Pattern doubled to %d bars"));
       }
     }
   }
@@ -3753,7 +3888,7 @@ void header(App& a) {
     display("##oct", "Octave", std::to_string(a.typing.octave), "The octave the note keys type (F1 to F8 set it)", nullptr);
     // The song position at the right end (right-click: the time format, as the position display elsewhere).
     x = xA - pad - 2;
-    const std::string pos = menuparity::positionText(a, a.engine.playing() ? a.engine.position() : static_cast<double>(songPosition(a)));
+    const std::string pos = menuparity::positionText(a, a.engine.playing() ? a.engine.position() : static_cast<double>(songPosition(a)), a.engine.playing() ? livelook::songOrigin(a) : livelook::arrangementOrigin(a));
     display("##pos", "Position", pos, "The song position (right-click: its format)", nullptr, true);
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##posfmt");
     if (ImGui::BeginPopup("##posfmt")) {
@@ -3917,7 +4052,7 @@ void header(App& a) {
     // a strip under them, one row high at 1440x900). A narrow band keeps them under the
     // instruments, with at least three rows.
     const bool smpSide = listW >= fs * 30;
-    const float smpW = smpSide ? std::floor(std::clamp(listW * 0.34f, fs * 13, fs * 20)) : 0.0f;
+    const float smpW = smpSide ? std::floor(gl::clampSafe(listW * 0.34f, fs * 13, fs * 20)) : 0.0f;
     const float xIe = xK - smpW;  // the instruments' right edge
     const float yI1 = smpSide ? yN : std::round(std::min(y0 + (yN - y0) * 0.62f, yN - 3 * std::round(fs + 1) - pad * 2 - 4));
     // Instruments.
@@ -3938,7 +4073,7 @@ void header(App& a) {
     static int lastCi = -2;
     if (ci != lastCi && ci >= 0 && (ci < bank * vis || ci >= (bank + 1) * vis)) bank = ci / vis;
     lastCi = ci;
-    bank = std::clamp(bank, 0, banks - 1);
+    bank = gl::clampSafe(bank, 0, banks - 1);
     dl->PushClipRect(l0, l1, true);
     for (int r = 0; r < vis; ++r) {
       const int i = bank * vis + r;
@@ -4027,7 +4162,7 @@ void header(App& a) {
         }
       }
       const bool rowSel = i == ci || a.selChannels.count(c.id) > 0;
-      if (rowSel) dl->AddRectFilled(ImVec2(cx0 + 1, y), ImVec2(cx1 - 1, y + lrh), theme::withAlpha(P.surface600, i == ci ? 0.95f : 0.72f));
+      if (rowSel) dl->AddRectFilled(ImVec2(cx0 + 1, y), ImVec2(cx1 - 1, y + lrh), i == ci ? trackerview::rowSelected(P) : trackerview::rowAlsoSelected(P));
       else if (hov) dl->AddRectFilled(ImVec2(cx0 + 1, y), ImVec2(cx1 - 1, y + lrh), theme::withAlpha(P.surface700, 0.6f));
       dl->AddRectFilled(ImVec2(cx0 + 2, y + 2), ImVec2(cx0 + 5, y + lrh - 2), theme::rgb(c.color));
       if (c.id == gSourceChannel) dl->AddRect(ImVec2(cx0 + 1, y), ImVec2(cx1 - 1, y + lrh), P.hot);  // the source mark
@@ -4139,7 +4274,7 @@ void header(App& a) {
         lastSel = hs.sel;
       }
       if (ImGui::IsMouseHoveringRect(s0, s1) && ImGui::GetIO().MouseWheel != 0) smpFirst += ImGui::GetIO().MouseWheel > 0 ? -1 : 1;
-      smpFirst = std::clamp(smpFirst, 0, std::max(0, total - fit));
+      smpFirst = gl::clampSafe(smpFirst, 0, std::max(0, total - fit));
       const float y0s = s0.y + 1;
       bool entryMenuAsked = false;
       for (int r = 0; r < fit && smpFirst + r < total; ++r) {
@@ -4173,7 +4308,7 @@ void header(App& a) {
         else if (rowClick)
           packs::trackerpack::headerSelectSample(a, sc->id, slot);
         if (slot == gSourceSlot) dl->AddRect(ImVec2(s0.x + 1, ry), ImVec2(s1.x - 1, ry + srh), P.hot);  // the source sample mark
-        if (slot == hs.sel) dl->AddRectFilled(ImVec2(s0.x + 1, ry), ImVec2(s1.x - 1, ry + srh), theme::withAlpha(P.surface600, 0.95f));
+        if (slot == hs.sel) dl->AddRectFilled(ImVec2(s0.x + 1, ry), ImVec2(s1.x - 1, ry + srh), trackerview::rowSelected(P));
         else if (hov) dl->AddRectFilled(ImVec2(s0.x + 1, ry), ImVec2(s1.x - 1, ry + srh), theme::withAlpha(P.surface700, 0.6f));
         // HUNT-1119: the slot's number in hex, as the instruments beside it and the Sample editor
         // ("Sample 0A / 10"): before, decimal, so the eleventh sample read 11 here and 0B there.
@@ -4260,7 +4395,11 @@ void header(App& a) {
       entryMenu(a, sc->id, hs);
     } else if (!sample.empty()) {
       dl->AddText(mono, fs, ImVec2(s0.x + 9, sy), P.hot, "01");
-      dl->AddText(a.fontRegular, fs, ImVec2(s0.x + 9 + mono->CalcTextSizeA(fs, FLT_MAX, 0, "00 ").x, sy), P.text, sample.c_str());
+      const float nx = s0.x + 9 + mono->CalcTextSizeA(fs, FLT_MAX, 0, "00 ").x;
+      theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(nx, sy), s1.x - 4 - nx, P.text, sample.c_str());
+      ImGui::SetCursorScreenPos(ImVec2(s0.x, sy));
+      ImGui::Dummy(ImVec2(std::max(1.0f, s1.x - s0.x), fs + 1));  // the whole name in the hint
+      ui::Hint(sample);
     } else {
       const char* why = !sc                       ? i18n::tr("No channel selected")
                         : hs.tracker && hs.sound  ? i18n::tr("No sample yet: its built-in sound plays")
@@ -4292,11 +4431,15 @@ void header(App& a) {
         if (!ImGui::IsKeyPressed(ImGuiKey_Escape) && t != s.info.title) a.doc.editSong("rename song", [t](Song& song) { song.info.title = t; });
       }
     } else {
+      // K-472 V4: the protection glyph at the box's right end, beside the name (VersionsUi.h).
+      const float gs = theme::kS3;
+      const bool guard = versionsui::guardGlyph(a, dl, ImVec2(std::round(n1.x - 6 - gs * 0.5f), std::round((n0.y + n1.y) * 0.5f)), gs);
+      const float nameR = guard ? n1.x - 6 - gs - theme::kS2 : n1.x - 6;
       const std::string title = s.info.title.empty() ? std::string(i18n::tr("Untitled song")) : s.info.title;
-      theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(n0.x + 6, std::round(n0.y + (n1.y - n0.y - fs) * 0.5f)), n1.x - n0.x - 12,
+      theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(n0.x + 6, std::round(n0.y + (n1.y - n0.y - fs) * 0.5f)), nameR - n0.x - 6,
                           s.info.title.empty() ? P.textFaint : P.text, title.c_str());
       ImGui::SetCursorScreenPos(n0);
-      if (ImGui::InvisibleButton("##title", ImVec2(std::max(1.0f, n1.x - n0.x), std::max(1.0f, n1.y - n0.y)))) {
+      if (ImGui::InvisibleButton("##title", ImVec2(std::max(1.0f, nameR - n0.x), std::max(1.0f, n1.y - n0.y)))) {
         editing = true;
         std::snprintf(buf, sizeof buf, "%s", s.info.title.c_str());
       }
@@ -4311,7 +4454,7 @@ void header(App& a) {
     // it steps a page).
     bevelBox(dl, ImVec2(xK, y0), ImVec2(o.x + W, yE));
     if (ImGui::IsMouseHoveringRect(ImVec2(xK, y0), ImVec2(o.x + W, yE)) && ImGui::GetIO().MouseWheel != 0)
-      bank = std::clamp(bank + (ImGui::GetIO().MouseWheel > 0 ? -1 : 1), 0, banks - 1);
+      bank = gl::clampSafe(bank + (ImGui::GetIO().MouseWheel > 0 ? -1 : 1), 0, banks - 1);
     const int group = bank / 8;
     // T-09: more than eight pages: a ninth button, Swap, shows the next eight (as the classic bank
     // swap between the first and the second 64 instruments), wrapping round to the first.
@@ -4540,7 +4683,7 @@ void instrumentMenu(App& a, ObjectId id) {
       targets.push_back(id);
     }
     const std::string delLbl = targets.size() > 1
-                                   ? std::string(i18n::tr("Delete")) + " " + std::to_string(targets.size()) + " " + i18n::tr("instruments") + "###trinsdel"
+                                   ? i18n::plural(static_cast<long>(targets.size()), "Delete %d instrument", "Delete %d instruments") + "###trinsdel"
                                    : std::string(i18n::tr("Delete instrument")) + "###trinsdel";
     if (ImGui::MenuItem(delLbl.c_str(), "Shift+Del")) a.later([&a, targets] { menus::deleteChannels(a, targets, "instruments"); });
   }
@@ -4557,6 +4700,7 @@ void pageStrip(App& a, ImVec2 o, float W, float py0, float stripH) {
   const bool chop = packs::seltmann::tracker::projectHasSeltmann(a);
   for (const Page& pg : kPages) {
     if (!chop && std::strcmp(pg.window, "Chop") == 0) continue;
+    if (std::strcmp(pg.window, "Score") == 0 && !held::score()) continue;
     const char* label = i18n::tr(pg.label);
     const float w = std::ceil(a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, label).x) + 24;
     if (px + w > o.x + W) break;
@@ -4568,10 +4712,10 @@ void pageStrip(App& a, ImVec2 o, float W, float py0, float stripH) {
       // page shows it (the window's home in the Tracker); else Loupe, as before.
       if (std::strcmp(pg.window, "Loupe") != 0 || !clipeditor::trackerpage::reopen(a)) showPage(a, pg.window);
     }
-    trackereditors::devMenuRow((std::string("Page ") + pg.label).c_str(), px, py0, px + w, py1);  // (dev: "menu at Page Chop")
+    trackereditors::devMenuRow((std::string("Page ") + i18n::contextFree(pg.label)).c_str(), px, py0, px + w, py1);  // (dev: "menu at Page Chop")
     {
       char b[96];
-      std::snprintf(b, sizeof b, " \"%s\" %.0f %.0f %.0f %.0f %d", pg.label, static_cast<double>(px), static_cast<double>(px + w), static_cast<double>(py0),
+      std::snprintf(b, sizeof b, " \"%s\" %.0f %.0f %.0f %.0f %d", i18n::contextFree(pg.label), static_cast<double>(px), static_cast<double>(px + w), static_cast<double>(py0),
                     static_cast<double>(py1), pageOn(a, pg) ? 1 : 0);
       gPageStrip += b;
     }
@@ -4600,10 +4744,10 @@ void pageStrip(App& a, ImVec2 o, float W, float py0, float stripH) {
       pillText = i18n::tr("XM OK");
       ledCol = P.led;
     } else if (rep.errors > 0) {
-      pillText = std::to_string(rep.errors) + " " + (rep.errors == 1 ? i18n::tr("XM error") : i18n::tr("XM errors"));
+      pillText = i18n::plural(rep.errors, "%d XM error", "%d XM errors");
       ledCol = P.danger;
     } else {
-      pillText = std::to_string(rep.warnings) + " " + (rep.warnings == 1 ? i18n::tr("XM warn") : i18n::tr("XM warns"));
+      pillText = i18n::plural(rep.warnings, "%d XM warn", "%d XM warns");
       ledCol = P.hot;
     }
     const float dotR = std::max(3.0f, std::round(fs * 0.24f));
@@ -4687,7 +4831,7 @@ void stepSongPosition(App& a, int d) {
   const std::vector<trk::OrderEntry>& ol = *olHeld;
   if (ol.empty() || d == 0) return;
   const int cur = currentEntry(a, ol);
-  const int i = std::clamp(cur < 0 ? 0 : cur + d, 0, static_cast<int>(ol.size()) - 1);
+  const int i = gl::clampSafe(cur < 0 ? 0 : cur + d, 0, static_cast<int>(ol.size()) - 1);
   if (i == cur) return;
   const trk::OrderEntry& e = ol[static_cast<size_t>(i)];
   if (e.pattern != kNoId) a.selectPattern(e.pattern);
@@ -4804,6 +4948,7 @@ void setHeaderSwap(int which) {
 // The audio editor's key (Ctrl+Alt+8) does what its header button does: the audio editor in front
 // (the instrument editor closes: the two share the lower band, as the classic sample and instrument
 // editors), or, in front already, the pattern back.
+bool audioPageFront(App& a) { return windowFront(a, "Loupe") && !instrumentShown(a); }
 void toggleAudioPage(App& a) {
   // 0.7.8: a clip or a sampler put in the Audio clip window: its Sample editor page.
   if (!trackereditors::showsClipForm(a) && clipeditor::trackerpage::reopen(a)) return;
@@ -4811,7 +4956,7 @@ void toggleAudioPage(App& a) {
     trackereditors::toggle(a, trackereditors::Editor::Sample, true);
     return;
   }
-  showPage(a, windowFront(a, "Loupe") && !instrumentShown(a) ? "Pattern editor" : "Loupe");
+  showPage(a, audioPageFront(a) ? "Pattern editor" : "Loupe");
 }
 bool closeHeaderSwap() {
   if (gSwap == Swap::None) {
@@ -4931,7 +5076,7 @@ void orderList(App& a) {
       if (!instrumentShown(a)) return;
       const float space = workH - headerH;  // the lower band and the pattern
       const float most = std::floor(std::max(gFolded ? editorMin : space * 0.5f, space - patternMin));
-      layoutui::setBandSize("tracker.lower", editorNeed > 0 ? std::clamp(std::ceil(editorNeed), std::min({200.0f, std::ceil(editorNeed), most}), most) : most, 0.9f);
+      layoutui::setBandSize("tracker.lower", editorNeed > 0 ? gl::clampSafe(std::ceil(editorNeed), std::min({200.0f, std::ceil(editorNeed), most}), most) : most, 0.9f);
     };
     // HUNT-1119: the band switches between the strip and the whole header once its window has the
     // new height (the layout applies a size a frame after it is asked for). Before, the frame the
@@ -5019,7 +5164,8 @@ void orderList(App& a) {
     return;
   }
   const ImVec2 o = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
-  orderRows(a, o, ImVec2(o.x + av.x, o.y + std::max(av.y, 60.0f)));
+  orderRows(a, o, ImVec2(o.x + av.x, o.y + std::max(av.y, 60.0f)),
+            ImGui::GetWindowPos().x + ImGui::GetStyle().WindowBorderSize + ImGui::GetStyle().FramePadding.x - o.x);  // (its words start under the window's title)
   ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + std::max(av.y, 60.0f)));
   ImGui::Dummy(ImVec2(1, 0));
 }

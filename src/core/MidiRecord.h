@@ -18,6 +18,13 @@ namespace gl {
 enum class AutoRecordTarget : uint8_t { Auto = 0, PatternEvents, AutomationClips, Count };
 const char* autoRecordTargetName(AutoRecordTarget t);
 
+// K-479 P6b: a MIDI 2.0 per-note message as its note's expression, the one way live recording and Capture read them:
+// per-note pitch bend (`umpKind` midi2::HighResMidiEvent::Kind::PerNotePitchBend, 32-bit centred, `bendRange`
+// semitones each way); registered per-note controllers (RegisteredPerNoteCtrl) 1 timbre and 2 pressure (0..1) and 3
+// the note's own pitch (7.25 fixed point, as semitones off `note`). false: a message with no use here (assignable
+// controllers, management).
+bool perNoteExpression(uint8_t umpKind, uint8_t index, uint8_t note, uint32_t value, double bendRange, ExprDim& dim, float& out);
+
 struct RecordOptions {
   bool overdub = true;          // false = replace: what a pass plays over (from its first note on) is cleared
   bool quantize = true;         // note starts snap to `grid`
@@ -130,6 +137,13 @@ class NoteRecorder {
   // Closes held notes at `tick` and commits everything.
   void end(Document& doc, double tick);
   const RecordOptions& options() const { return opt_; }
+  // K-581: song mode: the takes' clips, and the locked track the recording was for (-1: none; they are on free ones).
+  const std::vector<ObjectId>& takeClips() const { return takeClips_; }
+  int lockedFrom() const { return lockedFrom_; }
+  // K-479: the notes are written once per pass (and at the end) instead of one by one: a capture replays a long
+  // performance at once, and one edit per note would keep a copy of the channel's notes for each (overdub only;
+  // set before begin*). A recording made as it is played keeps writing each note as it ends.
+  void setBatched(bool on) { batched_ = on; }
   // Runs `fn`'s edits as part of this recording's undo step (a linked control moved meanwhile).
   void edit(Document& doc, const std::function<void()>& fn);
   // K-112B (R11-03): recorders taking several tracks at once share one undo step: the history
@@ -156,6 +170,9 @@ class NoteRecorder {
     double from = 0, to = 0;
   };
   void commitNote(Document& doc, const Held& h, int pitch, double endTick);
+  void flushBatch(Document& doc);  // K-479
+  bool batched_ = false;
+  std::map<std::pair<ObjectId, ObjectId>, std::vector<Note>> batch_;  // (pattern, channel) -> notes to add
   void commitAutomation(Document& doc);
   void newPass(Document& doc);
   void foldTakes(Document& doc);  // R14-04
@@ -174,6 +191,8 @@ class NoteRecorder {
   Tick loop_ = 0;
   Tick origin_ = 0;      // song mode: the take's clip start
   int track_ = -1;       // song mode: the take's track
+  int lockedFrom_ = -1;  // K-581: the locked track the recording was for
+  void settleTakes(Document& doc);  // K-581: takes that grew into other clips move on to a free track
   int takePass_ = -1;    // song mode: the pass the current take was made in
   double last_ = -1e18;
   double wrapFrom_ = 0, wrapTo_ = 0;  // song mode: the last wrap (from the loop end to its start)
@@ -220,54 +239,14 @@ class StepRecorder {
   int extra_ = 0;             // GitHub #71: steps added while the keys are held
 };
 
-// K-112c: Capture. The notes played while nothing records are kept (the latest few hundred), so
-// what was just played can still become notes afterwards: commit() writes the last phrase (the
-// notes after the last pause longer than `gapSeconds`) of the channel played last into `pattern`,
-// from its start, timed at `bpm`, note starts rounded to `grid` ticks (0: as played), added to the
-// notes there as one undo step ("capture"). Returns how many notes were written (0: nothing kept)
-// and forgets what was kept.
-// K-123 (4.2): Recover what I just played. Notes kept for two minutes; a note played while the
-// transport played (not recording) also keeps where it was heard (`CaptureTime`), so recover() puts
-// the phrase back where it was played, as a recording would have: pattern mode, into the pattern that
-// played; song mode, into a new take clip at the bar it was played in (on the channel's instrument
-// track, else a free one). A phrase played while stopped goes in as commit() puts it.
+// K-123 (4.2), K-479: where a note played while nothing recorded was heard: the transport playing a pattern or the
+// song, else nowhere (stopped). The played log's marks keep it (core/PlayedLog: PlayedMark); Capture what I just
+// played (core/PlayedCapture) puts the notes back there.
 struct CaptureTime {
   enum Mode : uint8_t { Stopped = 0, Pattern, Song };
   Mode mode = Stopped;
   double tick = -1;         // the tick heard (pattern ticks in pattern mode, song ticks in song mode)
   ObjectId pattern = kNoId;  // pattern mode: the pattern playing
-};
-class NoteCapture {
- public:
-  static constexpr size_t kMax = 2048;
-  static constexpr double kKeepSeconds = 120.0;
-  void noteOn(ObjectId channel, int pitch, int velocity, double seconds, const CaptureTime& at = {});
-  void noteOff(ObjectId channel, int pitch, double seconds, double tick = -1);
-  void clear() { played_.clear(); }
-  int size() const { return static_cast<int>(played_.size()); }
-  ObjectId lastChannel() const { return played_.empty() ? kNoId : played_.back().channel; }
-  int commit(Document& doc, ObjectId pattern, double bpm, Tick grid, double now, double gapSeconds = 4.0);
-  struct Recovered {
-    int notes = 0;
-    bool timed = false;        // put where it was played
-    ObjectId pattern = kNoId;  // where the notes went
-    ObjectId clip = kNoId;     // song mode: the new take's clip
-  };
-  // `pattern`: the pattern a phrase played while stopped goes into (and, in song mode, the bar layout
-  // of the new take); `o`: the record options (quantize, grid). One undo step; forgets what was kept.
-  Recovered recover(Document& doc, ObjectId pattern, double bpm, const RecordOptions& o, double now, double gapSeconds = 4.0);
-
- private:
-  struct Played {
-    ObjectId channel;
-    int pitch, velocity;
-    double on, off;  // seconds; off < 0 while held
-    CaptureTime at;  // where the note started (K-123)
-    double offTick = -1;
-  };
-  // The last phrase of the channel played last (indexes into played_, in order).
-  std::vector<size_t> lastPhrase(double now, double gapSeconds) const;
-  std::vector<Played> played_;
 };
 
 // Computer keyboard as a piano (FL-like layout): lower row Z.. from the base
