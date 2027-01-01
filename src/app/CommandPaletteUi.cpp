@@ -156,8 +156,12 @@ struct Highlight {
   int page = -1;
   double until = 0;
   bool scrolled = false;
+  const App* owner = nullptr;  // plugin instances in one host each have their own Settings window
 };
 Highlight gHi;
+bool gDrawn = false;
+
+bool isLit() { return gHi.owner == &app() && !gHi.label.empty() && ImGui::GetTime() < gHi.until; }
 
 bool inSettingsWindow() {
   const ImGuiWindow* w = ImGui::GetCurrentWindow();
@@ -184,7 +188,7 @@ void infoHook(ImGuiID, const char* label, int flags) {
     addSetting(label);
     return;
   }
-  if (!gHi.label.empty() && ImGui::GetTime() < gHi.until && cmdpal::stripId(label) == gHi.label && inSettingsWindow()) {
+  if (isLit() && cmdpal::stripId(label) == gHi.label && inSettingsWindow()) {
     const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
     lightRow(ImVec2(mn.x - 6, mn.y - 3), ImVec2(mx.x + 6, mx.y + 3));
   }
@@ -212,6 +216,23 @@ void walkSettings(App& a, std::vector<SetRec>& out) {
   gSet.on = false;
   gSet.out = nullptr;
   imhook::setInfoHook(nullptr);
+}
+
+Entry settingEntry(const SetRec& r) {
+  const char* pageEn = settingsPageNameEn(r.page);
+  Entry e;
+  e.id = std::string("set:") + pageEn + "/" + r.labelEn;
+  e.kind = Kind::Setting;
+  e.label = r.label;
+  e.labelEn = r.labelEn;
+  e.path = i18n::tr(pageEn);
+  e.pathEn = pageEn;
+  if (!r.sectionEn.empty()) {
+    e.alias = i18n::tr(r.sectionEn.c_str());
+    e.aliasEn = r.sectionEn;
+  }
+  if (const char* was = keys::formerName(e.id); *was) e.aliasEn += std::string(" ") + was;
+  return e;
 }
 
 // ------------------------------------------------------------- actions ----
@@ -613,19 +634,9 @@ void build(App& a) {
   std::vector<SetRec> sets;
   walkSettings(a, sets);
   for (const SetRec& r : sets) {
-    const char* pageEn = settingsPageNameEn(r.page);
-    Entry e;
-    e.id = std::string("set:") + pageEn + "/" + r.labelEn;
-    e.kind = Kind::Setting;
-    e.label = r.label;
-    e.labelEn = r.labelEn;
-    e.path = std::string(i18n::tr("Settings")) + kSep + i18n::tr(pageEn);
-    e.pathEn = std::string("Settings") + kSep + pageEn;
-    if (!r.sectionEn.empty()) {
-      e.alias = i18n::tr(r.sectionEn.c_str());
-      e.aliasEn = r.sectionEn;
-    }
-    if (const char* was = keys::formerName(e.id); *was) e.aliasEn += std::string(" ") + was;
+    Entry e = settingEntry(r);
+    e.path = std::string(i18n::tr("Settings")) + kSep + e.path;
+    e.pathEn = std::string("Settings") + kSep + e.pathEn;
     Action act;
     act.act = Act::Setting;
     act.page = r.page;
@@ -770,10 +781,7 @@ void perform(App& a, const Action& act) {
       }
       break;
     case Act::Setting:
-      a.showSettings = true;
-      a.settingsTab = act.page;
-      a.focusWindow = "Settings";
-      gHi = Highlight{act.label, act.page, ImGui::GetTime() + 3.2, false};
+      openSetting(a, act.page, act.label);
       break;
     case Act::Plugin: browserui::pickerAdd(a, act.type); break;
     case Act::Help: helpwindow::open(act.type); break;  // K-482 H6b
@@ -876,33 +884,6 @@ ui::Icon iconFor(const Entry& e, const Action& act) {
 
 // Keycaps of a shortcut (the shared widget, ui::Keycaps), right-aligned at `right`; returns the left edge used.
 float drawKeycaps(ImDrawList* dl, App&, const std::string& shortcut, float right, float cy, bool dim) { return ui::Keycaps(dl, shortcut, right, cy, dim); }
-
-// The label with its matched letters lit.
-void drawLabel(ImDrawList* dl, ImVec2 pos, float maxW, const std::string& text, const std::vector<int>& hits, ImU32 col, ImU32 hitCol) {
-  ImFont* font = ImGui::GetFont();
-  const float fs = ImGui::GetFontSize();
-  const char* shown = theme::fitText(text.c_str(), maxW);
-  const std::string t = shown;
-  const bool cut = t != text;
-  std::vector<bool> lit(t.size(), false);
-  if (!cut)
-    for (int h : hits)
-      if (h >= 0 && h < static_cast<int>(t.size())) lit[static_cast<size_t>(h)] = true;
-  // A UTF-8 character is lit or not as a whole (its lead byte decides).
-  for (size_t i = 1; i < t.size(); ++i)
-    if ((static_cast<unsigned char>(t[i]) & 0xC0) == 0x80) lit[i] = lit[i - 1];
-  float x = pos.x;
-  size_t i = 0;
-  while (i < t.size()) {
-    size_t j = i;
-    while (j < t.size() && lit[j] == lit[i]) ++j;
-    const char* b = t.c_str() + i;
-    const char* e = t.c_str() + j;
-    dl->AddText(font, fs, ImVec2(x, pos.y), lit[i] ? hitCol : col, b, e);
-    x += font->CalcTextSizeA(fs, 1e9f, 0.0f, b, e).x;
-    i = j;
-  }
-}
 
 constexpr float kRowH = 32.0f, kHeadH = 26.0f, kPadX = 8.0f;
 
@@ -1204,7 +1185,7 @@ void drawPanel(App& a) {
       const ImU32 face = sel ? P.surface700 : hov ? P.surface800 : theme::popupBg(P);
       const ImU32 hitInk = e.enabled ? theme::readableOn(P.accent, face) : theme::mix(P.textFaint, P.textDim, 0.35f);
       if (S.devDrawn) std::printf("paletteink\t%s\t%s\t%d\t%.2f\t%.2f\t%.2f\n", sel ? "selected" : hov ? "hover" : "rest", e.id.c_str(), e.enabled ? 1 : 0, theme::contrastRatio(hitInk, face), theme::contrastRatio(P.textFaint, face), theme::contrastRatio(main, face));
-      drawLabel(rl, ImVec2(lx, std::round(cy - fs * 0.5f) - 1), labelW + 1, e.label, cmdpal::shownHits(e.label, rk.hits), main, hitInk);
+      drawMatched(rl, ImVec2(lx, std::round(cy - fs * 0.5f) - 1), labelW + 1, e.label, cmdpal::shownHits(e.label, rk.hits), main, hitInk);
       if (S.devDrawn) std::printf("palettedrawn\t%s\t%d\t%s\t%s\t%s\n", e.id.c_str(), e.enabled ? 1 : 0, e.label.c_str(), place.c_str(), reason.c_str());
       float sx = lx + labelW + gap;
       const float subY = std::round(cy - subFs * 0.5f) - 1;
@@ -1355,7 +1336,7 @@ void takeFormLabel(const char* shown) {
     addSetting(shown);
     return;
   }
-  if (shown && !gHi.label.empty() && ImGui::GetTime() < gHi.until && cmdpal::stripId(shown) == gHi.label && inSettingsWindow()) {
+  if (shown && isLit() && cmdpal::stripId(shown) == gHi.label && inSettingsWindow()) {
     const ImVec2 c = ImGui::GetCursorScreenPos();
     const ImGuiWindow* w = ImGui::GetCurrentWindow();
     lightRow(ImVec2(c.x - 8, c.y - 3), ImVec2(w->WorkRect.Max.x + 4, c.y + ImGui::GetFrameHeight() + 3));
@@ -1372,6 +1353,67 @@ const struct NoteTakers {
 } gNoteTakers;
 
 }  // namespace
+
+void settingRows(App& a, std::vector<Entry>& rows, std::vector<int>& pages) {
+  std::vector<SetRec> sets;
+  walkSettings(a, sets);
+  noteLitSetting();
+  // The Shortcuts page's own rows are commands: one row opens the page.
+  for (int p = 0; p < settingsPageCount(); ++p) {
+    if (std::strcmp(settingsPageNameEn(p), "Shortcuts") != 0) continue;
+    const char* what = i18n::N_("Every keyboard shortcut: search, change, reset");
+    sets.push_back({p, i18n::tr(what), what, ""});
+  }
+  rows.clear();
+  pages.clear();
+  for (const SetRec& r : sets) {
+    rows.push_back(settingEntry(r));
+    rows.back().order = static_cast<int>(pages.size());
+    pages.push_back(r.page);
+  }
+}
+
+void openSetting(App& a, int page, const std::string& label) {
+  a.showSettings = true;
+  a.settingsTab = page;
+  a.focusWindow = "Settings";
+  gHi = Highlight{label, page, ImGui::GetTime() + 3.2, false, &a};
+}
+
+void noteLitSetting() {
+  const bool lit = isLit();
+  if (!lit && gHi.owner == &app()) gHi.label.clear();
+  detail::noting = lit;
+  imhook::setInfoHook(lit ? infoHook : nullptr);
+}
+
+bool available() { return gDrawn; }
+
+void drawMatched(ImDrawList* dl, ImVec2 pos, float maxW, const std::string& text, const std::vector<int>& hits, unsigned int col, unsigned int hitCol) {
+  ImFont* font = ImGui::GetFont();
+  const float fs = ImGui::GetFontSize();
+  const char* shown = theme::fitText(text.c_str(), maxW);
+  const std::string t = shown;
+  const bool cut = t != text;
+  std::vector<bool> lit(t.size(), false);
+  if (!cut)
+    for (int h : hits)
+      if (h >= 0 && h < static_cast<int>(t.size())) lit[static_cast<size_t>(h)] = true;
+  // A UTF-8 character is lit or not as a whole (its lead byte decides).
+  for (size_t i = 1; i < t.size(); ++i)
+    if ((static_cast<unsigned char>(t[i]) & 0xC0) == 0x80) lit[i] = lit[i - 1];
+  float x = pos.x;
+  size_t i = 0;
+  while (i < t.size()) {
+    size_t j = i;
+    while (j < t.size() && lit[j] == lit[i]) ++j;
+    const char* b = t.c_str() + i;
+    const char* e = t.c_str() + j;
+    dl->AddText(font, fs, ImVec2(x, pos.y), lit[i] ? hitCol : col, b, e);
+    x += font->CalcTextSizeA(fs, 1e9f, 0.0f, b, e).x;
+    i = j;
+  }
+}
 
 void open(App& a) {
   if (S.open && S.owner == &a) return;
@@ -1474,10 +1516,8 @@ bool run(App& a, const std::string& id) {
 void draw(App& a) {
   if ((S.open || S.pending) && S.owner && S.owner != &a) return;  // K-615: another Gridline window's
   // Lit settings rows and walks need the widget notes; nothing else does.
-  const bool lit = !gHi.label.empty() && ImGui::GetTime() < gHi.until;
-  if (!lit && !gHi.label.empty()) gHi.label.clear();
-  detail::noting = lit;
-  imhook::setInfoHook(lit ? infoHook : nullptr);
+  gDrawn = true;
+  noteLitSetting();
 
   if (S.pending) {
     S.pending = false;
@@ -1513,8 +1553,7 @@ void draw(App& a) {
     else std::printf("palette pin %s missing\n", S.devPin.c_str()), std::fflush(stdout);
     S.devPin.clear();
   }
-  detail::noting = lit;
-  imhook::setInfoHook(lit ? infoHook : nullptr);
+  noteLitSetting();
   if (S.open) drawPanel(a);
   S.devDrawn = S.devFit = false;
   if (S.devState) {

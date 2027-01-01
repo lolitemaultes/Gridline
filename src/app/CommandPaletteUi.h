@@ -17,6 +17,9 @@
 #include <vector>
 #include "../core/CommandPalette.h"
 
+struct ImDrawList;
+struct ImVec2;
+
 namespace gl {
 class App;
 }
@@ -55,11 +58,22 @@ struct WindowState {
 std::vector<WindowState> windowList(App& a);
 bool setWindowOpen(App& a, const std::string& name, bool open, std::string& err);
 
+// ---- the settings index (GitHub #117: the Settings window's own search) ----
+// Every setting with its page, `path` being the page's name. Call outside any window: the pages are drawn unseen.
+void settingRows(App& a, std::vector<cmdpal::Entry>& rows, std::vector<int>& pages);
+// Opens Settings on that page and lights the row for a moment.
+void openSetting(App& a, int page, const std::string& label);
+// Each frame before the Settings window: its widgets report their rows while one is lit.
+void noteLitSetting();
+// A row's label, cut to `maxW`, with its matched letters (cmdpal::Ranked::hits) in `hitCol`.
+void drawMatched(ImDrawList* dl, ImVec2 pos, float maxW, const std::string& text, const std::vector<int>& hits, unsigned int col, unsigned int hitCol);
+
 // ---- the palette ----
 void open(App& a);
 void close();
 void toggle(App& a);
 bool isOpen();
+bool available();  // false in the plugin, which draws no palette
 // Per frame (main loop, with the dialogs): the palette when open, and the commands it ran.
 void draw(App& a);
 

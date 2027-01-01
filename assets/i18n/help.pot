@@ -126364,22 +126364,22 @@ msgctxt "playlist/toolbar/follow"
 msgid "Click to turn auto scrolling on or off. While it is on, the playlist follows the song as it plays in song mode. It pauses while you hold a mouse button down."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:61
+#: help/windows/settings.gsfhelp:72
 msgctxt "settings"
 msgid "Settings"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:61
+#: help/windows/settings.gsfhelp:72
 msgctxt "settings"
 msgid "Every preference of Gridline, by page: audio, MIDI, project, interface and more."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:61
+#: help/windows/settings.gsfhelp:72
 msgctxt "settings"
 msgid "settings, preferences, options"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:61
+#: help/windows/settings.gsfhelp:72
 msgctxt "settings"
 msgid "Pick a page from the tabs at the top. Most changes apply at once; a few, such as the interface size, the theme, the language\nand the audio device, ask whether to keep them and undo themselves after 15 seconds."
 msgstr ""
@@ -126404,67 +126404,67 @@ msgctxt "settings/askToSetUpATrackWhenNothingIsArmed"
 msgid "It never asks when recording comes from a script, OSC or a collaborator."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:114
+#: help/windows/settings.gsfhelp:125
 msgctxt "settings/bits[#option:*]"
 msgid "Record format choice"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:114
+#: help/windows/settings.gsfhelp:125
 msgctxt "settings/bits[#option:*]"
 msgid "One recording format: 32-bit float, 24-bit or 16-bit WAV."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:114
+#: help/windows/settings.gsfhelp:125
 msgctxt "settings/bits[#option:*]"
 msgid "record, bit depth, wav"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:104
+#: help/windows/settings.gsfhelp:115
 msgctxt "settings/bufferSize[#option:*]"
 msgid "Buffer size choice"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:104
+#: help/windows/settings.gsfhelp:115
 msgctxt "settings/bufferSize[#option:*]"
 msgid "One buffer size, 64 to 2048 samples: smaller answers sooner, larger is safer."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:104
+#: help/windows/settings.gsfhelp:115
 msgctxt "settings/bufferSize[#option:*]"
 msgid "audio, buffer, latency"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:168
+#: help/windows/settings.gsfhelp:179
 msgctxt "settings/delayCompensation"
 msgid "Plugin delay compensation"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:168
+#: help/windows/settings.gsfhelp:179
 msgctxt "settings/delayCompensation"
 msgid "Delays faster paths so tracks with latent effects stay in time."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:168
+#: help/windows/settings.gsfhelp:179
 msgctxt "settings/delayCompensation"
 msgid "Delays faster paths so tracks with latent effects (look-ahead, linear phase, oversampling) stay in time"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:168
+#: help/windows/settings.gsfhelp:179
 msgctxt "settings/delayCompensation"
 msgid "latency, compensation, pdc"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:83
+#: help/windows/settings.gsfhelp:94
 msgctxt "settings/dev"
 msgid "Output device"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:83
+#: help/windows/settings.gsfhelp:94
 msgctxt "settings/dev"
 msgid "The audio device Gridline plays through; a change asks whether to keep it."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:83
+#: help/windows/settings.gsfhelp:94
 msgctxt "settings/dev"
 msgid "audio, output, device"
 msgstr ""
@@ -126484,92 +126484,92 @@ msgctxt "settings/indev"
 msgid "The audio device mixer tracks record from: none, the system default, or one of your devices. Changing it\nreopens the audio device. With ASIO or JACK the inputs are chosen there instead."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:124
+#: help/windows/settings.gsfhelp:135
 msgctxt "settings/inputChannels[#option:*]"
 msgid "Input channels choice"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:124
+#: help/windows/settings.gsfhelp:135
 msgctxt "settings/inputChannels[#option:*]"
 msgid "How many input device channels open: 1, 2, 4 or 8."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:124
+#: help/windows/settings.gsfhelp:135
 msgctxt "settings/inputChannels[#option:*]"
 msgid "input, channels"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:179
+#: help/windows/settings.gsfhelp:190
 msgctxt "settings/inputOnly"
 msgid "Input only"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:179
+#: help/windows/settings.gsfhelp:190
 msgctxt "settings/inputOnly"
 msgid "Armed tracks in Auto always hear their input; off, only inside the punch range."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:179
+#: help/windows/settings.gsfhelp:190
 msgctxt "settings/inputOnly"
 msgid "On: armed tracks in Auto always hear their input. Off: they hear it inside the punch range only, and the playback around it"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:179
+#: help/windows/settings.gsfhelp:190
 msgctxt "settings/inputOnly"
 msgid "monitor, input, punch"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:201
+#: help/windows/settings.gsfhelp:212
 msgctxt "settings/jackPipeWire"
 msgid "JACK or PipeWire"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:201
+#: help/windows/settings.gsfhelp:212
 msgctxt "settings/jackPipeWire"
 msgid "Plays through JACK, or PipeWire with its JACK support, with named ports."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:201
+#: help/windows/settings.gsfhelp:212
 msgctxt "settings/jackPipeWire"
 msgid "Named inputs and outputs that other apps can connect to (JACK, or PipeWire with its JACK support)"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:201
+#: help/windows/settings.gsfhelp:212
 msgctxt "settings/jackPipeWire"
 msgid "jack, pipewire, linux"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:145
+#: help/windows/settings.gsfhelp:156
 msgctxt "settings/listenOn[#option:*]"
 msgid "Hear surround on choice"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:145
+#: help/windows/settings.gsfhelp:156
 msgctxt "settings/listenOn[#option:*]"
 msgid "How you hear a surround project here: speakers, headphones or a stereo fold-down."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:145
+#: help/windows/settings.gsfhelp:156
 msgctxt "settings/listenOn[#option:*]"
 msgid "surround, speakers, headphones, fold-down"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:190
+#: help/windows/settings.gsfhelp:201
 msgctxt "settings/lowLatency"
 msgid "Low latency"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:190
+#: help/windows/settings.gsfhelp:201
 msgctxt "settings/lowLatency"
 msgid "While recording, armed tracks skip effects that add latency."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:190
+#: help/windows/settings.gsfhelp:201
 msgctxt "settings/lowLatency"
 msgid "While recording, armed tracks skip their effects that add latency, so the performer hears the input sooner"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:190
+#: help/windows/settings.gsfhelp:201
 msgctxt "settings/lowLatency"
 msgid "monitor, latency"
 msgstr ""
@@ -126609,87 +126609,107 @@ msgctxt "settings/offms"
 msgid "Moves recordings in time by a fixed amount on top of the automatic offset, from -200 to +200 ms. Positive\nvalues make recordings land later. Drag to change it."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:134
+#: help/windows/settings.gsfhelp:145
 msgctxt "settings/outputChannels[#option:*]"
 msgid "Output channels choice"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:134
+#: help/windows/settings.gsfhelp:145
 msgctxt "settings/outputChannels[#option:*]"
 msgid "How many output channels open: 2, 4, 6 or 8."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:134
+#: help/windows/settings.gsfhelp:145
 msgctxt "settings/outputChannels[#option:*]"
 msgid "Channels opened on the output device: 3-4, 5-6 and 7-8 are extra pairs for Hardware Insert sends and Voltage Out"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:134
+#: help/windows/settings.gsfhelp:145
 msgctxt "settings/outputChannels[#option:*]"
 msgid "output, channels"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:94
+#: help/windows/settings.gsfhelp:105
 msgctxt "settings/rate[#option:*]"
 msgid "Sample rate choice"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:94
+#: help/windows/settings.gsfhelp:105
 msgctxt "settings/rate[#option:*]"
 msgid "One sample rate: 44.1, 48, 88.2 or 96 kHz; a change asks whether to keep it."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:94
+#: help/windows/settings.gsfhelp:105
 msgctxt "settings/rate[#option:*]"
 msgid "audio, sample rate"
 msgstr ""
 
 #: help/windows/settings.gsfhelp:50
+msgctxt "settings/search"
+msgid "Search settings"
+msgstr ""
+
+#: help/windows/settings.gsfhelp:50
+msgctxt "settings/search"
+msgid "Finds a setting on any page by its name, its page or a word close to it."
+msgstr ""
+
+#: help/windows/settings.gsfhelp:50
+msgctxt "settings/search"
+msgid "search, find, settings, filter"
+msgstr ""
+
+#: help/windows/settings.gsfhelp:50
+msgctxt "settings/search"
+msgid "Type a word to list the matching settings of every page. Up and Down move through the list, Enter or a click opens the page with the setting highlighted, and Esc clears the field."
+msgstr ""
+
+#: help/windows/settings.gsfhelp:61
 msgctxt "settings/systemAudio"
 msgid "System audio"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:50
+#: help/windows/settings.gsfhelp:61
 msgctxt "settings/systemAudio"
 msgid "The operating system's audio: works with every device"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:50
+#: help/windows/settings.gsfhelp:61
 msgctxt "settings/systemAudio"
 msgid "Uses the operating system's audio, which works with every device. You can keep the change or go back within\na few seconds; if you do nothing it goes back by itself."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:73
+#: help/windows/settings.gsfhelp:84
 msgctxt "settings/tab[#option:*]"
 msgid "Settings page"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:73
+#: help/windows/settings.gsfhelp:84
 msgctxt "settings/tab[#option:*]"
 msgid "One page of the settings; click it to show its settings."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:73
+#: help/windows/settings.gsfhelp:84
 msgctxt "settings/tab[#option:*]"
 msgid "settings, page, tab"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:156
+#: help/windows/settings.gsfhelp:167
 msgctxt "settings/threads[#option:*]"
 msgid "Processing threads choice"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:156
+#: help/windows/settings.gsfhelp:167
 msgctxt "settings/threads[#option:*]"
 msgid "How many threads process the mixer: automatic, or 1 to 8."
 msgstr ""
 
-#: help/windows/settings.gsfhelp:156
+#: help/windows/settings.gsfhelp:167
 msgctxt "settings/threads[#option:*]"
 msgid "threads, cpu"
 msgstr ""
 
-#: help/windows/settings.gsfhelp:156
+#: help/windows/settings.gsfhelp:167
 msgctxt "settings/threads[#option:*]"
 msgid "Automatic uses half the hardware threads, at most 8. The sound is the same for any count."
 msgstr ""

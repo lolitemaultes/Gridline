@@ -48,6 +48,17 @@ Moves recordings in time by a fixed amount on top of the automatic offset, from 
 values make recordings land later. Drag to change it.
 
 --- topic
+id: settings/search
+kind: control
+title: Search settings
+summary: Finds a setting on any page by its name, its page or a word close to it.
+keywords: [search, find, settings, filter]
+tags: [settings]
+status: draft
+---
+Type a word to list the matching settings of every page. Up and Down move through the list, Enter or a click opens the page with the setting highlighted, and Esc clears the field.
+
+--- topic
 id: settings/systemAudio
 kind: control
 title: System audio

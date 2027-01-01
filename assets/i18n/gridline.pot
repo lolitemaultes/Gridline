@@ -10190,6 +10190,10 @@ msgstr ""
 msgid "Edit"
 msgstr ""
 
+#: src/app/CommandPaletteUi.cpp src/app/Dialogs.cpp
+msgid "Every keyboard shortcut: search, change, reset"
+msgstr ""
+
 #: src/app/CommandPaletteUi.cpp src/app/ContextMenus.cpp src/app/LayoutParts.cpp src/app/PluginEditorsInstrSlicer.cpp src/core/FileDialogModel.cpp src/core/MenuStyle.cpp src/packs/edison/edison_form_ui.cpp src/packs/models/imagesynth_ui.cpp src/packs/spacefx/spacefx_info.cpp src/packs/spacefx/spacefx_ui.cpp
 msgid "File"
 msgstr ""
@@ -13273,10 +13277,6 @@ msgstr ""
 
 #: src/app/Dialogs.cpp
 msgid "Elastic edges"
-msgstr ""
-
-#: src/app/Dialogs.cpp
-msgid "Every keyboard shortcut: search, change, reset"
 msgstr ""
 
 #: src/app/Dialogs.cpp
@@ -30294,7 +30294,7 @@ msgstr ""
 msgid "Choose a folder to search for plugins"
 msgstr ""
 
-#: src/app/PluginManager.cpp
+#: src/app/PluginManager.cpp src/app/SettingsSearchUi.cpp
 msgid "Clear the search (Esc)"
 msgstr ""
 
@@ -34507,6 +34507,30 @@ msgstr ""
 
 #: src/app/SettingsPages.cpp
 msgid "portable: beside the program"
+msgstr ""
+
+#: src/app/SettingsSearchUi.cpp
+msgid "%d setting"
+msgstr ""
+
+#: src/app/SettingsSearchUi.cpp
+msgid "%d settings"
+msgstr ""
+
+#: src/app/SettingsSearchUi.cpp
+msgid "No setting matches \"%s\""
+msgstr ""
+
+#: src/app/SettingsSearchUi.cpp
+msgid "Search settings"
+msgstr ""
+
+#: src/app/SettingsSearchUi.cpp
+msgid "Try another word, or press %s to search commands and plugins too."
+msgstr ""
+
+#: src/app/SettingsSearchUi.cpp
+msgid "Try another word."
 msgstr ""
 
 #: src/app/SetupWizardUi.cpp

@@ -125,7 +125,7 @@ check("A9: and never with it off (the default)" NOT out MATCHES "A11Y_SAY [^\n]*
 # 6. persistence: the page's controls clicked (their places from the page's tree: 4 px, collaborators' edits, reduce
 #    motion), then the app quits; the next run on the same configuration folder
 set(ENV{GRIDLINE_REDUCED_MOTION} "0")  # (the system's reduced motion would grey the switch out)
-set(clicks "3 toasts clear\n6 move 578 393\n7 down 0\n8 up 0\n10 move 482 557\n11 down 0\n12 up 0\n14 move 482 490\n15 down 0\n16 up 0\n20 quit discard\n")
+set(clicks "3 toasts clear\n6 move 578 429\n7 down 0\n8 up 0\n10 move 482 593\n11 down 0\n12 up 0\n14 move 482 526\n15 down 0\n16 up 0\n20 quit discard\n")
 run(persist1 "" 24 "${clicks}" --show settings:14)
 run(persist2 "KEEP:persist1" 24 "" --show settings:14)
 set(p2 "")

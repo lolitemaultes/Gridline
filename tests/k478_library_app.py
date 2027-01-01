@@ -100,7 +100,7 @@ check(said(out)[0] == "3 of 4 sounds analysed" and facts().get("four.wav", 0) ==
 out = run("on", [(60, 'atitem "Analyse the sample folders"')] + CLICK + [(300, SAY)])
 check(said(out)[0] == "4 of 4 sounds analysed", "on again: it is listened to at once (%s)" % said(out)[0])
 
-out = run("rebuild", [(200, 'atitem "Rebuild library..."')] + CLICK + [(10, SAY), (2, 'atitem "Rebuild"')] + CLICK + [(3, SAY), (400, SAY)])
+out = run("rebuild", [(190, "move 720 600"), (3, "wheel -2"), (7, 'atitem "Rebuild library..."')] + CLICK + [(10, SAY), (2, 'atitem "Rebuild"')] + CLICK + [(3, SAY), (400, SAY)])
 check(said(out)[0] == "4 of 4 sounds analysed", "Rebuild asks first (%s)" % said(out))
 check(said(out)[1:2] != ["4 of 4 sounds analysed"] and said(out)[-1] == "4 of 4 sounds analysed", "Rebuild listens to all of them again (%s)" % said(out))
 
