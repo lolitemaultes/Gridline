@@ -46,6 +46,7 @@
 #include "Dsp.h"
 #include "Slicing.h"
 #include "../core/ClampSafe.h"
+#include "../packs/dynamics/dynamics.h"
 
 namespace gl {
 
@@ -261,6 +262,7 @@ double restSeconds(const PluginState& p) {
   using namespace pp;
   const auto is = [&](int i, float def) { return static_cast<size_t>(i) < p.params.size() ? p.params[static_cast<size_t>(i)] : def; };
   if (p.type == "gl.eq") return is(EqListen, 0) > 0.5f ? 0.0 : 3.0;  // (linear phase: its FIR is shorter)
+  if (p.type == "gl.enhance") return is(packs::dynamics::EnCustom, 0) < 0.5f ? 5.0 : 0.0;  // (the built-in voicings: 25 of their longest release)
   if (p.type == "gl.clipper") return 1.0;  // K-277: no state but its oversampling filters and a 64-sample delay
   if (p.type == "gl.delay") {
     const int model = static_cast<int>(std::lround(is(DlyModel, 0)));
