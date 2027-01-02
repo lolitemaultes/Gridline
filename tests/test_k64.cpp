@@ -23,6 +23,7 @@
 #include "../src/engine/Render.h"
 #include "../src/engine/Sample.h"
 #include "../src/engine/TimeStretch.h"
+#include "../src/packs/dynamics/dynamics.h"
 #include "Check.h"
 
 namespace fs = std::filesystem;
@@ -476,6 +477,23 @@ void restingKeepsTheOutput(const std::string& wav) {
   for (int i = 0; i < 2000; ++i) ed.process(L.data(), R.data(), 512);
   auto dm = bd.effectRuntime(track, 1);
   expect(dm && dm->quiet == 0, "a delay with free-running modulation never rests");
+  // Enhance on a silent track rests as well, with any built-in voicing.
+  for (int mode = 0; mode < 4; ++mode) {
+    PluginState en = defaultPluginState("gl.enhance");
+    en.params[static_cast<size_t>(packs::dynamics::EnMode)] = static_cast<float>(mode);
+    Song dense = quiet;
+    dense.mixerTrack(track)->slots[1].plugin = en;
+    ProgramBuilder bf;
+    AudioEngine ef(kSr);
+    bf.setSampleRate(kSr);
+    ef.setProgram(bf.build(dense));
+    ef.setMode(PlayMode::Song);
+    ef.setLooping(false);
+    ef.play();
+    for (int i = 0; i < 1000; ++i) ef.process(L.data(), R.data(), 512);  // 11 seconds
+    auto rf = bf.effectRuntime(track, 1);
+    expect(rf && rf->quiet > 0 && rf->quiet <= 5 * kSr + 512, ("Enhance with no sound rests, voicing " + std::to_string(mode)).c_str());
+  }
   // Offline renders run everything.
   ProgramBuilder be;
   AudioEngine ee(kSr);
