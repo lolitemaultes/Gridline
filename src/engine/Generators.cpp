@@ -67,7 +67,8 @@ void Generator::fire(const Ev& e) {
       break;
     case Ev::CutAll: onCutAll(); break;  // (its notes' own cuts follow)
     case Ev::Midi:
-      onMidi(static_cast<uint8_t>(e.id & 0xFF), static_cast<uint8_t>((e.id >> 8) & 0xFF), static_cast<uint8_t>((e.id >> 16) & 0xFF));
+      if (e.velocity > 0) onController(static_cast<uint8_t>((e.id >> 8) & 0xFF), static_cast<uint8_t>((e.id >> 16) & 0xFF));
+      else onMidi(static_cast<uint8_t>(e.id & 0xFF), static_cast<uint8_t>((e.id >> 8) & 0xFF), static_cast<uint8_t>((e.id >> 16) & 0xFF));
       break;
     case Ev::Expr: exprEvent(e); break;
     case Ev::VelGlide: velGlide(e); break;

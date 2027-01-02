@@ -166,6 +166,9 @@ void reduce(Song& x, const std::set<ObjectId>& keepChannels, const std::set<Obje
                        p.automation.end());
   x.modLinks.erase(std::remove_if(x.modLinks.begin(), x.modLinks.end(), [&](const ModLink& l) { return !keepOwner(l.owner) || l.owner == master; }),
                    x.modLinks.end());
+  for (const ControllerLink& l : x.links)
+    if (Channel* c = isChannelCc(l.index) ? x.channel(l.owner) : nullptr)
+      for (ChannelCc& k : c->midiCc) k.sends = k.sends || channelCcParam(c->id, k.cc).index == l.index;
   x.links.clear();  // hardware controls play no part in a render
 }
 
@@ -513,7 +516,10 @@ std::string fingerprint(const Song& s, Unit u) {
     }
   };
   strip(j);
-  const std::string text = (u.mixer ? "m:" : "c:") + jsonCompact(j);
+  std::string text = (u.mixer ? "m:" : "c:") + jsonCompact(j);
+  for (const Channel& c : x.channels)
+    for (const ChannelCc& k : c.midiCc)
+      if (k.sends) text += ";cc" + std::to_string(c.id) + "/" + std::to_string(k.cc);  // (not in the project's own text)
   return sha256Hex(text.data(), text.size());
 }
 

@@ -592,6 +592,63 @@ void testNotes() {
   expect(render(instrumentDoc(instHost(b))).peak() == 0.f, "a muted note processor stops the notes");
 }
 
+// GitHub #112: an event inside a block splits it; the later piece runs at its own place in the song.
+void testPieces() {
+  {  // the same for notes made inside: an arpeggio's steps
+    md::JGraph g;
+    const uint32_t arp = md::jAddNode(g, defaultPluginState("gl.arp"), 0, 0), syn = md::jAddNode(g, defaultPluginState("gl.synth"), 0, 0);
+    g.links = {notes(md::kJInputs, arp), notes(arp, syn), audio(syn, md::kJOutputs)};
+    const PluginState st = instHost(g);
+    auto play = [&](bool split) {
+      auto gen = createGenerator(st.type);
+      gen->prepareHost(st, kSr);
+      ChannelAux aux;
+      packs::prepareAux(st, aux);
+      ProcessContext ctx;
+      ctx.sampleRate = kSr, ctx.tempo = 120, ctx.ppq = 96, ctx.playing = true;
+      std::vector<float> L(256 * 300), R(L.size());
+      gen->noteOn(1, 60, 1.0f, 0), gen->noteOn(2, 67, 1.0f, 0);
+      for (size_t at = 0; at < L.size(); at += 256) {
+        ctx.tick = static_cast<double>(at) * ctx.tempo * ctx.ppq / (60.0 * kSr);
+        if (split) gen->midi(0xB0, 20, 1, 100);
+        gen->process(st, aux, ctx, L.data() + at, R.data() + at, 256);
+      }
+      return L;
+    };
+    const std::vector<float> whole = play(false), pieces = play(true);
+    double most = 0, loud = 0;
+    for (size_t i = 0; i < whole.size(); ++i) most = std::max(most, std::fabs(static_cast<double>(whole[i]) - pieces[i])), loud = std::max(loud, std::fabs(static_cast<double>(whole[i])));
+    expect(loud > 0.01 && most < 1e-3, ("instrument: an arpeggio inside keeps its steps across an event (" + std::to_string(most) + ")").c_str());
+  }
+  PluginState pan = defaultPluginState("gl.autopan");
+  pan.params[pp::ApClassic] = 0.f;  // (locked to the song position)
+  pan.params[pp::ApRate] = 6.f;
+  md::JGraph g;
+  const uint32_t a = md::jAddNode(g, defaultPluginState("gl.synth"), 0, 0), b = md::jAddNode(g, pan, 0, 0);
+  g.links = {notes(md::kJInputs, a), audio(a, b), audio(b, md::kJOutputs)};
+  const PluginState st = instHost(g);
+  auto play = [&](bool split) {
+    auto gen = createGenerator(st.type);
+    gen->prepareHost(st, kSr);
+    ChannelAux aux;
+    packs::prepareAux(st, aux);
+    ProcessContext ctx;
+    ctx.sampleRate = kSr, ctx.tempo = 120, ctx.ppq = 96, ctx.playing = true;
+    std::vector<float> L(256 * 40), R(L.size());
+    gen->noteOn(1, 60, 1.0f, 0);
+    for (size_t at = 0; at < L.size(); at += 256) {
+      ctx.tick = static_cast<double>(at) * ctx.tempo * ctx.ppq / (60.0 * kSr);
+      if (split) gen->midi(0xB0, 20, 1, 100);
+      gen->process(st, aux, ctx, L.data() + at, R.data() + at, 256);
+    }
+    return L;
+  };
+  const std::vector<float> whole = play(false), pieces = play(true);
+  double most = 0, loud = 0;
+  for (size_t i = 0; i < whole.size(); ++i) most = std::max(most, std::fabs(static_cast<double>(whole[i]) - pieces[i])), loud = std::max(loud, std::fabs(static_cast<double>(whole[i])));
+  expect(loud > 0.01 && most < 1e-4, ("instrument: an effect inside locked to the song keeps its place across an event (" + std::to_string(most) + ")").c_str());
+}
+
 void testParams() {
   // A macro drives a filter inside: moving it changes the sound, in the range of its cable.
   md::JGraph g;
@@ -1437,6 +1494,7 @@ int main() {
   testFlLatency();
   testInstrumentRuntimeSwitch();
   testNotes();
+  testPieces();
   testParams();
   testSidechain();
   testBlockSize();

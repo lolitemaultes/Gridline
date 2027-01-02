@@ -332,6 +332,7 @@ class PatchHostGenerator final : public Generator {
         std::memset(tmpL_, 0, sizeof(float) * static_cast<size_t>(m));
         std::memset(tmpR_, 0, sizeof(float) * static_cast<size_t>(m));
         j3_.run(*st_, ctx_, tmpL_, tmpR_, m, true);
+        ranTo(m);
         for (int k = 0; k < m; ++k) L[k] += tmpL_[k] * gain_, R[k] += tmpR_[k] * gain_;
         for (int p = 0; p < ac; ++p) {  // the block's extra outputs
           const float* al = nullptr;
@@ -350,6 +351,7 @@ class PatchHostGenerator final : public Generator {
         std::memset(tmpL_, 0, sizeof(float) * static_cast<size_t>(m));
         std::memset(tmpR_, 0, sizeof(float) * static_cast<size_t>(m));
         v2_.run(*st_, ctx_, tmpL_, tmpR_, m, true);
+        ranTo(m);
         for (int k = 0; k < m; ++k) L[k] += tmpL_[k] * gain_, R[k] += tmpR_[k] * gain_;
         L += m, R += m, n -= m;
       }
@@ -364,6 +366,7 @@ class PatchHostGenerator final : public Generator {
       std::memset(tl, 0, sizeof(float) * static_cast<size_t>(m));
       std::memset(tr, 0, sizeof(float) * static_cast<size_t>(m));
       rt_.run(*pa_, ctx_, tl, tr, m, true);
+      ranTo(m);
       for (int k = 0; k < m; ++k) {
         L[k] += tl[k] * gain_;
         R[k] += tr[k] * gain_;
@@ -372,6 +375,12 @@ class PatchHostGenerator final : public Generator {
       R += m;
       n -= m;
     }
+  }
+
+  // What is left of the block (an event splits it) runs at its own place in the song.
+  void ranTo(int m) {
+    ctx_.tick += static_cast<double>(m) * ctx_.tempo * ctx_.ppq / (60.0 * ctx_.sampleRate);
+    ctx_.jumped = false;
   }
 
  private:

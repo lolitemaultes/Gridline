@@ -134,6 +134,7 @@ struct SongAutoLane {
 struct ChannelCc {
   uint8_t cc = 0;
   float value = 0;  // 0..127
+  bool sends = false;  // not saved: sent though nothing moves it (a frozen render, whose links are left out)
   bool operator==(const ChannelCc& o) const { return cc == o.cc && value == o.value; }
 };
 

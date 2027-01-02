@@ -229,6 +229,23 @@ bool isMpeTrack(const MidiTrack& t) {
   return chans.size() >= 2;
 }
 
+int mpeMaster(const MidiTrack& t) {
+  int msb[16], lsb[16];
+  std::fill(std::begin(msb), std::end(msb), 127);
+  std::fill(std::begin(lsb), std::end(lsb), 127);
+  bool upper = false;
+  for (const auto& c : t.ctls) {
+    const int ch = c.channel & 15;
+    if (c.controller == 101) msb[ch] = c.value;
+    else if (c.controller == 100) lsb[ch] = c.value;
+    else if (c.controller == 6 && msb[ch] == 0 && lsb[ch] == 6 && c.value > 0) {
+      if (ch == 0) return 0;
+      upper = upper || ch == 15;
+    }
+  }
+  return upper ? 15 : 0;
+}
+
 void splitTracksByChannel(MidiFileData& m) {
   std::vector<MidiTrack> out;
   for (auto& tr : m.tracks) {
@@ -537,10 +554,7 @@ struct Collector {
         const bool sent = isChannelCc(lane.index);
         if (!vol && !pan && !sent) continue;
         const int cc = vol ? 7 : pan ? 10 : static_cast<int>(lane.index - kChannelCcBase);
-        if (sent && (cc == 7 || cc == 10)) {  // the channel's own volume / pan has that controller, in any pattern
-          const uint32_t own = static_cast<uint32_t>(cc == 7 ? ChannelParam::Volume : ChannelParam::Pan);
-          if (std::any_of(s.patterns.begin(), s.patterns.end(), [&](const Pattern& x) { return findPatternLane(x, c.id, own) != nullptr; })) continue;
-        }
+        if (sent && ownHas(c.id, cc, &p)) continue;
         auto desc = describeParam(s, {c.id, lane.index});
         if (!desc) continue;
         auto curve = patternLaneCurve(lane);
@@ -567,6 +581,68 @@ struct Collector {
             for (Tick t = pts[k - 1].pos + fine; t < pt.pos; t += fine) emit(t);
           emit(pt.pos);
         }
+      }
+    }
+  }
+
+  // The channel's own volume / pan is written as this controller: in any pattern of a song, in `p` when it is written alone.
+  const Pattern* alone = nullptr;
+  bool ownHas(ObjectId ch, int cc, const Pattern* p) const {
+    if (cc != 7 && cc != 10) return false;
+    const uint32_t own = static_cast<uint32_t>(cc == 7 ? ChannelParam::Volume : ChannelParam::Pan);
+    if (p && p == alone) return findPatternLane(*p, ch, own) != nullptr;
+    return std::any_of(s.patterns.begin(), s.patterns.end(), [&](const Pattern& x) { return findPatternLane(x, ch, own) != nullptr; });
+  }
+
+  // The channels' controllers that automation clips move, as playback sends them: in place of the patterns' alone.
+  void addControllerClips(Tick start, Tick end) {
+    if (!o.automation) return;
+    std::set<std::pair<ObjectId, uint32_t>> moved;
+    for (const Clip& c : s.playlist)
+      if (const AutomationClip* a = c.kind == ClipKind::Automation ? s.automation(c.source) : nullptr; a && isChannelCc(a->index)) moved.insert({a->owner, a->index});
+    if (moved.empty()) return;
+    for (const AutomationLane& lane : automationLanes(s)) {
+      const int cc = static_cast<int>(lane.index - kChannelCcBase);
+      if (!moved.count({lane.owner, lane.index}) || !wanted(lane.owner) || !s.channel(lane.owner) || ownHas(lane.owner, cc, nullptr)) continue;
+      auto desc = describeParam(s, {lane.owner, lane.index});
+      if (!desc) continue;
+      MidiTrack& tr = tracks[lane.owner];
+      tr.ctls.erase(std::remove_if(tr.ctls.begin(), tr.ctls.end(), [cc](const MidiCtl& x) { return x.controller == cc && x.channel == 0; }), tr.ctls.end());
+      int last = -1;
+      auto emit = [&](double at) {
+        const Tick t = static_cast<Tick>(std::ceil(at - 1e-9));
+        if (t < start || t >= end) return;
+        const int v = std::clamp(static_cast<int>(std::lround(desc->fromNormalized(lane.valueAt(static_cast<double>(t))))), 0, 127);
+        if (v != last) tr.ctls.push_back({t - start, cc, v, 0});
+        last = v;
+      };
+      emit(static_cast<double>(start));
+      const double fine = static_cast<double>(std::max<Tick>(1, s.ppq / 16));
+      for (const auto& i : lane.inst) {
+        if (i.end <= start || i.start >= end) {
+          emit(static_cast<double>(i.end));
+          continue;
+        }
+        emit(static_cast<double>(i.start));
+        const std::vector<AutoPoint>& pts = i.clip->points;
+        const double from = static_cast<double>(std::max(i.start, start)), to = static_cast<double>(std::min(i.end, end));
+        const double pass = static_cast<double>(i.clip->loop), zero = static_cast<double>(i.start - i.offset);
+        const double first = pass > 0 ? std::floor((from - zero) / pass) : 0;
+        const bool still = std::all_of(pts.begin(), pts.end(), [&](const AutoPoint& p) { return p.exact() == pts.front().exact(); });
+        for (double k = first; !still && zero + k * pass < to; ++k) {  // each pass of a looping clip
+          const double base = zero + k * pass;
+          if (pass > 0) emit(std::max(base, from));
+          const double until = pass > 0 ? std::min(to, base + pass) : to;
+          for (size_t p = 0; p < pts.size(); ++p) {
+            const double at = base + pts[p].at(), before = p > 0 ? base + pts[p - 1].at() : at;
+            if (p > 0 && pts[p].shape != AutoShape::Hold && pts[p].exact() != pts[p - 1].exact())  // (a curve: sampled)
+              for (double t = std::max(before, from - std::fmod(from - before, fine)) + fine; t < std::min(at, until); t += fine) emit(t);
+            if (at >= until) break;
+            if (at >= from) emit(at);
+          }
+          if (pass <= 0) break;
+        }
+        emit(static_cast<double>(i.end));
       }
     }
   }
@@ -656,6 +732,7 @@ MidiFileData patternToMidi(const Song& song0, ObjectId pattern, const MidiExport
   const Song& song = burn ? burnt : song0;
   Collector c{song, o, {}, {}, {}, {}};
   const Pattern* p = song.pattern(pattern);
+  c.alone = p;
   if (p) c.addPattern(*p, 0, 0, len0, len0);  // (one pass: a lane that runs on is written out over many)
   MidiFileData d = c.finish(-1, 0);
   if (p) {  // K-179: the pattern's own meter
@@ -686,6 +763,7 @@ MidiFileData songRangeToMidi(const Song& song0, Tick start, Tick end, const Midi
       col.addPattern(*p, a - start, from, limit, ps.content + (clipEnd - at), &c, c.start - start);
     }
   }
+  col.addControllerClips(start, end);
   return col.finish(start, end);
 }
 

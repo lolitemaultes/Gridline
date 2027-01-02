@@ -34,6 +34,8 @@ class Effect {
     process(state, ctx, L, R, n);
   }
   virtual void reset() = 0;
+  // True when a parameter can change at a frame inside a block (ProcessContext::steps).
+  virtual bool takesParamSteps() const { return false; }
   // K-480 S6a: a surround bed (the Master or a surround bus of a 5.1 / 7.1 song) through this effect,
   // linked: one detector over every channel but the LFE, one gain on all of them. prepareBed (UI thread,
   // the builder): true when the effect can; it allocates what it needs for spatial::kMaxBed planes once

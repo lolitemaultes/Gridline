@@ -109,7 +109,7 @@ const std::vector<Kind>& kinds() {
         {"transpose", "whole semitones -48..48 added to every note"},
         {"fine", "cents -200..200"},
         {"sustainPedal", "the sustain pedal is down"},
-        {"midiCc", "MIDI controllers of the channel for its instrument: cc, value 0..127 (where nothing moves it). Sent once automation or a link moves param \"cc11\""},
+        {"midiCc", "MIDI controllers of the channel for its instrument: cc, value 0..127 (where nothing moves it). Sent once automation or a link moves param \"cc11\"; one that does stays when a new list leaves it out"},
         {"notes", "the track notes (note text: # heading, - list, [ ] task, [label](gl:ch/<id>) references; see the notes tool)"},
         {"braid", "the Braid board record (front panel knobs, card places, snapshots), compact JSON text"},
         {"rackHidden", "hidden from the channel rack (it still plays)"},
@@ -989,6 +989,17 @@ bool patchOne(Environment& env, const std::string& path, const Json& setIn, Json
     return false;
   }
   mergePatch(*obj, set);
+  if (kn == "channel" && set.object.count("midiCc")) {
+    Json* list = &obj->object["midiCc"];
+    if (!list->is(Json::Type::Array)) *list = Json::makeArray();
+    for (const ChannelCc& x : s.channel(r.id)->midiCc) {  // one that automation or a link moves stays: its lane would move nothing
+      const bool listed = std::any_of(list->array.begin(), list->array.end(), [&](const Json& j) { return j.num("cc", -1) == x.cc; });
+      if (listed || !channelCcUsed(s, channelCcParam(r.id, x.cc))) continue;
+      Json keep = Json::makeObject();
+      keep.object["cc"] = jnum(x.cc), keep.object["value"] = jnum(static_cast<double>(x.value));
+      list->array.push_back(std::move(keep));
+    }
+  }
   if (kn == "marker" && set.num("location", 0) > 0)  // K-574: the number moves here, as in the window
     for (Json& m : doc.object["markers"].array)
       if (&m != obj && m.num("location", 0) == obj->num("location", 0)) m.object.erase("location");

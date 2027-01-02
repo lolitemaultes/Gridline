@@ -1144,12 +1144,17 @@ class SandboxBackend final : public Backend {
   }
   bool addParamChange(uint32_t id, double v, int offset) override {
     if (nParams_ >= kMaxParams) return false;
-    params_[nParams_++] = ParamChange{id, static_cast<int32_t>(offset), v, 0, 0};
+    params_[nParams_++] = ParamChange{id, static_cast<int32_t>(offset), v, 0, static_cast<uint32_t>(nEvents_)};
+    return true;
+  }
+  bool addParamHold(uint32_t id, double v, int offset) override {
+    if (nParams_ >= kMaxParams) return false;
+    params_[nParams_++] = ParamChange{id, static_cast<int32_t>(offset), v, 2, static_cast<uint32_t>(nEvents_)};
     return true;
   }
   bool addParamMod(uint32_t id, double amount, int offset) override {
     if (nParams_ >= kMaxParams || !supportsParamMod(id)) return false;
-    params_[nParams_++] = ParamChange{id, static_cast<int32_t>(offset), amount, 1, 0};
+    params_[nParams_++] = ParamChange{id, static_cast<int32_t>(offset), amount, 1, static_cast<uint32_t>(nEvents_)};
     return true;
   }
   bool popMidiOut(MidiOut& m) override {
@@ -1203,6 +1208,9 @@ class SandboxBackend final : public Backend {
       if (shm_->done.load(std::memory_order_acquire) != seq_) {
         lateSeconds_ += static_cast<double>(n) / std::max(8000.0, t.sampleRate);
         if (lateSeconds_ > 3.0) hang();
+        for (int i = 0; i < nParams_; ++i) params_[i].offset = 0;  // kept for a later block: ahead of its own changes
+        for (int i = 0; i < nEvents_; ++i)  // (a controller too, not the pedal: notes keep their length and their order with it)
+          if (events_[i].type == NoteEvent::Midi && (events_[i].midi[0] & 0xF0) == 0xB0 && events_[i].midi[1] != 64 && events_[i].midi[1] < 120) events_[i].offset = 0;
         return;
       }
       inflight_ = false;
@@ -1824,14 +1832,19 @@ struct Child {
       shm->nMidiOut = 0;
       return;
     }
-    for (int i = 0; i < std::min(shm->nParams, kMaxParams); ++i) {
+    const int nEvents = std::min<int>(shm->nEvents, kMaxEvents);
+    int e = 0;
+    for (int i = 0; i < std::min(shm->nParams, kMaxParams); ++i) {  // in the order they were handed over: a controller may move the same parameter
       const ParamChange& c = shm->params[i];
-      if (c.mod)
+      for (; e < nEvents && static_cast<uint32_t>(e) < c.after; ++e) b->addEvent(shm::fromShm(shm->events[e]));
+      if (c.mod == 2)
+        b->addParamHold(c.id, c.value, c.offset);
+      else if (c.mod)
         b->addParamMod(c.id, c.value, c.offset);
       else
         b->addParamChange(c.id, c.value, c.offset);
     }
-    for (int i = 0; i < std::min<int>(shm->nEvents, kMaxEvents); ++i) b->addEvent(shm::fromShm(shm->events[i]));
+    for (; e < nEvents; ++e) b->addEvent(shm::fromShm(shm->events[e]));
     for (int c = 0; c < 2; ++c) {
       if (float* d = b->inputChannel(c)) std::memcpy(d, shm->in[c], sizeof(float) * static_cast<size_t>(n));
       if (float* d = b->sidechainChannel(c)) std::memcpy(d, shm->sc[c], sizeof(float) * static_cast<size_t>(n));

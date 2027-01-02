@@ -113,6 +113,7 @@
 #include "DragLog.h"
 #include "../packs/scribe/scribe_ui.h"
 #include "NoteRefs.h"
+#include "PointThin.h"
 #include "../core/ClampSafe.h"
 #include "../core/KeyCaps.h"
 
@@ -730,11 +731,13 @@ void drawAutomation(ImDrawList* dl, const AutomationClip& ac, const AutoGeom& g,
   if (n >= 2) dl->AddPolyline(pts.data(), n, line, ImDrawFlags_None, 1.5f);
   if (!handles) return;
   const auto& p = ac.points;
+  static PointThin thin;
+  thin.begin(x0, g.a.y, x1, g.b.y);
   for (size_t i = 0; i < p.size(); ++i) {
     if (!g.visible(p[i].pos)) continue;
     ImVec2 c(g.x(p[i].pos), g.y(p[i].value));
     bool hp = static_cast<int>(i) == hotPoint;
-    dl->AddCircleFilled(c, hp ? 4.5f : 3.5f, hp ? hot : line);
+    if (hp || (c.x >= x0 - 5 && c.x <= x1 + 5 && thin.show(c.x, c.y))) dl->AddCircleFilled(c, hp ? 4.5f : 3.5f, hp ? hot : line);
     if (i == 0) continue;
     Tick mid = (p[i - 1].pos + p[i].pos) / 2;
     if (!g.visible(mid) || p[i].shape == AutoShape::Hold || g.x(p[i].pos) - g.x(p[i - 1].pos) < 14) continue;

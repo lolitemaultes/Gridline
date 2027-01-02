@@ -169,6 +169,21 @@ double AutomationLane::valueAt(double tick) const {
   return std::clamp(c.min + v * (c.max - c.min), 0.0, 1.0);
 }
 
+// True when the curve holds one value from a to b (valueAt's rules: up to the first point its own value counts,
+// from a jump's tick on the last point there).
+static bool flatBetween(const std::vector<AutoPoint>& pts, double a, double b) {
+  if (b <= pts.front().at()) return true;
+  auto next = a <= pts.front().at() ? pts.begin() : std::upper_bound(pts.begin(), pts.end(), a, [](double v, const AutoPoint& q) { return v < q.at(); });
+  const double v = next == pts.begin() ? next->exact() : (next - 1)->exact();
+  double reached = next == pts.begin() ? -std::numeric_limits<double>::infinity() : (next - 1)->at();
+  for (; next != pts.end(); ++next) {
+    if (next->at() > b) return reached >= b || next->exact() == v || next->shape == AutoShape::Hold;
+    if (next->exact() != v) return false;
+    reached = next->at();
+  }
+  return true;
+}
+
 // K-480: a parameter whose range is a full circle (its ends are the same place).
 static bool circularParam(const Song& song, ObjectId owner, uint32_t index) {
   return index == static_cast<uint32_t>(MixerParam::Azimuth) && song.mixerTrack(owner) != nullptr;
@@ -222,10 +237,7 @@ bool AutomationLane::constantBetween(double a, double b) const {
   if (c.loop > 0) return false;
   const double off = static_cast<double>(in.offset);
   const double xa = off + (a - s), xb = off + (std::min(b, e) - s);  // content positions, worked out as valueAt does (it clamps at the end)
-  const AutoPoint &first = c.points.front(), &last = c.points.back();
-  if (xb <= first.at()) return true;
-  // K-684: with all points on one tick the first one's value holds up to there and the last one's after it.
-  return first.at() < last.at() || first.exact() == last.exact() ? xa >= last.at() : xa > last.at();
+  return flatBetween(c.points, xa, xb);
 }
 
 bool AutomationLane::sendsAt(double tick) const {

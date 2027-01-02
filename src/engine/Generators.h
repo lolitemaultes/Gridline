@@ -90,6 +90,12 @@ struct NoteHitBus {
   }
 };
 
+// A parameter's value from frame `offset` of the block on (its value at frame 0 is in the state).
+struct ParamStep {
+  int param, offset;
+  float value;
+};
+
 struct ProcessContext {
   double sampleRate = 44100.0;
   double tempo = 140.0;
@@ -115,6 +121,9 @@ struct ProcessContext {
   // whose wantsLanes() is true; the engine still applies them per control block too).
   const ParamLane* lanes = nullptr;
   int laneCount = 0;
+  // Automated values inside the block, in time order (only for plugins whose takesParamSteps() is true).
+  const ParamStep* steps = nullptr;
+  int stepCount = 0;
   // K-170: this block's audio device input (one buffer per input channel, the block's n frames,
   // after the input jitter buffer). Null offline, in previews and with no input device open.
   const float* const* deviceIn = nullptr;
@@ -392,6 +401,8 @@ class Generator {
   // without any: 0, or 0.5 for timbre). Instruments read it per voice; audio thread.
   float noteExpr(uint32_t id, ExprDim dim) const;
   virtual bool supportsGlide() const { return false; }
+  // True when a parameter can change at a frame inside a block (ProcessContext::steps).
+  virtual bool takesParamSteps() const { return false; }
   // K-25: instruments that cannot glide each note get note bend lines as channel pitch bend
   // (midi 0xE0): the semitones a full bend means to them (General MIDI's default: 2).
   virtual float noteBendRange() const { return 2.0f; }
@@ -409,16 +420,23 @@ class Generator {
   // channel / poly pressure from a MIDI keyboard). Hosted plugins and the
   // instruments that override onMidi read it.
   void midi(uint8_t status, uint8_t d1, uint8_t d2, int offset) {
+    if ((status & 0xF0) == 0xB0) byHand_[(d1 & 0x7F) >> 6] |= uint64_t{1} << (d1 & 63);
     Ev e = Ev::make(Ev::Midi, static_cast<uint32_t>(status) | (static_cast<uint32_t>(d1) << 8) | (static_cast<uint32_t>(d2) << 16), 0, 0, offset);
     push(e);
   }
-  // A controller at the block's start, ahead of the notes already waiting for it. False: no room.
-  bool controllerFirst(uint8_t cc, uint8_t value) {
+  // A controller at a frame of the block, ahead of the notes already waiting there. False: no room.
+  bool controllerFirst(uint8_t cc, uint8_t value, int offset) {
     if (count_ >= events_.size()) return false;
-    midi(0xB0, cc, value, 0);
+    const std::array<uint64_t, 2> hand = byHand_;
+    midi(0xB0, cc, value, offset);
+    byHand_ = hand;
+    events_[count_ - 1].velocity = 1;  // (onController)
     std::rotate(events_.begin(), events_.begin() + static_cast<std::ptrdiff_t>(count_ - 1), events_.begin() + static_cast<std::ptrdiff_t>(count_));
     return true;
   }
+  // Controllers that came as messages (a keyboard's wheel), not from controllerFirst, since handsOff().
+  bool byHand(int cc) const { return (byHand_[static_cast<size_t>(cc & 0x7F) >> 6] >> (cc & 63)) & 1; }
+  void handsOff() { byHand_ = {}; }
   // Silences immediately (stop / panic).
   void kill() {
     takeDroppedPitch();
@@ -458,6 +476,20 @@ class Generator {
   bool hasMidi() const {
     for (size_t i = 0; i < count_; ++i)
       if (events_[i].kind == Ev::Midi) return true;
+    return false;
+  }
+  // Audio thread: the instrument's controllers are not what was sent any more (a new state or file): send them again.
+  bool takeControllersLost() { return controllersLost_.load(std::memory_order_relaxed) && controllersLost_.exchange(false); }
+  void controllersLost() { controllersLost_ = true; }
+  // Nothing waits but controllers: the instrument follows them without having been played.
+  bool onlyControllers() const {
+    for (size_t i = 0; i < count_; ++i)
+      if (events_[i].kind != Ev::Midi || (events_[i].id & 0xF0) != 0xB0) return false;
+    return count_ > 0;
+  }
+  bool noteWaits() const {
+    for (size_t i = 0; i < count_; ++i)
+      if (events_[i].kind == Ev::On) return true;
     return false;
   }
   // K-277: the channel's own output pan and expression response have reached their targets
@@ -602,6 +634,8 @@ class Generator {
     (void)d1;
     (void)d2;
   }
+  // A controller of the channel itself (controllerFirst).
+  virtual void onController(uint8_t cc, uint8_t value) { onMidi(0xB0, cc, value); }
   // The channel pitch moved by `delta` semitones to `semis` (Generator::channelPitch). The default
   // glides every held note by the change over `seconds` (instruments that glide).
   virtual void onChannelPitch(double semis, double delta, double seconds);
@@ -738,6 +772,8 @@ class Generator {
   unsigned chokedCount_ = 0;
   std::array<Ev, 512> events_{};
   size_t count_ = 0;
+  std::atomic<bool> controllersLost_{false};
+  std::array<uint64_t, 2> byHand_{};
   bool prefetched_ = false;  // K-474 M9: configured and its events fired for the next process()
   bool handedOver_ = false;  // K-474 M9: ... and its block handed to the plugin (startRender)
   // Output pan for instruments that do not pan their voices (see onNoteOnEx).

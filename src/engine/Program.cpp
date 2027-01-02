@@ -1811,7 +1811,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
       k.cc = x.cc;
       k.base = k.live = x.value;
       const ParamId id = channelCcParam(c.id, x.cc);  // a MIDI knob linked to it writes the value itself
-      k.moves = std::any_of(song.links.begin(), song.links.end(), [&](const ControllerLink& l) { return l.owner == id.owner && l.index == id.index; });
+      k.moves = x.sends || std::any_of(song.links.begin(), song.links.end(), [&](const ControllerLink& l) { return l.owner == id.owner && l.index == id.index; });
       prog->movesCc = prog->movesCc || k.moves;
       pc.cc.push_back(k);
     }
@@ -2087,6 +2087,8 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   // after them, so a clip wins where both drive a parameter.
   for (auto& lane : patternAutomationLanes(song)) compileLane(std::move(lane), prog->autos);
   for (auto& lane : automationLanes(song)) compileLane(std::move(lane), prog->autos);
+  std::set<const LinkRuntime*> driven;
+  for (auto a = prog->autos.rbegin(); a != prog->autos.rend(); ++a) a->covered = !driven.insert(a->target.rt.get()).second;
   // Pattern mode: each pattern's own lanes (attached to ProgPattern below).
   std::map<ObjectId, std::vector<ProgAutoLane>> patternAutos;
   for (const auto& p : song.patterns)
@@ -2653,6 +2655,19 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     }
   }
 
+  for (const ProgChannel& c : prog->channels) prog->manyCc = prog->manyCc || c.cc.size() > 32;
+  auto onGrid = [&](const ProgLink& l) {
+    if (l.kind == ProgLink::ChanCc) prog->channels[static_cast<size_t>(l.chan)].cc[static_cast<size_t>(l.param)].onGrid = true;
+  };
+  for (const auto& t : prog->lfoTargets) onGrid(t.target);
+  for (const ProgLink& l : prog->links)
+    if (l.late) onGrid(l);
+  for (const ProgMacro& m : prog->macros)
+    if (m.valid) onGrid(m.target);
+  for (ProgChannel& c : prog->channels)
+    for (ProgChannel::Cc& x : c.cc)
+      if (x.from >= 0) x.onGrid = prog->channels[static_cast<size_t>(x.from)].cc[static_cast<size_t>(x.fromCc)].onGrid;
+
   compileGraph(*prog);
   // K-480 S6a: a bypassed (stereo-only) plugin's latency still counts in the delay compensation, so the bed
   // it leaves out is held back by as much (its delay line kept across builds while the latency holds).
@@ -2770,6 +2785,15 @@ bool ProgramBuilder::patchParams(const Song& song, const std::vector<ParamId>& i
         channelStripGains(pc.muted, c.gain, c.pan, gl, gr);  // (pc.muted: the played song's mute)
         put(pc.volume, c.gain), put(pc.modVolume, c.gain), put(pc.pan, c.pan), put(pc.modPan, c.pan);
         put(pc.gainL, gl), put(pc.gainR, gr);
+        continue;
+      }
+      if (isChannelCc(id.index)) {
+        for (const ProgChannel& x : prog.channels)  // (a layer's goes on to the channels it plays)
+          if (std::any_of(x.cc.begin(), x.cc.end(), [&](const ProgChannel::Cc& k) { return k.from == ci; })) return false;
+        const auto own = std::find_if(c.midiCc.begin(), c.midiCc.end(), [&](const ChannelCc& x) { return channelCcParam(c.id, x.cc).index == id.index; });
+        const auto at = own == c.midiCc.end() ? pc.cc.end() : std::find_if(pc.cc.begin(), pc.cc.end(), [&](const ProgChannel::Cc& k) { return k.cc == own->cc && k.from < 0; });
+        if (at == pc.cc.end() || at->moves) return false;  // (one that moves is sent: a build does it)
+        put(at->base, own->value), put(at->live, own->value);
         continue;
       }
       if (id.index < kChannelPluginBase || id.index >= kNoteFxBase) return false;

@@ -37,6 +37,7 @@
 #include "../core/XmCompat.h"
 #include "App.h"
 #include "PluginUI.h"
+#include "PointThin.h"
 #include "Theme.h"
 #include "Widgets.h"
 #include "Windows.h"
@@ -1104,6 +1105,10 @@ void drawCanvas(App& a, const AutomationClip& ac) {
   if (E.g == Editor::Tension) hoverHandle = E.anchor;
   if (!E.preview) {
     const auto& dpts = drawAc->points;  // J-67: drawn (possibly gliding) positions
+    static PointThin thin, thinSel;
+    const auto inView = std::count_if(dpts.begin(), dpts.end(), [&](const AutoPoint& q) { const float x = xOf(q.pos); return x >= gMin.x && x <= gMax.x; });
+    const bool dense = static_cast<float>(inView) > 4.0f * (gMax.x - gMin.x);  // (their rings cover each other: one band)
+    thin.begin(gMin.x, gMin.y, gMax.x, gMax.y), thinSel.begin(gMin.x, gMin.y, gMax.x, gMax.y);
     for (size_t i = 1; i < dpts.size(); ++i) {
       if (dpts[i].shape == AutoShape::Hold || xOf(dpts[i].pos) - xOf(dpts[i - 1].pos) < 16) continue;
       double mid = 0.5 * static_cast<double>(dpts[i - 1].pos + dpts[i].pos);
@@ -1117,6 +1122,11 @@ void drawCanvas(App& a, const AutomationClip& ac) {
       ImVec2 c(xOf(dpts[i].pos), yOf(dpts[i].value));
       if (c.x < gMin.x - 8 || c.x > gMax.x + 8) continue;
       bool sel = E.sel.count(static_cast<int>(i)) > 0, hot = static_cast<int>(i) == hoverPoint;
+      if (!(sel ? thinSel : thin).show(c.x, c.y) && !hot) continue;
+      if (dense && !hot) {
+        dl->AddCircleFilled(c, 5.5f, sel ? P.hot : ink, 12);
+        continue;
+      }
       dl->AddCircleFilled(c, hot ? 6.0f : 5.0f, sel ? P.hot : P.field, 16);
       dl->AddCircle(c, hot ? 6.0f : 5.0f, sel ? theme::mix(P.hot, P.paper, 0.5f) : hot ? P.paper : ink, 16, 1.6f);
     }

@@ -126,7 +126,11 @@ void AudioEngine::runGraph(const Program* p, int n) {
       if (tPlaying_ && rt->gen->wantsLanes()) continue;
       rt->gen->setExpression(ch.expr);  // K-144 (as runChannel, before the instrument's block)
       rt->configuredIn.store(p);        // K-288
-      if (rt->gen->prefetch(ch.modded ? ch.live : ch.plugin, ch.aux, bc_.ctx, n) && rt->gen->handedOver())
+      ProcessContext ctx = bc_.ctx;
+      ParamStep steps[kMaxSteps];
+      ctx.steps = steps;
+      ctx.stepCount = stepsOf(static_cast<int>(&ch - p->channels.data()), -1, steps);
+      if (rt->gen->prefetch(ch.modded ? ch.live : ch.plugin, ch.aux, ctx, n) && rt->gen->handedOver())
         earlyBlocks_.fetch_add(1, std::memory_order_relaxed);
     }
   int threads = std::min(threads_.load(std::memory_order_relaxed), pool_.threads() + 1);
@@ -405,15 +409,16 @@ void AudioEngine::runChannel(size_t ci, int worker) {
     // K-142 (0.7.8): voices start only in a block the instrument runs: resting with no event
     // waiting, it has none (it began to rest with none), so their walk through every voice is left out.
     const bool voiceless = rt->resting && !rt->mutedRest && !g.hasEvents();
-    calm = !g.hasEvents() && rt->pendingCount == 0 && rt->liveCount == 0 && !g.notesHeld() && !g.ownPlayback() &&
+    const bool follows = g.onlyControllers();  // (run for them, but they do not start its quiet count over)
+    calm = (!g.hasEvents() || follows) && rt->pendingCount == 0 && rt->liveCount == 0 && !g.notesHeld() && !g.ownPlayback() &&
            !g.wantsNoteLookahead() && !(g.tailKnown() && !voiceless && g.active()) && g.smoothersSettled() &&
            !rt->editorOpen.load(std::memory_order_relaxed) && !moved && !liveAudio && !clipsNear();
     // K-546: a jump of the transport (a start, a locate, a loop going round) wakes it for that block, but
     // with nothing else coming in it does not start its quiet count over: in a loop no longer than its
     // hold it would never rest again.
     // (a change of the time signature too: a plugin that follows the transport hears it on its first sample)
-    jumpOnly = calm && (bc_.ctx.jumped || bc_.meterMoved);
-    calm = calm && !bc_.ctx.jumped && !bc_.meterMoved;
+    jumpOnly = calm && (follows || bc_.ctx.jumped || bc_.meterMoved);
+    calm = calm && !follows && !bc_.ctx.jumped && !bc_.meterMoved;
     mutedStrip = !ch.stripLinked && ch.gainL == 0.f && ch.gainR == 0.f && rt->primed && rt->curL == 0.f && rt->curR == 0.f &&
                  !rt->editorOpen.load(std::memory_order_relaxed) && !g.ownPlayback() && !(rt->mutedRest && g.hasMidi());
     if (rt->resting && !(rt->mutedRest ? mutedStrip : calm)) {  // woken: this block runs (its events at their offsets)
@@ -507,7 +512,11 @@ void AudioEngine::runChannel(size_t ci, int worker) {
     rt->gen->setExpression(ch.expr);  // K-144
     rt->configuredIn.store(p);  // K-288
     if (bc_.count) rt->dspCalls.fetch_add(1, std::memory_order_relaxed);  // K-142
-    rt->gen->process(ch.modded ? ch.live : ch.plugin, ch.aux, bc_.ctx, cL, cR, n);
+    ProcessContext ctx = bc_.ctx;
+    ParamStep steps[kMaxSteps];
+    ctx.steps = steps;
+    ctx.stepCount = stepsOf(static_cast<int>(ci), -1, steps);
+    rt->gen->process(ch.modded ? ch.live : ch.plugin, ch.aux, ctx, cL, cR, n);
   }
   rt->sounding.store(rt->gen->active(), std::memory_order_relaxed);
   if (livePieceCount_ > 0 && liveOn()) {  // live mode: launched audio clips on this channel
@@ -1195,10 +1204,14 @@ uint64_t AudioEngine::runSlotOnBed(const ProgMixer& m, const ProgSlot& slot, Sur
   if (bc_.count) slot.rt->dspCalls.fetch_add(1, std::memory_order_relaxed);
   Effect& fx = *slot.rt->fx;
   fx.setSideIo(io);
+  ProcessContext ctx = bc_.ctx;
+  ParamStep steps[kMaxSteps];
+  ctx.steps = steps;
+  ctx.stepCount = stepsOf(static_cast<int>(idx), static_cast<int>(&slot - m.slots.data()), steps);
   if (slot.bedMode == BedFx::Linked) {
-    fx.processBed(st, bc_.ctx, planes, nc, spatial::kLfe, n);
+    fx.processBed(st, ctx, planes, nc, spatial::kLfe, n);
   } else {  // Pairs: L/R on the effect; C and the LFE each as dual mono, each surround pair, on its copies
-    fx.processAux(st, slot.aux, bc_.ctx, planes[spatial::kL], planes[spatial::kR], n);
+    fx.processAux(st, slot.aux, ctx, planes[spatial::kL], planes[spatial::kR], n);
     for (int k = 0; k < EffectRuntime::kBedCopies; ++k) {
       Effect* cp = slot.rt->bedCopy[k].get();
       if (!cp) continue;
@@ -1207,11 +1220,11 @@ uint64_t AudioEngine::runSlotOnBed(const ProgMixer& m, const ProgSlot& slot, Sur
         float* x = planes[k == 0 ? spatial::kC : spatial::kLfe];
         std::memcpy(s.tmpL, x, bytes);
         std::memcpy(s.tmpR, x, bytes);
-        cp->processAux(st, slot.aux, bc_.ctx, s.tmpL, s.tmpR, n);
+        cp->processAux(st, slot.aux, ctx, s.tmpL, s.tmpR, n);
         for (int i = 0; i < n; ++i) x[i] = (s.tmpL[i] + s.tmpR[i]) * 0.5f;
       } else {
         const int a = 4 + 2 * (k - 2);
-        if (a + 1 < nc) cp->processAux(st, slot.aux, bc_.ctx, planes[a], planes[a + 1], n);
+        if (a + 1 < nc) cp->processAux(st, slot.aux, ctx, planes[a], planes[a + 1], n);
       }
     }
   }
@@ -1437,8 +1450,10 @@ void AudioEngine::runMixer(size_t idx, int worker) {
     }
     const bool mayRest = bc_.rest && restFrames > 0 && !bed;  // K-480 S6a: a bed track's slots never rest
     const bool quietIn = mayRest && busSilent() && (!hostedPlay || sideSilent());
+    ParamStep steps[kMaxSteps];
+    const int stepCount = stepsOf(static_cast<int>(idx), static_cast<int>(&slot - m.slots.data()), steps);
     const bool woken = hostedPlay && quietIn && slot.rt->quiet >= restFrames &&
-                       (bc_.ctx.jumped || bc_.meterMoved || slot.rt->fx->wantsBlock(slot.modded ? slot.live : slot.plugin));
+                       (stepCount > 0 || bc_.ctx.jumped || bc_.meterMoved || slot.rt->fx->wantsBlock(slot.modded ? slot.live : slot.plugin));
     if (quietIn && slot.rt->quiet >= restFrames && !woken) {
       slot.rt->fx->rested(slot.modded ? slot.live : slot.plugin, slot.aux, bc_.ctx, n);  // K-142 (0.7.8)
       slot.rt->inTap.writeSilence(n);  // K-142
@@ -1480,7 +1495,7 @@ void AudioEngine::runMixer(size_t idx, int worker) {
     // K-546: a hosted plugin heard coming out of its own silence (silence in, nothing new sent, no jump of
     // the transport) makes sound by itself (a generator, a pattern, an echo after a gap): it never rests
     // while playing again (selfSound stays with its runtime for the session).
-    const bool selfWatch = hostedPlay && quietIn && slot.rt->quiet > 0 && !bc_.ctx.jumped && !bc_.meterMoved &&
+    const bool selfWatch = hostedPlay && quietIn && slot.rt->quiet > 0 && stepCount == 0 && !bc_.ctx.jumped && !bc_.meterMoved &&
                            !slot.rt->fx->wantsBlock(slot.modded ? slot.live : slot.plugin);
     busZero = busFaint = -1;  // K-142: the slot runs: the bus is looked at again after it
     bool blend = slot.mix < 0.999f;
@@ -1530,7 +1545,10 @@ void AudioEngine::runMixer(size_t idx, int worker) {
     }
     slot.rt->inTap.write(xL, xR, n);
     if (bc_.count) slot.rt->dspCalls.fetch_add(1, std::memory_order_relaxed);  // K-142
-    slot.rt->fx->processAux(slot.modded ? slot.live : slot.plugin, slot.aux, bc_.ctx, xL, xR, n);
+    ProcessContext ctx = bc_.ctx;
+    ctx.steps = steps;
+    ctx.stepCount = stepCount;
+    slot.rt->fx->processAux(slot.modded ? slot.live : slot.plugin, slot.aux, ctx, xL, xR, n);
     if (slot.controller) {
       int k = slot.rt->fx->controlOutputs(slot.rt->ctl, kMaxControllerOutputs);
       for (int q = 0; q < k; ++q) slot.rt->ctlUi[q].store(slot.rt->ctl[q], std::memory_order_relaxed);

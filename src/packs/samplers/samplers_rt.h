@@ -366,6 +366,7 @@ class MultiSamplerGen final : public Generator {
       sfzOn_ = map_ && map_->sfz;
       if (sfzOn_)
         for (const auto& [cc, v] : map_->sfzCc) sfz_->setCc(cc, v);
+      controllersLost();
     }
     if (sfzOn_) {
       sfz_->setData(map_->sfz.get(), sr_);

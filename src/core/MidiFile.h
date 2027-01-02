@@ -81,6 +81,7 @@ std::vector<uint8_t> encodeMidi(const MidiFileData& data, int format = 1);
 // Tracks keep their name (with " ch N" added when a track was split).
 // K-99: MPE tracks (every note on its own member channel) stay whole.
 void splitTracksByChannel(MidiFileData& m);
+int mpeMaster(const MidiTrack& t);  // the channel (0 or 15) for all of an MPE track's notes: 15 when it announces an upper zone alone
 // K-99: an MPE track: it announces an MPE zone (RPN 6), or its notes sit one at a time on
 // member channels 2..16 with per-channel pitch bend, pressure or CC 74.
 bool isMpeTrack(const MidiTrack& t);

@@ -560,6 +560,7 @@ class Core final : public HostedInstance {
     if (needPrepare) b_->prepare(sr, AudioEngine::kMaxBlock);
     if (needLoad) {
       const bool took = st.data.empty() || b_->setState(st.data);
+      if (!st.data.empty()) statesTaken_.fetch_add(1, std::memory_order_relaxed);
       ++textGen_;  // K-546: the plugin's texts may differ now
       lastData_ = st.data;
       loaded_ = true;
@@ -964,6 +965,7 @@ class Core final : public HostedInstance {
   // Start of an engine block: its context and where it starts on the input clock.
   void beginBlock(const ProcessContext& ctx) {
     ctx_ = ctx;
+    ctx_.steps = nullptr, ctx_.stepCount = 0;  // the caller's array: gone after this block
     ctxClock_ = inClock_;
     b_->setRenderingOffline(ctx.offline);
     const int want = ctx.offline && opts_.notifyRender ? 1 : 0;
@@ -1000,94 +1002,42 @@ class Core final : public HostedInstance {
   // by sample ramps from the last block's value to this one (a two-point ramp) instead of stepping.
   static constexpr int kRampAt = kControlBlock - 1;
 
-  // Changed parameter values (and modulation amounts) at the current input position.
-  void sendParams(const PluginState& st) {
+  // Changed parameter values (and modulation amounts) at the current input position, then the block's steps.
+  void sendParams(const PluginState& st, const ProcessContext& ctx) {
     const size_t n = std::min(sent_.size(), st.params.size());
-    if (sameAsSeen(st, n)) return;
-    rescan_.store(false, std::memory_order_relaxed);
-    bool complete = true;  // every value sent (none left for the next block, none sent again each block)
-    for (size_t k = 0; k < n; ++k) {
-      if (!mapped_[k]) continue;
-      float v = st.params[k];
-      if (std::isnan(v)) complete = false;  // (sent again every block, as before)
-      const bool board = lfoFresh_[k] != 0;  // a board source moved it in this control pass
-      lfoFresh_[k] = 0;
-      const int at = board ? kRampAt : 0;
-      if (boardMod_[k]) {
-        // K-476 M3: under a board source the plugin keeps the base and gets the rest as modulation.
-        // A pass with no board source on it and a new value (switched off, unlinked, the base moved
-        // by hand) ends that: the modulation goes back to 0 and the value is sent as it is.
-        if (board) {
-          soft_[k] = 1;
-          softValue_[k] = v;
-          const float b = lfoBase_[k];
-          if (b != sent_[k]) {
-            if (!queueParam(ids_[k], cls_->toNormalized(k, b), at, false)) {
-              complete = false;
-              break;
-            }
-            sent_[k] = b;
-            audioVals_[k].store(b, std::memory_order_relaxed);
-          }
-          const double mod = cls_->toNormalized(k, v) - cls_->toNormalized(k, b);
-          if (std::fabs(mod - sentMod_[k]) > 1e-9) {
-            if (!queueParam(ids_[k], mod, at, true)) {
-              complete = false;
-              break;
-            }
-            sentMod_[k] = mod;
-          }
-          continue;
-        }
-        if (soft_[k]) {
-          if (v == softValue_[k]) continue;  // (a pass that ran no board source: nothing moved)
-          soft_[k] = 0;
-        }
-        if (sentMod_[k] != 0.0) {
-          if (!queueParam(ids_[k], 0.0, 0, true)) {
-            complete = false;
-            break;
-          }
-          sentMod_[k] = 0.0;
+    if (!sameAsSeen(st, n)) {
+      rescan_.store(false, std::memory_order_relaxed);
+      bool complete = true;  // every value sent (none left for the next block, none sent again each block)
+      for (size_t k = 0; k < n; ++k) {
+        if (!mapped_[k]) continue;
+        if (std::isnan(st.params[k])) complete = false;  // (sent again every block, as before)
+        const bool board = lfoFresh_[k] != 0;  // a board source moved it in this control pass
+        lfoFresh_[k] = 0;
+        if (!sendParam(k, st.params[k], 0, board)) {  // full: the rest go next block
+          seenN_ = SIZE_MAX;
+          return;
         }
       }
-      if (modulated_[k]) {
-        // The plugin keeps the song's value; the difference is modulation.
-        const float base = base_[k].load(std::memory_order_relaxed);
-        const float b = std::isnan(base) ? v : base;
-        if (b != sent_[k]) {
-          if (!queueParam(ids_[k], cls_->toNormalized(k, b), 0, false)) {
-            complete = false;
-            break;
-          }
-          sent_[k] = b;
-          audioVals_[k].store(b, std::memory_order_relaxed);
-        }
-        const double mod = cls_->toNormalized(k, v) - cls_->toNormalized(k, b);
-        if (std::fabs(mod - sentMod_[k]) > 1e-9) {
-          if (!queueParam(ids_[k], mod, 0, true)) {
-            complete = false;
-            break;
-          }
-          sentMod_[k] = mod;
-        }
-        continue;
+      if (complete) {
+        if (n) std::memcpy(seen_.data(), st.params.data(), n * sizeof(float));
+        seenN_ = n;
+      } else {
+        seenN_ = SIZE_MAX;
       }
-      if (v == sent_[k]) continue;
-      if (!queueParam(ids_[k], cls_->toNormalized(k, v), at, false)) {  // full: the rest go next block
-        complete = false;
-        break;
-      }
-      sent_[k] = v;
-      audioVals_[k].store(v, std::memory_order_relaxed);
     }
-    if (complete) {
-      if (n) std::memcpy(seen_.data(), st.params.data(), n * sizeof(float));
-      seenN_ = n;
-    } else {
-      seenN_ = SIZE_MAX;
+    if (ctx.stepCount > 0) seenN_ = SIZE_MAX;  // the plugin ends the block on other values than st's: the next pass is walked
+    for (int i = 0; i < ctx.stepCount; ++i) {
+      const ParamStep& s = ctx.steps[i];
+      const auto k = static_cast<size_t>(s.param);
+      if (k >= n) continue;
+      // A VST3 plugin may ramp from the point before: what it has by then holds up to the step.
+      if (holdsToStep_ && mapped_[k] && sent_[k] != s.value && !queueParam(ids_[k], std::isnan(sent_[k]) ? std::nan("") : cls_->toNormalized(k, sent_[k]), s.offset - 1, false, true)) return;
+      if (!sendParam(k, s.value, s.offset, false)) return;
     }
   }
+  uint64_t statesTaken() const { return statesTaken_.load(std::memory_order_relaxed); }
+  // (a VST2 parameter is set for the whole block, and so is an Audio Unit's where it refuses a scheduled one)
+  bool takesSteps() const { return cls_->format != "vst2" && cls_->format != "au"; }
 
   // A note / MIDI event `offset` samples after the current input position.
   void queueEvent(const NoteEvent& e, int offset) {
@@ -1179,10 +1129,10 @@ class Core final : public HostedInstance {
       const int maxb = std::max(1, p->maxBlock());
       for (int done = 0; done < n;) {
         int len = std::min(n - done, maxb);
-        if (!opts_.maxBuffers)  // split the block at the next note / MIDI event
+        if (cuts_)
           for (int q = 0; q < pendingCount_; ++q) {
             const int64_t at = pending_[q].at - (inClock_ + done);
-            if (pending_[q].kind == Pending::Event && at > 0) {
+            if (cutAt(pending_[q]) && at > 0) {
               len = static_cast<int>(std::min<int64_t>(len, at));
               break;
             }
@@ -1248,19 +1198,71 @@ class Core final : public HostedInstance {
 
  private:
   struct Pending {
-    enum Kind : uint8_t { Event, Param, Mod } kind = Event;
+    enum Kind : uint8_t { Event, Param, Mod, Hold } kind = Event;
     bool ending = false;  // K-567 (queueEnding)
+    bool ramp = false;    // a board source's value: a ramp's end (kRampAt)
     int64_t at = 0;  // absolute input sample
     NoteEvent ev;
     uint32_t id = 0;
     double value = 0;
+    bool changes() const {  // a value: a parameter's or a MIDI controller's, where the plugin's block is cut
+      return kind == Event ? ev.type == NoteEvent::Midi && (ev.midi[0] & 0xF0) == 0xB0 : kind != Hold && !ramp;
+    }
   };
 
-  bool queueParam(uint32_t id, double v, int offset, bool mod) {
+  // One parameter's value from frame `offset` on; `board`: a board source moved it in this control pass.
+  // False when the queue is full.
+  bool sendParam(size_t k, float v, int offset, bool board) {
+    if (!mapped_[k]) return true;
+    const int at = board ? kRampAt : offset;
+    if (boardMod_[k]) {
+      // K-476 M3: under a board source the plugin keeps the base and gets the rest as modulation.
+      // A pass with no board source on it and a new value (switched off, unlinked, the base moved
+      // by hand) ends that: the modulation goes back to 0 and the value is sent as it is.
+      if (board) {
+        soft_[k] = 1;
+        softValue_[k] = v;
+        return sendModulated(k, v, lfoBase_[k], at, true);
+      }
+      if (soft_[k]) {
+        if (v == softValue_[k]) return true;  // (a pass that ran no board source: nothing moved)
+        soft_[k] = 0;
+      }
+      if (sentMod_[k] != 0.0) {
+        if (!queueParam(ids_[k], 0.0, offset, true)) return false;
+        sentMod_[k] = 0.0;
+      }
+    }
+    if (modulated_[k]) {
+      // The plugin keeps the song's value; the difference is modulation.
+      const float base = base_[k].load(std::memory_order_relaxed);
+      return sendModulated(k, v, std::isnan(base) ? v : base, offset, false);
+    }
+    if (v == sent_[k]) return true;
+    if (!queueParam(ids_[k], cls_->toNormalized(k, v), at, false, false, board)) return false;
+    sent_[k] = v;
+    audioVals_[k].store(v, std::memory_order_relaxed);
+    return true;
+  }
+  bool sendModulated(size_t k, float v, float base, int at, bool board) {
+    if (base != sent_[k]) {
+      if (!queueParam(ids_[k], cls_->toNormalized(k, base), at, false, false, board)) return false;
+      sent_[k] = base;
+      audioVals_[k].store(base, std::memory_order_relaxed);
+    }
+    const double mod = cls_->toNormalized(k, v) - cls_->toNormalized(k, base);
+    if (std::fabs(mod - sentMod_[k]) > 1e-9) {
+      if (!queueParam(ids_[k], mod, at, true, false, board)) return false;
+      sentMod_[k] = mod;
+    }
+    return true;
+  }
+  bool queueParam(uint32_t id, double v, int offset, bool mod, bool hold = false, bool ramp = false) {
     if (pendingCount_ >= kMaxPending) return false;
     Pending p;
     p.at = inClock_ + std::max(0, offset);
-    p.kind = mod ? Pending::Mod : Pending::Param;
+    p.kind = hold ? Pending::Hold : mod ? Pending::Mod : Pending::Param;
+    p.ramp = ramp;
     p.id = id;
     p.value = v;
     insert(p);
@@ -1326,7 +1328,9 @@ class Core final : public HostedInstance {
         e.offset = off;
         p->addEvent(e);
       } else {
-        const bool took = q.kind == Pending::Param ? p->addParamChange(q.id, q.value, off) : p->addParamMod(q.id, q.value, off);
+        const bool took = q.kind == Pending::Param  ? p->addParamChange(q.id, q.value, off)
+                          : q.kind == Pending::Hold ? p->addParamHold(q.id, q.value, off)
+                                                    : p->addParamMod(q.id, q.value, off);
         // K-546 fix 7: the plugin's list for this block is full: this change and everything after it go with
         // the next block, in their order (they used to be dropped while counted as sent). One the plugin
         // takes in no block at all (refused as the block's first) is dropped, so the queue always moves.
@@ -1381,10 +1385,10 @@ class Core final : public HostedInstance {
   bool canSubmitRun(int n) const {
     const Backend* p = b_.get();
     if (submittedN_ > 0 || fixedSize_ > 0 || !p->canSubmitEarly() || n <= 0 || n > std::max(1, p->maxBlock())) return false;
-    if (!opts_.maxBuffers)
+    if (cuts_)
       for (int q = 0; q < pendingCount_; ++q) {
         const int64_t at = pending_[q].at - inClock_;
-        if (pending_[q].kind == Pending::Event && at > 0 && at < n) return false;
+        if (cutAt(pending_[q]) && at > 0 && at < n) return false;
       }
     return true;
   }
@@ -1518,6 +1522,13 @@ class Core final : public HostedInstance {
   // (SIZE_MAX: none), and whether what was sent changed elsewhere since (set by prepareHostNow, any thread).
   std::vector<float> seen_;
   size_t seenN_ = SIZE_MAX;
+  // Where the block is split. Many VST3 plugins read a block's last value of a parameter alone, so each change there
+  // begins a block of its own: the sound does not follow the buffer size. Without maximum size buffers, every format's
+  // blocks are split there, and at each note and MIDI event.
+  const bool cuts_ = !opts_.maxBuffers || cls_->format == "vst3";
+  bool cutAt(const Pending& q) const { return q.changes() || (!opts_.maxBuffers && q.kind == Pending::Event); }
+  std::atomic<uint64_t> statesTaken_{0};
+  const bool holdsToStep_ = cls_->format == "vst3";
   std::atomic<bool> rescan_{true};
   std::vector<float> ctrlKnown_;  // UI thread
   // K-168 (UI thread): the last value the plugin's own interface gave each parameter, until the
@@ -1587,6 +1598,7 @@ class HostedGenerator final : public Generator {
   bool active() const override { return true; }  // tails are the plugin's business
   // K-277: the engine listens for the end of the tail; the notes Gridline started and has not ended.
   bool tailKnown() const override { return false; }
+  bool takesParamSteps() const override { return core_->takesSteps(); }
   bool notesHeld() const override {
     for (const auto& n : notes_)
       if (n.used) return true;
@@ -1608,7 +1620,11 @@ class HostedGenerator final : public Generator {
   float noteBendRange() const override {
     return mpe() ? static_cast<float>(core_->options().mpeBendRange) : static_cast<float>(channelBendRange());
   }
-  void prepareHost(const PluginState& state, double sampleRate) override { core_->prepareHost(state, sampleRate); }
+  void prepareHost(const PluginState& state, double sampleRate) override {
+    const uint64_t before = core_->statesTaken();
+    core_->prepareHost(state, sampleRate);
+    if (core_->statesTaken() != before) controllersLost();
+  }
   // GitHub #92: Keep processing in silence: never rested (like the channel's own Keep running).
   bool mayRest() const override { return !core_->keepsRunning(false); }
   int latencySamples() const override { return core_->totalLatency(); }
@@ -1744,9 +1760,25 @@ class HostedGenerator final : public Generator {
     last = value;
     queue(e, eventOffset());
   }
+  // The channel's own controller goes to every MIDI channel its notes play on (an MPE zone's to its first).
+  void onController(uint8_t cc, uint8_t value) override {
+    ccNow_[cc & 0x7F] = static_cast<int16_t>(value);
+    onMidi(0xB0, cc, value);
+    if (mpe()) return;
+    for (int c = 1; c < 16; ++c)
+      if (ccChannels_ & (1u << c)) onMidi(static_cast<uint8_t>(0xB0 | c), cc, value);
+      else handCc_[c][(cc & 0x7F) >> 6] &= ~(uint64_t{1} << (cc & 63));
+  }
+  void controllersTo(int channel) {
+    if (mpe() || channel == 0 || (ccChannels_ & (1u << channel))) return;
+    ccChannels_ |= 1u << channel;
+    for (int cc = 0; cc < 128; ++cc)
+      if (ccNow_[static_cast<size_t>(cc)] >= 0 && !((handCc_[channel][cc >> 6] >> (cc & 63)) & 1)) onMidi(static_cast<uint8_t>(0xB0 | channel), static_cast<uint8_t>(cc), static_cast<uint8_t>(ccNow_[static_cast<size_t>(cc)]));
+  }
   void onMidi(uint8_t s, uint8_t a, uint8_t b) override {
     const uint8_t st = s & 0xF0;
     const int ch = s & 15;
+    if (st == 0xB0) handCc_[ch][(a & 0x7F) >> 6] |= uint64_t{1} << (a & 63);
     if (st == 0xB0 && a == 64) sustain_[ch] = b >= 64;  // K-546 (notesHeld)
     if (st == 0xB0 && (a == 120 || a == 123)) sustain_[ch] = false;
     core_->endingFirst(eventOffset());  // K-567: a cut's messages go before anything newer
@@ -1832,7 +1864,7 @@ class HostedGenerator final : public Generator {
     if (entered_) {
       try {
         core_->beginBlock(ctx);
-        core_->sendParams(state);
+        core_->sendParams(state, ctx);
         announceMpe();
         for (int i = 0; i < deferredCount_; ++i) core_->queueEvent(deferred_[i], 0);
         deferredCount_ = 0;
@@ -1974,6 +2006,7 @@ class HostedGenerator final : public Generator {
     const int key = std::clamp(static_cast<int>(std::lround(pitch)), 0, 127);
     if (mpe()) channel = mpeChannel();  // K-144: each note on a member channel of its own
     channels_ |= 1u << (channel & 15);
+    controllersTo(channel & 15);
     // Most plugins know a note by its key alone, so an earlier note still held on this key ends
     // first: its note-off, due now (clips back to back) or later (overlap), would otherwise end
     // the new note. Notes starting on the same sample stay a stack, as they always were.
@@ -2198,6 +2231,13 @@ class HostedGenerator final : public Generator {
   bool silentSinceCut_ = false;
   int64_t lastCutAt_ = -1, lastRawOnAt_ = -1;
   uint32_t channels_ = 0;
+  uint64_t handCc_[16][2] = {};  // controllers a channel got by itself since the channel's own last moved
+  uint32_t ccChannels_ = 1;  // MIDI channels that have the channel's own controllers (onController)
+  std::array<int16_t, 128> ccNow_ = [] {
+    std::array<int16_t, 128> a{};
+    a.fill(-1);
+    return a;
+  }();
   uint8_t pedal_[16] = {};
   uint64_t rawHeld_[16][2] = {};
   float cutL_[AudioEngine::kMaxBlock] = {}, cutR_[AudioEngine::kMaxBlock] = {};
@@ -2242,6 +2282,7 @@ class HostedEffect final : public Effect {
   void linkBase(int param, float base) override { core_->linkBase(param, base); }  // K-476 M3
   // GitHub #66: one that takes notes may be played with nothing coming in: it keeps running.
   // GitHub #92: nor one that must hear silence too (Keep processing in silence, an infinite tail).
+  bool takesParamSteps() const override { return core_->takesSteps(); }
   bool restsWhenFaint() const override { return !core_->backend()->hasEventInput() && !core_->keepsRunning(true); }
   int restFramesNow() const override { return core_->restFrames(); }                         // K-546
   bool wantsBlock(const PluginState& state) const override { return core_->wantsBlock(state); }  // K-546
@@ -2271,7 +2312,7 @@ class HostedEffect final : public Effect {
   }
   void runEntered(const PluginState& state, const ProcessContext& ctx, float* L, float* R, int n, Backend* p) {
     core_->beginBlock(ctx);
-    core_->sendParams(state);
+    core_->sendParams(state, ctx);
     if (soundOff_) {
       soundOff_ = false;
       if (p->hasEventInput())

@@ -548,13 +548,18 @@ class SynthProcessor final : public RefCounted, public IComponent, public IAudio
   uint32 PLUGIN_API getTailSamples() override { return chip_.on ? kInfiniteTail : 0; }
   tresult PLUGIN_API process(ProcessData& d) override {
     noteContext(d);
+    const bool ramps = testEnv("GRIDLINE_TEST_VST3_RAMP") != nullptr;  // (as the gain's below)
+    IParamValueQueue* gq = nullptr;
+    int32 gi = 0, rampAt = -1;
+    double rampFrom = gain_;
     if (IParameterChanges* pc = d.inputParameterChanges)
       for (int32 i = 0; i < pc->getParameterCount(); ++i) {
         IParamValueQueue* q = pc->getParameterData(i);
         int32 off;
         ParamValue v;
         if (!q || q->getPointCount() <= 0 || q->getPoint(q->getPointCount() - 1, off, v) != kResultOk) continue;
-        if (q->getParameterId() == kGain) gain_ = v;
+        if (q->getParameterId() == kGain && ramps) gq = q;
+        else if (q->getParameterId() == kGain) gain_ = v;
         if (q->getParameterId() == kWave) wave_ = v;
         if (q->getParameterId() == kMode) mode_ = v;
         if (q->getParameterId() == kBend) midiBend_ = (v - 0.5) * 4.0;  // +-2 semitones
@@ -590,6 +595,12 @@ class SynthProcessor final : public RefCounted, public IComponent, public IAudio
                    e.noteExpressionValue.noteId == noteId_) {
           noteVol_ = 4.0 * e.noteExpressionValue.value;  // GitHub #87: 0.25 = unity, 1 = +12 dB
         }
+      }
+      if (gq) {
+        int32 off = 0;
+        ParamValue v = 0;
+        while (gi < gq->getPointCount() && gq->getPoint(gi, off, v) == kResultOk && off <= i) rampAt = off, rampFrom = gain_ = v, ++gi;
+        if (gi < gq->getPointCount()) gain_ = rampFrom + (v - rampFrom) * (i - rampAt) / static_cast<double>(off - rampAt);
       }
       float s = 0, sub = 0;
       if (amp_ > 0) {
@@ -1004,7 +1015,17 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
     gProbe.gainMode = d.processMode;
     if (d.numInputs < 1 || d.numOutputs < 1) return kResultOk;
     int32 gi = 0, gn = gq ? gq->getPointCount() : 0;
+    // GRIDLINE_TEST_VST3_RAMP: the gain runs in a line from each point to the next, the first from the last block's value.
+    const bool ramps = testEnv("GRIDLINE_TEST_VST3_RAMP") != nullptr;
+    int32 rampAt = -1;
+    double rampFrom = gain_;
     for (int32 i = 0; i < d.numSamples; ++i) {
+      if (ramps && gi < gn) {
+        int32 off = 0;
+        ParamValue v = 0;
+        while (gi < gn && gq->getPoint(gi, off, v) == kResultOk && off <= i) rampAt = off, rampFrom = gain_ = v, ++gi;
+        if (gi < gn) gain_ = rampFrom + (v - rampFrom) * (i - rampAt) / static_cast<double>(off - rampAt);
+      }
       while (gi < gn) {
         int32 off;
         ParamValue v;

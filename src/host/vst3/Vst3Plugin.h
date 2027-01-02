@@ -135,6 +135,8 @@ class Plugin {
 
   // Called by the component handler (any thread).
   void pushHostEvent(const HostEvent& e);
+  // True once after something other than the host's parameter changes may have moved parameters.
+  bool takeValuesMoved() { return valuesMoved_.load(std::memory_order_relaxed) && valuesMoved_.exchange(false); }
   // K-91: the component (ARA asks it for its plug-in entry point) and deactivation until the next prepare.
   sb::FUnknown* componentUnknown() const { return component_.get(); }
   void suspend() { deactivate(); }
@@ -167,6 +169,7 @@ class Plugin {
   bool offline_ = false;
   host::MidiOutBuffer midiOut_;
   static constexpr int kMidiCtrls = 130;
+  std::atomic<bool> valuesMoved_{false};
   std::vector<int64_t> midiMap_;  // 16 channels x kMidiCtrls
   std::vector<std::string> programs_;
   int64_t programParam_ = -1;

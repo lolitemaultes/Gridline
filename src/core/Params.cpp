@@ -287,16 +287,20 @@ ChannelCc* ensureChannelCc(Channel& c, int cc, float value) {
   return &*c.midiCc.insert(it, ChannelCc{static_cast<uint8_t>(cc), std::min(value, 127.0f)});
 }
 
-bool dropUnusedChannelCc(Song& song, ParamId id) {
-  Channel* c = isChannelCc(id.index) ? song.channel(id.owner) : nullptr;
+bool channelCcUsed(const Song& song, ParamId id) {
+  const Channel* c = song.channel(id.owner);
   if (!c) return false;
   auto on = [id](const auto& x) { return x.owner == id.owner && x.index == id.index; };
   auto any = [&](const auto& v) { return std::any_of(v.begin(), v.end(), on); };
   for (const ChannelAutoLane& l : c->automationLanes)
-    if (l.index == id.index) return false;
-  if (any(song.rackAutoLanes) || any(song.automations) || any(song.links) || any(song.modLinks)) return false;
-  for (const Pattern& p : song.patterns)
-    if (any(p.automation)) return false;
+    if (l.index == id.index) return true;
+  if (any(song.rackAutoLanes) || any(song.automations) || any(song.links) || any(song.modLinks)) return true;
+  return std::any_of(song.patterns.begin(), song.patterns.end(), [&](const Pattern& p) { return any(p.automation); });
+}
+
+bool dropUnusedChannelCc(Song& song, ParamId id) {
+  Channel* c = isChannelCc(id.index) ? song.channel(id.owner) : nullptr;
+  if (!c || channelCcUsed(song, id)) return false;
   const int cc = static_cast<int>(id.index - kChannelCcBase);
   const auto it = std::find_if(c->midiCc.begin(), c->midiCc.end(), [cc](const ChannelCc& x) { return x.cc == cc; });
   if (it == c->midiCc.end()) return false;

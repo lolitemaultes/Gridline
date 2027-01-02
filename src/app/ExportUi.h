@@ -11,6 +11,7 @@
 #include "../core/Types.h"
 
 namespace gl {
+struct MidiImportResult;
 
 class App;
 
@@ -72,6 +73,7 @@ bool progressBody(const std::string& status, double progress, bool escapeCancels
 
 // MIDI.
 void importMidiFile(App& a, const std::string& path);        // options dialog, then a new pattern + channels
+std::string midiImportNotice(const MidiImportResult& r);  // what came in, and what was left out
 void importMidiAtCursor(App& a, const std::string& path);    // into the piano roll's channel at the view start
 void exportMidiDialog(App& a, int scope);                    // 0 song, 1 pattern, 2 time selection, 3 chord track (K-102)
 

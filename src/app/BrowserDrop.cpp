@@ -52,6 +52,7 @@
 #include "../core/HeldFeatures.h"
 #include "App.h"
 #include "BrowserUi.h"
+#include "ExportUi.h"
 #include "LayoutPresets.h"
 #include "TrackerPages.h"
 #include "../packs/tracker/tracker.h"
@@ -1720,6 +1721,7 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
       }
       a.selectPattern(r.pattern);
       a.syncEngine();
+      if (r.skippedControllers) a.notify(exportui::midiImportNotice(r));
       return true;
     }
     case DropAction::ImportMidiNotes: {

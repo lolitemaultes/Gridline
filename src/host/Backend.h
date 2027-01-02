@@ -431,6 +431,9 @@ class Backend {
   // Queues a parameter change for the next process(); false when full.
   // Changes of one parameter are queued in offset order.
   virtual bool addParamChange(uint32_t id, double normalized, int offset) = 0;
+  // Holds a parameter up to `offset` (VST3, whose plugins may ramp from point to point): at the value it has by then, or
+  // at `normalized` where that is not known (NaN: not at all).
+  virtual bool addParamHold(uint32_t id, double normalized, int offset) { (void)id, (void)normalized, (void)offset; return true; }
   // Queues a modulation amount (normalized; added to the value without
   // changing it) for the next process(). False when unsupported or full.
   virtual bool addParamMod(uint32_t id, double amount, int offset) { (void)id, (void)amount, (void)offset; return false; }
