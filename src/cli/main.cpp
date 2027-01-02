@@ -717,6 +717,7 @@ int main(int argc, char** argv) {
     if (!gl::saveProject(out, song, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
     std::printf("wrote %s: %zu channels, %d notes, %d tempo changes, %d automation lanes\n", out.c_str(), r.channels.size(), r.notes,
                 r.tempoChanges, r.automationLanes);
+    if (r.skippedControllers) std::printf("left out: %d controller events without a target\n", r.skippedControllers);
     return 0;
   }
   if (cmd == "import-flp") {

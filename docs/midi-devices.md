@@ -191,7 +191,8 @@ its own instrument. Many sample libraries take their dynamics from them.
   nothing is sent.
 - In a song, the value stays where the last lane left it until the next one begins, as with all pattern
   automation. While playback is stopped, and in a pattern without the lane in pattern mode, the controller
-  rests: modulation at 0, expression at full. A controller that came with a MIDI file rests at its first value.
+  rests: modulation at 0, expression at full. What still sounds when playback stops keeps its value until it
+  has ended or you press a key. On a MIDI Out channel, whose sound Gridline does not hear, it rests at once. A controller that came with a MIDI file rests at its first value.
 - A lane on a layer channel reaches the channels it plays. A channel's own lane for the same controller
   comes first.
 - The lanes stay when you change the channel's instrument. On a MIDI Out channel they go out on its port.
@@ -199,9 +200,10 @@ its own instrument. Many sample libraries take their dynamics from them.
   link uses it.
 - The sustain pedal (CC 64) is the channel's **Sustain pedal**. Bank select, data entry, RPN / NRPN,
   channel mode messages and CC 33 to 63 (the fine halves of 14-bit controllers) are not offered.
+- Where the notes' colours put them on several MIDI channels, a plugin gets the controllers on each of those.
 - A VST3 plugin gets the controllers it assigns to its parameters. Other formats get the MIDI message.
 - **MIDI files:** tick **Modulation and expression (CC 1, CC 11) as pattern automation** in the MIDI
-  import window. MIDI export writes every controller lane. CC 7 and CC 10 are the channel's own volume and
+  import window. MIDI export writes every controller lane, and the automation clips of controllers in the playlist. CC 7 and CC 10 are the channel's own volume and
   pan there when those have lanes.
 
 ## Hardware Insert

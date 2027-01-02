@@ -188,7 +188,11 @@ class Backend final : public host::Backend {
   }
   bool popMidiOut(host::MidiOut& m) override { return p_->midiOut().pop(m); }
 
-  bool prepare(double sr, int mb) override { return p_->prepare(sr, mb); }
+  bool prepare(double sr, int mb) override {
+    const bool ok = p_->prepare(sr, mb);
+    lastValues_.assign(p_->params().size(), std::nan(""));
+    return ok;
+  }
   double sampleRate() const override { return p_->sampleRate(); }
   int maxBlock() const override { return p_->maxBlock(); }
   bool active() const override { return p_->active(); }
@@ -292,8 +296,17 @@ class Backend final : public host::Backend {
   bool addParamChange(uint32_t id, double v, int offset) override {
     ParamValueQueue* q = p_->inputParams().queueFor(id);
     if (!q) return false;
-    Steinberg::int32 idx = 0;
-    q->addPoint(offset, std::clamp(v, 0.0, 1.0), idx);
+    v = std::clamp(v, 0.0, 1.0);
+    q->put(offset, v);
+    if (double* last = lastValue(id)) *last = v;
+    return true;
+  }
+  bool addParamHold(uint32_t id, double v, int offset) override {
+    if (const double* last = lastValue(id); last && !std::isnan(*last)) v = *last;
+    if (std::isnan(v)) return true;
+    ParamValueQueue* q = p_->inputParams().queueFor(id);
+    if (!q) return false;
+    if (q->getPointCount() + 2 <= ParamValueQueue::kMaxPoints) q->put(offset, std::clamp(v, 0.0, 1.0));
     return true;
   }
   void addEvent(const host::NoteEvent& n) override {
@@ -386,7 +399,14 @@ class Backend final : public host::Backend {
           v = raw == 8192 ? 0.5 : (raw < 8192 ? raw / 16384.0 : 0.5 + (raw - 8192) / 16382.0);
         }
         const int64_t pid = ctrl >= 0 ? p_->midiParam(ch, ctrl) : -1;
-        if (pid >= 0) addParamChange(static_cast<uint32_t>(pid), v, n.offset);
+        if (pid < 0) return;
+        if (st == 0xB0) {
+          double* last = lastValue(static_cast<uint32_t>(pid));
+          if (ParamValueQueue* q = p_->inputParams().queueFor(static_cast<uint32_t>(pid))) q->jumpTo(n.offset, v, last ? *last : std::nan(""));
+          if (last) *last = v;
+          return;
+        }
+        addParamChange(static_cast<uint32_t>(pid), v, n.offset);
         return;
       }
     }
@@ -412,6 +432,13 @@ class Backend final : public host::Backend {
   }
   void suspendProcessing() override { p_->suspend(); }
   bool araBound_ = false;
+  // Each parameter's value as last handed over (NaN: not known, as after an edit in the plugin's window or a new state).
+  std::vector<double> lastValues_;
+  double* lastValue(uint32_t id) {
+    if (p_->takeValuesMoved()) std::fill(lastValues_.begin(), lastValues_.end(), std::nan(""));
+    const int k = p_->paramIndex(id);
+    return k >= 0 && static_cast<size_t>(k) < lastValues_.size() ? &lastValues_[static_cast<size_t>(k)] : nullptr;
+  }
   bool process(int n, const host::Transport& t) override {
     double prog = pendingProgram_.exchange(-1.0);
     if (prog >= 0 && p_->programParam() >= 0) addParamChange(static_cast<uint32_t>(p_->programParam()), prog, 0);

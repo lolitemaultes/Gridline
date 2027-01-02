@@ -37,16 +37,17 @@ struct BendReader {
   // K-99: an MPE track: member channels bend 48 semitones until the file says otherwise, and
   // their channel pressure and CC 74 become the notes' pressure and timbre lanes.
   bool mpe = false;
+  int master = 0;  // (mpeMaster)
   std::vector<MidiCtl> press[16], timbre[16];
-  explicit BendReader(const MidiTrack& tr) : mpe(isMpeTrack(tr)) {
+  explicit BendReader(const MidiTrack& tr) : mpe(isMpeTrack(tr)), master(mpeMaster(tr)) {
     int msb[16], lsb[16];
     std::fill(std::begin(msb), std::end(msb), 127);
     std::fill(std::begin(lsb), std::end(lsb), 127);
     for (const auto& c : tr.ctls) {
       const int ch = c.channel & 15;
       if (c.controller == kMidiPitchBend) bends[ch].push_back(c);
-      else if (mpe && ch != 0 && c.controller == kMidiChannelPressure) press[ch].push_back(c);
-      else if (mpe && ch != 0 && c.controller == 74) timbre[ch].push_back(c);
+      else if (mpe && ch != master && c.controller == kMidiChannelPressure) press[ch].push_back(c);
+      else if (mpe && ch != master && c.controller == 74) timbre[ch].push_back(c);
       else if (c.controller == 101) msb[ch] = c.value;
       else if (c.controller == 100) lsb[ch] = c.value;
       else if (c.controller == 6 && msb[ch] == 0 && lsb[ch] == 0) ranges[ch].push_back({c.tick, static_cast<double>(std::max(1, c.value))});
@@ -71,7 +72,7 @@ struct BendReader {
     const int ch = mn.channel & 15;
     const auto& bs = bends[ch];
     if (bs.empty()) return {};
-    double range = mpe && ch != 0 ? static_cast<double>(kMpeBendRange) : 2.0;
+    double range = mpe && ch != master ? static_cast<double>(kMpeBendRange) : 2.0;
     for (const auto& r : ranges[ch])
       if (r.first <= mn.start) range = r.second;
     const double toSong = static_cast<double>(ppq) / std::max(1, division);
@@ -260,9 +261,26 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
   pat.color = 0x6E9F4B;
   Tick maxEnd = 0;
   int n = 0;
+  // A track with notes on several MIDI channels, and controllers of more than the one it would play on: one channel each.
+  std::vector<std::pair<MidiTrack, int>> parts;  // and its number in the file
   for (size_t ti = 0; ti < midi.tracks.size(); ++ti) {
-    const MidiTrack& tr = midi.tracks[ti];
-    if (!o.tracks.empty() && !o.tracks.count(static_cast<int>(ti))) continue;
+    MidiTrack& tr = midi.tracks[ti];
+    std::set<int> plays;
+    for (const MidiNote& x : tr.notes) plays.insert(x.channel);
+    const int on = tr.channel >= 0 ? tr.channel : (tr.notes.empty() ? 0 : tr.notes[0].channel);
+    const bool split = o.sendControllers && plays.size() > 1 && !isMpeTrack(tr) && std::any_of(tr.ctls.begin(), tr.ctls.end(), [&](const MidiCtl& c) {
+      return c.channel != on && plays.count(c.channel) && std::count(std::begin(kSentControllers), std::end(kSentControllers), c.controller);
+    });
+    MidiFileData one;
+    one.tracks.push_back(std::move(tr));
+    if (split) splitTracksByChannel(one);
+    for (MidiTrack& x : one.tracks) {
+      if (!split || !x.notes.empty()) parts.push_back({std::move(x), static_cast<int>(ti)});
+      else if (o.tracks.empty() || o.tracks.count(static_cast<int>(ti))) res.skippedControllers += static_cast<int>(x.ctls.size());
+    }
+  }
+  for (const auto& [tr, ti] : parts) {
+    if (!o.tracks.empty() && !o.tracks.count(ti)) continue;
     int mch = tr.channel >= 0 ? tr.channel : (tr.notes.empty() ? 0 : tr.notes[0].channel);
     if (!o.midiChannels.empty() && !o.midiChannels.count(mch)) continue;
     std::vector<Note> notes;
@@ -288,15 +306,20 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
         lanes[static_cast<uint32_t>(ChannelParam::Volume)].push_back({T(c.tick), c.value / 127.0});
       else if (o.controllers && c.controller == 10)
         lanes[static_cast<uint32_t>(ChannelParam::Pan)].push_back({T(c.tick), std::clamp((c.value - 64) / 64.0, -1.0, 1.0)});
-      else if (o.sendControllers && !notes.empty() && c.channel == (bends.mpe ? 0 : mch) &&
+      else if (o.sendControllers && !notes.empty() && c.channel == (bends.mpe ? bends.master : mch) &&
                std::count(std::begin(kSentControllers), std::end(kSentControllers), c.controller)) {
         sent.emplace(c.controller, static_cast<float>(c.value));
         lanes[channelCcParam(kNoId, c.controller).index].push_back({T(c.tick), static_cast<double>(c.value)});
       } else if (c.controller != kMidiPitchBend && c.controller != 101 && c.controller != 100 && c.controller != 6 && c.controller != 38 &&
-               !(bends.mpe && c.channel != 0 && (c.controller == kMidiChannelPressure || c.controller == 74)))  // K-25: pitch bend (and its RPN 0 range) went into the notes' bend lines; K-99: MPE expression into their lanes
+               !(bends.mpe && c.channel != bends.master && (c.controller == kMidiChannelPressure || c.controller == 74)))  // K-25: pitch bend (and its RPN 0 range) went into the notes' bend lines; K-99: MPE expression into their lanes
         ++res.skippedControllers;
     }
     if (notes.empty() && lanes.empty()) continue;
+    for (const auto& [controller, value] : sent) {  // notes before its first event have its usual value
+      (void)value;
+      auto& pts = lanes[channelCcParam(kNoId, controller).index];
+      if (std::any_of(notes.begin(), notes.end(), [&](const Note& x) { return x.start < pts.front().first; })) pts.insert(pts.begin(), {0, static_cast<double>(channelCcRest(controller))});
+    }
     Channel ch;
     ch.id = song.allocateId();
     std::string nm = tr.name;

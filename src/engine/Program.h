@@ -222,6 +222,10 @@ struct ChannelRuntime {
   uint32_t pedalHeld[kPedalHeld] = {};
   int pedalHeldCount = 0;
   // GitHub #109: the controllers last sent from the channel's MIDI controller parameters (-1: none yet).
+  bool ccPlayed = false;   // (applyChannelCc) playback has moved its controllers and its sound has not ended since
+  bool ccOwed = false;     // ... those left out between two control blocks are sent at the next one (Cc::onGrid)
+  int64_t ccHeard = 0;     // ... where it was last heard (absClock_)
+  std::array<int16_t, 128> ccStopped{};  // ... the values they go to once it has (-1: not known yet, -2: moved since)
   std::array<int16_t, 128> ccSent = [] {
     std::array<int16_t, 128> a{};
     a.fill(-1);
@@ -684,6 +688,7 @@ struct ProgChannel {
     float base = 0;
     mutable float live = 0;
     bool moves = false;          // automation or a link moves it (one that nothing moves is not sent)
+    bool onGrid = false;         // the Modulation board, a late link or a host macro moves it: on control blocks alone
     int from = -1, fromCc = -1;  // a layer's controller, for the channels it plays: that channel, and its entry
   };
   std::vector<Cc> cc;  // (every entry of the channel, then those of the layers above it)
@@ -1137,6 +1142,7 @@ struct Program {
   // Links and automation are evaluated on a fixed control-block grid.
   // (0.7.8: lfoOps, not lfos: a Chaos or Random source that moves nothing is not run, see compileLfoPass)
   bool movesCc = false;  // automation or a link moves a channel's MIDI controller
+  bool manyCc = false;   // a channel takes more of them than fit beside its notes in a block of several control blocks
   bool controlGrid() const { return !links.empty() || !autos.empty() || hasPatternAutos || hasMacros || hasHostBank || !lfoOps.empty(); }
   // PH-09: host macros (index = macro) and whether any is linked.
   std::vector<ProgMacro> macros;

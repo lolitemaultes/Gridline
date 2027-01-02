@@ -194,6 +194,7 @@ class AudioEngine {
   // marks one that plays by itself.
   static constexpr float kRestFaint = 3.1622776e-5f;
   static constexpr double kRestHoldFaint = 4.0;
+  static constexpr double kCcTail = 5.0;  // applyChannelCc: a plugin silent this long after Stop has ended
   // Offline renders (J-30): the engine renders blocks of `frames` (<= kMaxBlock)
   // on its own absolute sample grid, buffered, whatever chunk sizes the caller
   // asks for — so the output is identical for any caller block size, hosted
@@ -888,8 +889,10 @@ class AudioEngine {
   bool holdForPedal(const ProgChannel& ch, uint32_t id);
   void setChannelPedal(const ProgChannel& ch, bool fromParam, bool down, int offset);
   void applySustainParams(const Program* p);
-  void applyChannelCc(const Program* p);
+  void applyChannelCc(const Program* p, int offset = 0, bool between = false);
+  void ccForKey(ChannelRuntime& rt);
   void applyCcLanes(const Program* p, double tick, double blockTick);
+  void evaluateCc(const Program* p, double tick, double blockTick);
   double ccTick(const Program* p, int gpos, double blockTick) const;
   void releasePedals(const Program* p, int offset, bool hard);
   // Live note on/off (keyboard, MIDI): also plays a layer channel's children.
@@ -1013,6 +1016,10 @@ class AudioEngine {
   static bool stepLane(const Program* p, const ProgAutoLane& a);
   static constexpr int kStepBlock = 256, kMaxStepLanes = 128;
   void stepParams(const Program* p, double anchor, int64_t clock, int n);
+  // A channel's MIDI controller moves inside such a block too: stepCc sends its value of each control block at that
+  // block's frame, ahead of the notes there. Not with Program::manyCc.
+  static bool ccLane(const Program* p, const ProgAutoLane& a);
+  void stepCc(const Program* p, double anchor, int64_t clock, int n);
   void keepSteps(const Program* p);  // the block's last values stay: the next one may start off the control grid
   static std::vector<float>& stepTarget(const Program* p, int node, int slot);
   // The steps of one instrument (slot -1) or effect in this block, copied to `out`.

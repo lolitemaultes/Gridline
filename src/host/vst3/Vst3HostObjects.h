@@ -87,6 +87,10 @@ class ParamValueQueue final : public HostObject<sv::IParamValueQueue> {
     id_ = id;
     count_ = 0;
   }
+  // The value from `sampleOffset` on, `before` held up to it (NaN: not known): a plugin that ramps from point to point
+  // jumps there. A full queue ends on the newest value.
+  void put(sb::int32 sampleOffset, sv::ParamValue value);
+  void jumpTo(sb::int32 sampleOffset, sv::ParamValue value, sv::ParamValue before);
 
  private:
   sv::ParamID id_ = 0;

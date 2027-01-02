@@ -384,6 +384,7 @@ void Plugin::restart(int32_t flags) {
   if (flags & (sv::kParamTitlesChanged | sv::kNoteExpressionChanged)) {
     readParams();
     readPrograms();
+    valuesMoved_ = true;  // (they are kept by place in the list)
   }
   if (flags & sv::kMidiCCAssignmentChanged) readMidiMapping();
 }
@@ -404,6 +405,7 @@ bool Plugin::getState(std::string& component, std::string& controller) {
 
 bool Plugin::setState(const std::string& component, const std::string& controller) {
   if (!component_) return false;
+  valuesMoved_ = true;
   bool ok = true;
   if (!component.empty()) {
     MemoryStream cs(component);
@@ -434,6 +436,7 @@ std::string Plugin::paramText(uint32_t id, double normalized) const {
 }
 
 void Plugin::pushHostEvent(const HostEvent& e) {
+  if (e.kind == HostEvent::PerformEdit || e.kind == HostEvent::Restart) valuesMoved_ = true;
   hostQueue_.push({static_cast<host::HostEvent::Kind>(e.kind), e.id, e.value, e.flags});
 }
 

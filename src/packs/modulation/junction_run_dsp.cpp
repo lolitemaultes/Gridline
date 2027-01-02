@@ -828,7 +828,7 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
       nc.spt = ctx.sampleRate * 60.0 / (std::max(1.0, ctx.tempo) * ctx.ppq);
       nc.playing = ctx.playing;
       if (ctx.playing) {
-        nc.anchorTick = ctx.tick + static_cast<double>(d_->blockPos) / nc.spt;
+        nc.anchorTick = ctx.tick + static_cast<double>(done) / nc.spt;  // (ctx.tick: where this run begins)
         nc.clock = 0;
       } else {
         nc.clock = d_->frames;

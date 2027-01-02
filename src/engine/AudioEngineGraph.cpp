@@ -409,15 +409,16 @@ void AudioEngine::runChannel(size_t ci, int worker) {
     // K-142 (0.7.8): voices start only in a block the instrument runs: resting with no event
     // waiting, it has none (it began to rest with none), so their walk through every voice is left out.
     const bool voiceless = rt->resting && !rt->mutedRest && !g.hasEvents();
-    calm = !g.hasEvents() && rt->pendingCount == 0 && rt->liveCount == 0 && !g.notesHeld() && !g.ownPlayback() &&
+    const bool follows = g.onlyControllers();  // (run for them, but they do not start its quiet count over)
+    calm = (!g.hasEvents() || follows) && rt->pendingCount == 0 && rt->liveCount == 0 && !g.notesHeld() && !g.ownPlayback() &&
            !g.wantsNoteLookahead() && !(g.tailKnown() && !voiceless && g.active()) && g.smoothersSettled() &&
            !rt->editorOpen.load(std::memory_order_relaxed) && !moved && !liveAudio && !clipsNear();
     // K-546: a jump of the transport (a start, a locate, a loop going round) wakes it for that block, but
     // with nothing else coming in it does not start its quiet count over: in a loop no longer than its
     // hold it would never rest again.
     // (a change of the time signature too: a plugin that follows the transport hears it on its first sample)
-    jumpOnly = calm && (bc_.ctx.jumped || bc_.meterMoved);
-    calm = calm && !bc_.ctx.jumped && !bc_.meterMoved;
+    jumpOnly = calm && (follows || bc_.ctx.jumped || bc_.meterMoved);
+    calm = calm && !follows && !bc_.ctx.jumped && !bc_.meterMoved;
     mutedStrip = !ch.stripLinked && ch.gainL == 0.f && ch.gainR == 0.f && rt->primed && rt->curL == 0.f && rt->curR == 0.f &&
                  !rt->editorOpen.load(std::memory_order_relaxed) && !g.ownPlayback() && !(rt->mutedRest && g.hasMidi());
     if (rt->resting && !(rt->mutedRest ? mutedStrip : calm)) {  // woken: this block runs (its events at their offsets)

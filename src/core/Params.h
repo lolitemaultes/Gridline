@@ -111,6 +111,7 @@ constexpr int channelCcRest(int cc) {
 // The channel's entry for a controller, added with `value` (channelCcRest when below 0); nullptr when not allowed.
 ChannelCc* ensureChannelCc(Channel& c, int cc, float value = -1);
 // Takes a controller out of its channel once no lane, clip or link moves it. False: it is still in use, or not there.
+bool channelCcUsed(const Song& song, ParamId id);  // automation or a link moves it
 bool dropUnusedChannelCc(Song& song, ParamId id);
 
 // Descriptor for a parameter, or nullopt if the ParamId does not resolve in `song`.

@@ -2198,12 +2198,7 @@ void drawMidiImport(App& a) {
         a.selectPattern(r.pattern);
         if (!r.channels.empty()) a.selectChannel(r.channels[0]);
         a.syncEngine();
-        std::string msg = i18n::plural(static_cast<long>(r.channels.size()), "Imported %d channel", "Imported %d channels") + ", " +
-                          i18n::plural(r.notes, "%d note", "%d notes");
-        if (r.tempoChanges) msg += ", " + i18n::plural(r.tempoChanges, "%d tempo change", "%d tempo changes");
-        if (r.skippedControllers)
-          msg += " (" + i18n::plural(r.skippedControllers, "%d controller event without a target", "%d controller events without a target") + ")";
-        a.notify(msg);
+        a.notify(midiImportNotice(r));
         a.uiSound(uisound::Event::Import);
       }
       midiDlg.open = false;
@@ -2656,6 +2651,15 @@ void importMidiFile(App& a, const std::string& path) {
   midiDlg.o = MidiImportOptions{};
   midiDlg.sf2 = a.settings.getString("midiImport.sf2");  // K-333: the instrument chosen last time
   midiDlg.patchPlayer = a.settings.getBool("midiImport.patchPlayer") && !midiDlg.sf2.empty();
+}
+
+std::string midiImportNotice(const MidiImportResult& r) {
+  std::string msg = i18n::plural(static_cast<long>(r.channels.size()), "Imported %d channel", "Imported %d channels") + ", " +
+                    i18n::plural(r.notes, "%d note", "%d notes");
+  if (r.tempoChanges) msg += ", " + i18n::plural(r.tempoChanges, "%d tempo change", "%d tempo changes");
+  if (r.skippedControllers)
+    msg += " (" + i18n::plural(r.skippedControllers, "%d controller event without a target", "%d controller events without a target") + ")";
+  return msg;
 }
 
 void importMidiAtCursor(App& a, const std::string& path) {

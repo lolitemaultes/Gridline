@@ -1809,6 +1809,21 @@ double AudioEngine::loopEnd(const Program* p) const {
   return static_cast<double>(pat ? pat->length : p->barTicks);
 }
 
+// Before a note that starts while the transport is stopped: the instrument no longer waits with the values it played with.
+void AudioEngine::ccForKey(ChannelRuntime& rt) {
+  if (tPlaying_ || !rt.ccPlayed) return;
+  rt.ccPlayed = false;
+  for (size_t cc = 0; cc < 128; ++cc) {
+    const int16_t v = rt.ccStopped[cc];
+    if (v < 0 || v == rt.ccSent[cc]) continue;
+    if (rt.gen->byHand(static_cast<int>(cc))) {  // (a wheel moved since the stop: its value stays)
+      rt.ccSent[cc] = v;
+      continue;
+    }
+    rt.ccSent[cc] = rt.gen->controllerFirst(static_cast<uint8_t>(cc), static_cast<uint8_t>(v), 0) ? v : static_cast<int16_t>(-1);
+  }
+}
+
 void AudioEngine::sendOn(const ProgChannel& ch, uint32_t id, float pitch, float velocity, int offset, int color,
                          const NoteProps* props) {
   if (!ch.rt || !ch.rt->gen) return;
@@ -1816,6 +1831,7 @@ void AudioEngine::sendOn(const ProgChannel& ch, uint32_t id, float pitch, float 
   bool chain = false;
   for (const auto& nf : ch.noteFx) chain = chain || nf.rt != nullptr;
   if (!chain) {
+    ccForKey(*ch.rt);
     // J-180: the channel / master pitch tunes the note without moving its key (slices, pads).
     NoteProps np = props ? *props : NoteProps{};
     np.detune += ch.pitchOffset;
@@ -2017,8 +2033,9 @@ void AudioEngine::applySustainParams(const Program* p) {
 
 // The channels' MIDI controllers (Channel::midiCc) to their instruments, ahead of this block's notes: each when its
 // value changes, all of them after a start, a jump or a loop's wrap (ccAgain_). One that nothing moves any more goes back
-// to its own value once (or, taken out of the channel, to its usual one), and is then left alone.
-void AudioEngine::applyChannelCc(const Program* p) {
+// to its own value once (or, taken out of the channel, to its usual one), and is then left alone. `offset`: the frame of
+// the block they change at (stepCc). `between`: between two control blocks (evaluateCc).
+void AudioEngine::applyChannelCc(const Program* p, int offset, bool between) {
   const bool changed = ccProg_ != p;
   for (const ProgChannel& ch : p->channels) {
     ChannelRuntime* rt = ch.rt.get();
@@ -2028,15 +2045,43 @@ void AudioEngine::applyChannelCc(const Program* p) {
       rt->ccUsed = false;
       continue;
     }
-    auto send = [&](int cc, float value) {
+    if (rt->gen->takeControllersLost())
+      for (const ProgChannel::Cc& c : ch.cc)
+        if (c.moves) rt->ccSent[c.cc] = -1;
+    // Stopped, what still sounds keeps the values it played with, until it has ended or a key is pressed.
+    // (A controller can make it silent too: an instrument that tells whether it sounds is asked, another one is listened to.)
+    const bool heard = rt->peak.load(std::memory_order_relaxed) > (rt->gen->tailKnown() ? kRestFloor : kRestFaint);
+    if (tPlaying_ || heard) rt->ccHeard = absClock_;
+    if (tPlaying_) {
+      rt->ccPlayed = true;
+      rt->ccStopped.fill(-1);
+      rt->gen->handsOff();
+    } else if (rt->liveCount > 0 || rt->gen->noteWaits() ||
+               (!heard && (rt->gen->tailKnown() ? !rt->gen->active() : static_cast<double>(absClock_ - rt->ccHeard) >= kCcTail * sr_))) {
+      rt->ccPlayed = false;
+    }
+    const bool owed = rt->ccOwed && !between;
+    if (owed) rt->ccOwed = false;
+    auto send = [&](int cc, float value, bool keeps = true) {
       const int v = std::clamp(static_cast<int>(std::lround(value)), 0, 127);
       int16_t& sent = rt->ccSent[static_cast<size_t>(cc)];
-      if (sent == v && !ccAgain_) return;
-      sent = rt->gen->controllerFirst(static_cast<uint8_t>(cc), static_cast<uint8_t>(v)) ? static_cast<int16_t>(v) : static_cast<int16_t>(-1);
+      if (keeps && !tPlaying_ && rt->ccPlayed) {
+        int16_t& stopped = rt->ccStopped[static_cast<size_t>(cc)];
+        if (stopped == -1) stopped = static_cast<int16_t>(v);
+        if (stopped == v && sent >= 0) return;
+        if (stopped != v) stopped = -2;  // (a knob moves it: heard, there and back)
+      }
+      if (keeps && !tPlaying_ && sent >= 0 && rt->ccStopped[static_cast<size_t>(cc)] == v && rt->gen->byHand(cc)) sent = static_cast<int16_t>(v);
+      if (sent == v && !ccAgain_ && !owed) return;
+      sent = rt->gen->controllerFirst(static_cast<uint8_t>(cc), static_cast<uint8_t>(v), offset) ? static_cast<int16_t>(v) : static_cast<int16_t>(-1);
       rt->ccUsed = true;
     };
     for (const ProgChannel::Cc& c : ch.cc) {
       if (!c.moves) continue;
+      if (between && c.onGrid && rt->ccSent[c.cc] >= 0) {
+        rt->ccOwed = rt->ccOwed || ccAgain_;
+        continue;
+      }
       send(c.cc, c.from >= 0 ? p->channels[static_cast<size_t>(c.from)].cc[static_cast<size_t>(c.fromCc)].live : c.live);
     }
     if (!changed || !rt->ccUsed) continue;
@@ -2044,7 +2089,7 @@ void AudioEngine::applyChannelCc(const Program* p) {
       if (rt->ccSent[static_cast<size_t>(cc)] < 0) continue;
       const auto it = std::find_if(ch.cc.begin(), ch.cc.end(), [cc](const ProgChannel::Cc& x) { return x.cc == cc; });
       if (it != ch.cc.end() && it->moves) continue;
-      send(cc, it != ch.cc.end() ? it->base : channelCcRest(cc));
+      send(cc, it != ch.cc.end() ? it->base : channelCcRest(cc), false);
       rt->ccSent[static_cast<size_t>(cc)] = -1;
     }
   }
@@ -2059,7 +2104,7 @@ double AudioEngine::ccTick(const Program* p, int gpos, double blockTick) const {
   int k = -1;
   for (int i = 0; i < segCount_; ++i)
     if (segs_[i].from < ahead) k = i;
-  if (!tPlaying_ || k < 0) return blockTick;
+  if (!tPlaying_ || segsFree_ || k < 0) return blockTick;
   double anchor = segs_[k].anchor;
   int64_t clock = segs_[k].clock;
   int left = ahead - segs_[k].from;
@@ -3332,7 +3377,7 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
       heard_.push(blockWall_, anchorTick_ - static_cast<double>(countInLeft_) * countInTps_ / sr_, countInTps_, static_cast<double>(k) / sr_, heardRun_);
       countInLeft_ -= k;
       s = k;
-      if (countInLeft_ <= 0) countingIn_.store(false);
+      if (countInLeft_ <= 0) countingIn_.store(false), ccAgain_ = true;
     }
     while (s < n && guard++ < 64) {
       const double end = transportEnd(p);
@@ -3551,6 +3596,7 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
       stepParams(p, blockAnchor, blockClock, n);
     }
     applyChannelCc(p);
+    if (stepped && p->movesCc) stepCc(p, blockAnchor, blockClock, n);
   } else {
     if (p->hasEventLanes) {  // J-210: a block that starts on a step of recorded events
       applyAutomation(p, blockTick, eventTick, true);
@@ -3558,9 +3604,9 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
     }
     if (!grid && (ccProg_ != p || ccAgain_)) {  // the last controller lane is gone
       applyChannelCc(p);
-    } else if (ccAgain_ && tPlaying_ && ccProg_ == p) {  // a start, a jump or a wrap between two control blocks
-      if (p->movesCc) applyCcLanes(p, ccTick(p, gpos, blockTick), blockTick);
-      applyChannelCc(p);
+    } else if (tPlaying_ && (ccAgain_ || ccProg_ != p)) {  // a start, a jump, a wrap or a new Program between two control blocks
+      if (p->movesCc) evaluateCc(p, ccTick(p, gpos, blockTick), blockTick);
+      applyChannelCc(p, 0, true);
     }
   }
   applySustainParams(p);
@@ -5386,10 +5432,20 @@ void AudioEngine::applyCcLanes(const Program* p, double tick, double blockTick) 
   for (const ProgLiveTrack& lt : p->liveTracks) {
     const LiveTrack& st = liveTracks_[lt.track];
     const int li = st.active == kNoId ? -1 : p->liveClipIndex(st.active);
-    const double rel = (tMode_ == PlayMode::Live ? tick : blockTick) - static_cast<double>(st.origin);
+    const double rel = std::max(tick, tMode_ == PlayMode::Live ? tick : blockTick) - static_cast<double>(st.origin);  // (song mode: over a wrap too)
     if (li < 0 || rel < 0) continue;
     for (const ProgAutoLane& a : p->liveClips[static_cast<size_t>(li)].autos) apply(a, rel);
   }
+}
+
+// The controllers between two control blocks: their own values, what the links last gave them, then the lanes. One that
+// something else moves waits for the next control block (Cc::onGrid).
+void AudioEngine::evaluateCc(const Program* p, double tick, double blockTick) {
+  for (const ProgChannel& c : p->channels)
+    for (const ProgChannel::Cc& x : c.cc) x.live = x.base;
+  for (const ProgLink& l : p->links)
+    if (l.kind == ProgLink::ChanCc && !l.late && l.rt && l.rt->value >= 0) applyLinkValue(p, l, l.rt->value);
+  applyCcLanes(p, tick, blockTick);
 }
 
 int AudioEngine::untilEventStep(const Program* p, int n) const {
@@ -5443,6 +5499,10 @@ bool AudioEngine::stepLane(const Program* p, const ProgAutoLane& a) {
   return false;
 }
 
+bool AudioEngine::ccLane(const Program* p, const ProgAutoLane& a) {
+  return !a.events && a.target.kind == ProgLink::ChanCc && !p->manyCc;
+}
+
 int AudioEngine::settledGridBlock(const Program* p, int n, bool& stepped) const {
   const int grid = kControlBlock;
   stepped = false;
@@ -5456,15 +5516,22 @@ int AudioEngine::settledGridBlock(const Program* p, int n, bool& stepped) const 
   int len = std::min(n, kMaxGainSteps * grid) / grid * grid;
   const double t0 = tickAt(p, anchor, static_cast<double>(clock));
   double t1 = tickAt(p, anchor, static_cast<double>(clock + len));
-  if (tLoop_ && t1 >= transportEnd(p)) return grid;  // a wrap inside: as before
   const double lo = std::min(lastGridTick_, t0);
   double hi = std::max(t1, lastGridTick_);
   // (ends on multiples of kStepBlock from where playback started, so that buffer sizes share them)
   const int toStep = kStepBlock - static_cast<int>((clock % grid == 0 ? clock : absClock_) % kStepBlock);
-  if (len > toStep && std::any_of(p->autos.begin(), p->autos.end(), [&](const ProgAutoLane& a) { return !a.lane.constantBetween(lo, hi) && stepLane(p, a); })) {
+  if (len > toStep && std::any_of(p->autos.begin(), p->autos.end(), [&](const ProgAutoLane& a) { return !a.lane.constantBetween(lo, hi) && (stepLane(p, a) || ccLane(p, a)); })) {
     len = toStep;
     t1 = tickAt(p, anchor, static_cast<double>(clock + len));
     hi = std::max(t1, lastGridTick_);
+  }
+  if (tLoop_ && t1 >= transportEnd(p)) return grid;  // a wrap inside: as before
+  // A lane that holds still here may hold another value where a jump lands, and the block's ticks follow from its start
+  // only while nothing jumps inside it.
+  if (pendJump_) return grid;
+  if (markerActions(p)) {
+    const ProgMarkerEvent* e = nextMarkerEvent(p, t0 - 1e-6);
+    if (e && e->tick <= t1 + 1e-6) return grid;
   }
   bool moving = false;
   int stepLanes = 0;
@@ -5477,24 +5544,12 @@ int AudioEngine::settledGridBlock(const Program* p, int n, bool& stepped) const 
       continue;
     }
     // K-317: a lane that moves only a strip gain is evaluated per control block inside the block.
-    if (!gainOnlyLane(p, a)) {
+    if (!gainOnlyLane(p, a) && !ccLane(p, a)) {
       return grid;
     }
     moving = true;
   }
-  if (moving) {
-    // Its control blocks' ticks follow from the block's start only while nothing jumps inside it.
-    if (pendJump_) {
-      return grid;
-    }
-    if (markerActions(p)) {
-      const ProgMarkerEvent* e = nextMarkerEvent(p, t0 - 1e-6);
-      if (e && e->tick <= t1 + 1e-6) {
-        return grid;
-      }
-    }
-    stepped = true;
-  }
+  stepped = moving;
   return len;
 }
 
@@ -5553,6 +5608,14 @@ void AudioEngine::stepParams(const Program* p, double anchor, int64_t clock, int
       ++linkChanges_;
       if (channel) p->channels[static_cast<size_t>(node)].liveMoved = true;  // a resting instrument wakes for it
     }
+  }
+}
+
+void AudioEngine::stepCc(const Program* p, double anchor, int64_t clock, int n) {
+  for (int at = kControlBlock; at < n; at += kControlBlock) {
+    const double end = static_cast<double>(clock + at + kControlBlock) - 0.5;  // (ccTick)
+    applyCcLanes(p, tickAt(p, anchor, end), tickAt(p, anchor, static_cast<double>(clock + at)));
+    applyChannelCc(p, at);
   }
 }
 
@@ -5882,6 +5945,7 @@ void AudioEngine::runNoteFxOf(const Program* p, size_t ci, int n) {
         np.modY = m.modY;
         np.color = m.color;
         np.detune = m.detune + tc->pitchOffset;  // J-180
+        ccForKey(*tc->rt);
         if (np.neutral())
           g->noteOn(m.id, m.pitch + tc->pitchOffset, m.velocity, off);
         else

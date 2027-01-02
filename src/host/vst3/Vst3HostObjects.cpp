@@ -1,6 +1,7 @@
 #include "Vst3HostObjects.h"
 #include "../Backend.h"
 #include <algorithm>
+#include <cmath>
 
 namespace gl::vst3 {
 
@@ -286,6 +287,18 @@ sb::tresult PLUGIN_API ParamValueQueue::addPoint(sb::int32 sampleOffset, sv::Par
   ++count_;
   index = at;
   return sb::kResultOk;
+}
+
+void ParamValueQueue::put(sb::int32 sampleOffset, sv::ParamValue value) {
+  sb::int32 at = 0;
+  if (addPoint(sampleOffset, value, at) != sb::kResultOk && points_[count_ - 1].offset <= sampleOffset) points_[count_ - 1] = {sampleOffset, value};
+}
+
+void ParamValueQueue::jumpTo(sb::int32 sampleOffset, sv::ParamValue value, sv::ParamValue before) {
+  if (count_ > 0) before = points_[count_ - 1].value;
+  const bool later = count_ == 0 || points_[count_ - 1].offset < sampleOffset;
+  if (later && sampleOffset > 0 && before != value && !std::isnan(before) && count_ + 2 <= kMaxPoints) put(sampleOffset - 1, before);
+  put(sampleOffset, value);
 }
 
 void ParameterChanges::resize(int maxQueues) {

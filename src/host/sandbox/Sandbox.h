@@ -45,15 +45,15 @@ struct alignas(8) ShmParamChange {
   uint32_t id = 0;
   int32_t offset = 0;
   double value = 0.0;
-  int32_t mod = 0;   // 1: modulation amount (addParamMod)
-  uint32_t pad0 = 0;
+  int32_t mod = 0;   // 1: modulation amount (addParamMod), 2: addParamHold
+  uint32_t after = 0;  // events handed over before it
 };
 static_assert(sizeof(ShmParamChange) == 24, "ShmParamChange ABI size");
 static_assert(offsetof(ShmParamChange, id) == 0, "ShmParamChange::id offset");
 static_assert(offsetof(ShmParamChange, offset) == 4, "ShmParamChange::offset offset");
 static_assert(offsetof(ShmParamChange, value) == 8, "ShmParamChange::value offset");
 static_assert(offsetof(ShmParamChange, mod) == 16, "ShmParamChange::mod offset");
-static_assert(offsetof(ShmParamChange, pad0) == 20, "ShmParamChange::pad0 offset");
+static_assert(offsetof(ShmParamChange, after) == 20, "ShmParamChange::after offset");
 
 struct alignas(8) ShmNoteEvent {
   double tuning = 0.0;
